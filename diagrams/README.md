@@ -17,6 +17,10 @@ diagram disagree, the code is right: a change that alters a crate's
 dependencies, the main loop or a type drawn here should update the diagram
 too.
 
-The demo page draws views 1 and 2 of `c4-architecture.md` again, by hand
-in SVG, in `site/index.html`, and describes them in `site/llms.txt`: a
-change to either view changes those too.
+The site's Architecture pages (ADR-0088) draw every diagram of these
+files, with their prose, from the files themselves: `cargo xtask site`
+reads the Mermaid and draws it as SVG at the commit it builds. Its
+renderer reads only the Mermaid these files use, and `cargo xtask test`
+draws every diagram, so a diagram it cannot draw fails the tests: keep
+to the syntax already here, or teach `xtask/src/site/diagram.rs` the new
+construct in the same change.

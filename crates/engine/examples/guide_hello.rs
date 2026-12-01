@@ -14,7 +14,7 @@
 
 //! Hello: a game of one system, which logs at its first tick.
 //!
-//! An example of the instructions page, `site/instructions/index.html`,
+//! An example of the instructions page, `site/pages/instructions.html`,
 //! which `cargo xtask site` copies into the page without these comments.
 
 use nadir::prelude::*;

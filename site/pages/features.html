@@ -1,0 +1,56 @@
+<!--
+  Copyright 2026 Joseph Anthony Abbott III
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+
+<!--
+  The features page's body (ADR-0029, ADR-0088): every feature of
+  docs/features.jsonc, by area, each marked shipped, in progress, or
+  planned from the roadmap's ticks, with its tasks linked to the roadmap on
+  the Demos and Plans page. `cargo xtask site` fills each placeholder in
+  double braces. The filter needs nadir.js, so it stays hidden without it.
+-->
+<div class="container">
+{{breadcrumbs}}
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Nadir {{engine_version}} <span class="nadir-sep">//</span> Catalog</p>
+      <h1 class="section-title section-title--xl">Features</h1>
+    </div>
+    <p class="page-head__lede">What the engine does, feature by feature, for a reader who hasn't seen its code. {{features_lede}}</p>
+  </header>
+
+  <div class="nadir-catalog">
+    <div class="nadir-catalog__side">
+      <div class="filter side-panel panel" data-filter data-noun="feature" hidden>
+        <h2 class="side-panel__title"><label for="filter-input">Filter features</label></h2>
+        <div class="filter__field"><svg class="icon filter__icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="filter-input" class="filter__input" type="search" autocomplete="off" spellcheck="false" placeholder="Name, area, or task"></div>
+        <div class="chips nadir-filter-chips" role="group" aria-label="Show features by status">
+{{feature_filters}}
+        </div>
+        <p class="filter__status" data-filter-status aria-live="polite"></p>
+      </div>
+      <nav class="side-panel panel nadir-areas" aria-labelledby="areas-title">
+        <h2 class="side-panel__title" id="areas-title">Areas</h2>
+        <ul class="list-rows">
+{{feature_areas}}
+        </ul>
+      </nav>
+    </div>
+    <div class="groups" data-features>
+{{feature_groups}}
+      <p class="nadir-empty panel" data-filter-empty hidden>No feature matches the filter.</p>
+    </div>
+  </div>
+</div>

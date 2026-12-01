@@ -14,7 +14,7 @@
 
 //! The world: a component, a resource, an event, and commands.
 //!
-//! An example of the instructions page, `site/instructions/index.html`,
+//! An example of the instructions page, `site/pages/instructions.html`,
 //! which `cargo xtask site` copies into the page without these comments.
 
 use nadir::prelude::*;

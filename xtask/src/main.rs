@@ -228,7 +228,7 @@ fn usage() -> String {
         ),
         (
             "site",
-            "Build the demo page into target/site, or [--out DIR]: captures, videos, download",
+            "Build the site into target/site, or [--out DIR]: pages, captures, diagrams, download",
         ),
         (
             "dist",

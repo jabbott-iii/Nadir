@@ -14,7 +14,7 @@
 
 //! A test of a game: one frame run with no window, and where it left the player.
 //!
-//! An example of the instructions page, `site/instructions/index.html`,
+//! An example of the instructions page, `site/pages/instructions.html`,
 //! which `cargo xtask site` copies into the page without these comments.
 
 use std::time::Duration;

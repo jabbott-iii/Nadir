@@ -280,7 +280,7 @@ fn has_task_id(text: &str) -> bool {
 }
 
 /// The task on `line`, if it is a task's line.
-fn task(line: &str) -> Option<Task> {
+pub(crate) fn task(line: &str) -> Option<Task> {
     let rest = line.strip_prefix("- [")?;
     let (done, rest) = match rest.split_at_checked(1)? {
         ("x" | "X", rest) => (true, rest),

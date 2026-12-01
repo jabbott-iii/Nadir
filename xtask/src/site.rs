@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `cargo xtask site [--out DIR]`: builds the demo page that CI publishes
-//! at <https://jabbott.dev/Nadir/> (ADR-0029), into `target/site` or
-//! `DIR`.
+//! `cargo xtask site [--out DIR]`: builds the site that CI publishes at
+//! <https://jabbott.dev/Nadir/> (ADR-0029, ADR-0088), into `target/site`
+//! or `DIR`.
 //!
 //! 1. Checks `docs/features.jsonc` as `cargo xtask features` does, and
 //!    cooks `assets/` into `target/cooked` as `cargo xtask cook` does: the
@@ -29,12 +29,16 @@
 //!    `target/cooked` in `assets/` (ADR-0041), with `LICENSE` and
 //!    `NOTICE`, into `downloads/`, with `tar`, and takes its SHA-256 with
 //!    `sha256sum`.
-//! 5. Fills `site/index.html` from the commit (`git`), the workspace, the
-//!    roadmap, the features and the captures; `site/instructions/index.html`,
-//!    the developer's guide that the page's Instructions button opens, into
-//!    `instructions/`; and `site/llms.txt`, the same as plain text for
-//!    language models. It copies `site/nadir.css` and `site/nadir.js`
-//!    beside them.
+//! 5. Draws each Mermaid diagram of `diagrams/` as SVG ([`diagram`]), and
+//!    turns those files' prose into HTML ([`markdown`]).
+//! 6. Writes each page of [`pages::PAGES`] into its folder: its body, from
+//!    `site/pages/`, inside `site/layout.html`, filled from the commit
+//!    (`git`), the workspace, the roadmap, the features, the captures, the
+//!    diagrams, and, for the developer's guide, the engine's examples. Then
+//!    `sitemap.xml`, which lists the pages, and `site/llms.txt`, the site
+//!    as plain text for language models. It copies `site/nadir.css`,
+//!    `site/nadir.js`, `site/diagrams.css`, and `site/favicon.svg` beside
+//!    them.
 //!
 //! It reads and writes only the workspace and the output directory, and
 //! makes no network calls: the page loads jabbott.dev's stylesheet and
@@ -42,7 +46,10 @@
 //! one an earlier run made, which it marks with [`MARK`]; a run removes
 //! only what an earlier one wrote ([`WRITTEN`]).
 
+mod diagram;
+mod markdown;
 mod page;
+mod pages;
 
 use std::env;
 use std::fs;
@@ -58,7 +65,10 @@ use crate::error::Error;
 use crate::features::{self, FEATURES, ROADMAP};
 use crate::{cargo, metadata};
 
-use self::page::{Build, Capture, Download, Milestone, Page, Recording, Scene};
+use self::page::{
+    BacklogItem, Build, Capture, Diagrams, Download, Guide, Milestone, Recording, RoadmapTask,
+    Scene, Site,
+};
 
 /// Where the page goes, relative to the workspace root, without `--out`.
 const OUTPUT: &str = "target/site";
@@ -74,20 +84,24 @@ const WRITTEN: &[&str] = &[
     "media",
     "downloads",
     "index.html",
+    "features",
+    "demos-and-plans",
     "instructions",
+    "architecture",
+    "sitemap.xml",
     "llms.txt",
     "nadir.css",
     "nadir.js",
+    "diagrams.css",
+    "favicon.svg",
 ];
 
-/// The page's own files, relative to the workspace root.
-const TEMPLATE: &str = "site/index.html";
-const GUIDE_TEMPLATE: &str = "site/instructions/index.html";
+/// The shell of every page, relative to the workspace root.
+const LAYOUT: &str = "site/layout.html";
+/// `llms.txt`'s template.
 const TEXT_TEMPLATE: &str = "site/llms.txt";
-
-/// The folder the guide goes into, beside the page: its address is
-/// `https://jabbott.dev/Nadir/instructions/`.
-const GUIDE: &str = "instructions";
+/// The guide's body, whose `<h2>` sections the home page counts.
+const GUIDE_TEMPLATE: &str = "site/pages/instructions.html";
 
 /// The package whose version the guide's `Cargo.toml` names.
 const ENGINE_PACKAGE: &str = "nadir_engine";
@@ -105,13 +119,19 @@ const GUIDE_EXAMPLES: &[(&str, &str)] = &[
         "crates/engine/examples/guide_text_and_sound.rs",
     ),
     ("example_states", "crates/engine/examples/guide_states.rs"),
+    ("example_saves", "crates/engine/examples/guide_saves.rs"),
     (
         "example_dev_tools",
         "crates/engine/examples/guide_dev_tools.rs",
     ),
     ("example_update", "crates/engine/examples/guide_update.rs"),
 ];
-const OWN_FILES: &[&str] = &["site/nadir.css", "site/nadir.js"];
+const OWN_FILES: &[&str] = &[
+    "site/nadir.css",
+    "site/nadir.js",
+    "site/diagrams.css",
+    "site/favicon.svg",
+];
 
 /// The cooked assets, relative to the workspace root, where
 /// `cargo xtask cook` puts them.
@@ -201,6 +221,8 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
     cargo::run(root, &crate::cook_command(false))?;
     let roadmap = features::read(root, ROADMAP)?;
     let tasks = features::tasks(&roadmap);
+    let (milestones, backlog) = plans(&roadmap);
+    let diagrams = draw_diagrams(root)?;
     let features: Vec<_> = features::parse(&features::read(root, FEATURES)?)
         .map_err(|problems| Error::Internal(problems.join("\n")))?
         .into_iter()
@@ -239,24 +261,40 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
 
     let build = build_info(root)?;
     let download = package(root, &sandbox, &build, &work, &output.join("downloads"))?;
-    let page = Page {
+    let guide_template = read_text(&root.join(GUIDE_TEMPLATE))?;
+    let site = Site {
         build: &build,
         recordings: &recordings,
         download: &download,
-        milestones: &milestones(&roadmap, &tasks),
+        milestones: &milestones,
+        backlog: &backlog,
         features: &features,
+        diagrams: &diagrams,
+        guide: Guide {
+            sections: guide_template.matches("<h2 id=\"").count(),
+            examples: GUIDE_EXAMPLES.len(),
+        },
     };
-    let html = page::render(&read_text(&root.join(TEMPLATE))?, &page).map_err(Error::Internal)?;
-    write(&output.join("index.html"), html.as_bytes())?;
-    let mut examples = Vec::new();
+    let layout = read_text(&root.join(LAYOUT))?;
+    let values = page::values(&site);
+    let mut sources = Vec::new();
     for (name, path) in GUIDE_EXAMPLES {
-        examples.push((*name, read_text(&root.join(path))?));
+        sources.push((*name, read_text(&root.join(path))?));
     }
-    let guide = page::render_guide(&read_text(&root.join(GUIDE_TEMPLATE))?, &page, &examples)
-        .map_err(Error::Internal)?;
-    make_dir(&output.join(GUIDE))?;
-    write(&output.join(GUIDE).join("index.html"), guide.as_bytes())?;
-    let text = page::render_text(&read_text(&root.join(TEXT_TEMPLATE))?, &page)
+    let examples = page::example_values(&sources);
+    for spec in pages::PAGES {
+        let template = read_text(&root.join(spec.body))?;
+        let html = pages::render(&layout, &template, spec, &site, &values, &examples)
+            .map_err(|detail| Error::Internal(format!("{}: {detail}", spec.body)))?;
+        let dir = output.join(spec.path);
+        make_dir(&dir)?;
+        write(&dir.join("index.html"), html.as_bytes())?;
+    }
+    write(
+        &output.join("sitemap.xml"),
+        pages::sitemap(&site).as_bytes(),
+    )?;
+    let text = page::render_text(&read_text(&root.join(TEXT_TEMPLATE))?, &site)
         .map_err(Error::Internal)?;
     write(&output.join("llms.txt"), text.as_bytes())?;
     for file in OWN_FILES {
@@ -267,11 +305,13 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
     fs::remove_dir_all(&work).map_err(|source| Error::Write { path: work, source })?;
     writeln!(
         out,
-        "site: wrote {} for {}: {} scenes, {} features",
-        output.join("index.html").display(),
+        "site: wrote {} pages into {} for {}: {} scenes, {} features, {} diagrams",
+        pages::PAGES.len(),
+        output.display(),
         build.short(),
         recordings.len(),
-        features.len()
+        features.len(),
+        site.diagram_count()
     )
     .map_err(Error::Output)?;
     Ok(true)
@@ -621,30 +661,117 @@ fn toolchain(text: &str) -> Option<String> {
     })
 }
 
-/// The roadmap's milestones, its `## M5 — Title` headings, with how many
-/// of their tasks are ticked.
-fn milestones(roadmap: &str, tasks: &[features::Task]) -> Vec<Milestone> {
-    roadmap
-        .lines()
-        .filter_map(|line| {
-            let (id, title) = line.strip_prefix("## ")?.split_once(" — ")?;
-            let number = id.strip_prefix('M')?;
-            if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
+/// The roadmap's milestones, its `## M5 — Title` headings, each with its
+/// goal, its tasks, and what each open task's `⏳ needs` lines wait for;
+/// and the rows of its backlog's table.
+fn plans(roadmap: &str) -> (Vec<Milestone>, Vec<BacklogItem>) {
+    /// The part of the roadmap a line is in.
+    enum Part {
+        Other,
+        Milestone,
+        Goal,
+        Backlog { rows: usize },
+    }
+    let mut milestones: Vec<Milestone> = Vec::new();
+    let mut backlog = Vec::new();
+    let mut part = Part::Other;
+    for line in roadmap.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            part = match heading.split_once(" — ") {
+                Some((id, title)) if is_milestone_id(id) => {
+                    milestones.push(Milestone {
+                        id: id.to_string(),
+                        title: title.trim().to_string(),
+                        goal: String::new(),
+                        done: 0,
+                        total: 0,
+                        tasks: Vec::new(),
+                    });
+                    Part::Milestone
+                }
+                _ if heading.starts_with("Backlog") => Part::Backlog { rows: 0 },
+                _ => Part::Other,
+            };
+            continue;
+        }
+        match (&mut part, milestones.last_mut()) {
+            (Part::Goal, Some(milestone)) => {
+                if line.trim().is_empty() {
+                    part = Part::Milestone;
+                } else {
+                    milestone.goal.push(' ');
+                    milestone.goal.push_str(line.trim());
+                }
             }
-            let prefix = format!("{id}.");
-            let own: Vec<_> = tasks
-                .iter()
-                .filter(|task| task.id.starts_with(&prefix))
-                .collect();
-            Some(Milestone {
-                id: id.to_string(),
-                title: title.to_string(),
-                done: own.iter().filter(|task| task.done).count(),
-                total: own.len(),
-            })
-        })
-        .collect()
+            (Part::Milestone, Some(milestone)) => {
+                if let Some(goal) = line.strip_prefix("**Goal:**") {
+                    milestone.goal = goal.trim().to_string();
+                    part = Part::Goal;
+                } else if let Some(task) = features::task(line) {
+                    milestone.tasks.push(RoadmapTask {
+                        id: task.id,
+                        title: task.title,
+                        done: task.done,
+                        needs: Vec::new(),
+                    });
+                } else if let Some(needs) = line
+                    .strip_prefix("  - ⏳ needs ")
+                    .and_then(|rest| rest.split(['(', ':']).next())
+                    .map(str::trim)
+                    .filter(|needs| !needs.is_empty())
+                    && let Some(task) = milestone.tasks.last_mut()
+                    && !task.needs.iter().any(|other| other == needs)
+                {
+                    task.needs.push(needs.to_string());
+                }
+            }
+            (Part::Backlog { rows }, _) if line.starts_with('|') => {
+                // The table's first two rows are its header and the row of
+                // `:-` under it.
+                *rows += 1;
+                if *rows > 2
+                    && let [item, trigger, ..] = markdown::cells(line).as_slice()
+                {
+                    backlog.push(BacklogItem {
+                        item: item.clone(),
+                        trigger: trigger.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    for milestone in &mut milestones {
+        milestone.total = milestone.tasks.len();
+        milestone.done = milestone.tasks.iter().filter(|task| task.done).count();
+    }
+    (milestones, backlog)
+}
+
+/// Whether `id` is a milestone's, `M` and digits.
+fn is_milestone_id(id: &str) -> bool {
+    id.strip_prefix('M').is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+/// The files of `diagrams/` that the Architecture pages show, each drawn.
+fn draw_diagrams(root: &Path) -> Result<Vec<Diagrams>, Error> {
+    let mut all = Vec::new();
+    for spec in pages::PAGES {
+        let Some(file) = spec.diagrams else {
+            continue;
+        };
+        let text = read_text(&root.join(file))?;
+        let document = markdown::document(&text, diagram::render)
+            .map_err(|detail| Error::Internal(format!("{file}: {detail}")))?;
+        all.push(Diagrams {
+            page: spec.key,
+            file,
+            document,
+        });
+    }
+    Ok(all)
 }
 
 /// Runs `command`, which prints to the terminal.
@@ -878,38 +1005,113 @@ mod tests {
     }
 
     #[test]
-    fn milestones_count_their_ticked_tasks() {
+    fn plans_read_each_milestone_s_goal_and_tasks_and_the_backlog() {
         let roadmap = "\
+## How to use this file
+
+  - ⏳ needs macOS: an example, not a task's.
+
 ## M0 — Foundation and guardrails
 
+**Goal:** an empty but fully guarded workspace. The constraints are
+enforced by tooling from day one.
+
 - [x] **M0.1 — Workspace skeleton**
-- [x] **M0.2 — core: math and color**
+  - Note: a note.
+- [x] **M0.2 — core: math and `color`**
 
 ## M1 — A window and events on every desktop
 
 - [x] **M1.1 — sys: dynlib**
 - [ ] **M1.5 — sys + platform (Windows)**
+  - ⏳ needs Windows: the events example checklist
+  - ⏳ needs Windows (moved from M7.9 on 2026-11-11, the user's choice,
+    as written): typed text
+- [ ] **M1.6 — sys + platform (macOS)**
 
 ## Backlog (M12+, each needs a trigger or a decision)
+
+| Item | Trigger / reason |
+| :- | :- |
+| Native Wayland (`a | b`) | A distro drops XWayland |
+| HID pads | Player demand |
 ";
-        let tasks = features::tasks(roadmap);
-        let found = milestones(roadmap, &tasks);
+        let (milestones, backlog) = plans(roadmap);
+        let task = |id: &str, title: &str, done: bool, needs: &[&str]| RoadmapTask {
+            id: id.to_string(),
+            title: title.to_string(),
+            done,
+            needs: needs.iter().map(|need| (*need).to_string()).collect(),
+        };
         assert_eq!(
-            found,
+            milestones,
             [
                 Milestone {
                     id: "M0".to_string(),
                     title: "Foundation and guardrails".to_string(),
+                    goal: "an empty but fully guarded workspace. The constraints are enforced \
+                           by tooling from day one."
+                        .to_string(),
                     done: 2,
                     total: 2,
+                    tasks: vec![
+                        task("M0.1", "Workspace skeleton", true, &[]),
+                        task("M0.2", "core: math and `color`", true, &[]),
+                    ],
                 },
                 Milestone {
                     id: "M1".to_string(),
                     title: "A window and events on every desktop".to_string(),
+                    goal: String::new(),
                     done: 1,
-                    total: 2,
+                    total: 3,
+                    tasks: vec![
+                        task("M1.1", "sys: dynlib", true, &[]),
+                        task("M1.5", "sys + platform (Windows)", false, &["Windows"]),
+                        task("M1.6", "sys + platform (macOS)", false, &[]),
+                    ],
                 },
             ]
+        );
+        assert_eq!(
+            backlog,
+            [
+                BacklogItem {
+                    item: "Native Wayland (`a | b`)".to_string(),
+                    trigger: "A distro drops XWayland".to_string(),
+                },
+                BacklogItem {
+                    item: "HID pads".to_string(),
+                    trigger: "Player demand".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_repository_s_roadmap_reads_whole() {
+        let roadmap = include_str!("../../docs/roadmap.md");
+        let (milestones, backlog) = plans(roadmap);
+        let tasks = features::tasks(roadmap);
+        // Every task belongs to a milestone, and the first milestone has
+        // its goal.
+        assert_eq!(
+            milestones
+                .iter()
+                .map(|milestone| milestone.total)
+                .sum::<usize>(),
+            tasks.len()
+        );
+        assert!(
+            milestones[0]
+                .goal
+                .starts_with("an empty but fully guarded workspace.")
+        );
+        assert!(!backlog.is_empty());
+        assert!(
+            backlog
+                .iter()
+                .all(|item| !item.item.is_empty() && !item.trigger.is_empty())
         );
     }
 

@@ -1,6 +1,6 @@
 # Nadir
 
-> Nadir is a 2D top-down game engine for desktop, written in Rust from the ground up by Joseph Abbott III, with no third-party crates: its own OS bindings, OpenGL renderer, entity component system (ECS), collision, codecs, and tools. https://jabbott.dev/Nadir/ plays the engine's sandbox game as commit {{commit_short}} draws it, recorded by continuous integration (CI), lists the engine's features with how far each has come, and links to its instructions, a guide for game developers.
+> Nadir is a 2D top-down game engine for desktop, written in Rust from the ground up by Joseph Abbott III, with no third-party crates: its own OS bindings, OpenGL renderer, entity component system (ECS), collision, audio mixer, codecs, and tools. Its site, https://jabbott.dev/Nadir/, built by continuous integration (CI) from commit {{commit_short}}, has four sections: the engine's features, with how far each has come; its demos, the sandbox game as that commit draws it, and its roadmap; instructions, a guide for game developers; and its architecture, every diagram of the engine.
 
 Key facts:
 
@@ -15,9 +15,13 @@ Key facts:
 
 ## Pages
 
-- [Engine demo](https://jabbott.dev/Nadir/): the recorded scenes, this build, the roadmap's milestones, two architecture diagrams, and every feature
-- [Instructions](https://jabbott.dev/Nadir/instructions/): a developer's guide to building a game with Nadir: a project of your own, the game loop, the world and its systems, input, assets and the cook, sprites, levels, collision, text, sound, game states, the development tools, testing, and shipping, with examples that compile against this commit
+- [Home](https://jabbott.dev/Nadir/): what Nadir is, this build, and a tile for each section below
+- [Features](https://jabbott.dev/Nadir/features/): every feature of the engine by area (core, platform, graphics, simulation, audio, content, tools, quality, and release), each with what it does, whether it has shipped, and its roadmap tasks
+- [Demos and Plans](https://jabbott.dev/Nadir/demos-and-plans/): the recorded scenes, this build and its Linux download, then the roadmap, every milestone and task with its state, and the backlog
+- [Instructions](https://jabbott.dev/Nadir/instructions/): a developer's guide to building a game with Nadir: a project of your own, the game loop, the world and its systems, input, assets and the cook, sprites, levels, collision, text, sound, game states, menus, saves, the development tools, testing, and shipping, with examples that compile against this commit
+- [Architecture](https://jabbott.dev/Nadir/architecture/): all {{diagram_count}} of the engine's diagrams, drawn from the Mermaid in the repository's diagrams/ folder at this commit, on three pages: C4 views and the crates, the game loop's sequence diagrams, and class diagrams of the main types
 - [Repository]({{repository_url}}): the source, with the design in docs/
+- [Sitemap](https://jabbott.dev/Nadir/sitemap.xml): every page
 
 ## Scenes
 
@@ -31,10 +35,11 @@ Each is drawn offscreen by the engine on the CI runner, one 60 Hz tick a frame, 
 
 ## Architecture
 
-The page draws two views of the C4 model, which {{repository_url}}/blob/{{commit}}/diagrams/c4-architecture.md also draws, with the crates inside the game and the cook:
+Each page draws one file of {{repository_url}}/tree/{{commit}}/diagrams as SVG, with that file's prose:
 
-- System context: the game developer draws sprites in Aseprite, lays out levels in LDtk, and draws images and makes fonts in image editors and font generators, each saving into assets/. The developer runs Nadir's tools, nadir-cook, the asset cook, and xtask, the build automation, which read assets/ and write target/cooked/ and game.kpak, and writes and runs the game built on Nadir, which reads the cooked files or game.kpak and writes nadir.log and its crash reports. The player plays the game with keyboard, mouse, or gamepad, watches the demo, downloads the Linux build, and downloads releases. The game opens a window and reads its events through X11 on Linux, Win32 on Windows and AppKit on macOS, draws through OpenGL 3.3 core, through EGL on Linux, plays its sound through ALSA on Linux, and reads gamepads through evdev on Linux. Planned: OpenGL contexts on Windows and macOS, then Metal (roadmap tasks M2.6, M2.7, and M10), audio output on Windows and macOS (M6.4 and M6.5), and gamepads there, through XInput and GameController (M8.2 and M8.3). GitHub Actions runs cargo xtask, deploys this page and its instructions to GitHub Pages, and publishes each tagged release: the GitHub release and apt repository, the cook's image on ghcr.io and the crates on crates.io.
-- Containers: xtask, which the developer runs and GitHub Actions runs as cargo xtask ci, golden, fuzz-smoke, site and dist, runs nadir-cook to cook: it reads assets/, writes the loose files in target/cooked/, skipping jobs and files that did not change, and packs every output into target/cooked/game.kpak. The developer runs the game executable, the sandbox, and xtask builds it in release and runs it for site and dist: with the dev feature it reads the loose files, and without it the pack when it is there, else the loose files. The sandbox reads the folder assets beside its executable when there is one, as in the release files and the download, and target/cooked/ otherwise. With the dev feature, the game reloads the loose files that change. xtask also runs nadir-bench, for the benchmarks and the audio soak, and writes target/dist/ and target/site/, the pages among them. The game writes its logs, its crash reports, and, with dev, the debug UI's files to the user's folders, and draws and plays its sound through the OS and GPU driver.
+{{diagrams}}
+
+The system context: the game developer draws sprites in Aseprite, lays out levels in LDtk, and draws images and makes fonts in image editors and font generators, each saving into assets/. The developer runs Nadir's tools, nadir-cook, the asset cook, and xtask, the build automation, which read assets/ and write target/cooked/ and game.kpak, and writes and runs the game built on Nadir, which reads the cooked files or game.kpak and writes nadir.log and its crash reports. The player plays the game with keyboard, mouse, or gamepad. The game opens a window and reads its events through X11 on Linux, Win32 on Windows and AppKit on macOS, draws through OpenGL 3.3 core, through EGL on Linux, plays its sound through ALSA on Linux, and reads gamepads through evdev on Linux. Planned: OpenGL contexts on Windows and macOS, then Metal (roadmap tasks M2.6, M2.7, and M10), audio output on Windows and macOS (M6.4 and M6.5), and gamepads there, through XInput and GameController (M8.2 and M8.3). GitHub Actions runs cargo xtask, deploys this site to GitHub Pages, and publishes each tagged release: the GitHub release and apt repository, the cook's image on ghcr.io and the crates on crates.io.
 
 ## Features
 
@@ -43,6 +48,8 @@ The page draws two views of the C4 model, which {{repository_url}}/blob/{{commit
 {{features}}
 
 ## Roadmap milestones
+
+Each milestone with its tasks still open; the backlog is on https://jabbott.dev/Nadir/demos-and-plans/#backlog-title.
 
 {{milestones}}
 

@@ -523,9 +523,10 @@ understood.
   the signed apt repository and the cook's image on ghcr.io.
   `docs/05-release.md`, "Engine releases", has the steps and the secrets.
   It uses no cache: a release builds from its commit alone.
-- **Demo page** (`.github/workflows/pages.yml`, ADR-0029): publishes
-  <https://jabbott.dev/Nadir/> through GitHub Pages, whose source must be
-  "GitHub Actions" in the repository's settings.
+- **Demo page** (`.github/workflows/pages.yml`, ADR-0029, ADR-0088):
+  publishes the site at <https://jabbott.dev/Nadir/> through GitHub
+  Pages, whose source must be "GitHub Actions" in the repository's
+  settings.
   1. It runs after CI succeeds on a push to `jabbott-iii/Nadir`'s `main`
      (`workflow_run`), or by hand from `main`. A first job, `gate`, which
      waits for nothing, stops there if `main` has moved past the commit:
@@ -575,54 +576,74 @@ understood.
        `downloads/nadir-sandbox-linux-x86_64.tar.gz`, with its SHA-256 and
        the oldest glibc it runs on, read from the version names in the
        executable;
-     - and fills `site/index.html` from the commit, the workspace, the
-       roadmap, the features and the captures' `capture.json`;
-       `site/instructions/index.html`, the developer's guide that the
-       page's Instructions button opens, into `instructions/`; and
-       `site/llms.txt`, the same as plain text for language models,
-       beside `site/nadir.css` and `site/nadir.js`.
+     - draws every Mermaid diagram of `diagrams/` as SVG, and turns
+       those files' prose into HTML (ADR-0088);
+     - and writes each page into its folder, its body from `site/pages/`
+       inside `site/layout.html`, filled from the commit, the workspace,
+       the roadmap, the features, the captures' `capture.json`, the
+       diagrams, and the guide's examples; then `sitemap.xml`, and
+       `site/llms.txt`, the site as plain text for language models,
+       beside `site/nadir.css`, `site/nadir.js`, `site/diagrams.css`, and
+       `site/favicon.svg`.
   3. `actions/upload-pages-artifact` uploads `target/site`, and the deploy
      job, the only one with `pages: write` and `id-token: write`, publishes
      it with `actions/deploy-pages`.
 
-  The page loads jabbott.dev's own stylesheet and script as that site
-  serves them, and its backdrop, header, and footer repeat that site's:
-  a change to that site's markup may need `site/index.html` and
-  `site/instructions/index.html` to follow. So does its
-  head, as that site's `_includes/seo.html` writes it for search and answer
-  engines: a description, the canonical address, Open Graph and Twitter
-  cards with the first scene's poster and video, and one JSON-LD graph of
-  the page, its breadcrumbs, the engine's source (`SoftwareSourceCode`),
-  the download (`SoftwareApplication`) and each scene (`VideoObject`), which
-  refers to jabbott.dev's `WebSite` and `Person` by their `@id`.
-  jabbott.dev's `robots.txt` and `sitemap.xml` cover the page; its
-  `llms.txt` gives the build, the scenes' numbers, the download and every
-  feature by status, and the footer links to it. The page's own
-  files, `nadir.css`, `nadir.js`, the media and the download, carry the
-  commit in their addresses (`?v=`), so a page and the files it names stay
-  together through browsers' caches. A page built on a developer's machine
-  (`cargo xtask site`, about a minute) needs the same packages. `--out DIR` must be new, empty, or made by an earlier
-  run, which leaves the mark `.nadir-site`; a run removes only what an
-  earlier one wrote.
+  The site (ADR-0088) is a home page and four sections, in the shape of
+  Doctrina's site, each page its body in `site/pages/` and the list of
+  pages in `xtask/src/site/pages.rs`:
 
-  The instructions page (ADR-0072), `https://jabbott.dev/Nadir/instructions/`,
-  is a guide to building a game with the engine, in jabbott.dev's article
-  layout, with the same header and footer as the demo page. Its version
-  comes from `nadir_engine`'s, and each of its Rust programs is one of the
-  engine's examples, `crates/engine/examples/guide_<name>.rs`, which
-  `cargo xtask site` copies into its `{{example_<name>}}` placeholder
-  without the comments it starts with. `cargo test` and clippy build
-  those examples, so the guide's code always compiles; an API change that
-  breaks one fails CI, and its prose, which nothing checks, is updated
-  with it. A test fails if the template and the list of examples
-  (`GUIDE_EXAMPLES` in `xtask/src/site.rs`) disagree.
+  | Page | Address | What it shows |
+  | :- | :- | :- |
+  | Home | `/Nadir/` | What Nadir is, the build's facts, and a tile for each section |
+  | Features | `/Nadir/features/` | Every feature of `docs/features.jsonc`, by area, with its status and its tasks linked to the roadmap; a filter by words and status |
+  | Demos and Plans | `/Nadir/demos-and-plans/` | The scenes, the build, and the download; the roadmap, every milestone and task with its state; the backlog |
+  | Instructions | `/Nadir/instructions/` | The developer's guide (ADR-0072) |
+  | Architecture | `/Nadir/architecture/`, `game-loop/`, `types/` | One page for each file of `diagrams/`: its prose, and each of its diagrams drawn as SVG |
 
-  Between the build and the features, the page draws views 1 and 2 of
-  `diagrams/c4-architecture.md`, the system context and the containers.
-  They are inline SVG in `site/index.html`, drawn by hand in the site's
-  colors, since the page runs no script but jabbott.dev's and its own:
-  a change to either view changes them too, and `site/llms.txt` says the
-  same in words.
+  The pages load jabbott.dev's own stylesheet and script as that site
+  serves them, and their backdrop repeats that site's: a change to that
+  site's markup or classes may need `site/layout.html` and the bodies to
+  follow. Their header and footer are Nadir's own. Each page's head
+  carries what search and answer engines read: a title and a description
+  of its own (a test keeps them within 60 and 160 characters), the
+  canonical address, Open Graph and Twitter cards with the first scene's
+  poster (and its video on the home page and Demos and Plans),
+  breadcrumbs, and one JSON-LD graph of the site, its author, the engine
+  (`SoftwareSourceCode`), and the page, with what it holds: the sections
+  or the features as an `ItemList`, the scenes (`VideoObject`) and the
+  download (`SoftwareApplication`), or the article (`TechArticle`). The
+  graph refers to jabbott.dev's `WebSite` and `Person` by their `@id`.
+  `sitemap.xml` lists every page; jabbott.dev's `robots.txt` names it
+  once that site's `_data/deployments.yml` gives it as Nadir's `sitemap`.
+  `llms.txt` gives the build, the pages, the scenes' numbers, the
+  download, every feature by status, the diagrams, and each milestone's
+  open tasks. The site's own files, `nadir.css`, `nadir.js`, the media,
+  and the download, carry the commit in their addresses (`?v=`), so a
+  page and the files it names stay together through browsers' caches. A
+  site built on a developer's machine (`cargo xtask site`, about a
+  minute) needs the same packages. `--out DIR` must be new, empty, or
+  made by an earlier run, which leaves the mark `.nadir-site`; a run
+  removes only what an earlier one wrote.
+
+  The guide (ADR-0072), `https://jabbott.dev/Nadir/instructions/`, is in
+  jabbott.dev's article layout. Its version comes from `nadir_engine`'s,
+  and each of its Rust programs is one of the engine's examples,
+  `crates/engine/examples/guide_<name>.rs`, which `cargo xtask site`
+  copies into its `{{example_<name>}}` placeholder without the comments
+  it starts with. `cargo test` and clippy build those examples, so the
+  guide's code always compiles; an API change that breaks one fails CI,
+  and its prose, which nothing checks, is updated with it. A test fails
+  if the template and the list of examples (`GUIDE_EXAMPLES` in
+  `xtask/src/site.rs`) disagree.
+
+  The Architecture pages draw the Mermaid of `diagrams/` with `xtask`'s
+  own renderer (`xtask/src/site/diagram.rs`, ADR-0088), so they show the
+  diagrams at the site's commit, with no script. It reads only the syntax
+  those files use, and fails on anything else, naming the line: a test
+  draws every diagram in the repository, so a diagram it cannot draw
+  fails `cargo xtask test`. Each SVG's title and description say in
+  words what it draws.
 - **Supply-chain hygiene for CI itself:**
   - Pin every action by full commit SHA, with the tag as a comment.
     Dependabot (`.github/dependabot.yml`) proposes new pins and comments

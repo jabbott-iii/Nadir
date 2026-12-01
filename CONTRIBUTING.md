@@ -116,7 +116,7 @@ Everything else builds and tests on all three.
 Optional:
 
 - **GStreamer** (`gstreamer1.0-tools`, `-plugins-base`, `-plugins-good` on
-  Ubuntu), to build the demo page with `cargo xtask site`.
+  Ubuntu), to build the site with `cargo xtask site`.
 
 ### Build and run
 
@@ -164,7 +164,7 @@ Windows and macOS, and the same commands CI runs:
 | `cargo xtask bench [filter]` | Runs the benchmarks in release, against the recorded baseline |
 | `cargo xtask soak --audio [--minutes N] [--silent]` | Plays 32 random voices and music through the audio device for `N` minutes (10), and reports underruns, the mix's time and the memory; `--silent` mixes but plays nothing |
 | `cargo xtask cook [--force] [--watch]` | Cooks `assets/` into `target/cooked/`; `--watch` again whenever they change, until stopped |
-| `cargo xtask site [--out DIR]` | Builds the demo page and its instructions page into `target/site` (needs EGL and GStreamer) |
+| `cargo xtask site [--out DIR]` | Builds the site into `target/site`: its home page, Features, Demos and Plans, Instructions, Architecture with every diagram, the sitemap (needs EGL and GStreamer) |
 | `cargo xtask dist [--out DIR]` | Builds this machine's release files into `target/dist`: the archive and, on Linux, the `.deb`s (needs `dpkg-dev`) |
 
 ### The Makefile
@@ -217,8 +217,8 @@ Then, as the change needs:
 - **Performance:** `cargo xtask bench <filter>`, with the numbers before
   and after in the pull request.
 - **The cook or `assets/`:** `cargo xtask cook`.
-- **The demo page:** `cargo xtask site --out <a new folder>`, and look at
-  the page.
+- **The site, or a diagram in `diagrams/`:** `cargo xtask site --out <a
+  new folder>`, and look at the pages you changed.
 
 CI runs `cargo xtask ci` on Linux, Windows and macOS, and the golden
 images and fuzzing on Linux. If your change touches Windows or macOS code

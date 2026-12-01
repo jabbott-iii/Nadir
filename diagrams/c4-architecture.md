@@ -51,7 +51,7 @@ flowchart TB
     audio_planned["Audio on Windows and macOS<br/>WASAPI and CoreAudio: planned"]
     pad_api["Gamepad APIs<br/>evdev, on Linux; XInput, GameController: planned"]
     gha["GitHub Actions<br/>workflows CI, CodeQL, Pages and Release"]
-    pages["GitHub Pages<br/>the demo page and its instructions, at jabbott.dev/Nadir"]
+    pages["GitHub Pages<br/>the site: features, demos and plans, instructions, and architecture, at jabbott.dev/Nadir"]
     channels["Release channels<br/>GitHub release and apt repository, the cook's image on ghcr.io, the crates on crates.io"]
 
     developer -->|"draws sprites"| aseprite
@@ -72,7 +72,7 @@ flowchart TB
     game -.->|"planned M6.4, M6.5"| audio_planned
     game -->|"reads gamepads through evdev"| pad_api
     gha -->|"runs cargo xtask"| tools
-    gha -->|"deploys the demo page"| pages
+    gha -->|"deploys the site"| pages
     gha -->|"publishes a tagged release"| channels
     player -->|"watches the demo, downloads the Linux build"| pages
     player -->|"downloads a release"| channels
@@ -110,7 +110,7 @@ flowchart LR
         loose[("target/cooked/ loose files<br/>atlas QOI pages, KBJ and font files, sounds, data KBJ, levels .klvl, the cache .cache.kbj")]
         pack[("target/cooked/game.kpak<br/>the pack: every cooked file, KLZ where that is smaller")]
         dist[("target/dist/<br/>nadir-VERSION-TARGET: sandbox, nadir-cook, assets/game.kpak, as .zip or .tar.gz, and .debs on Linux")]
-        site[("target/site/<br/>the demo page and its instructions, videos, posters, and the Linux download")]
+        site[("target/site/<br/>the site's pages, diagrams and sitemap, videos, posters, and the Linux download")]
     end
 
     developer -->|"runs"| xtask
@@ -128,7 +128,7 @@ flowchart LR
     xtask -->|"bench: cargo run --release --package nadir-bench; soak: the same, --bin soak"| bench
     xtask -->|"site and dist: build it in release and run it"| game
     xtask -->|"dist: lays out, checks and packs"| dist
-    xtask -->|"site: captures, encodes with GStreamer, packs the download"| site
+    xtask -->|"site: captures, encodes with GStreamer, packs the download, draws the diagrams"| site
 
     classDef person fill:#08427b,stroke:#052e56,color:#ffffff
     classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff

@@ -1,5 +1,5 @@
-// The engine's features, as the demo page at https://jabbott.dev/Nadir/
-// lists them below the demo (ADR-0029).
+// The engine's features, as the site's Features page,
+// https://jabbott.dev/Nadir/features/, lists them (ADR-0029, ADR-0088).
 //
 // Each feature names the roadmap tasks it needs (`docs/roadmap.md`). The
 // page marks it shipped when all of them are ticked, in progress when some

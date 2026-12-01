@@ -49,7 +49,7 @@ roadmap task is ticked: check before assuming.
 | `crates/collision` | `docs/subsystems/collision.md` |
 | `crates/debug` | `docs/subsystems/debug-tools.md` |
 | Tests, CI, `xtask` | `docs/04-quality.md` |
-| The demo page and its instructions: `site/`, `docs/features.jsonc`, `.github/workflows/pages.yml`, `crates/engine/examples/guide_*.rs` | `docs/04-quality.md` ("Demo page"), ADR-0029, ADR-0072 |
+| The site (the demo page): `site/`, `xtask/src/site/`, `docs/features.jsonc`, `diagrams/`, `.github/workflows/pages.yml`, `crates/engine/examples/guide_*.rs` | `docs/04-quality.md` ("Demo page"), ADR-0029, ADR-0072, ADR-0088 |
 | Packaging, signing, crash reports | `docs/05-release.md` |
 | Releases: `.github/workflows/release.yml`, `.github/release/`, `tools/cook/Dockerfile`, `xtask` `dist` and `crates` | `docs/05-release.md` ("Engine releases"), ADR-0036 |
 | Why something is the way it is | `docs/decisions.md` |
@@ -139,7 +139,7 @@ roadmap task is ticked: check before assuming.
 | `cargo xtask bench [filter]` | Runs the benchmark harness in release mode |
 | `cargo xtask soak --audio [--minutes N] [--silent]` | Plays 32 random voices and music through the audio device for `N` minutes (10), in release mode, and reports underruns, late callbacks, the mix's p99 and the memory; fails on an underrun, a late callback, a lost device or a sound not handed back. It plays sound: `--silent` gives the device silence, and `NADIR_ALSA_DEVICE=null` plays nothing on Linux (ADR-0052) |
 | `cargo xtask dist [--out DIR]` | Builds this machine's release files into `target/dist`: runs the laid-out programs, then packs the archive and, on Linux, the `.deb`s (needs `dpkg-dev`; ADR-0036) |
-| `cargo xtask site [--out DIR]` | Builds the demo page and its instructions page into `target/site`, or a new, empty or earlier `DIR`: captures, videos, the Linux download (needs EGL and GStreamer) |
+| `cargo xtask site [--out DIR]` | Builds the site into `target/site`, or a new, empty or earlier `DIR`: the home page, Features, Demos and Plans (captures, videos, the Linux download, the roadmap), Instructions, Architecture (every diagram of `diagrams/`, drawn as SVG), and the sitemap (needs EGL and GStreamer; ADR-0088) |
 | `cargo run -p sandbox` | Runs the sandbox game (opens a window, and on Linux the audio output). It draws the cooked sprites: run `cargo xtask cook` first, which `cargo xtask ci` also does, as the sandbox's tests need them too |
 | `cargo dev` | Runs the sandbox with its `dev` feature (an alias in `.cargo/config.toml`): a development build, which reads the loose cooked files, not the pack, reloads those that change, and render's shaders, while it runs (with `cargo xtask cook --watch` beside it), shows a missing asset's placeholder, and logs how often the frames allocate |
 | `make release VERSION=v<version> [DRY_RUN=1]` | For maintainers, never agents (rule 7): checks that HEAD is on `main` at that version, then tags it and pushes the tag, which starts the release workflow (`docs/05-release.md`) |

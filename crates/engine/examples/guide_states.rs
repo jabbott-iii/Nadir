@@ -14,7 +14,7 @@
 
 //! Game states: a main menu, a level loaded behind the loading screen, and a pause.
 //!
-//! An example of the instructions page, `site/instructions/index.html`,
+//! An example of the instructions page, `site/pages/instructions.html`,
 //! which `cargo xtask site` copies into the page without these comments.
 
 use nadir::log::info;

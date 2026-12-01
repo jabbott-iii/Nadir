@@ -12,39 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The demo page's HTML: `site/index.html` with its placeholders filled
-//! from the build, the recordings and the features. Everything taken from
-//! them is escaped here. Also its `llms.txt`, from `site/llms.txt`: the
-//! same, as plain text for language models.
+//! What the site shows, and the HTML of its parts: the build, the
+//! recordings, the download, the features, the roadmap, and the diagram
+//! files, filled into the placeholders of the pages' templates. Everything
+//! taken from them is escaped here. Also `llms.txt`, from `site/llms.txt`:
+//! the same, as plain text for language models. Which pages there are, and
+//! their heads, are in [`super::pages`].
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use nadir_codec::json::{self, Value};
-
 use crate::features::{Feature, Status};
 
-/// The page's address, which its metadata gives every file it names under.
-const PAGE_URL: &str = "https://jabbott.dev/Nadir/";
+use super::markdown::{self, Document};
 
-/// jabbott.dev's own nodes in its structured data, which this page's refer
-/// to as that site's pages do.
-const SITE_ID: &str = "https://jabbott.dev/#website";
-const PERSON_ID: &str = "https://jabbott.dev/#person";
+/// The site's address, which its metadata gives every file it names under.
+pub(crate) const SITE_URL: &str = "https://jabbott.dev/Nadir/";
 
-/// The page's title, as `<title>` gives it before the site's name.
-const TITLE: &str = "Nadir engine demo";
-
-/// What the page is, for search results and link previews.
-const DESCRIPTION: &str = "Nadir, a 2D top-down game engine in Rust with no third-party crates: \
-                           its scenes as the latest build draws them, and its features.";
-
-/// What the engine is, in the structured data.
-const ENGINE: &str = "A 2D top-down game engine for desktop, written in Rust from the ground \
-                      up: its own OS bindings, OpenGL renderer, entity component system \
-                      (ECS), collision, codecs, and tools, with no third-party crates.";
-
-/// The commit the page was built from, and the workspace at it.
+/// The commit the site was built from, and the workspace at it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Build {
     /// The full commit ID.
@@ -87,7 +72,7 @@ impl Build {
     }
 }
 
-/// A scene of the sandbox the page shows.
+/// A scene of the sandbox the site shows.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Scene {
     /// Its `--scene` name, which names its files.
@@ -138,53 +123,153 @@ pub(crate) struct Download {
     pub(crate) glibc: Option<String>,
 }
 
-/// A milestone of the roadmap, and how many of its tasks are ticked.
+/// A milestone of the roadmap, and its tasks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Milestone {
     /// Its ID, such as `M5`.
     pub(crate) id: String,
-    /// Its title, such as `Content pipeline`.
+    /// Its title, such as `Content pipeline`, in Markdown.
     pub(crate) title: String,
+    /// Its `**Goal:**` paragraph, in Markdown, or empty.
+    pub(crate) goal: String,
+    /// How many of its tasks are ticked.
     pub(crate) done: usize,
+    /// How many tasks it has.
     pub(crate) total: usize,
+    /// Its tasks, in the roadmap's order.
+    pub(crate) tasks: Vec<RoadmapTask>,
 }
 
-/// Everything the page shows.
-pub(crate) struct Page<'a> {
+impl Milestone {
+    /// `done`, `active` (some tasks ticked), or `todo`: a milestone with no
+    /// tasks counts as done.
+    fn state(&self) -> &'static str {
+        if self.done == self.total {
+            "done"
+        } else if self.done > 0 {
+            "active"
+        } else {
+            "todo"
+        }
+    }
+}
+
+/// A task of the roadmap, as the site lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RoadmapTask {
+    /// Its ID, such as `M3.4`.
+    pub(crate) id: String,
+    /// Its title, in Markdown.
+    pub(crate) title: String,
+    /// Whether its box is ticked.
+    pub(crate) done: bool,
+    /// What its `⏳ needs` lines wait for, such as `Windows`, each once: an
+    /// open task whose code is written but must still be checked there.
+    pub(crate) needs: Vec<String>,
+}
+
+/// An item of the roadmap's backlog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BacklogItem {
+    /// What would be built, in Markdown.
+    pub(crate) item: String,
+    /// What would put it on the roadmap, in Markdown.
+    pub(crate) trigger: String,
+}
+
+/// A file of `diagrams/`, as an Architecture page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Diagrams {
+    /// The page it is on, a key of [`super::pages::PAGES`].
+    pub(crate) page: &'static str,
+    /// Its path in the repository, such as `diagrams/c4-architecture.md`.
+    pub(crate) file: &'static str,
+    /// Its prose and its diagrams, drawn.
+    pub(crate) document: Document,
+}
+
+/// The developer's guide, as the home page counts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Guide {
+    /// Its `<h2>` sections.
+    pub(crate) sections: usize,
+    /// Its programs, each one of the engine's examples.
+    pub(crate) examples: usize,
+}
+
+/// Everything the site shows.
+pub(crate) struct Site<'a> {
     pub(crate) build: &'a Build,
     pub(crate) recordings: &'a [Recording],
     pub(crate) download: &'a Download,
     pub(crate) milestones: &'a [Milestone],
+    pub(crate) backlog: &'a [BacklogItem],
     /// The features, each with how far it has come, in the file's order.
     pub(crate) features: &'a [(Feature, Status)],
+    /// The diagram files, one an Architecture page.
+    pub(crate) diagrams: &'a [Diagrams],
+    pub(crate) guide: Guide,
 }
 
-/// The page: `template` with each `{{name}}` replaced.
-///
-/// # Errors
-///
-/// Names a placeholder the page has no value for, or one left open.
-pub(crate) fn render(template: &str, page: &Page) -> Result<String, String> {
-    fill(template, &values(page))
-}
-
-/// The guide: `template` with each `{{name}}` replaced, as [`render`]
-/// does, and each `{{example_…}}` of `examples` by its source's code,
-/// escaped, without the comments it starts with ([`example_code`]).
-///
-/// # Errors
-///
-/// As [`render`].
-pub(crate) fn render_guide(
-    template: &str,
-    page: &Page,
-    examples: &[(&'static str, String)],
-) -> Result<String, String> {
-    let mut values = values(page);
-    for (name, source) in examples {
-        values.insert(name, escape(example_code(source)));
+impl Site<'_> {
+    /// The diagrams of the page `page`, if it shows a diagram file.
+    pub(crate) fn diagrams_of(&self, page: &str) -> Option<&Diagrams> {
+        self.diagrams.iter().find(|diagrams| diagrams.page == page)
     }
-    fill(template, &values)
+
+    /// How many diagrams the Architecture pages draw.
+    pub(crate) fn diagram_count(&self) -> usize {
+        self.diagrams
+            .iter()
+            .map(|diagrams| diagrams.document.diagrams)
+            .sum()
+    }
+
+    /// The first recording, whose poster stands for the site where a
+    /// picture is wanted.
+    pub(crate) fn first(&self) -> Option<&Recording> {
+        self.recordings.first()
+    }
+}
+
+/// `template` with each `{{name}}` replaced by its value. A value is put in
+/// as it is, and not searched for placeholders itself.
+///
+/// # Errors
+///
+/// Names a placeholder that has no value, or a `{{` left open.
+pub(crate) fn fill(template: &str, values: &BTreeMap<&str, String>) -> Result<String, String> {
+    let mut out = String::with_capacity(template.len() * 2);
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after
+            .find("}}")
+            .ok_or_else(|| "the template has a `{{` with no `}}`".to_string())?;
+        let name = &after[..end];
+        let value = values
+            .get(name)
+            .ok_or_else(|| format!("the template's `{{{{{name}}}}}` has no value"))?;
+        out.push_str(value);
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// A page body's template without the comments it starts with, its
+/// license and what it is, which are for the repository's readers and
+/// would otherwise land in the middle of the page.
+pub(crate) fn without_leading_comments(template: &str) -> &str {
+    let mut rest = template.trim_start();
+    while let Some(after) = rest.strip_prefix("<!--") {
+        match after.find("-->") {
+            Some(end) => rest = after[end + 3..].trim_start(),
+            None => return rest,
+        }
+    }
+    rest
 }
 
 /// An example's code as the guide shows it: without the license header and
@@ -206,50 +291,28 @@ pub(crate) fn example_code(source: &str) -> &str {
     }
 }
 
-/// The page as plain text, for language models: `template` with each
-/// `{{name}}` replaced, unescaped.
-///
-/// # Errors
-///
-/// As [`render`].
-pub(crate) fn render_text(template: &str, page: &Page) -> Result<String, String> {
-    fill(template, &text_values(page))
-}
-
-/// `template` with each `{{name}}` replaced by its value.
-fn fill(template: &str, values: &BTreeMap<&str, String>) -> Result<String, String> {
-    let mut out = String::with_capacity(template.len() * 2);
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let end = after
-            .find("}}")
-            .ok_or_else(|| "the template has a `{{` with no `}}`".to_string())?;
-        let name = &after[..end];
-        let value = values
-            .get(name)
-            .ok_or_else(|| format!("the template's `{{{{{name}}}}}` has no value"))?;
-        out.push_str(value);
-        rest = &after[end + 2..];
-    }
-    out.push_str(rest);
-    Ok(out)
+/// The guide's `{{example_<name>}}` placeholders, each filled with its
+/// example's `source` as [`example_code`] shows it, escaped.
+pub(crate) fn example_values(sources: &[(&'static str, String)]) -> BTreeMap<&'static str, String> {
+    sources
+        .iter()
+        .map(|(name, source)| (*name, escape(example_code(source))))
+        .collect()
 }
 
 /// The features by status, and the roadmap's tasks.
-struct Counts {
-    shipped: usize,
-    in_progress: usize,
-    planned: usize,
-    done: usize,
-    total: usize,
+pub(crate) struct Counts {
+    pub(crate) shipped: usize,
+    pub(crate) in_progress: usize,
+    pub(crate) planned: usize,
+    pub(crate) done: usize,
+    pub(crate) total: usize,
 }
 
 impl Counts {
-    fn of(page: &Page) -> Self {
+    pub(crate) fn of(site: &Site) -> Self {
         let count = |status| {
-            page.features
+            site.features
                 .iter()
                 .filter(|(_, other)| *other == status)
                 .count()
@@ -258,8 +321,8 @@ impl Counts {
             shipped: count(Status::Shipped),
             in_progress: count(Status::InProgress),
             planned: count(Status::Planned),
-            done: page.milestones.iter().map(|milestone| milestone.done).sum(),
-            total: page
+            done: site.milestones.iter().map(|milestone| milestone.done).sum(),
+            total: site
                 .milestones
                 .iter()
                 .map(|milestone| milestone.total)
@@ -267,7 +330,7 @@ impl Counts {
         }
     }
 
-    /// The sentence above the features.
+    /// The sentences about the features' statuses.
     fn features_lede(&self, version: &str) -> String {
         format!(
             "{} shipped, {} in progress, and {} planned. Each feature's status comes from the \
@@ -277,7 +340,7 @@ impl Counts {
     }
 }
 
-/// The packages from outside the workspace, as the page says it.
+/// The packages from outside the workspace, as the site says it.
 fn third_party(build: &Build) -> String {
     match build.third_party {
         0 => "None".to_string(),
@@ -289,69 +352,40 @@ fn third_party(build: &Build) -> String {
 // carry the commit, `version`, as the stylesheet's and script's do: a page
 // and the files it names stay together through the caches.
 
-/// A scene's file, `media/<scene>.<extension>`, relative to the page.
-fn media(scene: &Scene, extension: &str, version: &str) -> String {
+/// A scene's file, `media/<scene>.<extension>`, relative to the site's
+/// root.
+pub(crate) fn media(scene: &Scene, extension: &str, version: &str) -> String {
     format!("media/{}.{extension}?v={version}", scene.name)
 }
 
-/// The download's file, relative to the page.
-fn download_path(download: &Download, version: &str) -> String {
+/// The download's file, relative to the site's root.
+pub(crate) fn download_path(download: &Download, version: &str) -> String {
     format!("downloads/{}?v={version}", download.file)
 }
 
 /// What the download needs besides Linux on x86_64.
-fn requirements(download: &Download) -> String {
+pub(crate) fn requirements(download: &Download) -> String {
     let glibc = download.glibc.as_ref().map_or(String::new(), |glibc| {
         format!(" and glibc {glibc} or newer")
     });
     format!("X11 with OpenGL 3.3{glibc}")
 }
 
-/// The value of every placeholder, as HTML.
-fn values(page: &Page) -> BTreeMap<&'static str, String> {
-    let build = page.build;
-    let counts = Counts::of(page);
+/// The value of every placeholder the pages' bodies share, as HTML. The
+/// pages that show the scenes, the download, the features, and the
+/// roadmap are one folder below the site's root, so the files and pages
+/// those name start with `../`.
+pub(crate) fn values(site: &Site) -> BTreeMap<&'static str, String> {
+    let build = site.build;
+    let counts = Counts::of(site);
     let version = build.short();
-    let first = page.recordings.first();
-    let media_size = |side: fn(&Capture) -> u32| {
-        first.map_or(String::new(), |recording| {
-            (side(&recording.capture) * 2).to_string()
-        })
-    };
     let mut values = BTreeMap::new();
     let mut set = |name, value: String| {
         values.insert(name, value);
     };
-    set("description", escape(DESCRIPTION));
-    set(
-        "poster",
-        escape(&first.map_or(String::new(), |recording| {
-            media(recording.scene, "png", version)
-        })),
-    );
-    set(
-        "video",
-        escape(&first.map_or(String::new(), |recording| {
-            media(recording.scene, "webm", version)
-        })),
-    );
-    set("media_width", media_size(|capture| capture.width));
-    set("media_height", media_size(|capture| capture.height));
-    set("structured_data", structured_data(page));
     set(
         "year",
         escape(build.date.get(..4).unwrap_or(build.date.as_str())),
-    );
-    set(
-        "lede",
-        escape(
-            "A 2D top-down game engine for desktop, written in Rust from the ground up: \
-             its own OS bindings, OpenGL renderer, entity component system (ECS), \
-             collision, codecs, and tools, with no third-party crates. What plays below is \
-             the engine itself, drawn frame by frame by continuous integration (CI) from \
-             the commit named beside it, and published once that commit passed CI on the \
-             main branch.",
-        ),
     );
     set("commit", escape(&build.commit));
     set("commit_short", escape(version));
@@ -369,275 +403,33 @@ fn values(page: &Page) -> BTreeMap<&'static str, String> {
     set("engine_requirement", escape(build.requirement()));
     set("tasks_done", counts.done.to_string());
     set("tasks_total", counts.total.to_string());
-    set("scene_tabs", scene_tabs(page.recordings));
-    set("scenes", scenes(page.recordings, version));
-    set("milestones", milestones(page.milestones));
+    set("scene_label", plural(site.recordings.len(), "scene"));
+    set("scene_tabs", scene_tabs(site.recordings));
+    set("scenes", scenes(site.recordings, version));
     set(
         "download",
-        download(page.download, version, &build.repository),
+        download(site.download, version, &build.repository),
     );
+    set("features_count", site.features.len().to_string());
+    set("features_shipped", counts.shipped.to_string());
     set(
         "feature_filters",
         feature_filters(
-            page.features.len(),
+            site.features.len(),
             counts.shipped,
             counts.in_progress,
             counts.planned,
         ),
     );
     set("features_lede", escape(&counts.features_lede(version)));
-    set("features", features(page.features));
+    set("feature_areas", feature_areas(site.features));
+    set("feature_groups", feature_groups(site.features));
+    set("roadmap", roadmap(site.milestones));
+    set("backlog", backlog(site.backlog));
+    set("guide_sections", site.guide.sections.to_string());
+    set("guide_examples", site.guide.examples.to_string());
+    set("diagram_count", site.diagram_count().to_string());
     values
-}
-
-/// The value of every placeholder of `llms.txt`, as plain text.
-fn text_values(page: &Page) -> BTreeMap<&'static str, String> {
-    let build = page.build;
-    let counts = Counts::of(page);
-    let version = build.short();
-    BTreeMap::from([
-        ("commit", build.commit.clone()),
-        ("commit_short", version.to_string()),
-        ("commit_date", build.date.clone()),
-        ("commit_subject", build.subject.clone()),
-        ("repository_url", build.repository.clone()),
-        ("toolchain", build.toolchain.clone()),
-        ("crates", build.crates.to_string()),
-        ("third_party", third_party(build)),
-        ("engine_version", build.version.clone()),
-        ("tasks_done", counts.done.to_string()),
-        ("tasks_total", counts.total.to_string()),
-        ("scenes", scenes_text(page.recordings, version)),
-        (
-            "download",
-            download_text(page.download, version, &build.repository),
-        ),
-        ("features_lede", counts.features_lede(version)),
-        ("features", features_text(page.features)),
-        ("milestones", milestones_text(page.milestones)),
-    ])
-}
-
-/// The page's structured data: one JSON-LD graph of the page, its
-/// breadcrumbs, the engine's source, the sandbox's download and each
-/// scene's video. Its site and author are jabbott.dev's nodes, by their
-/// `@id`, with what this page's metadata says of them.
-fn structured_data(page: &Page) -> String {
-    let build = page.build;
-    let version = build.short();
-    let text = |text: &str| Value::String(text.to_string());
-    let id = |fragment: &str| format!("{PAGE_URL}#{fragment}");
-    let person = || reference(PERSON_ID);
-    let poster = page
-        .recordings
-        .first()
-        .map(|recording| format!("{PAGE_URL}{}", media(recording.scene, "png", version)));
-    let videos: Vec<Value> = page
-        .recordings
-        .iter()
-        .map(|recording| {
-            let (scene, capture) = (recording.scene, &recording.capture);
-            let seconds = f64::from(capture.frames) / f64::from(capture.fps.max(1));
-            object(vec![
-                ("@type", text("VideoObject")),
-                ("@id", text(&id(&format!("scene-{}", scene.name)))),
-                ("name", text(&format!("Nadir: {}", scene.title))),
-                ("description", text(scene.caption)),
-                (
-                    "thumbnailUrl",
-                    text(&format!("{PAGE_URL}{}", media(scene, "png", version))),
-                ),
-                (
-                    "contentUrl",
-                    text(&format!("{PAGE_URL}{}", media(scene, "webm", version))),
-                ),
-                ("encodingFormat", text("video/webm")),
-                ("uploadDate", text(&build.time)),
-                ("duration", text(&format!("PT{}S", one_place(seconds)))),
-                ("width", Value::Int(i64::from(capture.width) * 2)),
-                ("height", Value::Int(i64::from(capture.height) * 2)),
-                ("author", person()),
-            ])
-        })
-        .collect();
-    let mut web_page = vec![
-        ("@type", text("WebPage")),
-        ("@id", text(&id("page"))),
-        ("url", text(PAGE_URL)),
-        ("name", text(TITLE)),
-        ("description", text(DESCRIPTION)),
-        ("inLanguage", text("en-US")),
-        ("isPartOf", reference(SITE_ID)),
-        ("about", reference(&id("engine"))),
-        ("mainEntity", reference(&id("engine"))),
-        ("author", person()),
-        ("publisher", person()),
-        ("dateModified", text(&build.time)),
-        ("breadcrumb", reference(&id("breadcrumb"))),
-    ];
-    if let Some(poster) = &poster {
-        web_page.push(("primaryImageOfPage", text(poster)));
-    }
-    web_page.push((
-        "video",
-        Value::Array(
-            videos
-                .iter()
-                .filter_map(|video| video.get("@id").cloned())
-                .map(|id| Value::Object(vec![("@id".to_string(), id)]))
-                .collect(),
-        ),
-    ));
-    let crumb = |position: i64, name: &str, url: &str| {
-        object(vec![
-            ("@type", text("ListItem")),
-            ("position", Value::Int(position)),
-            ("name", text(name)),
-            ("item", text(url)),
-        ])
-    };
-    let download = page.download;
-    let mut sandbox = vec![
-        ("@type", text("SoftwareApplication")),
-        ("@id", text(&id("sandbox"))),
-        ("name", text("Nadir sandbox")),
-        (
-            "description",
-            text(&format!(
-                "The game that drives the Nadir engine's requirements, as commit {version} \
-                 draws it."
-            )),
-        ),
-        ("applicationCategory", text("GameApplication")),
-        ("operatingSystem", text("Linux")),
-        ("processorRequirements", text("x86_64")),
-        ("softwareRequirements", text(&requirements(download))),
-        ("softwareVersion", text(version)),
-        (
-            "downloadUrl",
-            text(&format!("{PAGE_URL}{}", download_path(download, version))),
-        ),
-        ("fileSize", text(&megabytes(download.bytes))),
-        ("isAccessibleForFree", Value::Bool(true)),
-        ("author", person()),
-    ];
-    if let Some(poster) = &poster {
-        sandbox.push(("screenshot", text(poster)));
-    }
-    let mut graph = vec![
-        object(web_page),
-        object(vec![
-            ("@type", text("BreadcrumbList")),
-            ("@id", text(&id("breadcrumb"))),
-            (
-                "itemListElement",
-                Value::Array(vec![
-                    crumb(1, "Home", "https://jabbott.dev/"),
-                    crumb(2, "Deployments", "https://jabbott.dev/deployments/"),
-                    crumb(3, "Nadir", PAGE_URL),
-                ]),
-            ),
-        ]),
-        object(vec![
-            ("@type", text("SoftwareSourceCode")),
-            ("@id", text(&id("engine"))),
-            ("name", text("Nadir")),
-            ("description", text(ENGINE)),
-            ("url", text(PAGE_URL)),
-            ("codeRepository", text(&build.repository)),
-            ("programmingLanguage", text("Rust")),
-            // As the workspace's `Cargo.toml` says.
-            (
-                "license",
-                text("https://www.apache.org/licenses/LICENSE-2.0"),
-            ),
-            ("creativeWorkStatus", text("In development")),
-            ("dateModified", text(&build.time)),
-            (
-                "keywords",
-                Value::Array(
-                    [
-                        "game engine",
-                        "2D",
-                        "top-down",
-                        "Rust",
-                        "ECS",
-                        "OpenGL",
-                        "tilemaps",
-                        "no dependencies",
-                    ]
-                    .map(text)
-                    .to_vec(),
-                ),
-            ),
-            ("author", person()),
-            ("targetProduct", reference(&id("sandbox"))),
-        ]),
-        object(sandbox),
-    ];
-    graph.extend(videos);
-    graph.extend([
-        object(vec![
-            ("@type", text("WebSite")),
-            ("@id", text(SITE_ID)),
-            ("url", text("https://jabbott.dev/")),
-            ("name", text("Joseph Abbott III")),
-        ]),
-        object(vec![
-            ("@type", text("Person")),
-            ("@id", text(PERSON_ID)),
-            ("name", text("Joseph Abbott III")),
-            ("url", text("https://jabbott.dev/")),
-            (
-                "sameAs",
-                Value::Array(
-                    [
-                        "https://github.com/jabbott-iii",
-                        "https://www.linkedin.com/in/josephabbottiii/",
-                        "https://x.com/jabbottiii",
-                    ]
-                    .map(text)
-                    .to_vec(),
-                ),
-            ),
-        ]),
-    ]);
-    let data = object(vec![
-        ("@context", text("https://schema.org")),
-        ("@graph", Value::Array(graph)),
-    ]);
-    script_safe(&json::to_string_pretty(&data))
-}
-
-/// A JSON object of `members`, in their order.
-fn object(members: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        members
-            .into_iter()
-            .map(|(key, value)| (key.to_string(), value))
-            .collect(),
-    )
-}
-
-/// A reference to the node `id`.
-fn reference(id: &str) -> Value {
-    object(vec![("@id", Value::String(id.to_string()))])
-}
-
-/// `json` as it may stand in a `<script>`: `<`, `>` and `&`, which can
-/// stand only in its strings, written as escapes, so that no `</script>`
-/// or `<!--` ends or changes the element early.
-fn script_safe(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    for c in json.chars() {
-        if matches!(c, '<' | '>' | '&') {
-            out.push('\\');
-            let _ = write!(out, "u{:04x}", u32::from(c));
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// The scenes' tabs.
@@ -675,14 +467,14 @@ fn scenes(recordings: &[Recording], version: &str) -> String {
              aria-labelledby=\"title-{name}\" data-scene=\"{name}\">\n\
              \x20         <div class=\"nadir-screen\">\n\
              \x20           <video class=\"nadir-video\" width=\"{w}\" height=\"{h}\" \
-             poster=\"media/{name}.png?v={version}\" preload=\"{preload}\" muted loop playsinline \
-             controls{autoplay}>\n\
-             \x20             <source src=\"media/{name}.webm?v={version}\" type=\"video/webm\">\n\
+             poster=\"../media/{name}.png?v={version}\" preload=\"{preload}\" muted loop \
+             playsinline controls{autoplay}>\n\
+             \x20             <source src=\"../media/{name}.webm?v={version}\" type=\"video/webm\">\n\
              \x20             <p>This browser cannot play WebM (VP9) video.</p>\n\
              \x20           </video>\n\
              \x20         </div>\n\
              \x20         <figcaption class=\"nadir-scene__caption\">\n\
-             \x20           <h2 class=\"nadir-scene__title\" id=\"title-{name}\">{title}</h2>\n\
+             \x20           <h3 class=\"nadir-scene__title\" id=\"title-{name}\">{title}</h3>\n\
              \x20           <p class=\"nadir-scene__text\">{caption}</p>\n\
              \x20           <dl class=\"spec nadir-stats\">\n\
              \x20             <div><dt>Frames</dt><dd>{frames} in {seconds:.0} s, a tick each</dd></div>\n\
@@ -718,43 +510,13 @@ fn scenes(recordings: &[Recording], version: &str) -> String {
     trim_line_end(html)
 }
 
-/// Each milestone, with a bar of its ticked tasks.
-fn milestones(milestones: &[Milestone]) -> String {
-    let mut html = String::new();
-    for milestone in milestones {
-        let state = if milestone.done == milestone.total {
-            "done"
-        } else if milestone.done > 0 {
-            "active"
-        } else {
-            "todo"
-        };
-        let percent = (milestone.done * 100)
-            .checked_div(milestone.total)
-            .unwrap_or(100);
-        let _ = writeln!(
-            html,
-            "          <li class=\"nadir-milestone\" data-state=\"{state}\"><span \
-             class=\"nadir-milestone__id\">{}</span><span class=\"nadir-milestone__name\">{}\
-             </span><span class=\"nadir-milestone__count\">{}/{}</span><span \
-             class=\"nadir-milestone__bar\" aria-hidden=\"true\"><span style=\"width: \
-             {percent}%\"></span></span></li>",
-            escape(&milestone.id),
-            escape(&milestone.title),
-            milestone.done,
-            milestone.total,
-        );
-    }
-    trim_line_end(html)
-}
-
 /// The download button and what it gets. `version` goes on its address,
 /// and `repository` names where the releases are.
 fn download(download: &Download, version: &str, repository: &str) -> String {
     let file = escape(&download.file);
     format!(
         "        <div class=\"nadir-download\">\n\
-         \x20         <a class=\"btn btn--amber btn--block\" href=\"{path}\" \
+         \x20         <a class=\"btn btn--amber btn--block\" href=\"../{path}\" \
          download=\"{file}\">\
          <svg class=\"icon\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\" \
          focusable=\"false\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" \
@@ -802,33 +564,303 @@ fn feature_filters(all: usize, shipped: usize, in_progress: usize, planned: usiz
     trim_line_end(html)
 }
 
-/// A card for each feature.
-fn features(features: &[(Feature, Status)]) -> String {
+/// The areas of `docs/features.jsonc`, in the order the Features page
+/// shows them, each with a sentence on what it covers. An area the file
+/// names that this list lacks comes after these, with no sentence.
+const AREAS: &[(&str, &str)] = &[
+    (
+        "Core",
+        "The foundations the other crates stand on: math, color, and geometry; handles, \
+         hashing, and random numbers; logging, time, and test tools.",
+    ),
+    (
+        "Platform",
+        "The engine's own bindings to each operating system: windows and their events, log \
+         files and error dialogs, sound output, and gamepads.",
+    ),
+    (
+        "Graphics",
+        "Drawing through the engine's own small graphics interface: OpenGL 3.3 today, Metal \
+         on macOS planned. Sprites, tilemaps, animation, and bitmap text.",
+    ),
+    (
+        "Simulation",
+        "The game's state and rules: the fixed-tick main loop, input actions, the entity \
+         component system (ECS) and reflection, collision, pathfinding, game states and \
+         menus, and scripting to come.",
+    ),
+    (
+        "Audio",
+        "The mixer that plays a game's sound: its voices, buses, positional sound, and \
+         streamed music.",
+    ),
+    (
+        "Content",
+        "How art, sound, levels, and data reach the game: JSON, image, sound, and \
+         compression formats, asset loading, levels and prefabs, pack files, and saves.",
+    ),
+    (
+        "Tools",
+        "What helps while a game is made: the asset cook, hot reload, and the developer \
+         tools drawn over the game.",
+    ),
+    (
+        "Quality",
+        "How the engine stays correct and fast: no third-party crates, checks on every \
+         push, fuzzing and benchmarks, golden-image tests, and deterministic replays.",
+    ),
+    (
+        "Release",
+        "Getting a game to its players: crash reports, a complete level, signed packages, \
+         and release readiness.",
+    ),
+];
+
+/// The areas the features belong to, in [`AREAS`]' order, then those it
+/// lacks in the order the file first names them.
+fn areas(features: &[(Feature, Status)]) -> Vec<&str> {
+    let mut areas: Vec<&str> = AREAS
+        .iter()
+        .map(|(area, _)| *area)
+        .filter(|area| features.iter().any(|(feature, _)| feature.area == *area))
+        .collect();
+    for (feature, _) in features {
+        if !areas.contains(&feature.area.as_str()) {
+            areas.push(&feature.area);
+        }
+    }
+    areas
+}
+
+/// The anchor of an area's group on the Features page.
+fn area_id(area: &str) -> String {
+    format!("area-{}", markdown::slug(area))
+}
+
+/// The anchor of a roadmap task on the Demos and Plans page, such as
+/// `task-m3-4` for `M3.4`.
+pub(crate) fn task_anchor(id: &str) -> String {
+    format!("task-{}", markdown::slug(id))
+}
+
+/// The list of areas beside the features, each a link to its group, with
+/// how many features it has.
+fn feature_areas(features: &[(Feature, Status)]) -> String {
     let mut html = String::new();
-    for (feature, status) in features {
-        let key = status_key(*status);
-        let tasks: Vec<String> = feature
-            .tasks
+    for area in areas(features) {
+        let count = features
             .iter()
-            .map(|id| format!("<li class=\"tag\">{}</li>", escape(id)))
-            .collect();
-        let _ = write!(
+            .filter(|(feature, _)| feature.area == area)
+            .count();
+        let _ = writeln!(
             html,
-            "        <article class=\"nadir-feature panel\" data-status=\"{key}\">\n\
-             \x20         <p class=\"kicker kicker--sm\">{area} <span class=\"kicker__sep\">//</span> \
-             <span class=\"nadir-status nadir-status--{key}\">{status}</span></p>\n\
-             \x20         <h3 class=\"nadir-feature__name\">{name}</h3>\n\
-             \x20         <p class=\"nadir-feature__summary\">{summary}</p>\n\
-             \x20         <ul class=\"tag-list nadir-feature__tasks\" aria-label=\"Roadmap tasks\">{tasks}</ul>\n\
-             \x20       </article>\n",
-            area = escape(&feature.area),
-            status = status.name(),
-            name = escape(&feature.name),
-            summary = escape(&feature.summary),
-            tasks = tasks.join(""),
+            "          <li><a href=\"#{}\">{}</a> <span class=\"nadir-count\">{count}</span></li>",
+            area_id(area),
+            escape(area),
         );
     }
     trim_line_end(html)
+}
+
+/// A group for each area, with a card for each of its features, which
+/// links each of its tasks to the roadmap.
+fn feature_groups(features: &[(Feature, Status)]) -> String {
+    let mut html = String::new();
+    let mut ids = Vec::new();
+    for area in areas(features) {
+        let intro = AREAS
+            .iter()
+            .find(|(other, _)| *other == area)
+            .map_or(String::new(), |(_, intro)| {
+                format!("\n        <p class=\"group__intro\">{}</p>", escape(intro))
+            });
+        let own: Vec<_> = features
+            .iter()
+            .filter(|(feature, _)| feature.area == area)
+            .collect();
+        let _ = write!(
+            html,
+            "      <section class=\"group\" id=\"{id}\" aria-labelledby=\"{id}-title\" \
+             data-group>\n\
+             \x20       <div class=\"section-head\">\n\
+             \x20         <h2 class=\"section-title\" id=\"{id}-title\">{name}</h2>\n\
+             \x20         <span class=\"section-head__count\">{count}</span>\n\
+             \x20       </div>{intro}\n\
+             \x20       <ul class=\"item-grid\">\n",
+            id = area_id(area),
+            name = escape(area),
+            count = plural(own.len(), "feature"),
+        );
+        for (feature, status) in own {
+            let mut id = markdown::slug(&feature.name);
+            while ids.contains(&id) {
+                id.push_str("-2");
+            }
+            ids.push(id.clone());
+            let key = status_key(*status);
+            let tasks: Vec<String> = feature
+                .tasks
+                .iter()
+                .map(|task| {
+                    format!(
+                        "<li><a class=\"tag\" href=\"../demos-and-plans/#{}\">{}</a></li>",
+                        task_anchor(task),
+                        escape(task)
+                    )
+                })
+                .collect();
+            let _ = write!(
+                html,
+                "          <li class=\"item nadir-feature\" id=\"{id}\" data-status=\"{key}\" \
+                 data-item>\n\
+                 \x20           <p class=\"item__meta\"><span class=\"item__file\">{area}</span>\
+                 <span class=\"nadir-status nadir-status--{key}\">{status}</span></p>\n\
+                 \x20           <h3 class=\"item__name\"><a href=\"#{id}\">{name}</a></h3>\n\
+                 \x20           <p class=\"item__summary\">{summary}</p>\n\
+                 \x20           <ul class=\"tag-list nadir-feature__tasks\" aria-label=\"Roadmap \
+                 tasks\">{tasks}</ul>\n\
+                 \x20         </li>\n",
+                area = escape(&feature.area),
+                status = status.name(),
+                name = escape(&feature.name),
+                summary = markdown::inline(&feature.summary),
+                tasks = tasks.join(""),
+            );
+        }
+        html.push_str("        </ul>\n      </section>\n");
+    }
+    trim_line_end(html)
+}
+
+/// Each milestone, with a bar of its ticked tasks, its goal, and its
+/// tasks. Those in progress are open; the others open when chosen, or
+/// when a link names one of their tasks (`nadir.js`).
+fn roadmap(milestones: &[Milestone]) -> String {
+    let mut html = String::new();
+    for milestone in milestones {
+        let state = milestone.state();
+        let percent = (milestone.done * 100)
+            .checked_div(milestone.total)
+            .unwrap_or(100);
+        let id = markdown::slug(&milestone.id);
+        let goal = if milestone.goal.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n            <p class=\"nadir-stage__goal\"><strong>Goal:</strong> {}</p>",
+                markdown::inline(&milestone.goal)
+            )
+        };
+        let mut tasks = String::new();
+        for task in &milestone.tasks {
+            let (mark, label) = match (task.done, task.needs.is_empty()) {
+                (true, _) => ("done", "Done".to_string()),
+                (false, false) => (
+                    "needs",
+                    format!("Written; needs a check on {}", task.needs.join(", ")),
+                ),
+                (false, true) => ("todo", "To do".to_string()),
+            };
+            let needs = if task.done || task.needs.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " <span class=\"nadir-task__needs\">needs {}</span>",
+                    escape(&task.needs.join(", "))
+                )
+            };
+            let _ = writeln!(
+                tasks,
+                "              <li class=\"nadir-task\" id=\"{anchor}\" data-state=\"{mark}\">\
+                 <span class=\"nadir-task__mark\" data-state=\"{mark}\" role=\"img\" \
+                 aria-label=\"{label}\"></span><span class=\"nadir-task__id\">{id}</span> \
+                 <span class=\"nadir-task__title\">{title}</span>{needs}</li>",
+                anchor = task_anchor(&task.id),
+                label = escape(&label),
+                id = escape(&task.id),
+                title = markdown::inline(&task.title),
+            );
+        }
+        let _ = write!(
+            html,
+            "      <li class=\"nadir-stage\" id=\"{id}\" data-state=\"{state}\">\n\
+             \x20       <details{open}>\n\
+             \x20         <summary>\
+             <span class=\"nadir-stage__id\">{milestone_id}</span>\
+             <span class=\"nadir-stage__name\">{title}</span>\
+             <span class=\"nadir-stage__count\">{done}/{total}</span>\
+             <span class=\"nadir-stage__bar\" aria-hidden=\"true\"><span style=\"width: \
+             {percent}%\"></span></span></summary>\n\
+             \x20         <div class=\"nadir-stage__body\">{goal}\n\
+             \x20           <ul class=\"nadir-tasks\">\n{tasks}\
+             \x20           </ul>\n\
+             \x20         </div>\n\
+             \x20       </details>\n\
+             \x20     </li>\n",
+            open = if state == "active" { " open" } else { "" },
+            milestone_id = escape(&milestone.id),
+            title = markdown::inline(&milestone.title),
+            done = milestone.done,
+            total = milestone.total,
+        );
+    }
+    trim_line_end(html)
+}
+
+/// The backlog's items, each with its trigger.
+fn backlog(items: &[BacklogItem]) -> String {
+    let mut html = String::new();
+    for item in items {
+        let _ = writeln!(
+            html,
+            "        <li class=\"nadir-backlog__item panel\"><p class=\"nadir-backlog__what\">\
+             {}</p><p class=\"nadir-backlog__trigger\"><span class=\"nadir-backlog__label\">\
+             Trigger</span> {}</p></li>",
+            markdown::inline(&item.item),
+            markdown::inline(&item.trigger),
+        );
+    }
+    trim_line_end(html)
+}
+
+/// The value of every placeholder of `llms.txt`, as plain text.
+fn text_values(site: &Site) -> BTreeMap<&'static str, String> {
+    let build = site.build;
+    let counts = Counts::of(site);
+    let version = build.short();
+    BTreeMap::from([
+        ("commit", build.commit.clone()),
+        ("commit_short", version.to_string()),
+        ("commit_date", build.date.clone()),
+        ("commit_subject", build.subject.clone()),
+        ("repository_url", build.repository.clone()),
+        ("toolchain", build.toolchain.clone()),
+        ("crates", build.crates.to_string()),
+        ("third_party", third_party(build)),
+        ("engine_version", build.version.clone()),
+        ("tasks_done", counts.done.to_string()),
+        ("tasks_total", counts.total.to_string()),
+        ("diagram_count", site.diagram_count().to_string()),
+        ("scenes", scenes_text(site.recordings, version)),
+        (
+            "download",
+            download_text(site.download, version, &build.repository),
+        ),
+        ("features_lede", counts.features_lede(version)),
+        ("features", features_text(site.features)),
+        ("milestones", milestones_text(site.milestones)),
+        ("diagrams", diagrams_text(site.diagrams)),
+    ])
+}
+
+/// The site as plain text, for language models: `template` with each
+/// `{{name}}` replaced, unescaped.
+///
+/// # Errors
+///
+/// As [`fill`].
+pub(crate) fn render_text(template: &str, site: &Site) -> Result<String, String> {
+    fill(template, &text_values(site))
 }
 
 /// Each scene, as a line of `llms.txt`: its video, what it shows, and what
@@ -840,7 +872,7 @@ fn scenes_text(recordings: &[Recording], version: &str) -> String {
         let seconds = f64::from(capture.frames) / f64::from(capture.fps.max(1));
         let _ = writeln!(
             text,
-            "- [{title}]({PAGE_URL}{video}): {caption} Frames: {frames} in {seconds} s, a \
+            "- [{title}]({SITE_URL}{video}): {caption} Frames: {frames} in {seconds} s, a \
              tick each. Sprites a frame: {sprites}. Sprite batches: {batches}. Tiles a \
              frame: {tiles}. Mean tick: {tick:.3} ms, the longest {longest:.3} ms. \
              World hash: {hash}. Drawn offscreen at {width} × {height} by {renderer}.",
@@ -866,7 +898,7 @@ fn scenes_text(recordings: &[Recording], version: &str) -> String {
 /// The download, as a line of `llms.txt`.
 fn download_text(download: &Download, version: &str, repository: &str) -> String {
     format!(
-        "- [{file}]({PAGE_URL}{path}): the sandbox as this build drew it, for Linux on x86_64, \
+        "- [{file}]({SITE_URL}{path}): the sandbox as this build drew it, for Linux on x86_64, \
          {requirements}; {size}; SHA-256 {sha}. Unpack it and run `./sandbox`; its README \
          names the scenes and keys. The releases ({repository}/releases) carry the sandbox \
          and the cook of each tagged version for Windows, macOS, and Linux on x86_64 and \
@@ -881,7 +913,8 @@ fn download_text(download: &Download, version: &str, repository: &str) -> String
 }
 
 /// The features, as `llms.txt` lists them: under a heading for each status
-/// that has any, in the file's order.
+/// that has any, in the file's order, each with its address on the
+/// Features page.
 fn features_text(features: &[(Feature, Status)]) -> String {
     let mut text = String::new();
     for status in [Status::Shipped, Status::InProgress, Status::Planned] {
@@ -896,8 +929,9 @@ fn features_text(features: &[(Feature, Status)]) -> String {
             }
             let _ = writeln!(
                 text,
-                "- {} ({}): {} Roadmap tasks: {}.",
+                "- [{}]({SITE_URL}features/#{}) ({}): {} Roadmap tasks: {}.",
                 feature.name,
+                markdown::slug(&feature.name),
                 feature.area,
                 feature
                     .summary
@@ -911,25 +945,81 @@ fn features_text(features: &[(Feature, Status)]) -> String {
     trim_line_end(text)
 }
 
-/// The milestones, as `llms.txt` lists them.
+/// The milestones, as `llms.txt` lists them, each with its goal and its
+/// tasks still open.
 fn milestones_text(milestones: &[Milestone]) -> String {
     let mut text = String::new();
     for milestone in milestones {
-        let _ = writeln!(
+        let _ = write!(
             text,
             "- {}, {}: {} of {} tasks done",
-            milestone.id, milestone.title, milestone.done, milestone.total
+            milestone.id,
+            markdown::plain(&milestone.title),
+            milestone.done,
+            milestone.total
+        );
+        if !milestone.goal.is_empty() {
+            let _ = write!(text, ". Goal: {}", markdown::plain(&milestone.goal));
+        }
+        let open: Vec<String> = milestone
+            .tasks
+            .iter()
+            .filter(|task| !task.done)
+            .map(|task| {
+                let needs = if task.needs.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (written; needs {})", task.needs.join(", "))
+                };
+                format!("{} {}{needs}", task.id, markdown::plain(&task.title))
+            })
+            .collect();
+        if !open.is_empty() {
+            let _ = write!(text, ". Open: {}", open.join("; "));
+        }
+        text.push('\n');
+    }
+    trim_line_end(text)
+}
+
+/// The Architecture pages, as `llms.txt` lists them: each page, then each
+/// of its sections.
+fn diagrams_text(diagrams: &[Diagrams]) -> String {
+    let mut text = String::new();
+    for page in diagrams {
+        let url = super::pages::url_of(page.page);
+        let _ = writeln!(
+            text,
+            "- [{}]({url}): {} diagrams, from {}. Sections: {}.",
+            page.document.title,
+            page.document.diagrams,
+            page.file,
+            page.document
+                .sections
+                .iter()
+                .map(|section| section.heading.as_str())
+                .collect::<Vec<_>>()
+                .join("; "),
         );
     }
     trim_line_end(text)
 }
 
-/// The status as the page's filters and classes name it.
+/// The status as the pages' filters and classes name it.
 fn status_key(status: Status) -> &'static str {
     match status {
         Status::Shipped => "shipped",
         Status::InProgress => "in-progress",
         Status::Planned => "planned",
+    }
+}
+
+/// `count` and `noun`, with an `s` unless `count` is 1.
+pub(crate) fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
     }
 }
 
@@ -963,13 +1053,13 @@ fn thousands(n: u64) -> String {
 }
 
 /// `x` to one decimal place, or none when it is whole.
-fn one_place(x: f64) -> String {
+pub(crate) fn one_place(x: f64) -> String {
     let text = format!("{x:.1}");
     text.strip_suffix(".0").map_or(text.clone(), String::from)
 }
 
 /// A size in megabytes, to one decimal place.
-fn megabytes(bytes: u64) -> String {
+pub(crate) fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_000_000.0)
 }
 
@@ -982,17 +1072,17 @@ fn trim_line_end(mut html: String) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const FIELD: Scene = Scene {
+    pub(crate) const FIELD: Scene = Scene {
         name: "field",
         title: "The field",
         caption: "A person <walks>.",
         poster_frame: 1,
     };
 
-    fn build() -> Build {
+    pub(crate) fn build() -> Build {
         Build {
             commit: "0123456789abcdef".to_string(),
             date: "2026-10-31".to_string(),
@@ -1006,7 +1096,7 @@ mod tests {
         }
     }
 
-    fn capture() -> Capture {
+    pub(crate) fn capture() -> Capture {
         Capture {
             width: 480,
             height: 270,
@@ -1023,22 +1113,110 @@ mod tests {
         }
     }
 
-    fn feature(name: &str, tasks: &[&str]) -> Feature {
+    fn feature(name: &str, area: &str, tasks: &[&str]) -> Feature {
         Feature {
             name: name.to_string(),
-            area: "Graphics".to_string(),
-            summary: "Draws \"things\".".to_string(),
+            area: area.to_string(),
+            summary: "Draws \"things\" with `code`.".to_string(),
             tasks: tasks.iter().map(|id| (*id).to_string()).collect(),
             ticked: Vec::new(),
         }
     }
 
+    fn task(id: &str, title: &str, done: bool, needs: &[&str]) -> RoadmapTask {
+        RoadmapTask {
+            id: id.to_string(),
+            title: title.to_string(),
+            done,
+            needs: needs.iter().map(|need| (*need).to_string()).collect(),
+        }
+    }
+
+    /// Calls `check` with a site of one scene, the download, two
+    /// milestones, a backlog item, three features (one shipped, one
+    /// planned, and one of an area the list of areas lacks), and a diagram
+    /// file of two diagrams.
+    pub(crate) fn with_site(check: impl FnOnce(&Site)) {
+        let build = build();
+        let recordings = [Recording {
+            scene: &FIELD,
+            capture: capture(),
+        }];
+        let download = Download {
+            file: "nadir-sandbox-linux-x86_64.tar.gz".to_string(),
+            bytes: 1_260_000,
+            sha256: "ab".repeat(32),
+            glibc: Some("2.34".to_string()),
+        };
+        let milestones = [
+            Milestone {
+                id: "M4".to_string(),
+                title: "Simulation".to_string(),
+                goal: "the `World` & more".to_string(),
+                done: 2,
+                total: 2,
+                tasks: vec![
+                    task("M4.1", "ecs: the `World`", true, &[]),
+                    task("M4.2", "scene: reflection", true, &[]),
+                ],
+            },
+            Milestone {
+                id: "M5".to_string(),
+                title: "Content pipeline".to_string(),
+                goal: String::new(),
+                done: 1,
+                total: 3,
+                tasks: vec![
+                    task("M5.1", "codec: QOI", true, &[]),
+                    task("M5.2", "sys + platform (Windows)", false, &["Windows"]),
+                    task("M5.3", "assets: packs", false, &[]),
+                ],
+            },
+        ];
+        let backlog = [BacklogItem {
+            item: "Native `Wayland`".to_string(),
+            trigger: "A distro <drops> XWayland".to_string(),
+        }];
+        let features = [
+            (feature("Tilemaps", "Graphics", &["M4.5"]), Status::Shipped),
+            (
+                feature("Pack files", "Content", &["M5.7", "M5.8"]),
+                Status::Planned,
+            ),
+            (feature("Studio", "Studio", &["M12.1"]), Status::Planned),
+        ];
+        let document = markdown::document(
+            "# C4 views\n\nThe engine.\n\n## 1. System context\n\n```mermaid\nflowchart TB\n```\n\n\
+             ## 2. Containers\n\n```mermaid\nflowchart LR\n```\n",
+            |_, id, _| Ok(format!("<svg class=\"dg\" width=\"10\" id=\"{id}\"></svg>")),
+        )
+        .expect("a document");
+        let diagrams = [Diagrams {
+            page: "architecture",
+            file: "diagrams/c4-architecture.md",
+            document,
+        }];
+        check(&Site {
+            build: &build,
+            recordings: &recordings,
+            download: &download,
+            milestones: &milestones,
+            backlog: &backlog,
+            features: &features,
+            diagrams: &diagrams,
+            guide: Guide {
+                sections: 17,
+                examples: 8,
+            },
+        });
+    }
+
     #[test]
     fn placeholders_are_filled_and_an_unknown_or_open_one_fails() {
-        let values = BTreeMap::from([("a", "1".to_string()), ("b", "<b>".to_string())]);
+        let values = BTreeMap::from([("a", "1".to_string()), ("b", "{{a}}".to_string())]);
         assert_eq!(
             fill("x{{a}}y{{b}}{{a}}", &values),
-            Ok("x1y<b>1".to_string())
+            Ok("x1y{{a}}1".to_string())
         );
         assert_eq!(
             fill("no placeholders", &values),
@@ -1055,6 +1233,16 @@ mod tests {
     }
 
     #[test]
+    fn a_body_loses_only_the_comments_it_starts_with() {
+        assert_eq!(
+            without_leading_comments("<!-- a -->\n\n<!--\n b\n-->\n<div><!-- kept --></div>\n"),
+            "<div><!-- kept --></div>\n"
+        );
+        assert_eq!(without_leading_comments("<p>x</p>"), "<p>x</p>");
+        assert_eq!(without_leading_comments("<!-- open"), "<!-- open");
+    }
+
+    #[test]
     fn text_is_escaped_and_numbers_are_grouped() {
         assert_eq!(escape("a<b>&\"c'"), "a&lt;b&gt;&amp;&quot;c&#39;");
         assert_eq!(thousands(0), "0");
@@ -1065,266 +1253,220 @@ mod tests {
         assert_eq!(one_place(17.66), "17.7");
         assert_eq!(one_place(2.0), "2");
         assert_eq!(megabytes(1_260_000), "1.3 MB");
-    }
-
-    /// Calls `check` with a page of one scene, the download, two milestones
-    /// and two features, one shipped and one planned.
-    fn with_page(check: impl FnOnce(&Page)) {
-        let build = build();
-        let recordings = [Recording {
-            scene: &FIELD,
-            capture: capture(),
-        }];
-        let download = Download {
-            file: "nadir-sandbox-linux-x86_64.tar.gz".to_string(),
-            bytes: 1_260_000,
-            sha256: "ab".repeat(32),
-            glibc: Some("2.34".to_string()),
-        };
-        let milestones = [
-            Milestone {
-                id: "M4".to_string(),
-                title: "Simulation".to_string(),
-                done: 8,
-                total: 8,
-            },
-            Milestone {
-                id: "M5".to_string(),
-                title: "Content pipeline".to_string(),
-                done: 2,
-                total: 8,
-            },
-        ];
-        let features = [
-            (feature("Tilemaps", &["M4.5"]), Status::Shipped),
-            (feature("Pack files", &["M5.7", "M5.8"]), Status::Planned),
-        ];
-        check(&Page {
-            build: &build,
-            recordings: &recordings,
-            download: &download,
-            milestones: &milestones,
-            features: &features,
-        });
+        assert_eq!(plural(0, "feature"), "0 features");
+        assert_eq!(plural(1, "feature"), "1 feature");
+        assert_eq!(task_anchor("M10.12"), "task-m10-12");
     }
 
     #[test]
-    fn the_template_in_the_repository_fills_with_everything_escaped() {
-        with_page(|page| {
-            let html = render(include_str!("../../../site/index.html"), page)
-                .expect("every placeholder has a value");
-            assert!(!html.contains("{{"), "a placeholder is left");
-            // The scenes become tab panels only when the script shows the tabs.
-            assert!(!html.contains("tabpanel"));
+    fn the_shared_values_hold_the_build_the_scenes_and_the_download() {
+        with_site(|site| {
+            let values = values(site);
+            let value = |name: &str| values.get(name).cloned().unwrap_or_default();
+            assert_eq!(value("commit_subject"), "M5.2 codec: KLZ &amp; KBJ");
+            assert_eq!(value("third_party"), "None");
+            assert_eq!(value("tasks_done"), "3");
+            assert_eq!(value("tasks_total"), "5");
+            assert_eq!(value("features_count"), "3");
+            assert_eq!(value("features_shipped"), "1");
+            assert_eq!(value("diagram_count"), "2");
+            assert_eq!(value("guide_sections"), "17");
+            assert_eq!(value("scene_label"), "1 scene");
+            assert_eq!(value("engine_requirement"), "0.4");
+            let scenes = value("scenes");
             for expected in [
-                "<a class=\"nadir-mono\" href=\"https://github.com/jabbott-iii/Nadir/commit/\
-                 0123456789abcdef\">0123456</a>",
-                "M5.2 codec: KLZ &amp; KBJ",
-                "<dd>10 of 16 tasks</dd>",
-                "<dd>None</dd>",
                 "A person &lt;walks&gt;.",
                 "<dd>10,203</dd>",
                 "<dd>2,210</dd>",
                 "<dd>0.004 ms <small>longest 0.045</small></dd>",
                 "by llvmpipe (LLVM 20.1.2, 256 bits) on the CI runner, and encoded at twice the \
                  size",
-                "src=\"media/field.webm?v=0123456\" type=\"video/webm\"",
-                "poster=\"media/field.png?v=0123456\" preload=\"auto\" muted loop playsinline \
+                "src=\"../media/field.webm?v=0123456\" type=\"video/webm\"",
+                "poster=\"../media/field.png?v=0123456\" preload=\"auto\" muted loop playsinline \
                  controls autoplay>",
-                "<meta property=\"og:image\" content=\"https://jabbott.dev/Nadir/media/field.png?\
-                 v=0123456\">",
-                "<meta property=\"og:image:width\" content=\"960\">",
-                "<meta property=\"og:image:height\" content=\"540\">",
-                "<meta property=\"og:video\" content=\"https://jabbott.dev/Nadir/media/field.webm?\
-                 v=0123456\">",
-                "<meta name=\"twitter:image\" content=\"https://jabbott.dev/Nadir/media/field.png?\
-                 v=0123456\">",
                 "<figure class=\"nadir-scene\" id=\"scene-field\" aria-labelledby=\"title-field\" \
                  data-scene=\"field\">",
-                "<h2 class=\"nadir-scene__title\" id=\"title-field\">The field</h2>",
+                "<h3 class=\"nadir-scene__title\" id=\"title-field\">The field</h3>",
+            ] {
+                assert!(
+                    scenes.contains(expected),
+                    "missing {expected:?} in {scenes}"
+                );
+            }
+            // The scenes become tab panels only when the script shows the tabs.
+            assert!(!scenes.contains("tabpanel"));
+            let download = value("download");
+            for expected in [
                 "for X11 with OpenGL 3.3 and glibc 2.34 or newer",
-                "data-state=\"active\"",
-                "style=\"width: 25%\"",
-                "href=\"downloads/nadir-sandbox-linux-x86_64.tar.gz?v=0123456\" \
+                "href=\"../downloads/nadir-sandbox-linux-x86_64.tar.gz?v=0123456\" \
                  download=\"nadir-sandbox-linux-x86_64.tar.gz\">",
                 "1.3 MB",
-                "Draws &quot;things&quot;.",
-                "<span class=\"nadir-status nadir-status--planned\">Planned</span>",
-                "data-status-filter=\"shipped\" aria-pressed=\"false\">Shipped <span \
-                 class=\"chip__count\">1</span>",
-                "1 shipped, 0 in progress, and 1 planned.",
-                "/blob/0123456789abcdef/docs/roadmap.md",
-                "<span>&copy; 2026 Joseph Abbott III</span>",
-                // jabbott.dev's header and footer: its links as nav tiles,
-                // its log at /log/, and its market.
-                "<a class=\"nav-tile nav-tile--neutral\" href=\"https://jabbott.dev/\">",
-                "<a class=\"nav-tile\" href=\"https://jabbott.dev/log/\">",
-                "<a class=\"nav-tile nav-tile--market\" href=\"https://jabbott.dev/market/\">",
-                "<li><a href=\"https://jabbott.dev/\">Home</a></li>",
-                "<li><a href=\"https://jabbott.dev/log/\">Engineering log</a></li>",
-                "<li><a href=\"https://jabbott.dev/market/\">Market</a></li>",
-                // jabbott.dev's deployments, in its menu.
-                "<a class=\"deploy-item__link\" href=\"https://jabbott.dev/Tidepool/\" \
-                 target=\"_blank\" rel=\"noopener\">",
-                // jabbott.dev's backdrop: circuits on the left, nerve cells
-                // on the right.
-                "<svg class=\"space__art space__art--circuits\"",
-                "<svg class=\"space__art space__art--synapses\"",
                 "<a href=\"https://github.com/jabbott-iii/Nadir/releases\">releases</a> carry the \
                  sandbox and the cook of each tagged version",
-                // The C4 views of diagrams/c4-architecture.md, drawn in SVG.
-                "<h2 class=\"section-title\" id=\"arch-title\">Architecture</h2>",
-                "href=\"https://github.com/jabbott-iii/Nadir/tree/0123456789abcdef/diagrams\"",
-                "<title id=\"c4-context-title\">",
-                "<title id=\"c4-containers-title\">",
-                // The Instructions button, below the demo.
-                "<a class=\"btn btn--teal btn--block nadir-guide-link\" href=\"instructions/\">",
-                "<span class=\"nadir-guide-link__label\">Instructions</span>",
             ] {
-                assert!(html.contains(expected), "missing {expected:?}");
+                assert!(
+                    download.contains(expected),
+                    "missing {expected:?} in {download}"
+                );
             }
-            // The architecture comes between the build and the features.
-            let at = |id: &str| html.find(&format!("id=\"{id}\"")).expect(id);
-            assert!(at("build-title") < at("arch-title"));
-            assert!(at("arch-title") < at("features-title"));
-        });
-    }
-
-    /// The node of type `kind` in `graph`.
-    fn node<'a>(graph: &'a [Value], kind: &str) -> &'a Value {
-        graph
-            .iter()
-            .find(|node| node.get("@type").and_then(Value::as_str) == Some(kind))
-            .unwrap_or_else(|| panic!("no {kind} node"))
-    }
-
-    /// The string `key` of the object `value`.
-    fn string<'a>(value: &'a Value, key: &str) -> &'a str {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_else(|| panic!("no string `{key}`"))
-    }
-
-    #[test]
-    fn the_structured_data_is_json_ld_of_the_page_its_engine_download_and_videos() {
-        with_page(|page| {
-            let html = render(include_str!("../../../site/index.html"), page).unwrap();
-            let (_, rest) = html
-                .split_once("<script type=\"application/ld+json\">")
-                .expect("the structured data");
-            let (data, _) = rest.split_once("</script>").expect("its end");
-            let data = json::parse(data, nadir_codec::Limits::default()).expect("JSON");
-            assert_eq!(string(&data, "@context"), "https://schema.org");
-            let graph = data.get("@graph").and_then(Value::as_array).unwrap();
-
-            let web_page = node(graph, "WebPage");
-            assert_eq!(string(web_page, "url"), "https://jabbott.dev/Nadir/");
-            assert_eq!(
-                string(web_page, "dateModified"),
-                "2026-10-31T21:28:48-07:00"
-            );
-            assert_eq!(
-                string(web_page, "primaryImageOfPage"),
-                "https://jabbott.dev/Nadir/media/field.png?v=0123456"
-            );
-            let referred = |value: &Value| string(value, "@id").to_string();
-            assert_eq!(
-                web_page.get("isPartOf").map(referred).as_deref(),
-                Some("https://jabbott.dev/#website")
-            );
-
-            let crumbs = node(graph, "BreadcrumbList")
-                .get("itemListElement")
-                .and_then(Value::as_array)
-                .unwrap();
-            let names: Vec<&str> = crumbs.iter().map(|crumb| string(crumb, "name")).collect();
-            assert_eq!(names, ["Home", "Deployments", "Nadir"]);
-
-            let engine = node(graph, "SoftwareSourceCode");
-            assert_eq!(
-                string(engine, "codeRepository"),
-                "https://github.com/jabbott-iii/Nadir"
-            );
-            assert_eq!(string(engine, "programmingLanguage"), "Rust");
-
-            let sandbox = node(graph, "SoftwareApplication");
-            assert_eq!(
-                string(sandbox, "downloadUrl"),
-                "https://jabbott.dev/Nadir/downloads/nadir-sandbox-linux-x86_64.tar.gz?v=0123456"
-            );
-            assert_eq!(
-                string(sandbox, "softwareRequirements"),
-                "X11 with OpenGL 3.3 and glibc 2.34 or newer"
-            );
-            assert_eq!(string(sandbox, "fileSize"), "1.3 MB");
-
-            let video = node(graph, "VideoObject");
-            assert_eq!(
-                string(video, "@id"),
-                "https://jabbott.dev/Nadir/#scene-field"
-            );
-            assert_eq!(string(video, "name"), "Nadir: The field");
-            // Read back as it was, though the page holds no `<` or `>` in it.
-            assert_eq!(string(video, "description"), "A person <walks>.");
-            assert!(!rest.split("</script>").next().unwrap().contains('<'));
-            assert_eq!(
-                string(video, "contentUrl"),
-                "https://jabbott.dev/Nadir/media/field.webm?v=0123456"
-            );
-            assert_eq!(string(video, "duration"), "PT10S");
-            assert_eq!(string(video, "uploadDate"), "2026-10-31T21:28:48-07:00");
-            assert_eq!(video.get("width").and_then(Value::as_i64), Some(960));
-            assert_eq!(
-                web_page
-                    .get("video")
-                    .and_then(Value::as_array)
-                    .map(|videos| videos.iter().map(referred).collect::<Vec<_>>()),
-                Some(vec!["https://jabbott.dev/Nadir/#scene-field".to_string()])
-            );
-
-            let person = node(graph, "Person");
-            assert_eq!(string(person, "@id"), "https://jabbott.dev/#person");
         });
     }
 
     #[test]
-    fn the_guide_template_fills_with_its_examples_escaped_and_without_their_comments() {
-        let template = include_str!("../../../site/instructions/index.html");
-        let source = "// Copyright\n//\n//! An example.\n\nuse nadir::prelude::*;\n\n\
-                      // Within: kept.\nfn main() { assert!(1 < 2 && \"a\" != \"b\"); }\n";
-        let examples: Vec<(&'static str, String)> = crate::site::GUIDE_EXAMPLES
-            .iter()
-            .map(|(name, _)| {
-                // Each example's placeholder is in the template.
-                assert!(template.contains(&format!("{{{{{name}}}}}")), "{name}");
-                (*name, source.to_string())
-            })
-            .collect();
-        with_page(|page| {
-            let html =
-                render_guide(template, page, &examples).expect("every placeholder has a value");
-            assert!(!html.contains("{{"), "a placeholder is left");
-            assert!(!html.contains("Copyright 2026 Joseph Anthony Abbott III\n\n//!"));
-            assert!(!html.contains("An example."));
+    fn features_are_grouped_by_area_with_their_tasks_linked_to_the_roadmap() {
+        with_site(|site| {
+            let values = values(site);
+            let groups = &values["feature_groups"];
+            // Graphics comes before Content in the list of areas, and an
+            // area the list lacks comes last, with no sentence.
+            let at = |text: &str| groups.find(text).unwrap_or_else(|| panic!("{text}"));
+            assert!(at("id=\"area-graphics\"") < at("id=\"area-content\""));
+            assert!(at("id=\"area-content\"") < at("id=\"area-studio\""));
             for expected in [
-                "<pre><code class=\"language-rust\">use nadir::prelude::*;\n\n// Within: kept.\n\
-                 fn main() { assert!(1 &lt; 2 &amp;&amp; &quot;a&quot; != &quot;b&quot;); }</code></pre>",
-                "nadir_engine = \"0.4\"",
-                "<dd>nadir_engine 0.4.0</dd>",
-                "<link rel=\"canonical\" href=\"https://jabbott.dev/Nadir/instructions/\">",
-                "<link rel=\"stylesheet\" href=\"../nadir.css?v=0123456\">",
-                "<li><a href=\"../\">Nadir</a></li>",
-                "<a href=\"../llms.txt\">llms.txt</a>",
-                "<a class=\"nadir-mono\" href=\"https://github.com/jabbott-iii/Nadir/commit/\
-                 0123456789abcdef\">0123456</a>",
-                "<time datetime=\"2026-10-31\">2026-10-31</time>",
-                "\"dateModified\": \"2026-10-31\"",
-                "/tree/0123456789abcdef/crates/engine/examples",
-                "<dd>10 of 16 tasks</dd>",
+                "<h2 class=\"section-title\" id=\"area-graphics-title\">Graphics</h2>",
+                "<span class=\"section-head__count\">1 feature</span>",
+                "<p class=\"group__intro\">Drawing through the engine&#39;s own small graphics \
+                 interface",
+                "<li class=\"item nadir-feature\" id=\"tilemaps\" data-status=\"shipped\" \
+                 data-item>",
+                "<span class=\"nadir-status nadir-status--planned\">Planned</span>",
+                "<h3 class=\"item__name\"><a href=\"#pack-files\">Pack files</a></h3>",
+                "<p class=\"item__summary\">Draws &quot;things&quot; with <code>code</code>.</p>",
+                "<li><a class=\"tag\" href=\"../demos-and-plans/#task-m5-7\">M5.7</a></li>",
             ] {
-                assert!(html.contains(expected), "missing {expected:?}");
+                assert!(
+                    groups.contains(expected),
+                    "missing {expected:?} in {groups}"
+                );
             }
+            assert!(
+                !groups[at("id=\"area-studio\"")..].contains("group__intro"),
+                "{groups}"
+            );
+            assert_eq!(
+                values["feature_areas"],
+                "          <li><a href=\"#area-graphics\">Graphics</a> <span \
+                 class=\"nadir-count\">1</span></li>\n\
+                 \x20         <li><a href=\"#area-content\">Content</a> <span \
+                 class=\"nadir-count\">1</span></li>\n\
+                 \x20         <li><a href=\"#area-studio\">Studio</a> <span \
+                 class=\"nadir-count\">1</span></li>"
+            );
+            assert!(
+                values["feature_filters"].contains(
+                    "data-status-filter=\"shipped\" aria-pressed=\"false\">Shipped <span \
+                     class=\"chip__count\">1</span>"
+                ),
+                "{}",
+                values["feature_filters"]
+            );
+            assert_eq!(
+                values["features_lede"],
+                "1 shipped, 0 in progress, and 2 planned. Each feature&#39;s status comes from \
+                 the roadmap&#39;s ticked tasks at commit 0123456, so the list changes as tasks \
+                 are done."
+            );
+        });
+    }
+
+    #[test]
+    fn the_roadmap_lists_every_task_with_its_state() {
+        with_site(|site| {
+            let values = values(site);
+            let roadmap = &values["roadmap"];
+            for expected in [
+                "<li class=\"nadir-stage\" id=\"m4\" data-state=\"done\">\n        <details>",
+                "<li class=\"nadir-stage\" id=\"m5\" data-state=\"active\">\n        <details open>",
+                "<span class=\"nadir-stage__count\">1/3</span>",
+                "<span style=\"width: 33%\"></span>",
+                "<p class=\"nadir-stage__goal\"><strong>Goal:</strong> the <code>World</code> \
+                 &amp; more</p>",
+                "<li class=\"nadir-task\" id=\"task-m4-1\" data-state=\"done\"><span \
+                 class=\"nadir-task__mark\" data-state=\"done\" role=\"img\" \
+                 aria-label=\"Done\"></span><span class=\"nadir-task__id\">M4.1</span> <span \
+                 class=\"nadir-task__title\">ecs: the <code>World</code></span></li>",
+                "<li class=\"nadir-task\" id=\"task-m5-2\" data-state=\"needs\"><span \
+                 class=\"nadir-task__mark\" data-state=\"needs\" role=\"img\" aria-label=\"Written; \
+                 needs a check on Windows\"></span><span class=\"nadir-task__id\">M5.2</span> \
+                 <span class=\"nadir-task__title\">sys + platform (Windows)</span> <span \
+                 class=\"nadir-task__needs\">needs Windows</span></li>",
+                "aria-label=\"To do\"></span><span class=\"nadir-task__id\">M5.3</span>",
+            ] {
+                assert!(
+                    roadmap.contains(expected),
+                    "missing {expected:?} in {roadmap}"
+                );
+            }
+            // A milestone with no goal says none.
+            let m5 = &roadmap[roadmap.find("id=\"m5\"").expect("M5")..];
+            assert!(!m5.contains("nadir-stage__goal"), "{m5}");
+            assert_eq!(
+                values["backlog"],
+                "        <li class=\"nadir-backlog__item panel\"><p class=\"nadir-backlog__what\">\
+                 Native <code>Wayland</code></p><p class=\"nadir-backlog__trigger\"><span \
+                 class=\"nadir-backlog__label\">Trigger</span> A distro &lt;drops&gt; \
+                 XWayland</p></li>"
+            );
+        });
+    }
+
+    #[test]
+    fn a_milestone_with_no_tasks_counts_as_done() {
+        let html = roadmap(&[Milestone {
+            id: "M0".to_string(),
+            title: "Empty".to_string(),
+            goal: String::new(),
+            done: 0,
+            total: 0,
+            tasks: Vec::new(),
+        }]);
+        assert!(html.contains("data-state=\"done\""), "{html}");
+        assert!(html.contains("width: 100%"), "{html}");
+    }
+
+    #[test]
+    fn the_text_template_in_the_repository_fills_without_escaping() {
+        with_site(|site| {
+            let text = render_text(include_str!("../../../site/llms.txt"), site)
+                .expect("every placeholder has a value");
+            assert!(!text.contains("{{"), "a placeholder is left");
+            assert!(!text.contains("&amp;") && !text.contains("&lt;"), "{text}");
+            for expected in [
+                "# Nadir\n\n> Nadir is a 2D top-down game engine",
+                "3 of 5 roadmap tasks done",
+                "at commit 0123456 of 2026-10-31 (M5.2 codec: KLZ & KBJ)",
+                "third-party crates: None",
+                "- Version: nadir_engine 0.4.0",
+                "- [Features](https://jabbott.dev/Nadir/features/):",
+                "- [Demos and Plans](https://jabbott.dev/Nadir/demos-and-plans/):",
+                "- [Instructions](https://jabbott.dev/Nadir/instructions/): a developer's guide",
+                "- [Architecture](https://jabbott.dev/Nadir/architecture/):",
+                "- [The field](https://jabbott.dev/Nadir/media/field.webm?v=0123456): A person \
+                 <walks>. Frames: 600 in 10 s, a tick each. Sprites a frame: 10,203. Sprite \
+                 batches: 2. Tiles a frame: 2,210. Mean tick: 0.004 ms, the \
+                 longest 0.045 ms. World hash: cba9d2bc0882b423. Drawn offscreen at 480 × 270 \
+                 by llvmpipe (LLVM 20.1.2, 256 bits).",
+                "- [nadir-sandbox-linux-x86_64.tar.gz](https://jabbott.dev/Nadir/downloads/\
+                 nadir-sandbox-linux-x86_64.tar.gz?v=0123456): the sandbox as this build drew it, \
+                 for Linux on x86_64, X11 with OpenGL 3.3 and glibc 2.34 or newer; 1.3 MB; \
+                 SHA-256 abab",
+                "The releases (https://github.com/jabbott-iii/Nadir/releases) carry the sandbox \
+                 and the cook of each tagged version for Windows, macOS, and Linux",
+                "- [C4 views](https://jabbott.dev/Nadir/architecture/): 2 diagrams, from \
+                 diagrams/c4-architecture.md. Sections: 1. System context; 2. Containers.",
+                "1 shipped, 0 in progress, and 2 planned.",
+                "### Shipped\n\n- [Tilemaps](https://jabbott.dev/Nadir/features/#tilemaps) \
+                 (Graphics): Draws \"things\" with `code`. Roadmap tasks: M4.5.\n\n\
+                 ### Planned\n\n- [Pack files](https://jabbott.dev/Nadir/features/#pack-files) \
+                 (Content):",
+                "- M4, Simulation: 2 of 2 tasks done. Goal: the World & more\n\
+                 - M5, Content pipeline: 1 of 3 tasks done. Open: M5.2 sys + platform (Windows) \
+                 (written; needs Windows); M5.3 assets: packs",
+                "https://github.com/jabbott-iii/Nadir/blob/0123456789abcdef/docs/roadmap.md",
+            ] {
+                assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+            }
+            assert!(!text.contains("### In progress"), "{text}");
         });
     }
 
@@ -1343,59 +1485,6 @@ mod tests {
     }
 
     #[test]
-    fn text_in_a_script_cannot_end_it() {
-        let text = "</script><!-- & -->";
-        let json = json::to_string_compact(&Value::String(text.to_string()));
-        let safe = script_safe(&json);
-        assert!(!safe.contains(['<', '>', '&']), "{safe}");
-        assert_eq!(
-            json::parse(&safe, nadir_codec::Limits::default()),
-            Ok(Value::String(text.to_string()))
-        );
-    }
-
-    #[test]
-    fn the_text_template_in_the_repository_fills_without_escaping() {
-        with_page(|page| {
-            let text = render_text(include_str!("../../../site/llms.txt"), page)
-                .expect("every placeholder has a value");
-            assert!(!text.contains("{{"), "a placeholder is left");
-            assert!(!text.contains("&amp;") && !text.contains("&lt;"), "{text}");
-            for expected in [
-                "# Nadir\n\n> Nadir is a 2D top-down game engine",
-                "10 of 16 roadmap tasks done",
-                "at commit 0123456 of 2026-10-31 (M5.2 codec: KLZ & KBJ)",
-                "third-party crates: None",
-                "- Version: nadir_engine 0.4.0",
-                "- [Instructions](https://jabbott.dev/Nadir/instructions/): a developer's guide",
-                "- [The field](https://jabbott.dev/Nadir/media/field.webm?v=0123456): A person \
-                 <walks>. Frames: 600 in 10 s, a tick each. Sprites a frame: 10,203. Sprite \
-                 batches: 2. Tiles a frame: 2,210. Mean tick: 0.004 ms, the \
-                 longest 0.045 ms. World hash: cba9d2bc0882b423. Drawn offscreen at 480 × 270 \
-                 by llvmpipe (LLVM 20.1.2, 256 bits).",
-                "- [nadir-sandbox-linux-x86_64.tar.gz](https://jabbott.dev/Nadir/downloads/\
-                 nadir-sandbox-linux-x86_64.tar.gz?v=0123456): the sandbox as this build drew it, \
-                 for Linux on x86_64, X11 with OpenGL 3.3 and glibc 2.34 or newer; 1.3 MB; \
-                 SHA-256 abab",
-                "The releases (https://github.com/jabbott-iii/Nadir/releases) carry the sandbox \
-                 and the cook of each tagged version for Windows, macOS, and Linux",
-                "## Architecture\n\n",
-                "https://github.com/jabbott-iii/Nadir/blob/0123456789abcdef/diagrams/\
-                 c4-architecture.md",
-                "1 shipped, 0 in progress, and 1 planned.",
-                "### Shipped\n\n- Tilemaps (Graphics): Draws \"things\". Roadmap tasks: M4.5.\n\n\
-                 ### Planned\n\n- Pack files (Graphics): Draws \"things\". Roadmap tasks: M5.7, \
-                 M5.8.\n\n## Roadmap",
-                "- M4, Simulation: 8 of 8 tasks done\n- M5, Content pipeline: 2 of 8 tasks done",
-                "https://github.com/jabbott-iii/Nadir/blob/0123456789abcdef/docs/roadmap.md",
-            ] {
-                assert!(text.contains(expected), "missing {expected:?} in\n{text}");
-            }
-            assert!(!text.contains("### In progress"), "{text}");
-        });
-    }
-
-    #[test]
     fn a_download_that_names_no_glibc_says_nothing_of_it() {
         let html = download(
             &Download {
@@ -1408,22 +1497,13 @@ mod tests {
             "https://github.com/o/r",
         );
         assert!(html.contains("for X11 with OpenGL 3.3 &middot;"), "{html}");
-        assert!(html.contains("href=\"downloads/a.tar.gz?v=abc\""), "{html}");
+        assert!(
+            html.contains("href=\"../downloads/a.tar.gz?v=abc\""),
+            "{html}"
+        );
         assert!(
             html.contains("<a href=\"https://github.com/o/r/releases\">releases</a>"),
             "{html}"
         );
-    }
-
-    #[test]
-    fn a_milestone_with_no_tasks_counts_as_done() {
-        let html = milestones(&[Milestone {
-            id: "M0".to_string(),
-            title: "Empty".to_string(),
-            done: 0,
-            total: 0,
-        }]);
-        assert!(html.contains("data-state=\"done\""), "{html}");
-        assert!(html.contains("width: 100%"), "{html}");
     }
 }

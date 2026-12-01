@@ -9,8 +9,12 @@ bindings, OpenGL backend, math, ECS, codecs, asset pipeline and tools are all
 in this repository. Beyond Rust's standard library, it calls only the
 system's own libraries, such as Xlib, EGL and OpenGL.
 
-The [demo page](https://jabbott.dev/Nadir/) shows recordings of what it draws
-today and has a Linux download of the sandbox game.
+[Nadir's site](https://jabbott.dev/Nadir/) lists its
+[features](https://jabbott.dev/Nadir/features/), shows
+[recordings of what it draws today and its roadmap](https://jabbott.dev/Nadir/demos-and-plans/),
+with a Linux download of the sandbox game, has a
+[guide to making a game with it](https://jabbott.dev/Nadir/instructions/),
+and draws [every diagram of its architecture](https://jabbott.dev/Nadir/architecture/).
 
 ## Status
 
@@ -143,11 +147,11 @@ It has:
 | `tools/cook` | `nadir-cook`, the offline asset pipeline |
 | `games/sandbox` | The game that drives the engine's requirements |
 | `assets/` | The sandbox's source assets, which the cook reads |
-| `xtask/` | `cargo xtask`: the CI checks, golden images, fuzzing, cooking, packaging and the demo page |
+| `xtask/` | `cargo xtask`: the CI checks, golden images, fuzzing, cooking, packaging and the site |
 | `bench/` | The benchmark harness, and the audio soak |
 | `fuzz/` | The fuzzer's seed corpora |
 | `tests/golden/` | The renderer's golden reference images |
-| `site/` | The demo page |
+| `site/` | The site's templates, styles and script: its home page, Features, Demos and Plans, Instructions and Architecture |
 | `docs/` | The design |
 | `diagrams/` | Diagrams of the architecture, the game loop and the main types |
 

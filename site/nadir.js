@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The demo page's scene tabs and feature filters (ADR-0029). Without this
-// file every scene shows, one under the other, with its own controls, and
-// so does every feature. It plays the scene in view, but never one the
-// viewer paused.
+// The site's small enhancements (ADR-0029, ADR-0088): the scene tabs on
+// Demos and Plans, which play the scene in view but never one the viewer
+// paused; the filter on Features; and the roadmap's milestones, opened
+// when a link names one of their tasks. Every page works without this
+// file: every scene shows, one under the other, with its own controls,
+// every feature shows, and every milestone opens when chosen.
 (() => {
   'use strict';
 
@@ -124,22 +126,70 @@
     });
   }
 
-  // ---------- Feature filters ----------
-  const filters = document.querySelector('[data-feature-filters]');
-  const cards = [...document.querySelectorAll('[data-features] [data-status]')];
-  if (filters && cards.length) {
-    const chips = [...filters.querySelectorAll('[data-status-filter]')];
+  // ---------- Feature filter ----------
+  // Shows the features whose text holds every word typed and whose status
+  // the chips choose, and hides an area once none of its features show.
+  // The panel stays hidden without this file, since it cannot work then.
+  const filter = document.querySelector('[data-filter]');
+  const items = [...document.querySelectorAll('[data-features] [data-item]')];
+  if (filter && items.length) {
+    const input = filter.querySelector('input');
+    const status = filter.querySelector('[data-filter-status]');
+    const chips = [...filter.querySelectorAll('[data-status-filter]')];
+    const groups = [...document.querySelectorAll('[data-group]')];
+    const empty = document.querySelector('[data-filter-empty]');
+    const noun = `${filter.dataset.noun || 'item'}${items.length === 1 ? '' : 's'}`;
+    // Each card's words, which hold its name, area, status, summary, and tasks.
+    const words = new Map(items.map((item) => [
+      item, item.textContent.toLowerCase().replace(/\s+/g, ' '),
+    ]));
+    let chosen = 'all';
+
+    const apply = () => {
+      const terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      items.forEach((item) => {
+        const match = (chosen === 'all' || item.dataset.status === chosen)
+          && terms.every((term) => words.get(item).includes(term));
+        item.hidden = !match;
+        if (match) shown += 1;
+      });
+      groups.forEach((group) => {
+        group.hidden = !group.querySelector('[data-item]:not([hidden])');
+      });
+      chips.forEach((chip) => {
+        const on = chip.dataset.statusFilter === chosen;
+        chip.classList.toggle('is-active', on);
+        chip.setAttribute('aria-pressed', String(on));
+      });
+      status.textContent = shown === items.length
+        ? `${items.length} ${noun}`
+        : `Showing ${shown} of ${items.length}`;
+      if (empty) empty.hidden = shown > 0;
+    };
+
     chips.forEach((chip) => chip.addEventListener('click', () => {
-      const status = chip.dataset.statusFilter;
-      chips.forEach((other) => {
-        const on = other === chip;
-        other.classList.toggle('is-active', on);
-        other.setAttribute('aria-pressed', String(on));
-      });
-      cards.forEach((card) => {
-        card.hidden = status !== 'all' && card.dataset.status !== status;
-      });
+      chosen = chip.dataset.statusFilter;
+      apply();
     }));
-    filters.hidden = false;
+    input.addEventListener('input', apply);
+    filter.hidden = false;
+    apply();
+  }
+
+  // ---------- Roadmap ----------
+  // A link to a task, such as one from a feature's card, opens the
+  // milestone it is in, which is otherwise closed, and shows it.
+  const reveal = () => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    const target = id && document.getElementById(id);
+    const details = target && target.closest('details');
+    if (!details || details.open) return;
+    details.open = true;
+    target.scrollIntoView({ block: 'center' });
+  };
+  if (document.querySelector('.nadir-stages')) {
+    window.addEventListener('hashchange', reveal);
+    reveal();
   }
 })();

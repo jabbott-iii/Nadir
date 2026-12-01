@@ -1,0 +1,53 @@
+<!--
+  Copyright 2026 Joseph Anthony Abbott III
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+
+<!--
+  The body of each Architecture page (ADR-0088): one of the Markdown files
+  in diagrams/, its prose as HTML and each of its Mermaid diagrams drawn
+  as SVG by `cargo xtask site` (xtask/src/site/diagram.rs), so the
+  diagrams on the site are the repository's, at the commit the site was
+  built from. The three pages share this template; each placeholder in
+  double braces holds that page's own part.
+-->
+<div class="container">
+{{breadcrumbs}}
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Nadir {{engine_version}} <span class="nadir-sep">//</span> Architecture</p>
+      <h1 class="section-title section-title--xl">{{arch_heading}}</h1>
+    </div>
+    <div class="page-head__lede nadir-arch__lede">{{arch_lede}}</div>
+  </header>
+
+  <nav class="nadir-arch-tabs" aria-label="Architecture pages">
+    <ul class="chips">
+{{arch_tabs}}
+    </ul>
+  </nav>
+
+  <div class="nadir-arch">
+    <aside class="side-panel panel nadir-arch__contents" aria-labelledby="arch-contents-title">
+      <h2 class="side-panel__title" id="arch-contents-title">On this page</h2>
+      <ol class="nadir-arch__toc">
+{{arch_toc}}
+      </ol>
+      <p class="side-panel__text nadir-arch__source">{{arch_count}}, drawn by the site's build from the Mermaid in <a href="{{arch_source_url}}"><code>{{arch_source}}</code></a> at commit <a class="nadir-mono" href="{{commit_url}}">{{commit_short}}</a>. GitHub draws the same file.</p>
+    </aside>
+    <div class="nadir-arch__body prose">
+{{arch_body}}
+    </div>
+  </div>
+</div>

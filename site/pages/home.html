@@ -1,0 +1,86 @@
+<!--
+  Copyright 2026 Joseph Anthony Abbott III
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+
+<!--
+  The home page's body (ADR-0088): what Nadir is, and a tile for each of
+  the site's four sections, in the shape of Doctrina's home page.
+  `cargo xtask site` fills each placeholder in double braces and puts the
+  body in site/layout.html.
+-->
+<div class="container">
+  <section class="welcome" aria-labelledby="welcome-title">
+    <span class="hex-avatar hex-avatar--lg" aria-hidden="true">
+      <span class="hex-avatar__inner"><svg class="hex-avatar__mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M32 4 56 18v28L32 60 8 46V18Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M32 12 50 22.5v19L32 52 14 41.5v-19Z" fill="currentColor" opacity=".08"/><path d="M32 42 45 17h-7.2L32 28.4 26.2 17H19Z" fill="#eef2f3"/><path d="M28.6 46h6.8L32 52Z" fill="#f2c200"/></svg></span>
+    </span>
+    <div class="welcome__copy">
+      <p class="kicker">jabbott.dev <span class="kicker__sep">//</span> Game engine</p>
+      <h1 class="welcome__title" id="welcome-title">Nadir</h1>
+      <p class="welcome__text">A 2D top-down game engine for Windows, macOS, and Linux, written in Rust from the ground up with no third-party crates: its own OS bindings, OpenGL renderer, entity component system (ECS), collision, audio mixer, asset cook, and debug tools. It is in development, and this site is built from its latest commit that passed continuous integration (CI).</p>
+      <ul class="nadir-facts" aria-label="This build">
+        <li>Version <strong>{{engine_version}}</strong></li>
+        <li><strong>{{tasks_done}}</strong> of {{tasks_total}} roadmap tasks done</li>
+        <li>Rust <strong>{{toolchain}}</strong></li>
+        <li>Third-party crates: <strong>{{third_party}}</strong></li>
+        <li>Commit <a class="nadir-mono" href="{{commit_url}}">{{commit_short}}</a>, <time datetime="{{commit_date}}">{{commit_date}}</time></li>
+      </ul>
+    </div>
+  </section>
+
+  <nav aria-label="Sections of the site">
+    <ul class="portals">
+      <li class="portal accent-teal">
+        <span class="portal__fx" aria-hidden="true"><svg class="icon portal__ghost" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></span>
+        <div class="portal__top">
+          <span class="portal__index">01 <span class="portal__kind">// Catalog</span></span>
+          <span class="portal__icon"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></span>
+        </div>
+        <h2 class="portal__title"><a href="features/">Features</a></h2>
+        <p class="portal__text">Everything the engine does, from tilemaps, y-sorted sprites, and collision to the audio mixer, the asset cook, and the debug tools: what each feature does and how far it has come.</p>
+        <p class="portal__meta"><span>{{features_count}} features · {{features_shipped}} shipped</span><svg class="icon portal__arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 12h16M13 6l6 6-6 6"/></svg></p>
+      </li>
+      <li class="portal accent-amber">
+        <span class="portal__fx" aria-hidden="true"><svg class="icon portal__ghost" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg></span>
+        <div class="portal__top">
+          <span class="portal__index">02 <span class="portal__kind">// Builds</span></span>
+          <span class="portal__icon"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg></span>
+        </div>
+        <h2 class="portal__title"><a href="demos-and-plans/">Demos and Plans</a></h2>
+        <p class="portal__text">The sandbox game as the latest build draws it, recorded frame by frame in CI, with a Linux download, and the roadmap: every milestone and task, done and to come.</p>
+        <p class="portal__meta"><span>{{scene_label}} · {{tasks_done}}/{{tasks_total}} tasks</span><svg class="icon portal__arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 12h16M13 6l6 6-6 6"/></svg></p>
+      </li>
+      <li class="portal accent-green">
+        <span class="portal__fx" aria-hidden="true"><svg class="icon portal__ghost" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 5.5h6a2 2 0 0 1 2 2V20a2 2 0 0 0-2-2H4zM20 5.5h-6a2 2 0 0 0-2 2V20a2 2 0 0 1 2-2h6z"/></svg></span>
+        <div class="portal__top">
+          <span class="portal__index">03 <span class="portal__kind">// Guide</span></span>
+          <span class="portal__icon"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 5.5h6a2 2 0 0 1 2 2V20a2 2 0 0 0-2-2H4zM20 5.5h-6a2 2 0 0 0-2 2V20a2 2 0 0 1 2-2h6z"/></svg></span>
+        </div>
+        <h2 class="portal__title"><a href="instructions/">Instructions</a></h2>
+        <p class="portal__text">How to make a game with Nadir, step by step: a project of your own, the game loop, the world, input, assets, sprites, levels, collision, text, sound, game states, the development tools, testing, and shipping.</p>
+        <p class="portal__meta"><span>{{guide_sections}} sections · {{guide_examples}} examples</span><svg class="icon portal__arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 12h16M13 6l6 6-6 6"/></svg></p>
+      </li>
+      <li class="portal accent-violet">
+        <span class="portal__fx" aria-hidden="true"><svg class="icon portal__ghost" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M12 3 3 7.5l9 4.5 9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></svg></span>
+        <div class="portal__top">
+          <span class="portal__index">04 <span class="portal__kind">// Diagrams</span></span>
+          <span class="portal__icon"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M12 3 3 7.5l9 4.5 9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></svg></span>
+        </div>
+        <h2 class="portal__title"><a href="architecture/">Architecture</a></h2>
+        <p class="portal__text">Every diagram of the engine: C4 views of the system, its programs, and its crates; the game loop, step by step; and class diagrams of the main types.</p>
+        <p class="portal__meta"><span>{{diagram_count}} diagrams · 3 pages</span><svg class="icon portal__arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M3 12h16M13 6l6 6-6 6"/></svg></p>
+      </li>
+    </ul>
+  </nav>
+</div>

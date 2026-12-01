@@ -1704,7 +1704,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0029 — CI records the sandbox and publishes a demo page at jabbott.dev/Nadir/; a features file covers the roadmap
 
-- **Status:** Accepted; what its download packs, and the sandbox's fallback to the workspace's `assets`, are superseded by ADR-0033; ADR-0072 adds an instructions page, a developer's guide, that the demo page's Instructions button opens
+- **Status:** Accepted; what its download packs, and the sandbox's fallback to the workspace's `assets`, are superseded by ADR-0033; ADR-0072 adds an instructions page, a developer's guide, that the demo page's Instructions button opens; ADR-0088 makes the page a site of a home page and four sections, with a header and footer of its own, and replaces its two hand-drawn diagrams with every diagram of `diagrams/`, drawn by `xtask`
 - **Date:** 2026-10-31
 - **Context:**
   - The user asked for a CI/CD workflow that deploys a working demo of
@@ -6828,7 +6828,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   Instructions button below the demo that opens it, which the user asked
   for on 2026-11-20; and its address, its article layout, and its
   programs taken from the engine's examples, which the user accepted on
-  2026-11-21.
+  2026-11-21. ADR-0088 moves its template to
+  `site/pages/instructions.html`, inside the site's shared layout, and adds
+  a ninth example, `guide_saves`.
 - **Date:** 2026-11-20
 - **Context:**
   - The demo page (ADR-0029) shows what the engine draws and lists its
@@ -9036,3 +9038,135 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   `lunaferra dap`; Tidepool or Lunaferra drops or postpones a client or
   a tool this plan rests on; or a game needs mods before the mods'
   record exists.
+
+## ADR-0088 — The demo page becomes a site like Doctrina's: a home page of tiles for four sections, Features, Demos and Plans, Instructions, and Architecture, whose diagrams `xtask` draws from `diagrams/` as SVG; every page has its own search metadata, and a sitemap lists them
+
+- **Status:** Accepted: the user asked on 2026-12-01 for the site to be
+  remade like Doctrina's, with tiles for Features, Demos and Plans,
+  Instructions, and Architecture; every diagram of the engine under
+  Architecture; every feature and its description under Features; the
+  recordings and the roadmap under Demos and Plans; detailed instructions
+  for game developers under Instructions; and every page optimized to be
+  found. Asked how to draw the diagrams, the user chose a Mermaid
+  renderer written in `xtask` over Mermaid's script from a CDN and over
+  hand-drawn SVG. The pages' addresses, titles, and descriptions below
+  are this record's choices, for the user's review with the change.
+- **Date:** 2026-12-01
+- **Context:**
+  - The site at `https://jabbott.dev/Nadir/` was one page (ADR-0029),
+    with the recordings, the build, the milestones, two C4 views drawn by
+    hand in SVG, and the features in a grid, plus the guide at
+    `instructions/` (ADR-0072). Both repeated jabbott.dev's header and
+    footer.
+  - Doctrina's site, `https://jabbott.dev/Doctrina/`, has a header and
+    footer of its own, a home page of a welcome and four tiles (its
+    `.portal` cards), a page for each section, and per-page search
+    metadata, structured data, a sitemap, and an `llms.txt`.
+  - `diagrams/` holds 54 Mermaid diagrams: 5 flowcharts (C4 views), 12
+    sequence diagrams, and 37 class diagrams. GitHub draws them; a web
+    page needs Mermaid's script, which is third party
+    (`.claude/rules/dependencies.md`), or SVG made beforehand.
+  - Crawlers read robots.txt only at a domain's root, so
+    `https://jabbott.dev/robots.txt`, in jabbott.dev's repository, lists
+    each project's sitemap from that site's `_data/deployments.yml`.
+- **Decision** (the user chose the sections and the renderer on
+  2026-12-01):
+  - **Seven pages**, each `site/pages/<page>.html` inside
+    `site/layout.html`, written by `cargo xtask site`
+    (`xtask/src/site/pages.rs` lists them):
+    - `/Nadir/`: a welcome, the build's facts, and a tile for each of the
+      four sections, with its count.
+    - `/Nadir/features/`: every feature of `docs/features.jsonc`, grouped
+      by area with a sentence on each area, each a card with its status
+      and its tasks, which link to the roadmap; a filter by words and by
+      status.
+    - `/Nadir/demos-and-plans/`: the scenes, the build, and the download,
+      as before; then the roadmap, each milestone with its goal and every
+      task, done, to do, or written and waiting for a check on another
+      system (its `⏳ needs` lines); and the backlog with each trigger.
+    - `/Nadir/instructions/`: the guide (ADR-0072), which gains sections
+      on menus, rebinding, button prompts, and saves, and a ninth
+      example, `guide_saves`.
+    - `/Nadir/architecture/`, `architecture/game-loop/`, and
+      `architecture/types/`: one page for each file of `diagrams/`, its
+      prose as HTML and each diagram as inline SVG.
+  - The large Instructions button below the demo (ADR-0072) goes: the
+    header's tiles and the home page's lead to the guide, as to each
+    section.
+  - **The header and footer are Nadir's own**, in Doctrina's shape: the
+    Nadir mark, a tile for each section and GitHub, and links to the
+    pages, the diagrams, the source, the releases, and jabbott.dev. The
+    backdrop, the stylesheet, and the script are still jabbott.dev's, as
+    ADR-0029 chose.
+  - **`xtask` draws the diagrams** (`xtask/src/site/diagram.rs`) from the
+    Mermaid it reads in `diagrams/`, with no dependency and no script:
+    - It reads only the syntax the diagrams use, and fails on anything
+      else, naming the line, so a construct it cannot draw fails the
+      build instead of vanishing from the page.
+    - Flowcharts and class diagrams are laid out in layers, with edges
+      routed between them; sequence diagrams in columns wide enough for
+      their messages. Text is set in a monospace font, so its width is
+      known without font files.
+    - Each SVG carries a title and a description of everything drawn, in
+      words, for screen readers and crawlers. `site/diagrams.css` styles
+      them, on the Architecture pages only.
+    - `xtask/src/site/markdown.rs` turns the files' prose into HTML: the
+      Markdown those files use, and no more.
+  - **Search metadata on every page**: a title of 60 characters at most
+    and a description of 160 at most, each its own (a test checks); the
+    canonical address; Open Graph and Twitter cards with the field's
+    poster, and its video on the two pages with recordings; breadcrumbs;
+    and one JSON-LD graph of the site, its author, the engine, and the
+    page: a `CollectionPage` of the four sections, of the features, a
+    `WebPage` with the `VideoObject`s and the download, and a
+    `TechArticle` for the guide and for each Architecture page, with its
+    sections. `sitemap.xml` lists the seven pages, each changed when the
+    commit was, and `llms.txt` describes each page.
+- **Consequences:**
+  - Good:
+    - Every diagram in `diagrams/` is on the site, drawn from the same
+      file GitHub draws, at the site's commit, so the site can no longer
+      disagree with the diagrams, as the hand-drawn views could.
+    - Search engines get seven pages, each about one thing, with its own
+      title, description, and structured data, instead of one page about
+      everything; each feature, milestone, task, and diagram has an
+      address of its own.
+    - Each feature links to its tasks on the roadmap, and the roadmap shows
+      every task, which the old page only counted.
+  - Bad:
+    - The renderer is code to keep: about 4,800 lines in `xtask`, and
+      1,300 more of tests. Its layout is its own, not GitHub's, and a
+      diagram with many crossing edges, such as C4 view 3's 40
+      dependencies, reads less well than a hand-drawn one. The widest
+      diagrams, up to 2,400 pixels, scroll sideways.
+    - A new Mermaid construct in `diagrams/` fails `cargo xtask test`
+      until the renderer learns it.
+    - The old address `https://jabbott.dev/Nadir/#scene-field` no longer
+      leads to the scenes, which moved to Demos and Plans; GitHub Pages
+      has no redirects.
+    - The areas' sentences on the Features page are written in
+      `xtask/src/site/page.rs`; an area added to `docs/features.jsonc`
+      shows with none until one is written there.
+  - Follow-up:
+    - jabbott.dev, the user's: list `https://jabbott.dev/Nadir/sitemap.xml`
+      as `sitemap` and the new pages under Nadir's `pages` in its
+      `_data/deployments.yml`, so its `robots.txt` and sitemap point
+      crawlers at them, and update its `llms.txt`.
+- **Alternatives considered:**
+  - Mermaid's script from a CDN on the Architecture pages: quick, but a
+    third-party dependency, which `docs/02-dependency-policy.md` would
+    need as an exception, and the diagrams would be drawn in the browser,
+    so a crawler that runs no script would find only their source.
+  - Hand-drawn SVG for a few diagrams, with links to GitHub for the rest:
+    no new code, but not every diagram on the site, as the user asked,
+    and each drawing must be kept in step with its file by hand.
+  - Mermaid's command-line renderer in CI: a Node.js package and a
+    headless browser, third party at build time.
+  - One page for everything, with sections for the four tiles: one title
+    and description for every subject, and a page too heavy with 54
+    diagrams.
+- **Revisit when:** a diagram in `diagrams/` needs Mermaid syntax that the
+  renderer does not read and the change cannot be drawn with what it does;
+  the Architecture pages' diagrams prove hard to read for a reader who
+  reports it; or jabbott.dev changes the markup or classes of its header,
+  tiles, or stylesheet that these pages use.

@@ -14,7 +14,7 @@
 
 //! Text and sound: a font and a sound loaded at setup, a jump that plays the sound, and a count drawn on the window.
 //!
-//! An example of the instructions page, `site/instructions/index.html`,
+//! An example of the instructions page, `site/pages/instructions.html`,
 //! which `cargo xtask site` copies into the page without these comments.
 
 use std::error::Error;
