@@ -7,9 +7,10 @@
 > approved it, and it is recorded in the register in this document.
 
 The current approved set of third-party crates is **empty**. Besides workspace
-packages, `Cargo.lock` may hold only Lunaferra's crates, which are first party
-(see "First-party crates from outside the workspace" below, ADR-0079); none is
-there yet. `cargo xtask deps` fails otherwise.
+packages, `Cargo.lock` may hold only first-party crates, those that only the
+user's accounts own and publish, such as Lunaferra's (see "First-party crates
+from outside the workspace" below, ADR-0084); none is there yet.
+`cargo xtask deps` fails otherwise.
 
 ## What counts as a dependency
 
@@ -21,8 +22,9 @@ there yet. `cargo xtask deps` fails otherwise.
 | A git submodule containing code | Content tools whose output files we parse (LDtk, Aseprite) |
 | A `cargo install`-ed tool that CI depends on | GitHub Actions used by CI. Pin by commit SHA; see `docs/04-quality.md` |
 
-Lunaferra's crates count too, but as first party: see "First-party crates from
-outside the workspace" below (ADR-0079).
+First-party crates count too, Lunaferra's among them, but they need the user's
+approval, not the exception test: see "First-party crates from outside the
+workspace" below (ADR-0084).
 
 Reading a public file format specification (PNG, QOI, QOA, WAV, BMFont, LDtk
 JSON) and implementing it ourselves is **not** a dependency. That is the
@@ -192,8 +194,8 @@ The **fallback** column is a pre-evaluated crate we would consider if the
 - **The rule** `.claude/rules/dependencies.md`, from Doctrina, loads in
   every Claude Code session: it counts anything the project didn't write,
   CI actions and tools included, as a dependency, and its "Project details"
-  name the user's own accounts as the only allowed publishers, for
-  Lunaferra's crates alone (ADR-0079), so every other package from outside the
-  workspace needs an exception.
+  name the user's own accounts as the only allowed publishers (ADR-0084), so
+  a package from outside the workspace is first party only while it meets
+  the conditions above, and every other needs an exception.
 - **Claude Code permissions** ask before `cargo add`, `cargo remove`,
   `cargo update` and `cargo install`.
