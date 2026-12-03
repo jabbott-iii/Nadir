@@ -445,12 +445,15 @@ impl Pass<'_> {
         self.device.set_pipeline(&mut self.state, pipeline)
     }
 
-    /// Sets the buffer of vertex slot `slot`, from byte `offset_bytes`.
+    /// Sets the buffer of vertex slot `slot`, from byte `offset_bytes`, which
+    /// must be a multiple of 4, as every attribute is made of `f32`s.
     ///
     /// # Errors
     ///
     /// [`GfxError::StaleHandle`], and [`GfxError::InvalidArgument`] for a
-    /// slot from [`MAX_VERTEX_BUFFERS`](crate::MAX_VERTEX_BUFFERS) on.
+    /// slot from [`MAX_VERTEX_BUFFERS`](crate::MAX_VERTEX_BUFFERS) on or an
+    /// `offset_bytes` that is not a multiple of 4. A failed call leaves the
+    /// slot unset.
     pub fn set_vertex_buffer(
         &mut self,
         slot: u32,

@@ -618,6 +618,11 @@ impl<'a> Gl<'a> {
     /// Points attribute `location` of the bound vertex array at `components`
     /// `f32`s, from byte `offset` of the buffer bound to `GL_ARRAY_BUFFER`,
     /// one record every `stride` bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`GfxError::InvalidArgument`] for an `offset` that is not a multiple
+    /// of 4, the size of an `f32`, which GL requires.
     pub(crate) fn vertex_attrib_pointer(
         self,
         location: u32,
@@ -627,10 +632,14 @@ impl<'a> Gl<'a> {
     ) -> Result<(), GfxError> {
         let components = int(components)?;
         let stride = sizei(stride)?;
+        if !offset.is_multiple_of(4) {
+            return Err(GfxError::InvalidArgument("a vertex attribute offset"));
+        }
         // The "pointer" is an offset into the bound buffer, which GL does not
         // follow until a draw reads the attribute.
         let offset = ptr::without_provenance::<c_void>(offset);
-        // SAFETY: see `Gl`. With a buffer bound, `glVertexAttribPointer`
+        // SAFETY: see `Gl`. The offset is a multiple of the size of an `f32`,
+        // as checked above. With a buffer bound, `glVertexAttribPointer`
         // reads nothing through the offset: it records it.
         unsafe {
             (self.fns.vertex_attrib_pointer)(

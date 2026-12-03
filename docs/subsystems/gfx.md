@@ -74,7 +74,7 @@ impl Pass<'_> {
     pub fn set_viewport(&mut self, r: IRect);                   // top-left target pixels
     pub fn set_scissor(&mut self, r: Option<IRect>);
     pub fn set_pipeline(&mut self, p: PipelineId) -> Result<(), GfxError>;
-    pub fn set_vertex_buffer(&mut self, slot: u32, b: BufferId, offset_bytes: usize) -> Result<(), GfxError>;
+    pub fn set_vertex_buffer(&mut self, slot: u32, b: BufferId, offset_bytes: usize) -> Result<(), GfxError>;   // offset: a multiple of 4
     pub fn set_index_buffer(&mut self, b: BufferId, format: IndexFormat) -> Result<(), GfxError>;
     pub fn set_texture(&mut self, slot: u32, t: impl Into<TextureRef>, sampler: Sampler) -> Result<(), GfxError>;   // TextureRef: Texture | RenderTarget
     pub fn set_uniforms<T: Pod>(&mut self, block: u32, data: &[T]) -> Result<(), GfxError>;   // block = binding; ≤ 256 bytes, std140-ordered
@@ -102,8 +102,10 @@ pub fn bytes_of<T: Pod>(slice: &[T]) -> &[u8];
   viewport. A `Surface` pass on a surface with no pixels (a headless
   context, a minimized window) makes no GPU call, and its draws do
   nothing.
-- **Setters fail at once** on a stale id or an argument out of range, and
-  leave that setting unset. **Draws check what they read** before calling
+- **Setters fail at once** on a stale id, an argument out of range, or a
+  vertex buffer offset that is not a multiple of 4 (GL needs each `f32`
+  aligned in its buffer; ADR-0089, which records this break), and leave
+  that setting unset. **Draws check what they read** before calling
   the GPU: a set pipeline; every vertex slot set with a vertex buffer;
   every vertex and instance record, and every index plus the base vertex,
   inside its buffer; every uniform block set with exactly its size; every

@@ -190,6 +190,23 @@ mod gl {
         assert!(logged);
     }
 
+    #[test]
+    fn an_attribute_offset_gl_cannot_align_never_reaches_gl() {
+        let Some(gl) = headless() else { return };
+        let device = Device::new(GpuSurface::Gl(&gl)).unwrap();
+        device.gl().status().set_every_call(true);
+        let calls = |device: &Device| device.gl().status().count("glVertexAttribPointer");
+        let before = calls(&device);
+        for offset in [1, 2, 3, 6] {
+            assert_eq!(
+                device.gl().vertex_attrib_pointer(offset),
+                Err(GfxError::InvalidArgument("a vertex attribute offset")),
+                "offset {offset}"
+            );
+        }
+        assert_eq!(calls(&device), before);
+    }
+
     const VS: &str = "#version 330 core
 layout(location = 0) in vec2 position;
 out vec2 v_uv;

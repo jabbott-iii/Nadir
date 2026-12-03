@@ -72,7 +72,8 @@ pub enum GfxError {
         /// What is wrong.
         reason: String,
     },
-    /// An argument is out of its range.
+    /// An argument is out of its range, or not a multiple of the size it
+    /// must be aligned to.
     InvalidArgument(&'static str),
     /// Some data is not the size it must be.
     DataSize {

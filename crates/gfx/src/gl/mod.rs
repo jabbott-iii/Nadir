@@ -419,6 +419,13 @@ impl GlDevice {
         Gl::new(&self.fns, &self.status, self.context)?.enable(cap)
     }
 
+    /// Points attribute 0 at one `f32` from byte `offset` of the bound
+    /// buffer, as a draw does.
+    #[cfg(all(test, feature = "headless-test"))]
+    pub(crate) fn vertex_attrib_pointer(&self, offset: usize) -> Result<(), GfxError> {
+        Gl::new(&self.fns, &self.status, self.context)?.vertex_attrib_pointer(0, 1, 4, offset)
+    }
+
     // -- Resources --------------------------------------------------------------
 
     pub(crate) fn create_texture(
@@ -952,6 +959,12 @@ impl GlDevice {
         *bound = None;
         if !self.buffers.contains(id.0) {
             return Err(GfxError::StaleHandle(ResourceKind::Buffer));
+        }
+        // Every attribute is `f32`s at a multiple of 4 bytes into the record,
+        // and GL needs each one's address in the buffer to be a multiple of
+        // 4 too.
+        if !offset.is_multiple_of(4) {
+            return Err(GfxError::InvalidArgument("a vertex buffer offset"));
         }
         *bound = Some((id, offset));
         Ok(())

@@ -543,6 +543,48 @@ fn draws_that_would_read_past_a_buffer_are_refused() {
 }
 
 #[test]
+fn a_vertex_buffer_offset_that_is_not_a_multiple_of_4_is_refused() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let target = gpu.target(4, 1, TextureFormat::Rgba8);
+    let pipeline = instanced_pipeline(&mut gpu);
+    let corners = gpu.vertices(&UNIT);
+    let instances = gpu.vertices(&INSTANCES);
+    gpu.clear(target, [0.0, 0.0, 0.0, 1.0]);
+    gpu.begin();
+    {
+        let mut pass = gpu.device.begin_pass(target.into(), None).unwrap();
+        pass.set_pipeline(pipeline).unwrap();
+        pass.set_vertex_buffer(1, instances, 0).unwrap();
+        for offset in [1, 2, 3, 6, 4 * 1024 + 2] {
+            assert_eq!(
+                pass.set_vertex_buffer(0, corners, offset),
+                Err(GfxError::InvalidArgument("a vertex buffer offset")),
+                "offset {offset}"
+            );
+        }
+        // A refused offset leaves the slot unset, even after a good one.
+        pass.set_vertex_buffer(0, corners, 0).unwrap();
+        assert_eq!(
+            pass.set_vertex_buffer(0, corners, 2),
+            Err(GfxError::InvalidArgument("a vertex buffer offset"))
+        );
+        assert_eq!(
+            pass.draw(0..4, 0..1),
+            Err(GfxError::Unbound {
+                what: "vertex buffer",
+                slot: 0
+            })
+        );
+        // Multiples of 4 are taken, whether or not a draw could use them.
+        pass.set_vertex_buffer(0, corners, 4).unwrap();
+        pass.set_vertex_buffer(0, corners, 8).unwrap();
+    }
+    gpu.end();
+    // Nothing was drawn.
+    assert!(gpu.read(target).iter().all(|&p| p == [0, 0, 0, 255]));
+}
+
+#[test]
 fn a_record_ends_where_its_furthest_attribute_ends() {
     let Some(mut gpu) = Gpu::new() else { return };
     let target = gpu.target(1, 1, TextureFormat::Rgba8);
