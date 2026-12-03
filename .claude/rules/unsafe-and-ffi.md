@@ -16,7 +16,15 @@ These three crates are the only ones allowed to contain `unsafe`.
   - assert `size_of`/`align_of` for every `#[repr(C)]` type whose fields
     are declared (not opaque ones), plus `offset_of!` for fields we read
 - **Edition 2024 syntax:** `unsafe extern "system" { ... }` for Win32/COM,
-  `unsafe extern "C" { ... }` elsewhere.
+  `unsafe extern "C" { ... }` elsewhere. A function that a foreign
+  exception may unwind through, such as `objc_msgSend`, is declared and
+  cast as `extern "C-unwind"` instead (ADR-0089): through `"C"`, the
+  unwind is undefined behavior.
+- **Declare a function `safe`** where every value of its parameters' types
+  is sound, in an extern block or a `dynlib!` table, which is written
+  `struct T: unsafe extern "C" { ... }`; a type such as `&Display` may
+  carry the precondition. A function that destroys or frees a resource
+  stays `unsafe` (ADR-0090).
 - **One unsafe operation per `unsafe` block,** each preceded by
   `// SAFETY:` explaining why it is sound: pointer validity, lifetimes,
   thread affinity, initialization.

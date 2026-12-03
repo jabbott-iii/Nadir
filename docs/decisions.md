@@ -9170,3 +9170,285 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   the Architecture pages' diagrams prove hard to read for a reader who
   reports it; or jabbott.dev changes the markup or classes of its header,
   tiles, or stylesheet that these pages use.
+
+## ADR-0089 — Two API breaks that remove undefined behavior: `nadir-sys` declares and casts the Objective-C senders as `extern "C-unwind"`, and `nadir-gfx` refuses a vertex buffer offset that is not a multiple of 4
+
+- **Status:** Accepted: on 2026-12-02 the user asked for a review of
+  where `unsafe` could be removed or corrected, then for both fixes
+  below, and then for this record. How each bug is fixed, and so each
+  break, was the agent's choice, which the user accepted as drafted the
+  same day.
+- **Date:** 2026-12-02
+- **Context:**
+  - Both crates are published at v0.4.0. `AGENTS.md` (rule 6) asks that
+    a break in a public API be recorded here, and `docs/05-release.md`
+    lets a minor version break APIs before 1.0, with a record.
+  - **Objective-C exceptions.** A method that the platform sends a
+    message to may raise an Objective-C exception, as
+    `-[NSArray objectAtIndex:]` does for an index past the end. On macOS,
+    on arm64 and x86_64 alike, the exception unwinds the stack with the
+    system's C++ unwinder: it leaves each function between the throw and
+    its handler, running their cleanup on the way. Those functions
+    include `objc_msgSend` and the Rust that called it.
+    - Until this change, `objc_msgSend` and `objc_msgSend_stret` were
+      declared in an `unsafe extern "C"` block, and `msg_send!` cast them
+      to `unsafe extern "C" fn` pointers. A function whose ABI (the
+      calling convention named in its type) is `"C"` promises the
+      compiler that no unwind comes out of it. An unwind through one is
+      undefined behavior (RFC 2945, stable since Rust 1.71), and the
+      compiler may leave out the destructors of the frames it passes.
+    - The `"C-unwind"` ABI is the same calling convention, but lets an
+      unwind pass. Rust still cannot catch a foreign exception. It runs
+      the destructors it passes; an `extern "C"` function it reaches ends
+      the process; and a `catch_unwind` either ends the process or
+      returns an error, which the standard library leaves unspecified.
+    - Nothing in the workspace raises an exception on purpose, but
+      nothing stops one: an AppKit method may raise on a bad argument or
+      a broken invariant.
+  - **Vertex buffer offsets.** `Pass::set_vertex_buffer(slot, buffer,
+    offset_bytes)` accepted any offset. A draw then passed `offset_bytes`
+    plus each attribute's offset to `glVertexAttribPointer`.
+    - `nadir-sys`'s contract for every GL call (`crates/sys/src/gl.rs`)
+      says an offset passed as `pointer` is a multiple of the size of the
+      value it points at. OpenGL 3.3 core has the same rule and leaves a
+      violation undefined. Every `VertexFormat` is made of `f32`s, so
+      that size is 4.
+    - Pipeline creation already refused a stride or an attribute offset
+      that is not a multiple of 4 (`crates/gfx/src/validate.rs`). The
+      buffer offset was the one way safe code could break the contract:
+      `set_vertex_buffer(0, buffer, 2)` passed every check and drew.
+    - Every caller outside `nadir-gfx`'s tests passes 0.
+- **Decision** (the user asked for both fixes on 2026-12-02, and
+  accepted the agent's proposal for how they are made the same day):
+  - **The senders may unwind.** `nadir-sys` declares `objc_msgSend`, and
+    on x86_64 `objc_msgSend_stret`, in an `unsafe extern "C-unwind"`
+    block. `MessageArguments::send`, which `msg_send!` calls, casts them
+    to `unsafe extern "C-unwind" fn(Id, Sel, …) -> R`. Both the
+    declaration and the cast change: with the cast alone, the functions
+    would still be declared as ones that never unwind, which the compiler
+    may rely on.
+    - An exception that a method raises now unwinds through the Rust that
+      sent the message, as defined behavior, running its destructors.
+    - The functions Nadir gives the runtime, its classes' methods (typed
+      `Imp`) and the platform's callbacks, stay `extern "C"`. An
+      exception that reaches one ends the process there, instead of
+      unwinding out of Rust into AppKit.
+    - Nadir does not catch Objective-C exceptions. One is a bug, to fix
+      where the message that raised it is sent.
+  - **Vertex buffer offsets are multiples of 4.** `Pass::set_vertex_buffer`
+    returns `GfxError::InvalidArgument("a vertex buffer offset")` for an
+    `offset_bytes` that is not a multiple of 4, after its stale-handle
+    check, and leaves the slot unset, as every setter does when it fails
+    (`docs/subsystems/gfx.md`). The private `Gl::vertex_attrib_pointer`
+    refuses one too (`"a vertex attribute offset"`), so its `SAFETY:`
+    comment no longer rests on its callers.
+- **Consequences:**
+  - Good:
+    - Two kinds of undefined behavior are gone: an exception unwinding
+      through a `"C"` call, and a misaligned offset that safe code could
+      pass on to GL.
+    - A misaligned offset fails at the call that set it, with an error
+      that names it, instead of drawing whatever the driver reads.
+    - Tests:
+      - `an_exception_a_method_raises_unwinds_through_its_message` in
+        `crates/sys/src/macos.rs` raises `NSRangeException` in a child
+        process with a guard on the stack, and checks that the guard's
+        destructor ran and that the child failed.
+      - `a_vertex_buffer_offset_that_is_not_a_multiple_of_4_is_refused`
+        in `crates/gfx/tests/headless/drawing.rs`, and
+        `an_attribute_offset_gl_cannot_align_never_reaches_gl` in
+        `crates/gfx/src/tests.rs`, each of which fails with its check
+        switched off.
+  - Bad:
+    - Two breaks for crates outside the workspace:
+      - A crate that coerces `objc_msgSend` or `objc_msgSend_stret` to
+        an `unsafe extern "C" fn()`, such as `Imp`, no longer compiles.
+        `nadir-sys` did this itself before (its `STRET_SENDER`), and now
+        uses a private `Sender` type.
+      - A call to `set_vertex_buffer` with an offset that is not a
+        multiple of 4 compiles as before, but now returns an error. Such
+        a call broke the GL contract anyway.
+    - An exception still ends the process once it reaches a callback or
+      a `catch_unwind`, so a game that hits one stops instead of
+      recovering.
+    - The macOS test has not run. The change was type-checked and linted
+      for `aarch64-apple-darwin` and `x86_64-apple-darwin` on Linux, not
+      built or run on macOS; the first macOS run of CI checks it.
+  - Follow-up:
+    - The maintainer: release these breaks as 0.5.0, not 0.4.1. Cargo
+      treats 0.4.1 as compatible with 0.4.0, and would give it to a
+      crate that asks for `nadir-gfx = "0.4"` without warning.
+    - Done in this change: `docs/subsystems/sys-and-platform.md`,
+      `docs/subsystems/gfx.md`, `.claude/rules/unsafe-and-ffi.md` and
+      `/add-ffi-binding` cite this record.
+- **Alternatives considered:**
+  - For the senders:
+    - Catching the exception in Objective-C, with a wrapper around each
+      send written with `@try` and `@catch`, and returning it as an
+      error: the only way to recover from one, but it needs Objective-C
+      sources and a build script that compiles them with the SDK's
+      `clang`, neither of which the workspace has, and an extra call on
+      every message.
+    - An exception preprocessor (`objc_setExceptionPreprocessor`) that
+      ends the process whenever an exception is raised: no unwind would
+      reach Rust, but it would also end the process for an exception
+      that a framework raises and catches inside itself.
+    - Changing only the cast in `msg_send!`: smaller, but the declaration
+      would still promise that the senders never unwind.
+  - For the offsets:
+    - Documenting the rule without checking it: undefined behavior would
+      stay reachable from safe code.
+    - Rounding the offset to a multiple of 4: the draw would read other
+      bytes than the caller asked for, without telling them.
+    - Checking at the draw: the error would come later, far from the call
+      that set the offset, against the spec's rule that setters fail at
+      once.
+    - Counting the offset in `f32`s, or taking a type that holds only
+      multiples of 4: the rule would move into the type, but every caller
+      would change, for a rule that one check covers.
+- **Revisit when:** Rust specifies what `catch_unwind` does with a foreign
+  exception, or gains a way to catch an Objective-C one, so that it could
+  become an error; a game needs to recover from an exception, such as
+  one from `objectAtIndex:` with an index read from data; `nadir-gfx`
+  gains a vertex format whose elements are not 4 bytes; or the Metal
+  backend (M10) needs another alignment for vertex buffer offsets.
+
+## ADR-0090 — `nadir-sys` declares more OS functions safe: `dynlib!` tables take `safe fn` under an `unsafe extern` header, seven Xlib functions take `&Display`, and four Win32 functions that send the window procedure messages are safe, as `RegisterClassExW` now asks the procedure to take being entered again; `GetClientRect` goes
+
+- **Status:** Accepted: on 2026-12-02 the user asked that Nadir use no
+  `unsafe` unless it is necessary, then, after a review of where `unsafe`
+  could go, asked for the review's second group of changes, those that
+  change public types in `nadir-sys` and so need a record. The design
+  below was the agent's, which the user accepted as drafted the same
+  day.
+- **Date:** 2026-12-02
+- **Context:**
+  - `nadir-sys` declares nearly every OS function as an `unsafe fn`, and
+    each call in `nadir-platform` then needs an `unsafe` block with a
+    `SAFETY:` comment. Edition 2024 lets an `unsafe extern` block declare
+    a function `safe` when every value of its parameters' types is sound
+    to call it with. `nadir-sys` did that for a few, such as `dlerror`,
+    `GetKeyState` and `ReleaseCapture`, and on 2026-12-02 for four Win32
+    readers (`GetWindowLongPtrW` and three others), which broke nothing
+    and needed no record.
+  - Four gaps kept more functions unsafe than they need to be:
+    - **`dynlib!` tables**, the structs of function pointers that
+      `nadir-platform` fills from a library it opens with `dlopen` (Xlib,
+      EGL, alsa-lib): every field was an `unsafe extern` pointer, with no
+      way to mark one safe. `eglGetError` takes nothing, and `eglBindAPI`
+      a number.
+    - **Xlib's display**: each function takes a `Display *`, a raw
+      pointer, so even a call that only reads from an open display was
+      `unsafe`. What it needs, a display that is open and used from one
+      thread, is something a type can promise.
+    - **Win32 calls that send messages**: `SetWindowPos`, `ShowWindow`,
+      `SetCapture` and `PeekMessageW` were `unsafe` because the window
+      procedure may run again from inside them while it is already
+      running, a duty that `user32.rs` put on every caller. Yet
+      `ReleaseCapture`, which also sends a message, was already safe, and
+      Windows itself enters a window procedure again from calls the
+      program does not make, such as the modal loop of
+      `DefWindowProcW`, so a procedure that cannot take it is broken
+      anyway. `PeekMessageW` also took a `*mut MSG`.
+    - **`GetClientRect`** was declared, and nothing called it.
+  - Both crates are published at v0.4.0, and ADR-0089 (two earlier
+    breaks) asks that the next release be 0.5.0.
+- **Decision** (the user asked for these changes on 2026-12-02, and
+  accepted the agent's proposal for how they are made the same day):
+  - **Safe functions in `dynlib!` tables.** A table is written as an
+    `unsafe extern` block is, `pub struct Egl: unsafe extern "C" { … }`,
+    and a function in it marked `safe fn` gets a safe `extern` pointer;
+    the rest stay `unsafe extern` pointers. The table's `unsafe` is where
+    its author vouches for its `safe` functions, as in an extern block,
+    and `cargo xtask unsafe-audit` counts it. `load` stays `unsafe`, with
+    the same contract. `eglGetError` and `eglBindAPI` are `safe`.
+  - **`snd_strerror` stays `unsafe`**, though the review listed it. For an
+    error number it does not know, alsa-lib asks the C library's
+    `strerror`, which on glibc 2.31, the floor for the game's packages
+    (`docs/03-platforms.md`), keeps the text in one buffer for the whole
+    process: two threads calling it at once would race on it.
+  - **`&Display`.** `Display` gains a safety invariant, written on the
+    type: a `&Display` promises that the display is open and that the
+    reference is on the thread that makes the display's calls. Only
+    `unsafe` code can make one, from a pointer `XOpenDisplay` returned,
+    and `Display` is neither `Send` nor `Sync`. Seven functions that take
+    only the display and numbers are `safe fn`s over `&Display`:
+    `XDefaultScreen`, `XMapWindow`, `XSelectInput`, `XPending`,
+    `XResourceManagerString`, `XDefineCursor` and `XUndefineCursor`.
+    `Connection::as_display` in `nadir-platform` makes the one
+    `&Display` they get, with one `unsafe` block.
+  - **Freeing stays `unsafe`.** `XDestroyWindow`, `XFreeColormap`,
+    `XFreePixmap` and `XFreeCursor` take only a display and an id too, but
+    stay `unsafe`, though the review listed them. Freeing a resource that
+    other code still uses can break that code's memory safety, as closing
+    another's file descriptor can in Rust's rules for I/O safety: EGL, for
+    one, makes drawing to a window that no longer exists undefined
+    behavior (EGL 1.5, section 3.1.2).
+  - **Win32.** `SetWindowPos`, `ShowWindow` and `SetCapture` are `safe
+    fn`s, and so is `PeekMessageW`, which now takes a `&mut MSG`.
+    `RegisterClassExW`'s `# Safety` now asks that the window procedure be
+    sound to call again while it runs, so the duty moves from every caller
+    to the one who registers it. Functions whose arguments carry pointers
+    a window procedure reads, such as `DispatchMessageW` and
+    `DefWindowProcW`, stay `unsafe`, as do `DestroyWindow` and the others.
+  - **`GetClientRect` is removed.**
+- **Consequences:**
+  - Good:
+    - 19 `unsafe` blocks are gone, 17 of them in `nadir-platform`, for 2
+      new ones: `as_display`, and a test that the safe pointer coerces to
+      an unsafe one. Each precondition that was repeated at every call is
+      now in one place: a type (`&Display`), a declaration, or
+      `RegisterClassExW`'s contract.
+    - Tests: `a_function_marked_safe_is_a_safe_pointer_that_coerces_to_an_unsafe_one`
+      in `crates/sys/src/dynlib.rs`, a `safe` entry in that file's test
+      table called with no `unsafe`, and the X11 window tests, which run
+      the safe Xlib calls against a real display.
+  - Bad:
+    - Breaks for crates outside the workspace:
+      - Passing a `*mut Display` to one of the seven Xlib functions no
+        longer compiles: they take a `&Display`.
+      - `PeekMessageW(&raw mut message, …)` no longer compiles: it takes a
+        `&mut MSG`.
+      - `GetClientRect` is gone.
+      - A call to a function now safe, inside `unsafe { … }`, still
+        compiles, with an `unused_unsafe` warning, and a safe pointer
+        coerces to an unsafe one where a type is written out.
+      - A crate that registers a window class through `nadir-sys` now
+        promises that its window procedure can be entered again. One that
+        cannot was already exposed to Windows' own re-entry.
+    - The seven Xlib functions rely on an invariant of `Display` that the
+      compiler does not check: the `unsafe` code that makes a `&Display`
+      must keep its promise.
+    - Four of the review's eleven Xlib sites, and `snd_strerror`, keep their
+      `unsafe` blocks.
+    - The Windows changes were type-checked and linted on Linux, not built
+      or run on Windows; the first Windows run of CI checks them.
+  - Follow-up:
+    - The maintainer: release these breaks in 0.5.0, with ADR-0089's.
+    - Done in this change: `docs/subsystems/sys-and-platform.md`,
+      `docs/03-platforms.md`, the `nadir-sys` crate docs,
+      `.claude/rules/unsafe-and-ffi.md` and `/add-ffi-binding` cite this
+      record or describe the change.
+- **Alternatives considered:**
+  - The review's list as written, with all eleven Xlib functions and
+    `snd_strerror` safe: rejected for the freeing functions and
+    `snd_strerror`, as above.
+  - A `safe` marker in a table with no `unsafe` on its header: shorter,
+    but a table could declare a safe function with no `unsafe` written
+    anywhere, which neither a reader nor the audit would see.
+  - Requiring `safe` or `unsafe` on every function of a table: the macro
+    would need no rule for an optional marker, but all 63 entries of the
+    three tables would change.
+  - A type of `nadir-platform`'s that owns the display, passed by
+    reference: `nadir-sys` declares the functions and cannot name a type
+    of the crate above it. A reference to `Display` is a non-null pointer
+    in the C ABI, so the functions keep their C signatures.
+  - Keeping the Win32 functions `unsafe`: every call would keep a duty
+    that the window procedure, not its caller, can meet, and that Windows'
+    own re-entry already asks of it.
+- **Revisit when:** `nadir-sys` gets a table for Windows (XInput, M8.2)
+  or macOS, whose functions are then checked for `safe`; the game's glibc
+  floor reaches a version whose `strerror` is documented as thread-safe,
+  so that `snd_strerror` could be safe; a crate outside the workspace reports
+  one of these breaks; or a Wayland backend needs a display type of its
+  own.

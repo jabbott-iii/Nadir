@@ -33,10 +33,14 @@ this procedure exactly.
   the header and declaration.
 - Functions:
   - `unsafe extern "system" { ... }` for Win32/COM; `unsafe extern "C" { ... }`
-    elsewhere
+    elsewhere; `unsafe extern "C-unwind" { ... }`, and casts to
+    `extern "C-unwind"` pointers, for a function that a foreign exception
+    may unwind through, such as `objc_msgSend` (ADR-0089)
   - libraries we `dlopen` or `LoadLibraryW` use the `dynlib!` macro instead
     (a struct of function pointers, with every missing symbol reported by
-    name)
+    name), written `struct T: unsafe extern "C" { ... }`, with `safe fn`
+    for a function that every value of its parameters' types is sound to
+    call (ADR-0090)
   - GL is never linked: each function gets a `PFNGL<NAME>PROC` type, an
     `unsafe extern "system" fn`, and the pointer from the context's loader
     is cast to it
