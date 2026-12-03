@@ -143,6 +143,12 @@ pub type snd_lib_error_set_local_fn =
 // Constants
 // ---------------------------------------------------------------------------
 
+/// The first of alsa-lib's own error codes. A code below it is a C library
+/// error number, which `snd_strerror` describes with the C library's
+/// `strerror`; from it on, `snd_strerror` returns strings of alsa-lib's own.
+/// `alsa/error.h`: `#define SND_ERROR_BEGIN 500000`
+pub const SND_ERROR_BEGIN: c_int = 500_000;
+
 /// A stream of samples to the device: playback.
 /// `alsa/pcm.h`: `SND_PCM_STREAM_PLAYBACK = 0,`
 pub const SND_PCM_STREAM_PLAYBACK: snd_pcm_stream_t = 0;
@@ -172,7 +178,7 @@ dynlib! {
     /// The functions we call in `libasound.so.2`.
     ///
     /// The module documentation lists what every one of them requires.
-    pub struct Asound: extern "C" {
+    pub struct Asound: unsafe extern "C" {
         /// Opens the PCM called `name`, such as `default`, and writes its
         /// handle to `pcm`. A `mode` of 0 makes the open, the reads and the
         /// writes block; with [`SND_PCM_NONBLOCK`], the reads, the writes
@@ -268,6 +274,11 @@ dynlib! {
         /// either sign. The string is alsa-lib's or the C library's, never
         /// null, and must not be freed.
         /// `alsa/error.h`: `const char *snd_strerror(int errnum);`
+        ///
+        /// For a code below [`SND_ERROR_BEGIN`] it returns what `strerror`
+        /// does, and POSIX does not require `strerror` to be thread-safe: it
+        /// may describe an unknown code in a buffer that every thread shares.
+        /// `errnum` is not `c_int::MIN`, which alsa-lib negates.
         fn snd_strerror(errnum: c_int) -> *const c_char;
     }
 }
@@ -278,31 +289,18 @@ mod tests {
 
     use super::*;
     use crate::dynlib::Library;
-    use crate::linux::libc::{EAGAIN, EPIPE, ESTRPIPE, RTLD_LOCAL, RTLD_NOW, dlopen, dlsym};
-
-    /// A library opened with `dlopen`.
-    struct Opened(*mut c_void);
-
-    impl Library for Opened {
-        fn symbol(&self, name: &CStr) -> *const c_void {
-            // SAFETY: the handle came from `dlopen` and is never closed, and
-            // the name is a C string.
-            unsafe { dlsym(self.0, name.as_ptr()) }
-        }
-    }
+    use crate::linux::installed::{Opened, System};
+    use crate::linux::libc::{EAGAIN, EPIPE, ESTRPIPE};
 
     #[test]
     fn the_installed_libasound_has_every_function_we_declare() {
-        // SAFETY: the name is a C string, and libasound is sound to load
-        // into any process.
-        let handle = unsafe { dlopen(c"libasound.so.2".as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-        if handle.is_null() {
+        let Some(library) = Opened::system(System::Asound) else {
             // This machine has no ALSA, so there is nothing to compare with.
             return;
-        }
+        };
         // SAFETY: the library is libasound, which defines these functions as
         // its headers declare them, and it is never unloaded.
-        let table = unsafe { Asound::load(&Opened(handle)) };
+        let table = unsafe { Asound::load(&library) };
         let asound = match table {
             Ok(asound) => asound,
             Err(missing) => panic!("libasound.so.2: {missing}"),
@@ -313,8 +311,14 @@ mod tests {
             (EAGAIN, "Resource temporarily unavailable"),
             (EPIPE, "Broken pipe"),
             (ESTRPIPE, "Streams pipe error"),
+            // The edge of alsa-lib's own codes: below it, the C library's
+            // text for a number it does not know, with the number; from it
+            // on, alsa-lib's own. No other test of this program calls
+            // `strerror`, so its buffer is this thread's alone.
+            (SND_ERROR_BEGIN - 1, "Unknown error 499999"),
+            (SND_ERROR_BEGIN, "Sound protocol is not compatible"),
         ] {
-            // SAFETY: `snd_strerror` takes any number.
+            // SAFETY: `snd_strerror` takes any number but `c_int::MIN`.
             let message = unsafe { (asound.snd_strerror)(-error) };
             assert!(!message.is_null());
             // SAFETY: the string is not null, ends with a NUL, and is
@@ -329,7 +333,6 @@ mod tests {
         // snd_pcm_format_t format);`, and the same of `snd_pcm_access_t`
         // and `snd_pcm_stream_t`.
         type Name = unsafe extern "C" fn(c_int) -> *const c_char;
-        let opened = Opened(handle);
         for (function, value, name) in [
             (c"snd_pcm_format_name", SND_PCM_FORMAT_FLOAT_LE, "FLOAT_LE"),
             (
@@ -343,7 +346,7 @@ mod tests {
                 "PLAYBACK",
             ),
         ] {
-            let found = opened.symbol(function);
+            let found = library.symbol(function);
             assert!(!found.is_null(), "{function:?}");
             // SAFETY: the pointer is not null, and is that function, which
             // takes an enum (an `int` or `unsigned int`, passed alike) and

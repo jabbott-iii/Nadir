@@ -229,9 +229,7 @@ impl Backend {
             // Read before the input methods see it: Xlib's own sets the
             // keycode of the press that ends a Compose sequence to 0 when it
             // takes it, and sends its text as a copy of that press.
-            // SAFETY: Xlib wrote the event, so its type and the member that
-            // the type selects are initialized.
-            let mut incoming = unsafe { Incoming::decode(&event) };
+            let mut incoming = Incoming::decode(&event);
             // SAFETY: the event came from `next_event`.
             let taken = unsafe { self.connection.filter_event(&mut event) };
             if let Incoming::Key { taken: key, .. } = &mut incoming {

@@ -14,18 +14,23 @@
 
 //! From X events to [`Event`]s.
 //!
-//! [`Incoming::decode`] reads an X event out of Xlib's union, and
+//! [`Incoming::decode`] reads an X event out of the bytes Xlib wrote, and
 //! [`Translator`] turns it into the events of this crate. The translator
 //! needs no X server, so its rules are tested here. What a key press typed
 //! is looked up by the backend, which hands it to [`Translator::text`].
 
-use core::ffi::{c_int, c_long, c_uint};
+use core::ffi::{c_int, c_long, c_uint, c_ulong};
+use core::mem::offset_of;
+use core::ptr;
 
 use nadir_core::{Key, MouseButton, UVec2, Vec2};
 // The constants are used as `xlib::KeyPress`, not imported by name: in a
 // pattern, a bare name that is not upper case reads as a new variable, and
 // the compiler warns about it.
-use nadir_sys::linux::x11::{self as xlib, Atom, Time, XEvent};
+use nadir_sys::linux::x11::{
+    self as xlib, Atom, Time, XButtonEvent, XClientMessageEvent, XConfigureEvent, XEvent,
+    XFocusChangeEvent, XKeyEvent, XMotionEvent,
+};
 
 use super::super::keymap;
 use crate::{Event, text};
@@ -84,84 +89,110 @@ pub(super) enum Incoming {
     Other,
 }
 
+/// An X event as bytes, with the size and alignment of Xlib's `XEvent`
+/// union, for Xlib to write an event into.
+///
+/// Reading a member of the union would need `unsafe` and a promise about
+/// which member is initialized. Every pattern of bytes is a valid array of
+/// bytes, so [`Incoming::decode`] reads each field from here instead, at
+/// its offset in the member, which `nadir-sys` asserts against the header.
+#[repr(C, align(8))]
+pub(super) struct RawEvent {
+    bytes: [u8; size_of::<XEvent>()],
+}
+
+const _: () = assert!(size_of::<RawEvent>() == size_of::<XEvent>());
+const _: () = assert!(align_of::<RawEvent>() == align_of::<XEvent>());
+
+impl RawEvent {
+    /// An event of zero bytes: of type 0, which is no event.
+    pub(super) fn new() -> Self {
+        Self {
+            bytes: [0; size_of::<XEvent>()],
+        }
+    }
+
+    /// The event as Xlib's union, for Xlib to write or read.
+    pub(super) fn as_mut_ptr(&mut self) -> *mut XEvent {
+        ptr::from_mut(self).cast()
+    }
+
+    /// The `W` bytes of the field at byte `offset`.
+    fn field<const W: usize>(&self, offset: usize) -> [u8; W] {
+        *self
+            .bytes
+            .get(offset..)
+            .and_then(<[u8]>::first_chunk)
+            .expect("a field lies inside the event")
+    }
+
+    /// The `int` at byte `offset`.
+    fn int(&self, offset: usize) -> c_int {
+        c_int::from_ne_bytes(self.field(offset))
+    }
+
+    /// The `unsigned int` at byte `offset`.
+    fn uint(&self, offset: usize) -> c_uint {
+        c_uint::from_ne_bytes(self.field(offset))
+    }
+
+    /// The `long` at byte `offset`.
+    fn long(&self, offset: usize) -> c_long {
+        c_long::from_ne_bytes(self.field(offset))
+    }
+
+    /// The `unsigned long` at byte `offset`: a time, an atom or another id.
+    fn ulong(&self, offset: usize) -> c_ulong {
+        c_ulong::from_ne_bytes(self.field(offset))
+    }
+
+    /// Writes `bytes` at byte `offset`, as Xlib would write a field.
+    #[cfg(test)]
+    fn put<const W: usize>(&mut self, offset: usize, bytes: [u8; W]) {
+        self.bytes[offset..offset + W].copy_from_slice(&bytes);
+    }
+}
+
 impl Incoming {
-    /// Reads an event out of the union.
-    ///
-    /// # Safety
-    ///
-    /// The event's type must be initialized, and so must the member that
-    /// the type selects. For a client message, that includes all 40 bytes of
-    /// its data, whatever its format. An event that Xlib wrote is like that.
-    pub(super) unsafe fn decode(event: &XEvent) -> Self {
-        // SAFETY: the caller promises that the type is initialized. Every
-        // member starts with it.
-        let type_ = unsafe { event.type_ };
+    /// Reads an event out of the bytes of Xlib's union. A field that Xlib
+    /// left alone reads as what the bytes held before, which is 0 in an
+    /// event from [`RawEvent::new`].
+    pub(super) fn decode(event: &RawEvent) -> Self {
+        // Every member starts with the type.
+        let type_ = event.int(offset_of!(XEvent, type_));
         match type_ {
-            xlib::KeyPress | xlib::KeyRelease => {
-                // SAFETY: the type selects `xkey`, which the caller promises
-                // is initialized.
-                let key = unsafe { event.xkey };
-                Self::Key {
-                    pressed: type_ == xlib::KeyPress,
-                    keycode: key.keycode,
-                    time: key.time,
-                    state: key.state,
-                    taken: false,
-                }
-            }
-            xlib::ButtonPress | xlib::ButtonRelease => {
-                // SAFETY: the type selects `xbutton`, which the caller
-                // promises is initialized.
-                let button = unsafe { event.xbutton };
-                Self::Button {
-                    pressed: type_ == xlib::ButtonPress,
-                    button: button.button,
-                    x: button.x,
-                    y: button.y,
-                }
-            }
-            xlib::MotionNotify => {
-                // SAFETY: the type selects `xmotion`, which the caller
-                // promises is initialized.
-                let motion = unsafe { event.xmotion };
-                Self::Motion {
-                    x: motion.x,
-                    y: motion.y,
-                }
-            }
-            xlib::FocusIn | xlib::FocusOut => {
-                // SAFETY: the type selects `xfocus`, which the caller
-                // promises is initialized.
-                let focus = unsafe { event.xfocus };
-                Self::Focus {
-                    gained: type_ == xlib::FocusIn,
-                    mode: focus.mode,
-                }
-            }
-            xlib::ConfigureNotify => {
-                // SAFETY: the type selects `xconfigure`, which the caller
-                // promises is initialized.
-                let configure = unsafe { event.xconfigure };
-                Self::Configure {
-                    width: configure.width,
-                    height: configure.height,
-                }
-            }
-            xlib::ClientMessage => {
-                // SAFETY: the type selects `xclient`, which the caller
-                // promises is initialized.
-                let client = unsafe { event.xclient };
-                // SAFETY: the caller promises that all 40 bytes of the data
-                // are initialized, and any bytes are five valid `long`s.
-                // Whether they mean anything depends on the format, which
-                // the translator checks.
-                let longs = unsafe { client.data.l };
-                Self::ClientMessage {
-                    message_type: client.message_type,
-                    format: client.format,
-                    first: longs[0],
-                }
-            }
+            xlib::KeyPress | xlib::KeyRelease => Self::Key {
+                pressed: type_ == xlib::KeyPress,
+                keycode: event.uint(offset_of!(XKeyEvent, keycode)),
+                time: event.ulong(offset_of!(XKeyEvent, time)),
+                state: event.uint(offset_of!(XKeyEvent, state)),
+                taken: false,
+            },
+            xlib::ButtonPress | xlib::ButtonRelease => Self::Button {
+                pressed: type_ == xlib::ButtonPress,
+                button: event.uint(offset_of!(XButtonEvent, button)),
+                x: event.int(offset_of!(XButtonEvent, x)),
+                y: event.int(offset_of!(XButtonEvent, y)),
+            },
+            xlib::MotionNotify => Self::Motion {
+                x: event.int(offset_of!(XMotionEvent, x)),
+                y: event.int(offset_of!(XMotionEvent, y)),
+            },
+            xlib::FocusIn | xlib::FocusOut => Self::Focus {
+                gained: type_ == xlib::FocusIn,
+                mode: event.int(offset_of!(XFocusChangeEvent, mode)),
+            },
+            xlib::ConfigureNotify => Self::Configure {
+                width: event.int(offset_of!(XConfigureEvent, width)),
+                height: event.int(offset_of!(XConfigureEvent, height)),
+            },
+            // Whether the data means anything depends on the format, which
+            // the translator checks; its first `long` is read either way.
+            xlib::ClientMessage => Self::ClientMessage {
+                message_type: event.ulong(offset_of!(XClientMessageEvent, message_type)),
+                format: event.int(offset_of!(XClientMessageEvent, format)),
+                first: event.long(offset_of!(XClientMessageEvent, data)),
+            },
             _ => Self::Other,
         }
     }
@@ -1212,59 +1243,92 @@ mod tests {
 
     // -- decoding -----------------------------------------------------------
 
-    /// An event with every byte set, so that any member can be read.
-    fn blank() -> XEvent {
-        XEvent { pad: [0; 24] }
+    /// The bytes Xlib would write for the event `$value`, a member of the
+    /// union of type `$ty`: each named field at its offset, the rest 0. The
+    /// display pointer is left out; the tests' events have none.
+    macro_rules! raw {
+        ($ty:ident $value:tt, [$($field:ident),* $(,)?]) => {{
+            let value = $ty $value;
+            let mut event = RawEvent::new();
+            $(event.put(offset_of!($ty, $field), value.$field.to_ne_bytes());)*
+            event
+        }};
     }
 
-    fn decode(event: &XEvent) -> Incoming {
-        // SAFETY: the events of these tests start from `blank`, and then
-        // have the member written that their type selects.
-        unsafe { Incoming::decode(event) }
+    fn x_key(type_: c_int, keycode: c_uint) -> RawEvent {
+        raw!(
+            XKeyEvent {
+                type_,
+                serial: 1,
+                send_event: False,
+                display: ptr::null_mut(),
+                window: 2,
+                root: 3,
+                subwindow: 4,
+                time: 5,
+                x: 6,
+                y: 7,
+                x_root: 8,
+                y_root: 9,
+                state: 10,
+                keycode,
+                same_screen: 11,
+            },
+            [
+                type_,
+                serial,
+                send_event,
+                window,
+                root,
+                subwindow,
+                time,
+                x,
+                y,
+                x_root,
+                y_root,
+                state,
+                keycode,
+                same_screen,
+            ]
+        )
     }
 
-    fn x_key(type_: c_int, keycode: c_uint) -> XEvent {
-        let mut event = blank();
-        event.xkey = XKeyEvent {
-            type_,
-            serial: 1,
-            send_event: False,
-            display: ptr::null_mut(),
-            window: 2,
-            root: 3,
-            subwindow: 4,
-            time: 5,
-            x: 6,
-            y: 7,
-            x_root: 8,
-            y_root: 9,
-            state: 10,
-            keycode,
-            same_screen: 11,
-        };
-        event
-    }
-
-    fn x_button(type_: c_int, button: c_uint) -> XEvent {
-        let mut event = blank();
-        event.xbutton = XButtonEvent {
-            type_,
-            serial: 1,
-            send_event: False,
-            display: ptr::null_mut(),
-            window: 2,
-            root: 3,
-            subwindow: 4,
-            time: 5,
-            x: 6,
-            y: 7,
-            x_root: 8,
-            y_root: 9,
-            state: 10,
-            button,
-            same_screen: 11,
-        };
-        event
+    fn x_button(type_: c_int, button: c_uint) -> RawEvent {
+        raw!(
+            XButtonEvent {
+                type_,
+                serial: 1,
+                send_event: False,
+                display: ptr::null_mut(),
+                window: 2,
+                root: 3,
+                subwindow: 4,
+                time: 5,
+                x: 6,
+                y: 7,
+                x_root: 8,
+                y_root: 9,
+                state: 10,
+                button,
+                same_screen: 11,
+            },
+            [
+                type_,
+                serial,
+                send_event,
+                window,
+                root,
+                subwindow,
+                time,
+                x,
+                y,
+                x_root,
+                y_root,
+                state,
+                button,
+                same_screen,
+            ]
+        )
     }
 
     #[test]
@@ -1276,7 +1340,7 @@ mod tests {
             state: 10,
             taken: false,
         };
-        assert_eq!(decode(&x_key(KeyPress, 25)), press);
+        assert_eq!(Incoming::decode(&x_key(KeyPress, 25)), press);
         let release = Incoming::Key {
             pressed: false,
             keycode: 38,
@@ -1284,7 +1348,7 @@ mod tests {
             state: 10,
             taken: false,
         };
-        assert_eq!(decode(&x_key(KeyRelease, 38)), release);
+        assert_eq!(Incoming::decode(&x_key(KeyRelease, 38)), release);
     }
 
     #[test]
@@ -1295,102 +1359,145 @@ mod tests {
             x: 6,
             y: 7,
         };
-        assert_eq!(decode(&x_button(ButtonPress, 3)), expected(true));
-        assert_eq!(decode(&x_button(ButtonRelease, 3)), expected(false));
+        assert_eq!(Incoming::decode(&x_button(ButtonPress, 3)), expected(true));
+        assert_eq!(
+            Incoming::decode(&x_button(ButtonRelease, 3)),
+            expected(false)
+        );
     }
 
     #[test]
     fn motion_events_are_decoded() {
-        let mut event = blank();
-        event.xmotion = XMotionEvent {
-            type_: MotionNotify,
-            serial: 1,
-            send_event: False,
-            display: ptr::null_mut(),
-            window: 2,
-            root: 3,
-            subwindow: 4,
-            time: 5,
-            x: -6,
-            y: 7,
-            x_root: 8,
-            y_root: 9,
-            state: 10,
-            is_hint: 0,
-            same_screen: 11,
-        };
-        assert_eq!(decode(&event), Incoming::Motion { x: -6, y: 7 });
+        let event = raw!(
+            XMotionEvent {
+                type_: MotionNotify,
+                serial: 1,
+                send_event: False,
+                display: ptr::null_mut(),
+                window: 2,
+                root: 3,
+                subwindow: 4,
+                time: 5,
+                x: -6,
+                y: 7,
+                x_root: 8,
+                y_root: 9,
+                state: 10,
+                is_hint: 12,
+                same_screen: 11,
+            },
+            [
+                type_,
+                serial,
+                send_event,
+                window,
+                root,
+                subwindow,
+                time,
+                x,
+                y,
+                x_root,
+                y_root,
+                state,
+                is_hint,
+                same_screen,
+            ]
+        );
+        assert_eq!(Incoming::decode(&event), Incoming::Motion { x: -6, y: 7 });
     }
 
     #[test]
     fn focus_events_are_decoded() {
         for (type_, gained) in [(FocusIn, true), (FocusOut, false)] {
-            let mut event = blank();
-            event.xfocus = XFocusChangeEvent {
-                type_,
-                serial: 1,
-                send_event: False,
-                display: ptr::null_mut(),
-                window: 2,
-                mode: NotifyUngrab,
-                detail: 3,
-            };
+            let event = raw!(
+                XFocusChangeEvent {
+                    type_,
+                    serial: 1,
+                    send_event: False,
+                    display: ptr::null_mut(),
+                    window: 2,
+                    mode: NotifyUngrab,
+                    detail: 3,
+                },
+                [type_, serial, send_event, window, mode, detail]
+            );
             let expected = Incoming::Focus {
                 gained,
                 mode: NotifyUngrab,
             };
-            assert_eq!(decode(&event), expected);
+            assert_eq!(Incoming::decode(&event), expected);
         }
     }
 
     #[test]
     fn configure_events_are_decoded() {
-        let mut event = blank();
-        event.xconfigure = XConfigureEvent {
-            type_: ConfigureNotify,
-            serial: 1,
-            send_event: False,
-            display: ptr::null_mut(),
-            event: 2,
-            window: 2,
-            x: 3,
-            y: 4,
-            width: 800,
-            height: 600,
-            border_width: 5,
-            above: 6,
-            override_redirect: False,
-        };
+        let event = raw!(
+            XConfigureEvent {
+                type_: ConfigureNotify,
+                serial: 1,
+                send_event: False,
+                display: ptr::null_mut(),
+                event: 2,
+                window: 2,
+                x: 3,
+                y: 4,
+                width: 800,
+                height: 600,
+                border_width: 5,
+                above: 6,
+                override_redirect: False,
+            },
+            [
+                type_,
+                serial,
+                send_event,
+                event,
+                window,
+                x,
+                y,
+                width,
+                height,
+                border_width,
+                above,
+                override_redirect,
+            ]
+        );
         let expected = Incoming::Configure {
             width: 800,
             height: 600,
         };
-        assert_eq!(decode(&event), expected);
+        assert_eq!(Incoming::decode(&event), expected);
     }
 
     #[test]
     fn client_messages_are_decoded() {
-        let mut event = blank();
-        event.xclient = XClientMessageEvent {
-            type_: ClientMessage,
-            serial: 1,
-            send_event: False,
-            display: ptr::null_mut(),
-            window: 2,
-            message_type: WM_PROTOCOLS,
-            format: 32,
-            data: XClientMessageData {
-                l: [WM_DELETE_WINDOW as c_long, 7, 0, 0, 0],
+        let mut event = raw!(
+            XClientMessageEvent {
+                type_: ClientMessage,
+                serial: 1,
+                send_event: False,
+                display: ptr::null_mut(),
+                window: 2,
+                message_type: WM_PROTOCOLS,
+                format: 32,
+                data: XClientMessageData { l: [0; 5] },
             },
-        };
+            [type_, serial, send_event, window, message_type, format]
+        );
+        // The data is a union too: its `long`s, one after another.
+        let longs: [c_long; 5] = [WM_DELETE_WINDOW as c_long, 7, 8, 9, 10];
+        for (i, long) in longs.iter().enumerate() {
+            let offset = offset_of!(XClientMessageEvent, data) + i * size_of::<c_long>();
+            event.put(offset, long.to_ne_bytes());
+        }
         let expected = Incoming::ClientMessage {
             message_type: WM_PROTOCOLS,
             format: 32,
             first: WM_DELETE_WINDOW as c_long,
         };
-        assert_eq!(decode(&event), expected);
+        assert_eq!(Incoming::decode(&event), expected);
         assert_eq!(
-            run(&mut translator(), &[decode(&event)]),
+            run(&mut translator(), &[Incoming::decode(&event)]),
             [Event::CloseRequested]
         );
     }
@@ -1400,9 +1507,9 @@ mod tests {
         // 0 and 1 are errors and replies, 12 is `Expose`, 19 is `MapNotify`,
         // and 36 is past the last core event.
         for type_ in [0, 1, 12, 19, 36, -1, c_int::MAX] {
-            let mut event = blank();
-            event.type_ = type_;
-            assert_eq!(decode(&event), Incoming::Other, "type {type_}");
+            let mut event = RawEvent::new();
+            event.put(offset_of!(XEvent, type_), type_.to_ne_bytes());
+            assert_eq!(Incoming::decode(&event), Incoming::Other, "type {type_}");
         }
     }
 }

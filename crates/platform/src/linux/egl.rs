@@ -33,6 +33,10 @@
 //!   display for it.
 //! - **Teardown.** A context is released before it is destroyed, also on
 //!   the way out: a thread that ends with its context current leaks it.
+//! - **Handles.** EGL's handles live in the types of the `owned` module,
+//!   which alone makes them: a display that is initialized, and a config,
+//!   surface or context of it. Its functions check that each handle is of
+//!   their display, so none assumes what a raw handle is.
 
 use core::cell::OnceCell;
 use core::ffi::{CStr, c_char, c_void};
@@ -58,19 +62,10 @@ use nadir_sys::linux::egl::{
 };
 use nadir_sys::linux::x11::{Display, VisualID, Window};
 
-use super::library::Library;
+use self::owned::{Config, Context, EglDisplay, Surface};
+use super::library::{Library, System};
 use crate::PlatformError;
 use crate::gpu::{Claim, GlContextId};
-
-/// The file name of EGL, for the loader.
-const LIBEGL: &CStr = c"libEGL.so.1";
-
-/// The file name of EGL, for messages.
-const LIBEGL_NAME: &str = "libEGL.so.1";
-
-/// libglvnd's dispatch library for OpenGL, where a GL function can be found
-/// that EGL does not give.
-const LIBOPENGL: &CStr = c"libOpenGL.so.0";
 
 /// The OpenGL version we ask for, with the core profile.
 const GL_REQUIRED: (GLint, GLint) = (3, 3);
@@ -98,18 +93,16 @@ struct Client {
 impl Client {
     /// Loads EGL.
     fn load() -> Result<Self, PlatformError> {
-        // SAFETY: libEGL is a system library that is sound to load into any
-        // process.
         let library =
-            unsafe { Library::open(LIBEGL) }.map_err(|reason| PlatformError::LibraryNotFound {
-                library: LIBEGL_NAME,
+            Library::system(System::Egl).map_err(|reason| PlatformError::LibraryNotFound {
+                library: System::Egl.name(),
                 reason,
             })?;
         // SAFETY: the library is libEGL, which defines these functions as its
         // headers declare them, and a `Library` is never unloaded.
         let egl =
             unsafe { Egl::load(&library) }.map_err(|missing| PlatformError::MissingSymbols {
-                library: LIBEGL_NAME,
+                library: System::Egl.name(),
                 symbols: missing.names,
             })?;
         // An EGL older than 1.5 answers both with null.
@@ -148,300 +141,672 @@ impl Client {
     /// `call`. Call it right after the call that failed: every EGL call sets
     /// the error anew.
     fn failure(&self, call: &'static str) -> PlatformError {
-        // SAFETY: `eglGetError` takes nothing.
-        let code = unsafe { (self.egl.eglGetError)() };
+        let code = (self.egl.eglGetError)();
         PlatformError::GpuCallFailed {
             call,
             error: error_text(code),
         }
     }
+}
 
-    /// Returns the EGL display of an X server.
-    ///
-    /// # Safety
-    ///
-    /// `native` is open, and stays open while the EGL display is in use.
-    unsafe fn x11_display(&self, native: NonNull<Display>) -> Result<EGLDisplay, PlatformError> {
-        let (display, call) = match self.get_platform_display {
-            Some(get_platform_display) => {
-                let platforms = ["EGL_KHR_platform_x11", "EGL_EXT_platform_x11"];
-                if !platforms
-                    .iter()
-                    .any(|platform| has_extension(&self.extensions, platform))
-                {
-                    return Err(PlatformError::GpuCallFailed {
-                        call: "eglGetPlatformDisplay",
-                        error: "the EGL library has no X11 platform".to_string(),
-                    });
-                }
-                // SAFETY: the native display of the X11 platform is an Xlib
-                // `Display *`, which the caller keeps open, and the attribute
-                // list may be null.
-                let display = unsafe {
-                    get_platform_display(EGL_PLATFORM_X11_KHR, native.as_ptr().cast(), ptr::null())
-                };
-                (display, "eglGetPlatformDisplay")
+// ---------------------------------------------------------------------------
+// Displays, and what they make
+// ---------------------------------------------------------------------------
+
+/// EGL's handles, each kept in a type that only this module makes: an
+/// initialized display, and a config, surface or context of that display.
+///
+/// The handles are private, so a handle that a function here is given is
+/// one it can use: each config, surface and context keeps its display's
+/// handle, and each function checks it. A surface and a context are
+/// destroyed by functions that take them, so that nothing uses them after;
+/// one that is dropped instead leaks.
+mod owned {
+    use super::*;
+
+    /// The error for a handle of another display, which the code outside
+    /// this module never passes: refused rather than given to EGL.
+    fn another_display(call: &'static str) -> PlatformError {
+        PlatformError::GpuCallFailed {
+            call,
+            error: "a handle of another EGL display".to_string(),
+        }
+    }
+
+    /// An initialized EGL display, with EGL as loaded. Only
+    /// [`EglDisplay::surfaceless`] and [`EglDisplay::x11`] make one.
+    pub(super) struct EglDisplay {
+        client: Client,
+        handle: EGLDisplay,
+        version: (EGLint, EGLint),
+        /// Separated by spaces.
+        extensions: String,
+        /// Whether dropping it terminates it: an X11 display, which is
+        /// terminated before its X connection closes. The surfaceless one is
+        /// never terminated (see the module documentation).
+        terminate: bool,
+    }
+
+    /// A config of a display, from [`EglDisplay::choose_config`].
+    #[derive(Clone, Copy)]
+    pub(super) struct Config {
+        display: EGLDisplay,
+        handle: EGLConfig,
+    }
+
+    /// A surface of a display. [`EglDisplay::destroy_surface`] destroys it;
+    /// dropped, it leaks.
+    pub(super) struct Surface {
+        display: EGLDisplay,
+        handle: EGLSurface,
+    }
+
+    /// A context of a display. [`EglDisplay::destroy_context`] destroys it;
+    /// dropped, it leaks.
+    pub(super) struct Context {
+        display: EGLDisplay,
+        handle: EGLContext,
+    }
+
+    impl EglDisplay {
+        /// Initializes the display of Mesa's surfaceless platform, which needs
+        /// no display server, or finds it initialized.
+        pub(super) fn surfaceless(client: Client) -> Result<Self, PlatformError> {
+            let get_platform_display = client
+                .get_platform_display
+                .filter(|_| has_extension(&client.extensions, "EGL_MESA_platform_surfaceless"));
+            let Some(get_platform_display) = get_platform_display else {
+                return Err(PlatformError::GpuCallFailed {
+                    call: "eglGetPlatformDisplay",
+                    error: "the EGL library has no surfaceless platform \
+                            (EGL_MESA_platform_surfaceless)"
+                        .to_string(),
+                });
+            };
+            // SAFETY: the surfaceless platform takes `EGL_DEFAULT_DISPLAY` as
+            // its native display, and the attribute list may be null.
+            let handle = unsafe {
+                get_platform_display(
+                    EGL_PLATFORM_SURFACELESS_MESA,
+                    EGL_DEFAULT_DISPLAY,
+                    ptr::null(),
+                )
+            };
+            if handle == EGL_NO_DISPLAY {
+                return Err(client.failure("eglGetPlatformDisplay"));
             }
-            None => {
-                // An EGL older than 1.5 has only this, which guesses the
-                // platform from the display.
-                // SAFETY: the native display is an open Xlib `Display *`,
-                // which the caller keeps open.
-                let display = unsafe { (self.egl.eglGetDisplay)(native.as_ptr().cast()) };
-                (display, "eglGetDisplay")
-            }
-        };
-        if display == EGL_NO_DISPLAY {
-            return Err(match self.failure(call) {
-                // No driver took the display, and none said why.
-                PlatformError::GpuCallFailed { call, error }
-                    if error == error_text(EGL_SUCCESS) =>
-                {
-                    PlatformError::GpuCallFailed {
-                        call,
-                        error: "no EGL driver can draw on this X display".to_string(),
+            // SAFETY: `eglGetPlatformDisplay` gave the handle, and the
+            // display has no native display to keep open.
+            unsafe { Self::initialize(client, handle, false) }
+        }
+
+        /// Initializes the EGL display of an X server, which dropping it
+        /// terminates.
+        ///
+        /// # Safety
+        ///
+        /// `native` is open, and stays open until this value is dropped.
+        pub(super) unsafe fn x11(
+            client: Client,
+            native: NonNull<Display>,
+        ) -> Result<Self, PlatformError> {
+            let (handle, call) = match client.get_platform_display {
+                Some(get_platform_display) => {
+                    let platforms = ["EGL_KHR_platform_x11", "EGL_EXT_platform_x11"];
+                    if !platforms
+                        .iter()
+                        .any(|platform| has_extension(&client.extensions, platform))
+                    {
+                        return Err(PlatformError::GpuCallFailed {
+                            call: "eglGetPlatformDisplay",
+                            error: "the EGL library has no X11 platform".to_string(),
+                        });
                     }
+                    // SAFETY: the native display of the X11 platform is an
+                    // Xlib `Display *`, which the caller keeps open, and the
+                    // attribute list may be null.
+                    let handle = unsafe {
+                        get_platform_display(
+                            EGL_PLATFORM_X11_KHR,
+                            native.as_ptr().cast(),
+                            ptr::null(),
+                        )
+                    };
+                    (handle, "eglGetPlatformDisplay")
                 }
-                other => other,
-            });
+                None => {
+                    // An EGL older than 1.5 has only this, which guesses the
+                    // platform from the display.
+                    // SAFETY: the native display is an open Xlib `Display *`,
+                    // which the caller keeps open.
+                    let handle = unsafe { (client.egl.eglGetDisplay)(native.as_ptr().cast()) };
+                    (handle, "eglGetDisplay")
+                }
+            };
+            if handle == EGL_NO_DISPLAY {
+                return Err(match client.failure(call) {
+                    // No driver took the display, and none said why.
+                    PlatformError::GpuCallFailed { call, error }
+                        if error == error_text(EGL_SUCCESS) =>
+                    {
+                        PlatformError::GpuCallFailed {
+                            call,
+                            error: "no EGL driver can draw on this X display".to_string(),
+                        }
+                    }
+                    other => other,
+                });
+            }
+            // SAFETY: `eglGetPlatformDisplay` or `eglGetDisplay` gave the
+            // handle, and the caller keeps the X display open until the value
+            // is dropped.
+            unsafe { Self::initialize(client, handle, true) }
         }
-        Ok(display)
+
+        /// Initializes `handle`, or finds it initialized, and reads its
+        /// version and extensions.
+        ///
+        /// # Safety
+        ///
+        /// `eglGetPlatformDisplay` or `eglGetDisplay` gave `handle`. With
+        /// `terminate`, its native display stays open until the value is
+        /// dropped.
+        unsafe fn initialize(
+            client: Client,
+            handle: EGLDisplay,
+            terminate: bool,
+        ) -> Result<Self, PlatformError> {
+            let (mut major, mut minor) = (0, 0);
+            // SAFETY: the display came from `eglGetPlatformDisplay` or
+            // `eglGetDisplay` (the caller), and the version goes to two live
+            // `EGLint`s.
+            let initialized =
+                unsafe { (client.egl.eglInitialize)(handle, &raw mut major, &raw mut minor) };
+            if initialized == EGL_FALSE {
+                return Err(client.failure("eglInitialize"));
+            }
+            // SAFETY: the display is initialized.
+            let extensions = unsafe { (client.egl.eglQueryString)(handle, EGL_EXTENSIONS) };
+            let extensions = if extensions.is_null() {
+                String::new()
+            } else {
+                // SAFETY: EGL returned a NUL-terminated string, which lives
+                // until the display is terminated. It is copied here.
+                let extensions = unsafe { CStr::from_ptr(extensions) };
+                extensions.to_string_lossy().into_owned()
+            };
+            Ok(Self {
+                client,
+                handle,
+                version: (major, minor),
+                extensions,
+                terminate,
+            })
+        }
+
+        /// EGL, as loaded.
+        pub(super) fn client(&self) -> &Client {
+            &self.client
+        }
+
+        /// The version of EGL that the display has.
+        pub(super) fn version(&self) -> (EGLint, EGLint) {
+            self.version
+        }
+
+        /// Whether `name` is one of the display's extensions.
+        pub(super) fn has_extension(&self, name: &str) -> bool {
+            has_extension(&self.extensions, name)
+        }
+
+        /// Returns the first config, in EGL's order, that draws OpenGL to
+        /// surfaces of `surface_type`, has exactly 8 bits each of red, green
+        /// and blue, and that `accept` takes.
+        pub(super) fn choose_config(
+            &self,
+            surface_type: EGLint,
+            accept: impl Fn(&ConfigRecord) -> bool,
+        ) -> Result<(Config, ConfigRecord), PlatformError> {
+            // EGL_ALPHA_SIZE stays out: asking for alpha would make EGL put
+            // configs with alpha first, whose windows a compositor blends
+            // with what is behind them.
+            let attributes = [
+                EGL_SURFACE_TYPE,
+                surface_type,
+                EGL_RENDERABLE_TYPE,
+                EGL_OPENGL_BIT,
+                EGL_RED_SIZE,
+                8,
+                EGL_GREEN_SIZE,
+                8,
+                EGL_BLUE_SIZE,
+                8,
+                EGL_NONE,
+            ];
+            let mut count = 0;
+            // SAFETY: the display is initialized, the list ends with
+            // `EGL_NONE`, and with no array EGL only writes the count, to a
+            // live `EGLint`.
+            let chosen = unsafe {
+                (self.client.egl.eglChooseConfig)(
+                    self.handle,
+                    attributes.as_ptr(),
+                    ptr::null_mut(),
+                    0,
+                    &raw mut count,
+                )
+            };
+            if chosen == EGL_FALSE {
+                return Err(self.client.failure("eglChooseConfig"));
+            }
+            let mut handles: Vec<EGLConfig> =
+                vec![ptr::null_mut(); usize::try_from(count).unwrap_or(0)];
+            // The length came from an `EGLint`.
+            let room = EGLint::try_from(handles.len()).unwrap_or(0);
+            // SAFETY: as above, and the array has room for `room` configs.
+            let chosen = unsafe {
+                (self.client.egl.eglChooseConfig)(
+                    self.handle,
+                    attributes.as_ptr(),
+                    handles.as_mut_ptr(),
+                    room,
+                    &raw mut count,
+                )
+            };
+            if chosen == EGL_FALSE {
+                return Err(self.client.failure("eglChooseConfig"));
+            }
+            handles.truncate(usize::try_from(count).unwrap_or(0));
+            // Each is a config of this display, which just gave it.
+            let configs: Vec<Config> = handles
+                .into_iter()
+                .map(|handle| Config {
+                    display: self.handle,
+                    handle,
+                })
+                .collect();
+            let mut records = Vec::with_capacity(configs.len());
+            for config in &configs {
+                records.push(ConfigRecord {
+                    red: self.attribute(config, EGL_RED_SIZE)?,
+                    green: self.attribute(config, EGL_GREEN_SIZE)?,
+                    blue: self.attribute(config, EGL_BLUE_SIZE)?,
+                    visual: self.attribute(config, EGL_NATIVE_VISUAL_ID)?,
+                });
+            }
+            let index = pick(&records, accept).ok_or(PlatformError::NoGlConfig)?;
+            Ok((configs[index], records[index]))
+        }
+
+        /// Reads an attribute of a config.
+        pub(super) fn attribute(
+            &self,
+            config: &Config,
+            attribute: EGLint,
+        ) -> Result<EGLint, PlatformError> {
+            if config.display != self.handle {
+                return Err(another_display("eglGetConfigAttrib"));
+            }
+            let mut value = 0;
+            // SAFETY: the display is initialized, the config is its own
+            // (checked above), and the value goes to a live `EGLint`.
+            let read = unsafe {
+                (self.client.egl.eglGetConfigAttrib)(
+                    self.handle,
+                    config.handle,
+                    attribute,
+                    &raw mut value,
+                )
+            };
+            if read == EGL_FALSE {
+                return Err(self.client.failure("eglGetConfigAttrib"));
+            }
+            Ok(value)
+        }
+
+        /// Makes an OpenGL 3.3 core context of a config.
+        pub(super) fn create_context(&self, config: &Config) -> Result<Context, PlatformError> {
+            if config.display != self.handle {
+                return Err(another_display("eglCreateContext"));
+            }
+            // Before EGL 1.5, only `EGL_KHR_create_context` can ask for a
+            // version of desktop OpenGL.
+            if self.version < (1, 5) && !self.has_extension("EGL_KHR_create_context") {
+                return Err(PlatformError::GlTooOld { found: None });
+            }
+            let bound = (self.client.egl.eglBindAPI)(EGL_OPENGL_API);
+            if bound == EGL_FALSE {
+                // The display has no desktop OpenGL.
+                return Err(PlatformError::GlTooOld { found: None });
+            }
+            let attributes = [
+                EGL_CONTEXT_MAJOR_VERSION,
+                GL_REQUIRED.0,
+                EGL_CONTEXT_MINOR_VERSION,
+                GL_REQUIRED.1,
+                EGL_CONTEXT_OPENGL_PROFILE_MASK,
+                EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                EGL_NONE,
+            ];
+            // SAFETY: the display is initialized, the config is its own
+            // (checked above), there is no context to share objects with,
+            // and the list ends with `EGL_NONE`.
+            let handle = unsafe {
+                (self.client.egl.eglCreateContext)(
+                    self.handle,
+                    config.handle,
+                    EGL_NO_CONTEXT,
+                    attributes.as_ptr(),
+                )
+            };
+            if handle == EGL_NO_CONTEXT {
+                let code = (self.client.egl.eglGetError)();
+                return Err(match code {
+                    // The driver has no such version or profile.
+                    EGL_BAD_MATCH | EGL_BAD_ATTRIBUTE => PlatformError::GlTooOld { found: None },
+                    _ => PlatformError::GpuCallFailed {
+                        call: "eglCreateContext",
+                        error: error_text(code),
+                    },
+                });
+            }
+            Ok(Context {
+                display: self.handle,
+                handle,
+            })
+        }
+
+        /// Makes a surface of 1 by 1 pixels that is not on any screen.
+        pub(super) fn create_pbuffer(&self, config: &Config) -> Result<Surface, PlatformError> {
+            if config.display != self.handle {
+                return Err(another_display("eglCreatePbufferSurface"));
+            }
+            let attributes = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
+            // SAFETY: the display is initialized, the config is its own
+            // (checked above), and the list ends with `EGL_NONE`.
+            let handle = unsafe {
+                (self.client.egl.eglCreatePbufferSurface)(
+                    self.handle,
+                    config.handle,
+                    attributes.as_ptr(),
+                )
+            };
+            if handle == EGL_NO_SURFACE {
+                return Err(self.client.failure("eglCreatePbufferSurface"));
+            }
+            Ok(Surface {
+                display: self.handle,
+                handle,
+            })
+        }
+
+        /// Makes the surface of an X window, in sRGB with `srgb`, and linear
+        /// without.
+        ///
+        /// # Safety
+        ///
+        /// `window` is a window of the display's X display, of the visual of
+        /// `config`, and it is destroyed only after the surface.
+        pub(super) unsafe fn create_window_surface(
+            &self,
+            config: &Config,
+            window: Window,
+            srgb: bool,
+        ) -> Result<Surface, PlatformError> {
+            if config.display != self.handle {
+                return Err(another_display("eglCreateWindowSurface"));
+            }
+            // An X window id is the native window of the X11 platform.
+            let native: EGLNativeWindowType = window as EGLNativeWindowType;
+            let srgb_list = [EGL_GL_COLORSPACE, EGL_GL_COLORSPACE_SRGB, EGL_NONE];
+            let attributes = if srgb {
+                srgb_list.as_ptr()
+            } else {
+                ptr::null()
+            };
+            // SAFETY: the display is initialized, the config is its own
+            // (checked above), the window is one of its X display's and of
+            // the config's visual (the caller), and the list, if any, ends
+            // with `EGL_NONE`.
+            let handle = unsafe {
+                (self.client.egl.eglCreateWindowSurface)(
+                    self.handle,
+                    config.handle,
+                    native,
+                    attributes,
+                )
+            };
+            if handle == EGL_NO_SURFACE {
+                return Err(self.client.failure("eglCreateWindowSurface"));
+            }
+            Ok(Surface {
+                display: self.handle,
+                handle,
+            })
+        }
+
+        /// Makes `context` current on this thread, drawing to and reading
+        /// from `surface`, or from no surface.
+        pub(super) fn make_current(
+            &self,
+            surface: Option<&Surface>,
+            context: &Context,
+        ) -> Result<(), PlatformError> {
+            if context.display != self.handle
+                || surface.is_some_and(|surface| surface.display != self.handle)
+            {
+                return Err(another_display("eglMakeCurrent"));
+            }
+            let surface = surface.map_or(EGL_NO_SURFACE, |surface| surface.handle);
+            // SAFETY: the display is initialized, and the surface (or
+            // `EGL_NO_SURFACE`, which EGL refuses where it is not allowed)
+            // and the context are its own (checked above). The context is
+            // current on no other thread: a `Context` is neither `Send` nor
+            // `Sync`, so it stays on the thread that made it.
+            let current = unsafe {
+                (self.client.egl.eglMakeCurrent)(self.handle, surface, surface, context.handle)
+            };
+            if current == EGL_FALSE {
+                return Err(self.client.failure("eglMakeCurrent"));
+            }
+            Ok(())
+        }
+
+        /// Releases the context current on this thread, if any. Logs a
+        /// failure, which leaves nothing to do.
+        pub(super) fn release_current(&self) {
+            // SAFETY: the display is initialized. With no surfaces and no
+            // context, this releases whatever is current on this thread.
+            let released = unsafe {
+                (self.client.egl.eglMakeCurrent)(
+                    self.handle,
+                    EGL_NO_SURFACE,
+                    EGL_NO_SURFACE,
+                    EGL_NO_CONTEXT,
+                )
+            };
+            if released == EGL_FALSE {
+                warn!(
+                    "could not release the OpenGL context: {}",
+                    self.client.failure("eglMakeCurrent")
+                );
+            }
+        }
+
+        /// Destroys a surface. Logs a failure, which leaves nothing to do.
+        pub(super) fn destroy_surface(&self, surface: Surface) {
+            if surface.display != self.handle {
+                warn!("left an EGL surface of another display alone");
+                return;
+            }
+            // SAFETY: the display is initialized, the surface is its own
+            // (checked above), and nothing uses it after this: it was taken.
+            // EGL destroys a surface that is still current once it is not.
+            let destroyed =
+                unsafe { (self.client.egl.eglDestroySurface)(self.handle, surface.handle) };
+            if destroyed == EGL_FALSE {
+                warn!(
+                    "could not destroy an EGL surface: {}",
+                    self.client.failure("eglDestroySurface")
+                );
+            }
+        }
+
+        /// Destroys a context. Logs a failure, which leaves nothing to do.
+        pub(super) fn destroy_context(&self, context: Context) {
+            if context.display != self.handle {
+                warn!("left an OpenGL context of another EGL display alone");
+                return;
+            }
+            // SAFETY: the display is initialized, the context is its own
+            // (checked above), and nothing uses it after this: it was taken.
+            // EGL destroys a context that is still current once it is not.
+            let destroyed =
+                unsafe { (self.client.egl.eglDestroyContext)(self.handle, context.handle) };
+            if destroyed == EGL_FALSE {
+                warn!(
+                    "could not destroy an OpenGL context: {}",
+                    self.client.failure("eglDestroyContext")
+                );
+            }
+        }
+
+        /// Shows the back buffer of a window's surface.
+        pub(super) fn swap_buffers(&self, surface: &Surface) -> Result<(), PlatformError> {
+            if surface.display != self.handle {
+                return Err(another_display("eglSwapBuffers"));
+            }
+            // SAFETY: the display is initialized, and the surface is its own
+            // (checked above).
+            let swapped = unsafe { (self.client.egl.eglSwapBuffers)(self.handle, surface.handle) };
+            if swapped == EGL_FALSE {
+                return Err(self.client.failure("eglSwapBuffers"));
+            }
+            Ok(())
+        }
+
+        /// Sets the swap interval of the surface of the context current on
+        /// this thread, if there is one. Returns whether EGL took it.
+        pub(super) fn set_swap_interval(&self, interval: EGLint) -> bool {
+            // SAFETY: the display is initialized, and the interval applies to
+            // the surface of the context current on this thread, if any.
+            let set = unsafe { (self.client.egl.eglSwapInterval)(self.handle, interval) };
+            set != EGL_FALSE
+        }
     }
 
-    /// Returns the display of Mesa's surfaceless platform, which needs no
-    /// display server.
-    fn surfaceless_display(&self) -> Result<EGLDisplay, PlatformError> {
-        let get_platform_display = self
-            .get_platform_display
-            .filter(|_| has_extension(&self.extensions, "EGL_MESA_platform_surfaceless"));
-        let Some(get_platform_display) = get_platform_display else {
-            return Err(PlatformError::GpuCallFailed {
-                call: "eglGetPlatformDisplay",
-                error: "the EGL library has no surfaceless platform \
-                        (EGL_MESA_platform_surfaceless)"
-                    .to_string(),
-            });
-        };
-        // SAFETY: the surfaceless platform takes `EGL_DEFAULT_DISPLAY` as its
-        // native display, and the attribute list may be null.
-        let display = unsafe {
-            get_platform_display(
-                EGL_PLATFORM_SURFACELESS_MESA,
-                EGL_DEFAULT_DISPLAY,
-                ptr::null(),
-            )
-        };
-        if display == EGL_NO_DISPLAY {
-            return Err(self.failure("eglGetPlatformDisplay"));
+    impl Drop for EglDisplay {
+        fn drop(&mut self) {
+            if !self.terminate {
+                return;
+            }
+            // SAFETY: the display is initialized, its X display is still open
+            // (the caller of `x11`), and nothing uses it after this.
+            let terminated = unsafe { (self.client.egl.eglTerminate)(self.handle) };
+            if terminated == EGL_FALSE {
+                warn!(
+                    "could not terminate the EGL display: {}",
+                    self.client.failure("eglTerminate")
+                );
+            }
         }
-        Ok(display)
     }
 
-    /// Initializes a display, or finds it initialized, and reads its version
-    /// and extensions.
-    fn initialize(&self, handle: EGLDisplay) -> Result<DisplayInfo, PlatformError> {
-        let (mut major, mut minor) = (0, 0);
-        // SAFETY: the display came from `eglGetPlatformDisplay` or
-        // `eglGetDisplay`, and the version goes to two live `EGLint`s.
-        let initialized =
-            unsafe { (self.egl.eglInitialize)(handle, &raw mut major, &raw mut minor) };
-        if initialized == EGL_FALSE {
-            return Err(self.failure("eglInitialize"));
-        }
-        // SAFETY: the display is initialized.
-        let extensions = unsafe { (self.egl.eglQueryString)(handle, EGL_EXTENSIONS) };
-        let extensions = if extensions.is_null() {
-            String::new()
-        } else {
-            // SAFETY: EGL returned a NUL-terminated string, which lives until
-            // the display is terminated. It is copied here.
-            let extensions = unsafe { CStr::from_ptr(extensions) };
-            extensions.to_string_lossy().into_owned()
-        };
-        Ok(DisplayInfo {
-            handle,
-            version: (major, minor),
-            extensions,
-        })
-    }
+    /// The checks of the handles, on Mesa's surfaceless display, with handles
+    /// of another display made up here: each is refused before EGL sees it.
+    #[cfg(all(test, feature = "headless-test"))]
+    mod tests {
+        use nadir_core::log;
 
-    /// Returns the first config, in EGL's order, that draws OpenGL to
-    /// surfaces of `surface_type`, has exactly 8 bits each of red, green and
-    /// blue, and that `accept` takes.
-    fn choose_config(
-        &self,
-        display: EGLDisplay,
-        surface_type: EGLint,
-        accept: impl Fn(&ConfigRecord) -> bool,
-    ) -> Result<(EGLConfig, ConfigRecord), PlatformError> {
-        // EGL_ALPHA_SIZE stays out: asking for alpha would make EGL put
-        // configs with alpha first, whose windows a compositor blends with
-        // what is behind them.
-        let attributes = [
-            EGL_SURFACE_TYPE,
-            surface_type,
-            EGL_RENDERABLE_TYPE,
-            EGL_OPENGL_BIT,
-            EGL_RED_SIZE,
-            8,
-            EGL_GREEN_SIZE,
-            8,
-            EGL_BLUE_SIZE,
-            8,
-            EGL_NONE,
-        ];
-        let mut count = 0;
-        // SAFETY: the display is initialized, the list ends with `EGL_NONE`,
-        // and with no array EGL only writes the count, to a live `EGLint`.
-        let chosen = unsafe {
-            (self.egl.eglChooseConfig)(
-                display,
-                attributes.as_ptr(),
-                ptr::null_mut(),
-                0,
-                &raw mut count,
-            )
-        };
-        if chosen == EGL_FALSE {
-            return Err(self.failure("eglChooseConfig"));
-        }
-        let mut configs: Vec<EGLConfig> =
-            vec![ptr::null_mut(); usize::try_from(count).unwrap_or(0)];
-        // The length came from an `EGLint`.
-        let room = EGLint::try_from(configs.len()).unwrap_or(0);
-        // SAFETY: as above, and the array has room for `room` configs.
-        let chosen = unsafe {
-            (self.egl.eglChooseConfig)(
-                display,
-                attributes.as_ptr(),
-                configs.as_mut_ptr(),
-                room,
-                &raw mut count,
-            )
-        };
-        if chosen == EGL_FALSE {
-            return Err(self.failure("eglChooseConfig"));
-        }
-        configs.truncate(usize::try_from(count).unwrap_or(0));
-        let mut records = Vec::with_capacity(configs.len());
-        for &config in &configs {
-            records.push(ConfigRecord {
-                red: self.attribute(display, config, EGL_RED_SIZE)?,
-                green: self.attribute(display, config, EGL_GREEN_SIZE)?,
-                blue: self.attribute(display, config, EGL_BLUE_SIZE)?,
-                visual: self.attribute(display, config, EGL_NATIVE_VISUAL_ID)?,
-            });
-        }
-        let index = pick(&records, accept).ok_or(PlatformError::NoGlConfig)?;
-        Ok((configs[index], records[index]))
-    }
+        use super::*;
 
-    /// Reads an attribute of a config.
-    fn attribute(
-        &self,
-        display: EGLDisplay,
-        config: EGLConfig,
-        attribute: EGLint,
-    ) -> Result<EGLint, PlatformError> {
-        let mut value = 0;
-        // SAFETY: the display is initialized, the config is one of its own,
-        // and the value goes to a live `EGLint`.
-        let read =
-            unsafe { (self.egl.eglGetConfigAttrib)(display, config, attribute, &raw mut value) };
-        if read == EGL_FALSE {
-            return Err(self.failure("eglGetConfigAttrib"));
+        /// A display handle that no display has.
+        fn elsewhere() -> EGLDisplay {
+            NonNull::dangling().as_ptr()
         }
-        Ok(value)
-    }
 
-    /// Makes an OpenGL 3.3 core context of a config.
-    fn create_context(
-        &self,
-        display: &DisplayInfo,
-        config: EGLConfig,
-    ) -> Result<EGLContext, PlatformError> {
-        // Before EGL 1.5, only `EGL_KHR_create_context` can ask for a version
-        // of desktop OpenGL.
-        if display.version < (1, 5) && !has_extension(&display.extensions, "EGL_KHR_create_context")
-        {
-            return Err(PlatformError::GlTooOld { found: None });
+        fn refused(call: &'static str) -> PlatformError {
+            PlatformError::GpuCallFailed {
+                call,
+                error: "a handle of another EGL display".to_string(),
+            }
         }
-        // SAFETY: `eglBindAPI` takes a value, and sets the API of this thread.
-        let bound = unsafe { (self.egl.eglBindAPI)(EGL_OPENGL_API) };
-        if bound == EGL_FALSE {
-            // The display has no desktop OpenGL.
-            return Err(PlatformError::GlTooOld { found: None });
-        }
-        let attributes = [
-            EGL_CONTEXT_MAJOR_VERSION,
-            GL_REQUIRED.0,
-            EGL_CONTEXT_MINOR_VERSION,
-            GL_REQUIRED.1,
-            EGL_CONTEXT_OPENGL_PROFILE_MASK,
-            EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
-            EGL_NONE,
-        ];
-        // SAFETY: the display is initialized, the config is its own, there is
-        // no context to share objects with, and the list ends with
-        // `EGL_NONE`.
-        let context = unsafe {
-            (self.egl.eglCreateContext)(display.handle, config, EGL_NO_CONTEXT, attributes.as_ptr())
-        };
-        if context == EGL_NO_CONTEXT {
-            // SAFETY: `eglGetError` takes nothing.
-            let code = unsafe { (self.egl.eglGetError)() };
-            return Err(match code {
-                // The driver has no such version or profile.
-                EGL_BAD_MATCH | EGL_BAD_ATTRIBUTE => PlatformError::GlTooOld { found: None },
-                _ => PlatformError::GpuCallFailed {
-                    call: "eglCreateContext",
-                    error: error_text(code),
-                },
-            });
-        }
-        Ok(context)
-    }
 
-    /// Releases the context current on this thread, if any. Logs a failure,
-    /// which leaves nothing to do.
-    fn release_current(&self, display: EGLDisplay) {
-        // SAFETY: the display is initialized. With no surfaces and no
-        // context, this releases whatever is current on this thread, which
-        // is ours by the claim.
-        let released = unsafe {
-            (self.egl.eglMakeCurrent)(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)
-        };
-        if released == EGL_FALSE {
-            warn!(
-                "could not release the OpenGL context: {}",
-                self.failure("eglMakeCurrent")
+        fn surfaceless() -> (EglDisplay, Config) {
+            let client = Client::load().unwrap_or_else(|error| panic!("{error}"));
+            let display = EglDisplay::surfaceless(client).unwrap_or_else(|error| panic!("{error}"));
+            let (config, _) = display
+                .choose_config(EGL_PBUFFER_BIT, |_| true)
+                .unwrap_or_else(|error| panic!("{error}"));
+            (display, config)
+        }
+
+        #[test]
+        fn a_config_of_another_display_is_refused() {
+            let (display, config) = surfaceless();
+            let other = Config {
+                display: elsewhere(),
+                ..config
+            };
+            assert_eq!(
+                display.attribute(&other, EGL_RED_SIZE),
+                Err(refused("eglGetConfigAttrib"))
             );
-        }
-    }
-
-    /// Destroys a surface. Logs a failure, which leaves nothing to do.
-    fn destroy_surface(&self, display: EGLDisplay, surface: EGLSurface) {
-        // SAFETY: the display is initialized, and the surface is one of its
-        // own, current nowhere and not used after this.
-        let destroyed = unsafe { (self.egl.eglDestroySurface)(display, surface) };
-        if destroyed == EGL_FALSE {
-            warn!(
-                "could not destroy an EGL surface: {}",
-                self.failure("eglDestroySurface")
+            assert_eq!(
+                display.create_context(&other).err(),
+                Some(refused("eglCreateContext"))
             );
-        }
-    }
-
-    /// Destroys a context. Logs a failure, which leaves nothing to do.
-    fn destroy_context(&self, display: EGLDisplay, context: EGLContext) {
-        // SAFETY: the display is initialized, and the context is one of its
-        // own, current nowhere and not used after this.
-        let destroyed = unsafe { (self.egl.eglDestroyContext)(display, context) };
-        if destroyed == EGL_FALSE {
-            warn!(
-                "could not destroy an OpenGL context: {}",
-                self.failure("eglDestroyContext")
+            assert_eq!(
+                display.create_pbuffer(&other).err(),
+                Some(refused("eglCreatePbufferSurface"))
             );
+            // The display's own is taken.
+            assert_eq!(display.attribute(&config, EGL_RED_SIZE), Ok(8));
+        }
+
+        #[test]
+        fn a_surface_or_context_of_another_display_is_refused_and_left_alone() {
+            let (display, config) = surfaceless();
+            let context = display
+                .create_context(&config)
+                .unwrap_or_else(|error| panic!("{error}"));
+            let pbuffer = display
+                .create_pbuffer(&config)
+                .unwrap_or_else(|error| panic!("{error}"));
+            let other_context = Context {
+                display: elsewhere(),
+                handle: context.handle,
+            };
+            let other_pbuffer = Surface {
+                display: elsewhere(),
+                handle: pbuffer.handle,
+            };
+            assert_eq!(
+                display.make_current(None, &other_context),
+                Err(refused("eglMakeCurrent"))
+            );
+            assert_eq!(
+                display.make_current(Some(&other_pbuffer), &context),
+                Err(refused("eglMakeCurrent"))
+            );
+            assert_eq!(
+                display.swap_buffers(&other_pbuffer),
+                Err(refused("eglSwapBuffers"))
+            );
+            display.destroy_surface(other_pbuffer);
+            display.destroy_context(other_context);
+            let lines = log::tail(log::RING_CAPACITY);
+            for left in [
+                "left an EGL surface of another display alone",
+                "left an OpenGL context of another EGL display alone",
+            ] {
+                assert!(lines.iter().any(|line| line.contains(left)), "{lines:?}");
+            }
+            // The display's own were left alone, and work.
+            assert_eq!(display.make_current(Some(&pbuffer), &context), Ok(()));
+            display.release_current();
+            display.destroy_surface(pbuffer);
+            display.destroy_context(context);
         }
     }
 }
@@ -461,15 +826,7 @@ fn query_client(egl: &Egl, name: EGLint) -> Option<String> {
     Some(text.to_string_lossy().into_owned())
 }
 
-/// An initialized display, with its version and extensions.
-struct DisplayInfo {
-    handle: EGLDisplay,
-    version: (EGLint, EGLint),
-    /// Separated by spaces.
-    extensions: String,
-}
-
-/// What [`Client::choose_config`] reads of a config.
+/// What `EglDisplay::choose_config` reads of a config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ConfigRecord {
     red: EGLint,
@@ -514,10 +871,8 @@ impl GlLookup {
             }
         }
         let libopengl = self.libopengl.get_or_init(|| {
-            // SAFETY: libOpenGL is libglvnd's dispatch library, a system
-            // library that is sound to load into any process. Its functions
-            // call into the context current on the thread.
-            unsafe { Library::open(LIBOPENGL) }.ok()
+            // Its functions call into the context current on the thread.
+            Library::system(System::OpenGl).ok()
         });
         libopengl
             .as_ref()
@@ -604,12 +959,12 @@ fn interval_supported(interval: i32, (min, max): (EGLint, EGLint)) -> bool {
 
 /// An offscreen OpenGL context: see [`HeadlessGl`](crate::HeadlessGl).
 pub(crate) struct Headless {
-    client: Client,
-    display: EGLDisplay,
-    /// The 1 by 1 pbuffer that the context is current with, or
-    /// `EGL_NO_SURFACE` if it needs none.
-    pbuffer: EGLSurface,
-    context: EGLContext,
+    /// Never terminated: see the module documentation.
+    display: EglDisplay,
+    /// The 1 by 1 pbuffer that the context is current with, if it needs one.
+    pbuffer: Option<Surface>,
+    /// Taken only by `drop`.
+    context: Option<Context>,
     lookup: GlLookup,
     // Declared last, so that the claim is given up after the context is
     // gone.
@@ -621,48 +976,28 @@ impl Headless {
     /// thread.
     pub(crate) fn new() -> Result<Self, PlatformError> {
         let claim = Claim::take()?;
-        let client = Client::load()?;
-        let handle = client.surfaceless_display()?;
-        // Never terminated: see the module documentation.
-        let display = client.initialize(handle)?;
-        let (config, _) = client.choose_config(handle, EGL_PBUFFER_BIT, |_| true)?;
-        let context = client.create_context(&display, config)?;
-        let lookup = GlLookup::new(&client);
-        // From here on, dropping `headless` destroys the context.
+        let display = EglDisplay::surfaceless(Client::load()?)?;
+        let (config, _) = display.choose_config(EGL_PBUFFER_BIT, |_| true)?;
+        let context = display.create_context(&config)?;
+        let lookup = GlLookup::new(display.client());
         let mut headless = Self {
-            client,
-            display: handle,
-            pbuffer: EGL_NO_SURFACE,
-            context,
+            display,
+            pbuffer: None,
+            context: None,
             lookup,
             claim,
         };
-        if !has_extension(&display.extensions, "EGL_KHR_surfaceless_context") {
-            let attributes = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
-            // SAFETY: the display is initialized, the config is its own, and
-            // the list ends with `EGL_NONE`.
-            let pbuffer = unsafe {
-                (headless.client.egl.eglCreatePbufferSurface)(handle, config, attributes.as_ptr())
-            };
-            if pbuffer == EGL_NO_SURFACE {
-                return Err(headless.client.failure("eglCreatePbufferSurface"));
-            }
-            headless.pbuffer = pbuffer;
+        // From here on, dropping `headless` destroys the context.
+        let context = headless.context.insert(context);
+        if !headless
+            .display
+            .has_extension("EGL_KHR_surfaceless_context")
+        {
+            headless.pbuffer = Some(headless.display.create_pbuffer(&config)?);
         }
-        // SAFETY: the display is initialized, and the surface (or
-        // `EGL_NO_SURFACE`, which the display allows) and the context are its
-        // own. Nothing of ours is current on this thread: the claim.
-        let current = unsafe {
-            (headless.client.egl.eglMakeCurrent)(
-                handle,
-                headless.pbuffer,
-                headless.pbuffer,
-                headless.context,
-            )
-        };
-        if current == EGL_FALSE {
-            return Err(headless.client.failure("eglMakeCurrent"));
-        }
+        headless
+            .display
+            .make_current(headless.pbuffer.as_ref(), context)?;
         let strings = check_context(|name| headless.get_proc_address(name))?;
         debug!(
             "made an offscreen OpenGL context: {} on {}",
@@ -673,7 +1008,7 @@ impl Headless {
 
     /// Returns the GL function called `name`, or null.
     pub(crate) fn get_proc_address(&self, name: &CStr) -> *const c_void {
-        self.lookup.get(&self.client.egl, name)
+        self.lookup.get(&self.display.client().egl, name)
     }
 
     /// The id of the context, current while it exists.
@@ -684,11 +1019,13 @@ impl Headless {
 
 impl Drop for Headless {
     fn drop(&mut self) {
-        self.client.release_current(self.display);
-        if self.pbuffer != EGL_NO_SURFACE {
-            self.client.destroy_surface(self.display, self.pbuffer);
+        self.display.release_current();
+        if let Some(pbuffer) = self.pbuffer.take() {
+            self.display.destroy_surface(pbuffer);
         }
-        self.client.destroy_context(self.display, self.context);
+        if let Some(context) = self.context.take() {
+            self.display.destroy_context(context);
+        }
         // The display stays initialized: see the module documentation.
     }
 }
@@ -703,17 +1040,17 @@ impl Drop for Headless {
 /// config: [`WindowGl::open`] chooses the config, and
 /// [`WindowGl::make_current`] makes the surface and the context.
 pub(super) struct WindowGl {
-    client: Client,
-    display: DisplayInfo,
-    config: EGLConfig,
+    /// Terminated when it is dropped, after `drop` has released the rest.
+    display: EglDisplay,
+    config: Config,
     /// The X visual of the config.
     visual: VisualID,
     /// The smallest and largest swap intervals of the config.
     swap_range: (EGLint, EGLint),
-    /// `EGL_NO_SURFACE` until `make_current`, and after `release`.
-    surface: EGLSurface,
-    /// `EGL_NO_CONTEXT` until `make_current`, and after `release`.
-    context: EGLContext,
+    /// `None` until `make_current`, and after `release`.
+    surface: Option<Surface>,
+    /// `None` until `make_current`, and after `release`.
+    context: Option<Context>,
     lookup: GlLookup,
     // Declared last, so that the claim is given up after the context is
     // gone.
@@ -734,35 +1071,30 @@ impl WindowGl {
         accept_visual: impl Fn(VisualID) -> bool,
     ) -> Result<Self, PlatformError> {
         let claim = Claim::take()?;
-        let client = Client::load()?;
-        // SAFETY: the caller keeps the display open while this value exists,
-        // and the EGL display is not used after it.
-        let handle = unsafe { client.x11_display(x_display) }?;
-        let display = client.initialize(handle)?;
-        // From here on, dropping `gl` terminates the display.
-        let mut gl = Self {
-            lookup: GlLookup::new(&client),
-            client,
-            display,
-            config: ptr::null_mut(),
-            visual: 0,
-            swap_range: (0, 0),
-            surface: EGL_NO_SURFACE,
-            context: EGL_NO_CONTEXT,
-            claim,
-        };
-        let (config, record) = gl.client.choose_config(handle, EGL_WINDOW_BIT, |record| {
+        // SAFETY: the caller keeps the X display open until this value, and
+        // with it the EGL display, is dropped.
+        let display = unsafe { EglDisplay::x11(Client::load()?, x_display) }?;
+        // From here on, dropping `display` terminates it.
+        let (config, record) = display.choose_config(EGL_WINDOW_BIT, |record| {
             VisualID::try_from(record.visual)
                 .is_ok_and(|visual| visual != 0 && accept_visual(visual))
         })?;
-        gl.config = config;
         // `choose_config` took only configs with a visual id that converts.
-        gl.visual = VisualID::try_from(record.visual).unwrap_or(0);
-        gl.swap_range = (
-            gl.client.attribute(handle, config, EGL_MIN_SWAP_INTERVAL)?,
-            gl.client.attribute(handle, config, EGL_MAX_SWAP_INTERVAL)?,
+        let visual = VisualID::try_from(record.visual).unwrap_or(0);
+        let swap_range = (
+            display.attribute(&config, EGL_MIN_SWAP_INTERVAL)?,
+            display.attribute(&config, EGL_MAX_SWAP_INTERVAL)?,
         );
-        Ok(gl)
+        Ok(Self {
+            lookup: GlLookup::new(display.client()),
+            display,
+            config,
+            visual,
+            swap_range,
+            surface: None,
+            context: None,
+            claim,
+        })
     }
 
     /// The X visual that the window must have.
@@ -784,55 +1116,36 @@ impl WindowGl {
         window: Window,
         vsync: bool,
     ) -> Result<(), PlatformError> {
-        let handle = self.display.handle;
-        // An X window id is the native window of the X11 platform.
-        let native: EGLNativeWindowType = window as EGLNativeWindowType;
         // ADR-0013: blend in linear space, which needs an sRGB framebuffer.
-        let srgb_list = [EGL_GL_COLORSPACE, EGL_GL_COLORSPACE_SRGB, EGL_NONE];
         let mut colorspace = "linear";
-        if self.display.version >= (1, 5)
-            || has_extension(&self.display.extensions, "EGL_KHR_gl_colorspace")
-        {
-            // SAFETY: the display is initialized, the config is its own, the
-            // window is one of its X display's and of the config's visual
-            // (the caller), and the list ends with `EGL_NONE`.
-            let surface = unsafe {
-                (self.client.egl.eglCreateWindowSurface)(
-                    handle,
-                    self.config,
-                    native,
-                    srgb_list.as_ptr(),
-                )
-            };
-            if surface == EGL_NO_SURFACE {
-                warn!(
-                    "could not make an sRGB window surface, so it is linear: {}",
-                    self.client.failure("eglCreateWindowSurface")
-                );
-            } else {
-                self.surface = surface;
-                colorspace = "sRGB";
+        if self.display.version() >= (1, 5) || self.display.has_extension("EGL_KHR_gl_colorspace") {
+            // SAFETY: the window is one of the X display's, of the config's
+            // visual, and is destroyed only after the surface (the caller).
+            match unsafe {
+                self.display
+                    .create_window_surface(&self.config, window, true)
+            } {
+                Ok(surface) => {
+                    self.surface = Some(surface);
+                    colorspace = "sRGB";
+                }
+                Err(error) => {
+                    warn!("could not make an sRGB window surface, so it is linear: {error}");
+                }
             }
         }
-        if self.surface == EGL_NO_SURFACE {
-            // SAFETY: as above, with no attributes.
+        if self.surface.is_none() {
+            // SAFETY: as above.
             let surface = unsafe {
-                (self.client.egl.eglCreateWindowSurface)(handle, self.config, native, ptr::null())
-            };
-            if surface == EGL_NO_SURFACE {
-                return Err(self.client.failure("eglCreateWindowSurface"));
-            }
-            self.surface = surface;
+                self.display
+                    .create_window_surface(&self.config, window, false)
+            }?;
+            self.surface = Some(surface);
         }
-        self.context = self.client.create_context(&self.display, self.config)?;
-        // SAFETY: the display is initialized, and the surface and the context
-        // are its own. Nothing of ours is current on this thread: the claim.
-        let current = unsafe {
-            (self.client.egl.eglMakeCurrent)(handle, self.surface, self.surface, self.context)
-        };
-        if current == EGL_FALSE {
-            return Err(self.client.failure("eglMakeCurrent"));
-        }
+        let context = self
+            .context
+            .insert(self.display.create_context(&self.config)?);
+        self.display.make_current(self.surface.as_ref(), context)?;
         let strings = check_context(|name| self.get_proc_address(name))?;
         let interval = i32::from(vsync);
         if !self.set_swap_interval(interval) {
@@ -851,24 +1164,21 @@ impl WindowGl {
     /// Releases the context, and destroys it and the window's surface, so
     /// that the window can be destroyed. Does nothing the second time.
     pub(super) fn release(&mut self) {
-        let handle = self.display.handle;
-        if self.surface == EGL_NO_SURFACE && self.context == EGL_NO_CONTEXT {
+        if self.surface.is_none() && self.context.is_none() {
             return;
         }
-        self.client.release_current(handle);
-        if self.surface != EGL_NO_SURFACE {
-            self.client.destroy_surface(handle, self.surface);
-            self.surface = EGL_NO_SURFACE;
+        self.display.release_current();
+        if let Some(surface) = self.surface.take() {
+            self.display.destroy_surface(surface);
         }
-        if self.context != EGL_NO_CONTEXT {
-            self.client.destroy_context(handle, self.context);
-            self.context = EGL_NO_CONTEXT;
+        if let Some(context) = self.context.take() {
+            self.display.destroy_context(context);
         }
     }
 
     /// Returns the GL function called `name`, or null.
     pub(super) fn get_proc_address(&self, name: &CStr) -> *const c_void {
-        self.lookup.get(&self.client.egl, name)
+        self.lookup.get(&self.display.client().egl, name)
     }
 
     /// The id of the context. It is current from `make_current` until this
@@ -879,14 +1189,14 @@ impl WindowGl {
 
     /// Shows the back buffer.
     pub(super) fn swap_buffers(&self) -> Result<(), PlatformError> {
-        // SAFETY: the display is initialized, and the surface is its own. If
-        // it was released, the surface is `EGL_NO_SURFACE`, and EGL fails.
-        let swapped =
-            unsafe { (self.client.egl.eglSwapBuffers)(self.display.handle, self.surface) };
-        if swapped == EGL_FALSE {
-            return Err(self.client.failure("eglSwapBuffers"));
+        match &self.surface {
+            Some(surface) => self.display.swap_buffers(surface),
+            // Released, or not made yet: what EGL says of `EGL_NO_SURFACE`.
+            None => Err(PlatformError::GpuCallFailed {
+                call: "eglSwapBuffers",
+                error: error_text(EGL_BAD_SURFACE),
+            }),
         }
-        Ok(())
     }
 
     /// Sets the swap interval, if the config allows it: see
@@ -894,28 +1204,14 @@ impl WindowGl {
     pub(super) fn set_swap_interval(&self, interval: i32) -> bool {
         // EGL would take any interval, and quietly use the nearest one it
         // allows.
-        if !interval_supported(interval, self.swap_range) {
-            return false;
-        }
-        // SAFETY: the display is initialized, and the interval applies to the
-        // surface of the context current on this thread, if any.
-        let set = unsafe { (self.client.egl.eglSwapInterval)(self.display.handle, interval) };
-        set != EGL_FALSE
+        interval_supported(interval, self.swap_range) && self.display.set_swap_interval(interval)
     }
 }
 
 impl Drop for WindowGl {
     fn drop(&mut self) {
+        // The display, dropped after this, terminates itself.
         self.release();
-        // SAFETY: the display is initialized, its X display is still open
-        // (the caller of `open`), and nothing uses it after this.
-        let terminated = unsafe { (self.client.egl.eglTerminate)(self.display.handle) };
-        if terminated == EGL_FALSE {
-            warn!(
-                "could not terminate the EGL display: {}",
-                self.client.failure("eglTerminate")
-            );
-        }
     }
 }
 

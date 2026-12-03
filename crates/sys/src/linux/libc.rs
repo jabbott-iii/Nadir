@@ -162,6 +162,11 @@ pub const EAGAIN: c_int = 11;
 /// `asm-generic/errno-base.h`: `#define ENODEV 19 /* No such device */`
 pub const ENODEV: c_int = 19;
 
+/// Invalid argument: an ALSA write whose frames are not the stream's own
+/// number of channels is refused with it, negated.
+/// `asm-generic/errno-base.h`: `#define EINVAL 22 /* Invalid argument */`
+pub const EINVAL: c_int = 22;
+
 /// Broken pipe: for an ALSA stream, an underrun, when the device ran out of
 /// samples (`snd_pcm_writei` returns it negated).
 /// `asm-generic/errno-base.h`: `#define EPIPE 32 /* Broken pipe */`

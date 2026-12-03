@@ -24,6 +24,7 @@ use core::str;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::env;
 use std::ffi::OsStr;
+use std::sync::Once;
 
 use nadir_core::UVec2;
 use nadir_core::log::{debug, warn};
@@ -34,18 +35,14 @@ use nadir_sys::linux::x11::{
     self as xlib, AllocNone, Atom, CWBackPixel, CWBorderPixel, CWColormap, ClientMessage, Colormap,
     Cursor, Display, False, InputOutput, PropModeReplace, Status, True, VisualID, VisualIDMask,
     Window, XClientMessageData, XClientMessageEvent, XColor, XEvent, XICRec, XIM, XIMCallback,
-    XIMPreeditNothing, XIMRec, XIMStatusNothing, XNClientWindow, XNDestroyCallback, XNFilterEvents,
-    XNFocusWindow, XNInputStyle, XPointer, XSetWindowAttributes, XSizeHints, XVisualInfo, Xlib,
+    XIMPreeditNothing, XIMRec, XIMStatusNothing, XKeyEvent, XNClientWindow, XNDestroyCallback,
+    XNFilterEvents, XNFocusWindow, XNInputStyle, XPointer, XSetWindowAttributes, XSizeHints,
+    XVisualInfo, Xlib,
 };
 
-use super::super::library::Library;
+use super::super::library::{Library, System};
+use super::input::RawEvent;
 use crate::PlatformError;
-
-/// The file name of Xlib, for the loader.
-const XLIB: &CStr = c"libX11.so.6";
-
-/// The file name of Xlib, for messages.
-const XLIB_NAME: &str = "libX11.so.6";
 
 /// The bytes a key press's text is looked up in, at first. A longer text,
 /// which an input method can commit at once, makes it grow.
@@ -70,39 +67,65 @@ static TEXT_INPUT_TAKEN: AtomicBool = AtomicBool::new(false);
 struct TextInput {
     im: NonNull<XIMRec>,
     ic: NonNull<XICRec>,
-    /// Set by the input method's destroy callback when it stopped working:
-    /// Xlib has then freed it and its context, which must be neither used
-    /// nor freed again. Made by [`new_flag`], the callback's data, and freed
-    /// by [`free_flag`] only when this is dropped: in
+    /// The input method's flag, freed in
     /// [`Connection::close_text_input`], once the input method is closed,
     /// or lost, and cannot call back any more.
-    lost: NonNull<Cell<bool>>,
+    lost: LostFlag,
 }
 
 impl TextInput {
     /// Whether the input method stopped working.
     fn is_lost(&self) -> bool {
-        // SAFETY: the flag is freed only when this value goes, and only
-        // shared references to it are made, on this thread.
-        unsafe { self.lost.as_ref() }.get()
+        self.lost.get()
     }
 }
 
-/// A flag for an input method's destroy callback, on the heap, where its
-/// address does not change.
-fn new_flag() -> NonNull<Cell<bool>> {
-    NonNull::from(Box::leak(Box::new(Cell::new(false))))
-}
+/// The flag that an input method's destroy callback, [`input_method_lost`],
+/// sets when the input method stops working: Xlib has then freed it and
+/// its contexts, which must be neither used nor freed again. It lives on
+/// the heap, where its address, the callback's data, does not change.
+///
+/// It holds a raw pointer, so it is neither `Send` nor `Sync`: it stays on
+/// the display's thread, where the callback runs.
+struct LostFlag(NonNull<Cell<bool>>);
 
-/// Frees a flag of [`new_flag`].
-///
-/// # Safety
-///
-/// No input method calls back with it any more: it was closed, or it was
-/// lost, after which Xlib does not call the callback again.
-unsafe fn free_flag(flag: NonNull<Cell<bool>>) {
-    // SAFETY: the flag came from a box, and nothing uses it after this.
-    drop(unsafe { Box::from_raw(flag.as_ptr()) });
+impl LostFlag {
+    /// A flag that is not set.
+    fn new() -> Self {
+        Self(NonNull::from(Box::leak(Box::new(Cell::new(false)))))
+    }
+
+    /// The callback's data: the flag's address.
+    fn client_data(&self) -> XPointer {
+        self.0.as_ptr().cast::<c_char>()
+    }
+
+    /// Whether the input method stopped working.
+    fn get(&self) -> bool {
+        // SAFETY: the flag is freed only by `free`, which takes this value,
+        // and only shared references to it are made, on this thread.
+        unsafe { self.0.as_ref() }.get()
+    }
+
+    /// Calls `close`, which closes the input method, unless the input
+    /// method stopped working, which closed it already: closing it again
+    /// would free it twice.
+    fn close_unless_lost(&self, close: impl FnOnce()) {
+        if !self.get() {
+            close();
+        }
+    }
+
+    /// Frees the flag.
+    ///
+    /// # Safety
+    ///
+    /// No input method calls back with it any more: it was closed, or it
+    /// was lost, after which Xlib does not call the callback again.
+    unsafe fn free(self) {
+        // SAFETY: the flag came from a box, and nothing uses it after this.
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
+    }
 }
 
 /// An open connection to the X server.
@@ -141,18 +164,16 @@ impl Connection {
             return Err(error);
         }
 
-        // SAFETY: Xlib is a system library that is sound to load into any
-        // process.
         let library =
-            unsafe { Library::open(XLIB) }.map_err(|reason| PlatformError::LibraryNotFound {
-                library: XLIB_NAME,
+            Library::system(System::Xlib).map_err(|reason| PlatformError::LibraryNotFound {
+                library: System::Xlib.name(),
                 reason,
             })?;
         // SAFETY: the library is Xlib, which defines these functions as its
         // headers declare them, and a `Library` is never unloaded.
         let xlib =
             unsafe { Xlib::load(&library) }.map_err(|missing| PlatformError::MissingSymbols {
-                library: XLIB_NAME,
+                library: System::Xlib.name(),
                 symbols: missing.names,
             })?;
 
@@ -176,6 +197,14 @@ impl Connection {
     /// The display, for EGL. It is open for as long as this value exists.
     pub(super) fn display(&self) -> NonNull<Display> {
         self.display
+    }
+
+    /// The display, as Xlib's safe functions take it.
+    fn as_display(&self) -> &Display {
+        // SAFETY: the display is open until `drop`, which cannot run while
+        // `self` is borrowed. `Connection` is not `Send`, so this is the
+        // thread that opened the display and makes its calls.
+        unsafe { self.display.as_ref() }
     }
 
     /// Returns the depth and class of the visual `id`, or `None` if the
@@ -232,8 +261,7 @@ impl Connection {
 
     /// Returns the root window of the default screen.
     pub(super) fn root(&self) -> Window {
-        // SAFETY: the display is open.
-        let screen = unsafe { (self.xlib.XDefaultScreen)(self.display.as_ptr()) };
+        let screen = (self.xlib.XDefaultScreen)(self.as_display());
         // SAFETY: the display is open, and Xlib just gave this screen number.
         unsafe { (self.xlib.XRootWindow)(self.display.as_ptr(), screen) }
     }
@@ -252,8 +280,7 @@ impl Connection {
     /// Returns the user's X resources, as they were when the display was
     /// opened.
     pub(super) fn resources(&self) -> Option<String> {
-        // SAFETY: the display is open.
-        let text = unsafe { (self.xlib.XResourceManagerString)(self.display.as_ptr()) };
+        let text = (self.xlib.XResourceManagerString)(self.as_display());
         if text.is_null() {
             return None;
         }
@@ -345,14 +372,14 @@ impl Connection {
 
     /// Shows a window.
     pub(super) fn map_window(&self, window: Window) {
-        // SAFETY: the display is open. Xlib gives the result no meaning.
-        unsafe { (self.xlib.XMapWindow)(self.display.as_ptr(), window) };
+        // Xlib gives the result no meaning.
+        (self.xlib.XMapWindow)(self.as_display(), window);
     }
 
     /// Chooses which events the server reports for a window.
     pub(super) fn select_input(&self, window: Window, event_mask: c_long) {
-        // SAFETY: the display is open. Xlib gives the result no meaning.
-        unsafe { (self.xlib.XSelectInput)(self.display.as_ptr(), window, event_mask) };
+        // Xlib gives the result no meaning.
+        (self.xlib.XSelectInput)(self.as_display(), window, event_mask);
     }
 
     /// Tells the window manager which messages it may send the window.
@@ -437,20 +464,17 @@ impl Connection {
     /// Returns how many events are waiting, after sending every queued
     /// request if none are. Does not block.
     pub(super) fn pending(&self) -> c_int {
-        // SAFETY: the display is open.
-        unsafe { (self.xlib.XPending)(self.display.as_ptr()) }
+        (self.xlib.XPending)(self.as_display())
     }
 
     /// Removes the next event from the queue, waiting for one if the queue
     /// is empty.
-    ///
-    /// In the event returned, the member that its type selects is the one
-    /// the server filled in, which is what `Incoming::decode` requires.
-    pub(super) fn next_event(&self) -> XEvent {
-        let mut event = XEvent { pad: [0; 24] };
-        // SAFETY: the display is open, and `event` is a live `XEvent`, which
-        // has room for any event. Xlib gives the result no meaning.
-        unsafe { (self.xlib.XNextEvent)(self.display.as_ptr(), &raw mut event) };
+    pub(super) fn next_event(&self) -> RawEvent {
+        let mut event = RawEvent::new();
+        // SAFETY: the display is open, and `event` has the size and
+        // alignment of an `XEvent`, which has room for any event. Xlib gives
+        // the result no meaning.
+        unsafe { (self.xlib.XNextEvent)(self.display.as_ptr(), event.as_mut_ptr()) };
         event
     }
 
@@ -575,14 +599,14 @@ impl Connection {
 
     /// Shows `cursor` while the pointer is over a window.
     pub(super) fn define_cursor(&self, window: Window, cursor: Cursor) {
-        // SAFETY: the display is open. Xlib gives the result no meaning.
-        unsafe { (self.xlib.XDefineCursor)(self.display.as_ptr(), window, cursor) };
+        // Xlib gives the result no meaning.
+        (self.xlib.XDefineCursor)(self.as_display(), window, cursor);
     }
 
     /// Shows the usual pointer over a window again.
     pub(super) fn undefine_cursor(&self, window: Window) {
-        // SAFETY: the display is open. Xlib gives the result no meaning.
-        unsafe { (self.xlib.XUndefineCursor)(self.display.as_ptr(), window) };
+        // Xlib gives the result no meaning.
+        (self.xlib.XUndefineCursor)(self.as_display(), window);
     }
 
     /// Frees a cursor.
@@ -646,16 +670,21 @@ impl Connection {
             )
         };
         let im = NonNull::new(im)?;
-        let lost = new_flag();
-        let close = |im: NonNull<XIMRec>| {
-            // SAFETY: the input method is open and has no context, and is
-            // not used again. Xlib gives the result no meaning here.
-            unsafe { (self.xlib.XCloseIM)(im.as_ptr()) };
-            // SAFETY: the input method that could call back is closed.
-            unsafe { free_flag(lost) };
+        let lost = LostFlag::new();
+        // Its server may have gone away while it was set up, as `XCreateIC`
+        // waited for it: Xlib then closed it, and called back.
+        let close = |im: NonNull<XIMRec>, lost: LostFlag| {
+            lost.close_unless_lost(|| {
+                // SAFETY: the input method is open and has no context, and
+                // is not used again. Xlib gives the result no meaning here.
+                unsafe { (self.xlib.XCloseIM)(im.as_ptr()) };
+            });
+            // SAFETY: the input method that could call back is closed, or
+            // was lost.
+            unsafe { lost.free() };
         };
         let mut callback = XIMCallback {
-            client_data: lost.as_ptr().cast::<c_char>(),
+            client_data: lost.client_data(),
             callback: Some(input_method_lost),
         };
         // SAFETY: the input method is open. The name is followed by a
@@ -673,7 +702,7 @@ impl Connection {
         if !failed.is_null() {
             // Without the callback, a server that went away would leave the
             // input method dangling.
-            close(im);
+            close(im, lost);
             return None;
         }
         // SAFETY: the input method is open. Each name is followed by a
@@ -693,7 +722,7 @@ impl Connection {
             )
         };
         let Some(ic) = NonNull::new(ic) else {
-            close(im);
+            close(im, lost);
             return None;
         };
         Some(TextInput { im, ic, lost })
@@ -748,10 +777,10 @@ impl Connection {
     /// # Safety
     ///
     /// `event` came from [`Connection::next_event`] of this connection.
-    pub(super) unsafe fn filter_event(&self, event: &mut XEvent) -> bool {
+    pub(super) unsafe fn filter_event(&self, event: &mut RawEvent) -> bool {
         // SAFETY: the display is open, and the caller promises that Xlib
         // wrote the event for it. A window of 0 stands for the event's own.
-        unsafe { (self.xlib.XFilterEvent)(event, 0) != False }
+        unsafe { (self.xlib.XFilterEvent)(event.as_mut_ptr(), 0) != False }
     }
 
     /// Returns what a key press typed, which may be nothing, until the next
@@ -761,7 +790,7 @@ impl Connection {
     ///
     /// `event` came from [`Connection::next_event`] of this connection, is
     /// a `KeyPress`, and [`Connection::filter_event`] did not take it.
-    pub(super) unsafe fn lookup_text(&mut self, event: &mut XEvent) -> &str {
+    pub(super) unsafe fn lookup_text(&mut self, event: &mut RawEvent) -> &str {
         let Some(ic) = self.live_context() else {
             return "";
         };
@@ -776,7 +805,8 @@ impl Connection {
             let length = unsafe {
                 (self.xlib.Xutf8LookupString)(
                     ic.as_ptr(),
-                    &raw mut event.xkey,
+                    // A key event is the union's `xkey`, at its start.
+                    event.as_mut_ptr().cast::<XKeyEvent>(),
                     self.lookup.as_mut_ptr().cast::<c_char>(),
                     room,
                     ptr::null_mut(),
@@ -821,16 +851,16 @@ impl Connection {
         let Some(text) = self.text.take() else {
             return;
         };
-        if !text.is_lost() {
+        text.lost.close_unless_lost(|| {
             // SAFETY: the context is live, and goes before its input method.
             unsafe { (self.xlib.XDestroyIC)(text.ic.as_ptr()) };
             // SAFETY: the input method is open, and has no context left.
             // Xlib gives the result no meaning here.
             unsafe { (self.xlib.XCloseIM)(text.im.as_ptr()) };
-        }
+        });
         // SAFETY: the input method was closed just now, or was lost, and
         // calls back no more either way.
-        unsafe { free_flag(text.lost) };
+        unsafe { text.lost.free() };
         TEXT_INPUT_TAKEN.store(false, Ordering::Release);
     }
 }
@@ -861,8 +891,16 @@ unsafe extern "C" fn input_method_lost(_im: XIM, client_data: XPointer, _call_da
 /// changes either meanwhile. Another thread's C code that reads the locale
 /// would race with it: [`Platform::new`](crate::Platform::new) asks to open
 /// the window first, and the engine opens it before its audio thread starts;
-/// its other threads are Rust code, which does not read it.
+/// its other threads are Rust code, which does not read it. So it runs once
+/// in the process, for the first window: a later one, which may open while
+/// the audio thread runs, leaves the locale as the first one did.
 fn use_environment_ctype(xlib: &Xlib) {
+    static TAKEN: Once = Once::new();
+    TAKEN.call_once(|| take_environment_ctype(xlib));
+}
+
+/// What [`use_environment_ctype`] does, the first time.
+fn take_environment_ctype(xlib: &Xlib) {
     // SAFETY: a null locale only returns the current name.
     let current = unsafe { setlocale(LC_CTYPE, ptr::null()) };
     if !current.is_null() {
@@ -881,6 +919,13 @@ fn use_environment_ctype(xlib: &Xlib) {
         debug!("the environment names no installed character locale: typed text stays Latin-1");
         return;
     }
+    // Copied now: `XSupportsLocale` itself calls `setlocale`, after which
+    // the name may be gone.
+    // SAFETY: the C library returned a NUL-terminated name, valid until the
+    // next `setlocale`, which comes after this copy.
+    let name = unsafe { CStr::from_ptr(set) }
+        .to_string_lossy()
+        .into_owned();
     // SAFETY: Xlib reads only the locale.
     if unsafe { (xlib.XSupportsLocale)() } == False {
         // SAFETY: as above; "C" is always installed.
@@ -888,19 +933,7 @@ fn use_environment_ctype(xlib: &Xlib) {
         debug!("Xlib cannot work in the environment's character locale: typed text stays Latin-1");
         return;
     }
-    // Asked again: `XSupportsLocale` itself calls `setlocale`, after which
-    // the name it returned before may be gone.
-    // SAFETY: a null locale only returns the current name.
-    let name = unsafe { setlocale(LC_CTYPE, ptr::null()) };
-    if !name.is_null() {
-        // SAFETY: the C library returned a NUL-terminated name, valid until
-        // the next `setlocale`, which comes after this use.
-        let name = unsafe { CStr::from_ptr(name) };
-        debug!(
-            "the character locale is the environment's from now on, {:?}, for typed text",
-            name.to_string_lossy()
-        );
-    }
+    debug!("the character locale is the environment's from now on, {name:?}, for typed text");
 }
 
 impl Drop for Connection {
@@ -938,7 +971,89 @@ fn missing_display(display: Option<&OsStr>, wayland: Option<&OsStr>) -> Option<P
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
+
+    /// Set in the process that the locale test runs itself in.
+    const CTYPE_CHILD: &str = "NADIR_PLATFORM_CTYPE_CHILD";
+
+    /// The C library's character locale now.
+    fn ctype() -> String {
+        // SAFETY: a null locale only returns the current name, and this
+        // process's one thread is the only one that sets it.
+        let name = unsafe { setlocale(LC_CTYPE, ptr::null()) };
+        assert!(!name.is_null());
+        // SAFETY: the C library returned a NUL-terminated name, valid until
+        // the next `setlocale`. It is copied here.
+        unsafe { CStr::from_ptr(name) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn the_character_locale_is_taken_from_the_environment_once() {
+        if env::var_os(CTYPE_CHILD).is_none() {
+            // In a process of its own: the locale is the whole process's,
+            // and the other tests' threads run C code that may read it.
+            let output = Command::new(env::current_exe().expect("the test program's path"))
+                .args([
+                    "--exact",
+                    "linux::x11::connection::tests::the_character_locale_is_taken_from_the_environment_once",
+                    "--nocapture",
+                ])
+                .env(CTYPE_CHILD, "1")
+                .env("LC_ALL", "C.UTF-8")
+                .output()
+                .expect("the test runs itself");
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let library = Library::system(System::Xlib).unwrap_or_else(|error| panic!("{error}"));
+        // SAFETY: the library is Xlib, which is never unloaded.
+        let xlib = unsafe { Xlib::load(&library) }.unwrap_or_else(|error| panic!("{error}"));
+        // A program starts in "C", and the first window takes the
+        // environment's.
+        assert_eq!(ctype(), "C");
+        use_environment_ctype(&xlib);
+        assert_eq!(ctype(), "C.UTF-8");
+        // Back to "C", as a failed first attempt leaves it: a later window
+        // must not set it again, while other threads may be running.
+        // SAFETY: "C" is a C string, and this process has no other thread.
+        unsafe { setlocale(LC_CTYPE, c"C".as_ptr()) };
+        use_environment_ctype(&xlib);
+        assert_eq!(ctype(), "C");
+    }
+
+    #[test]
+    fn a_lost_input_method_is_not_closed_again() {
+        let lost = LostFlag::new();
+        assert!(!lost.get());
+        // SAFETY: as Xlib calls it when the input method's server goes
+        // away: with the live flag as its data, on the flag's thread.
+        unsafe { input_method_lost(ptr::null_mut(), lost.client_data(), ptr::null_mut()) };
+        assert!(lost.get());
+        let mut closes = 0;
+        lost.close_unless_lost(|| closes += 1);
+        assert_eq!(closes, 0);
+        // SAFETY: the input method was lost: nothing calls back.
+        unsafe { lost.free() };
+    }
+
+    #[test]
+    fn a_working_input_method_is_closed_once() {
+        let lost = LostFlag::new();
+        let mut closes = 0;
+        lost.close_unless_lost(|| closes += 1);
+        assert_eq!(closes, 1);
+        // SAFETY: there is no input method to call back.
+        unsafe { lost.free() };
+    }
 
     fn check(display: Option<&str>, wayland: Option<&str>) -> Option<PlatformError> {
         missing_display(display.map(OsStr::new), wayland.map(OsStr::new))

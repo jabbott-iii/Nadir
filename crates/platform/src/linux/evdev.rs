@@ -85,7 +85,6 @@
 
 use core::ffi::{CStr, c_int, c_ulong};
 use core::mem::offset_of;
-use core::ptr;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
@@ -524,50 +523,87 @@ impl Decoder {
     }
 }
 
-/// Types that every pattern of bytes is a valid value of, which a request
-/// may fill.
-///
-/// # Safety
-///
-/// Every bit pattern of the type's size is a valid value of it.
-unsafe trait Plain {}
-
-// SAFETY: every pattern of bytes is a valid array of bytes.
-unsafe impl<const N: usize> Plain for [u8; N] {}
-
-// SAFETY: `input_absinfo` is six `i32`s and nothing else.
-unsafe impl Plain for input_absinfo {}
-
-// SAFETY: `input_id` is four `u16`s and nothing else.
-unsafe impl Plain for input_id {}
-
-/// Sends `file`'s driver a request that reads into `value`, and returns
+/// Sends `file`'s driver a request that reads into `bytes`, and returns
 /// what `ioctl` returns.
 ///
+/// The request fills a byte array, never a struct, so that whatever the
+/// driver writes is a valid value: [`read_id`] and [`read_axis`] decode the
+/// kernel's structs from the bytes.
+///
 /// Refuses, with `InvalidInput`, a request that is not a read of exactly
-/// the size of `T`.
-fn read_request<T: Plain>(file: &File, request: c_ulong, value: &mut T) -> io::Result<c_int> {
+/// `N` bytes.
+fn read_request<const N: usize>(
+    file: &File,
+    request: c_ulong,
+    bytes: &mut [u8; N],
+) -> io::Result<c_int> {
     let direction = request >> _IOC_DIRSHIFT;
     let size = (request >> _IOC_SIZESHIFT) & ((1 << _IOC_SIZEBITS) - 1);
-    if direction != _IOC_READ || usize::try_from(size).ok() != Some(size_of::<T>()) {
+    if direction != _IOC_READ || usize::try_from(size).ok() != Some(N) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!(
-                "request {request:#x} does not read {} bytes",
-                size_of::<T>()
-            ),
+            format!("request {request:#x} does not read {N} bytes"),
         ));
     }
-    // SAFETY: the request writes at most its size, which is the size of
-    // `T`, into the value, which is valid for writes of that many bytes and
-    // valid whatever bytes they are (`Plain`). The descriptor is open while
-    // `file` lives. A driver that does not take the request fails it.
-    let result = unsafe { ioctl(file.as_raw_fd(), request, ptr::from_mut(value)) };
+    // SAFETY: the request writes at most its size, which is `N`, into
+    // `bytes`, which is valid for writes of `N` bytes, and any bytes are a
+    // valid array of bytes. The descriptor is open while `file` lives. A
+    // driver that does not take the request fails it.
+    let result = unsafe { ioctl(file.as_raw_fd(), request, bytes.as_mut_ptr()) };
     if result < 0 {
         Err(io::Error::last_os_error())
     } else {
         Ok(result)
     }
+}
+
+/// Reads a device's ids (`EVIOCGID`).
+fn read_id(file: &File) -> io::Result<input_id> {
+    let mut bytes = [0u8; size_of::<input_id>()];
+    read_request(file, EVIOCGID, &mut bytes)?;
+    Ok(decode_id(&bytes))
+}
+
+/// An axis's value and range, which `request`, one of [`AXES`]'
+/// `EVIOCGABS` requests, reads.
+fn read_axis(file: &File, request: c_ulong) -> io::Result<input_absinfo> {
+    let mut bytes = [0u8; size_of::<input_absinfo>()];
+    read_request(file, request, &mut bytes)?;
+    Ok(decode_axis(&bytes))
+}
+
+/// The [`input_id`] in `bytes`, as the kernel lays it out, in the
+/// machine's byte order.
+fn decode_id(bytes: &[u8; size_of::<input_id>()]) -> input_id {
+    let half = |offset| u16::from_ne_bytes(field(bytes, offset));
+    input_id {
+        bustype: half(offset_of!(input_id, bustype)),
+        vendor: half(offset_of!(input_id, vendor)),
+        product: half(offset_of!(input_id, product)),
+        version: half(offset_of!(input_id, version)),
+    }
+}
+
+/// The [`input_absinfo`] in `bytes`, as the kernel lays it out, in the
+/// machine's byte order.
+fn decode_axis(bytes: &[u8; size_of::<input_absinfo>()]) -> input_absinfo {
+    let word = |offset| i32::from_ne_bytes(field(bytes, offset));
+    input_absinfo {
+        value: word(offset_of!(input_absinfo, value)),
+        minimum: word(offset_of!(input_absinfo, minimum)),
+        maximum: word(offset_of!(input_absinfo, maximum)),
+        fuzz: word(offset_of!(input_absinfo, fuzz)),
+        flat: word(offset_of!(input_absinfo, flat)),
+        resolution: word(offset_of!(input_absinfo, resolution)),
+    }
+}
+
+/// The `W` bytes of the field at `offset` in `bytes`, a struct's bytes.
+fn field<const W: usize>(bytes: &[u8], offset: usize) -> [u8; W] {
+    *bytes
+        .get(offset..)
+        .and_then(<[u8]>::first_chunk)
+        .expect("a field lies inside its struct")
 }
 
 /// Whether a node's name is that of an event device: `event` and a number.
@@ -850,8 +886,7 @@ impl Pad {
         if !capabilities.is_gamepad() {
             return Ok(None);
         }
-        let mut device = input_id::default();
-        read_request(&file, EVIOCGID, &mut device)?;
+        let device = read_id(&file)?;
         let mut name = [0u8; 256];
         // A device may have no name.
         let name = match read_request(&file, EVIOCGNAME_256, &mut name) {
@@ -906,8 +941,7 @@ impl Pad {
             if !bit(&self.axes, code) || self.layout.roles[slot].is_none() {
                 continue;
             }
-            let mut info = input_absinfo::default();
-            read_request(&self.file, request, &mut info)?;
+            let info = read_axis(&self.file, request)?;
             self.layout.ranges[slot] = Range::new(&info);
             values[slot] = Some(info.value);
         }
@@ -2108,9 +2142,42 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         // The right size goes to the driver, which takes no such request:
         // `ENOTTY` (`asm-generic/errno-base.h`: `#define ENOTTY 25`).
-        let mut id = input_id::default();
-        let error = read_request(&file, EVIOCGID, &mut id).expect_err("no device");
+        let error = read_id(&file).expect_err("no device");
         assert_eq!(error.raw_os_error(), Some(25), "{error}");
+    }
+
+    #[test]
+    fn a_device_s_ids_are_read_from_the_kernel_s_layout() {
+        // USB, then Microsoft's Xbox 360 pad, then its version.
+        let mut bytes = [0u8; 8];
+        for (i, half) in [0x0003u16, 0x045e, 0x028e, 0x0110].iter().enumerate() {
+            bytes[i * 2..i * 2 + 2].copy_from_slice(&half.to_ne_bytes());
+        }
+        let id = decode_id(&bytes);
+        assert_eq!(
+            (id.bustype, id.vendor, id.product, id.version),
+            (0x0003, 0x045e, 0x028e, 0x0110)
+        );
+    }
+
+    #[test]
+    fn an_axis_s_value_and_range_are_read_from_the_kernel_s_layout() {
+        let mut bytes = [0u8; 24];
+        for (i, word) in [-5i32, -32768, 32767, 16, 128, 3].iter().enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&word.to_ne_bytes());
+        }
+        let info = decode_axis(&bytes);
+        assert_eq!(
+            (
+                info.value,
+                info.minimum,
+                info.maximum,
+                info.fuzz,
+                info.flat,
+                info.resolution
+            ),
+            (-5, -32768, 32767, 16, 128, 3)
+        );
     }
 
     #[test]

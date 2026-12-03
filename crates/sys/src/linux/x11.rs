@@ -39,7 +39,9 @@
 //!
 //! # Calling Xlib
 //!
-//! What every function in [`Xlib`] requires of its caller:
+//! What every function in [`Xlib`] requires of its caller, except those
+//! declared `safe`, which take the display as a [`&Display`](Display) that
+//! promises the first two points, and require nothing else:
 //!
 //! - A `display` argument came from `XOpenDisplay` and is not closed yet.
 //! - All calls for one display come from one thread. We never call
@@ -114,6 +116,14 @@ pub const False: Bool = 0;
 
 /// A connection to an X server. Only Xlib looks inside it.
 /// `X11/Xlib.h`: `typedef struct _XDisplay Display;`
+///
+/// A `&Display` promises that the connection is open, and that the thread
+/// holding the reference is the one that makes the display's calls. The
+/// functions of [`Xlib`] declared `safe` take one, and rely on that. Make
+/// one only from a pointer that `XOpenDisplay` returned and `XCloseDisplay`
+/// has not closed, on that thread, and only for as long as the display stays
+/// open. The type is neither `Send` nor `Sync`, so the reference cannot
+/// leave the thread.
 #[repr(C)]
 pub struct Display {
     _opaque: [u8; 0],
@@ -902,7 +912,7 @@ dynlib! {
     /// The functions we call in `libX11.so.6`.
     ///
     /// The module documentation lists what every one of them requires.
-    pub struct Xlib: extern "C" {
+    pub struct Xlib: unsafe extern "C" {
         /// Connects to the X server that `display_name` names, or the one in
         /// the `DISPLAY` environment variable if it is null. Returns null on
         /// failure.
@@ -919,7 +929,9 @@ dynlib! {
 
         /// Returns the number of the screen that `XOpenDisplay` chose.
         /// `X11/Xlib.h`: `int XDefaultScreen(Display *display)`
-        fn XDefaultScreen(display: *mut Display) -> c_int;
+        ///
+        /// Safe: it reads a number the open display holds.
+        safe fn XDefaultScreen(display: &Display) -> c_int;
 
         /// Returns the root window of a screen. The window belongs to the
         /// server.
@@ -994,13 +1006,18 @@ dynlib! {
 
         /// Shows a window.
         /// `X11/Xlib.h`: `int XMapWindow(Display *display, Window w)`
-        fn XMapWindow(display: *mut Display, w: Window) -> c_int;
+        ///
+        /// Safe for any window: it queues a request, which the server
+        /// refuses with an X error for one that does not exist.
+        safe fn XMapWindow(display: &Display, w: Window) -> c_int;
 
         /// Chooses which events the server reports for a window:
         /// [`KeyPressMask`] and so on.
         /// `X11/Xlib.h`: `int XSelectInput(Display *display, Window w, long
         /// event_mask)`
-        fn XSelectInput(display: *mut Display, w: Window, event_mask: c_long) -> c_int;
+        ///
+        /// Safe for any window and mask, as [`Xlib::XMapWindow`] is.
+        safe fn XSelectInput(display: &Display, w: Window, event_mask: c_long) -> c_int;
 
         /// Returns the atom for a name. If the server has none: makes one
         /// when `only_if_exists` is [`False`], and returns 0 when it is
@@ -1055,7 +1072,11 @@ dynlib! {
         /// first sends every queued request to the server and reads what
         /// has arrived. It does not block.
         /// `X11/Xlib.h`: `int XPending(Display *display)`
-        fn XPending(display: *mut Display) -> c_int;
+        ///
+        /// Safe: it reads into the open display's own queue. Xlib may call
+        /// the error handler and the input methods' callbacks from inside it,
+        /// whose own contracts allow for that.
+        safe fn XPending(display: &Display) -> c_int;
 
         /// Removes the next event from the queue and writes it to
         /// `event_return`. If the queue is empty, it sends every queued
@@ -1085,7 +1106,10 @@ dynlib! {
         ///
         /// The string belongs to Xlib: do not free it. It is valid until
         /// the display is closed.
-        fn XResourceManagerString(display: *mut Display) -> *mut c_char;
+        ///
+        /// Safe: it returns what the open display holds. Reading the string
+        /// is the caller's `unsafe`.
+        safe fn XResourceManagerString(display: &Display) -> *mut c_char;
 
         /// Creates a pixmap one bit deep from `data`, on the screen of the
         /// drawable `d`. `data` holds the rows from the top. Each row is
@@ -1133,12 +1157,16 @@ dynlib! {
         /// window.
         /// `X11/Xlib.h`: `int XDefineCursor(Display *display, Window w, Cursor
         /// cursor)`
-        fn XDefineCursor(display: *mut Display, w: Window, cursor: Cursor) -> c_int;
+        ///
+        /// Safe for any window and cursor, as [`Xlib::XMapWindow`] is.
+        safe fn XDefineCursor(display: &Display, w: Window, cursor: Cursor) -> c_int;
 
         /// Undoes `XDefineCursor`: the window shows its parent's pointer
         /// shape again.
         /// `X11/Xlib.h`: `int XUndefineCursor(Display *display, Window w)`
-        fn XUndefineCursor(display: *mut Display, w: Window) -> c_int;
+        ///
+        /// Safe for any window, as [`Xlib::XMapWindow`] is.
+        safe fn XUndefineCursor(display: &Display, w: Window) -> c_int;
 
         /// Frees a cursor. The server keeps the shape for as long as a
         /// window still uses it.
@@ -1264,35 +1292,18 @@ dynlib! {
 
 #[cfg(test)]
 mod tests {
-    use core::ffi::{CStr, c_void};
-
     use super::*;
-    use crate::dynlib::Library;
-    use crate::linux::libc::{RTLD_LOCAL, RTLD_NOW, dlopen, dlsym};
-
-    /// A library opened with `dlopen`.
-    struct Opened(*mut c_void);
-
-    impl Library for Opened {
-        fn symbol(&self, name: &CStr) -> *const c_void {
-            // SAFETY: the handle came from `dlopen` and is never closed, and
-            // the name is a C string.
-            unsafe { dlsym(self.0, name.as_ptr()) }
-        }
-    }
+    use crate::linux::installed::{Opened, System};
 
     #[test]
     fn the_installed_xlib_has_every_function_we_declare() {
-        // SAFETY: the name is a C string, and Xlib is sound to load into any
-        // process.
-        let handle = unsafe { dlopen(c"libX11.so.6".as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-        if handle.is_null() {
+        let Some(library) = Opened::system(System::Xlib) else {
             // This machine has no Xlib, so there is nothing to compare with.
             return;
-        }
+        };
         // SAFETY: the library is Xlib, which defines these functions as its
         // headers declare them, and it is never unloaded.
-        let table = unsafe { Xlib::load(&Opened(handle)) };
+        let table = unsafe { Xlib::load(&library) };
         if let Err(missing) = table {
             panic!("libX11.so.6: {missing}");
         }

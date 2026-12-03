@@ -84,8 +84,9 @@
 //! and its `MessageArguments`, through which the `msg_send!` macro sends a
 //! message; `macos::foundation` (`NSRect` and the other geometry, the
 //! integers, strings and run-loop modes); `macos::appkit` (the constants
-//! that AppKit's messages take); and `macos::hitoolbox` (the keyboard's
-//! virtual key codes, `kVK_*`).
+//! that AppKit's messages take); `macos::hitoolbox` (the keyboard's
+//! virtual key codes, `kVK_*`); and `macos::pthread` (whether a thread is
+//! the main one, from `libSystem`).
 //!
 //! A system's module exists only on that system. docs.rs documents this
 //! crate for Linux, Windows and macOS: choose the platform there to see one.
@@ -180,7 +181,8 @@
 //!   header's fields, in order.
 //! - **Safety:** almost every function is an `unsafe fn`. The few declared
 //!   `safe`, such as `dlerror` and `objc_autoreleasePoolPush`, have no
-//!   precondition for any argument. Each module says what its functions
+//!   precondition for any argument of their types, where a type such as
+//!   Xlib's `&Display` may carry one. Each module says what its functions
 //!   require of a caller, besides each function's own documentation; that
 //!   of [`gl`] covers every GL call.
 //! - **Layouts:** each struct and union whose fields are declared has its
@@ -193,9 +195,11 @@
 //!   and Apple's documented declarations, and have not been checked against
 //!   the SDK headers yet.
 //! - **Calling conventions:** `extern "system"` for Win32 and GL, `extern
-//!   "C"` everywhere else. `msg_send!` casts `objc_msgSend` to the exact
-//!   signature of each call, which arm64 requires, and on x86_64 sends a
-//!   result of more than 16 bytes through `objc_msgSend_stret`.
+//!   "C"` everywhere else, but `extern "C-unwind"` for `objc_msgSend`,
+//!   through which an Objective-C exception may unwind. `msg_send!` casts
+//!   `objc_msgSend` to the exact signature of each call, which arm64
+//!   requires, and on x86_64 sends a result of more than 16 bytes through
+//!   `objc_msgSend_stret`.
 //! - **Threads:** AppKit messages go to the main thread only; a Win32 window
 //!   is used only from the thread that made it; a GL function needs its
 //!   context current on the calling thread.

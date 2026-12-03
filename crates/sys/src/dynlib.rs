@@ -59,17 +59,26 @@ impl std::error::Error for MissingSymbols {}
 /// ```text
 /// dynlib! {
 ///     /// The functions we call in `libexample.so.1`.
-///     pub struct Example: extern "C" {
+///     pub struct Example: unsafe extern "C" {
 ///         /// Adds two numbers. `example.h`: `int example_add(int a, int b)`.
 ///         fn example_add(a: c_int, b: c_int) -> c_int;
+///         /// Returns the last error. `example.h`: `int example_error(void)`.
+///         safe fn example_error() -> c_int;
 ///     }
 /// }
 /// ```
 ///
 /// This expands to a struct with one public field for each function. The
-/// field has the function's C name and is an `unsafe extern` function pointer
-/// with the calling convention given. The struct also gets
+/// field has the function's C name and is a function pointer with the calling
+/// convention given: an `unsafe extern` one, or, for a function marked
+/// `safe`, a safe `extern` one. The struct also gets
 /// `unsafe fn load(&dyn Library) -> Result<Self, MissingSymbols>`.
+///
+/// The table is written as an `unsafe extern` block is, and means the same:
+/// its `unsafe` is where its author vouches for every declaration in it.
+/// Mark a function `safe` only if every value of its parameters' types is
+/// sound to call it with: integers, enums, and references whose types
+/// promise what the function needs, such as an open display.
 ///
 /// A function that C declares with `...` ends its parameters with `...` here
 /// too: `fn XCreateIC(im: XIM, ...) -> XIC;`. Each argument after the named
@@ -78,18 +87,58 @@ impl std::error::Error for MissingSymbols {}
 // Only Linux has tables so far. An unused macro is a warning, which CI treats
 // as an error, so the macro exists only where something uses it. Name each
 // other system here, and on the `use` below, when it gets its first table.
+//
+// The functions are read one at a time (`@read`), because a pattern that
+// allowed an optional `safe` before `fn` would also take the `fn` of a
+// function without it: an `ident` fragment matches keywords. Each one read
+// joins a list, with `unsafe` or nothing for its pointer, and the last rule
+// writes the table from the list.
 #[cfg(any(target_os = "linux", test))]
 macro_rules! dynlib {
     (
         $(#[$table_attr:meta])*
-        $vis:vis struct $table:ident: extern $abi:literal {
-            $(
-                $(#[$symbol_attr:meta])*
-                // The parameters as they are, `...` included: a function
-                // pointer type takes the same list.
-                fn $symbol:ident($($params:tt)*) $(-> $ret:ty)?;
-            )+
+        $vis:vis struct $table:ident: unsafe extern $abi:literal {
+            $($functions:tt)+
         }
+    ) => {
+        dynlib! {
+            @read [$(#[$table_attr])* $vis struct $table: extern $abi] [] $($functions)+
+        }
+    };
+    // A function marked `safe`: a safe pointer.
+    (
+        @read $table:tt [$($read:tt)*]
+        $(#[$symbol_attr:meta])*
+        safe fn $symbol:ident($($params:tt)*) $(-> $ret:ty)?;
+        $($rest:tt)*
+    ) => {
+        dynlib! {
+            @read $table [
+                $($read)*
+                [[$(#[$symbol_attr])*] [] $symbol [$($params)*] [$(-> $ret)?]]
+            ] $($rest)*
+        }
+    };
+    // Any other function: an `unsafe` pointer.
+    (
+        @read $table:tt [$($read:tt)*]
+        $(#[$symbol_attr:meta])*
+        fn $symbol:ident($($params:tt)*) $(-> $ret:ty)?;
+        $($rest:tt)*
+    ) => {
+        dynlib! {
+            @read $table [
+                $($read)*
+                [[$(#[$symbol_attr])*] [unsafe] $symbol [$($params)*] [$(-> $ret)?]]
+            ] $($rest)*
+        }
+    };
+    // Every function read: the table.
+    (
+        @read [$(#[$table_attr:meta])* $vis:vis struct $table:ident: extern $abi:literal]
+        [$(
+            [[$(#[$symbol_attr:meta])*] [$($unsafe:tt)?] $symbol:ident [$($params:tt)*] [$(-> $ret:ty)?]]
+        )+]
     ) => {
         $(#[$table_attr])*
         // The fields keep the C names of the functions, so that each one can
@@ -98,7 +147,9 @@ macro_rules! dynlib {
         $vis struct $table {
             $(
                 $(#[$symbol_attr])*
-                pub $symbol: unsafe extern $abi fn($($params)*) $(-> $ret)?,
+                // The parameters as they are, `...` included: a function
+                // pointer type takes the same list.
+                pub $symbol: $($unsafe)? extern $abi fn($($params)*) $(-> $ret)?,
             )+
         }
 
@@ -146,11 +197,12 @@ macro_rules! dynlib {
                         // above, and the caller promises that it is a
                         // function of this type. A data pointer and a
                         // function pointer have the same size on every
-                        // target we support.
+                        // target we support. A pointer typed safe is one
+                        // the table vouches for, under its `unsafe extern`.
                         $symbol: unsafe {
                             ::core::mem::transmute::<
                                 *const ::core::ffi::c_void,
-                                unsafe extern $abi fn($($params)*) $(-> $ret)?,
+                                $($unsafe)? extern $abi fn($($params)*) $(-> $ret)?,
                             >($symbol)
                         },
                     )+
@@ -166,7 +218,7 @@ pub(crate) use dynlib;
 #[cfg(test)]
 mod tests {
     use core::ffi::c_int;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::error::Error;
 
     use super::*;
@@ -183,22 +235,27 @@ mod tests {
         42
     }
 
-    extern "C" fn store(target: *mut c_int, value: c_int) {
-        // SAFETY: the tests pass a pointer to a live `c_int` of their own.
-        unsafe { *target = value };
+    thread_local! {
+        /// What `store` was last given on this thread. Each test runs on a
+        /// thread of its own, so no other test sees it.
+        static STORED: Cell<c_int> = const { Cell::new(0) };
+    }
+
+    extern "C" fn store(value: c_int) {
+        STORED.set(value);
     }
 
     dynlib! {
         /// The table the tests load.
-        struct Arithmetic: extern "C" {
+        struct Arithmetic: unsafe extern "C" {
             /// Two parameters and a result.
             fn add(a: c_int, b: c_int) -> c_int;
             /// One parameter.
             fn negate(value: c_int) -> c_int;
-            /// No parameters.
-            fn answer() -> c_int;
+            /// No parameters, and safe.
+            safe fn answer() -> c_int;
             /// No result, and a trailing comma.
-            fn store(target: *mut c_int, value: c_int,);
+            fn store(value: c_int,);
         }
     }
 
@@ -271,12 +328,11 @@ mod tests {
         assert_eq!(unsafe { (table.add)(2, 3) }, 5);
         // SAFETY: `negate` takes an integer and has no other requirement.
         assert_eq!(unsafe { (table.negate)(4) }, -4);
-        // SAFETY: `answer` has no requirements.
-        assert_eq!(unsafe { (table.answer)() }, 42);
-        let mut target = 0;
-        // SAFETY: `target` is a live `c_int` that nothing else borrows.
-        unsafe { (table.store)(&raw mut target, 7) };
-        assert_eq!(target, 7);
+        // Safe: called with no `unsafe` block.
+        assert_eq!((table.answer)(), 42);
+        // SAFETY: `store` takes an integer and has no other requirement.
+        unsafe { (table.store)(7) };
+        assert_eq!(STORED.get(), 7);
     }
 
     #[test]
@@ -303,6 +359,19 @@ mod tests {
         let mut symbols = all();
         symbols.retain(|(name, _)| *name == "answer");
         assert_eq!(missing(&Fake::with(symbols)), ["add", "negate", "store"]);
+    }
+
+    #[test]
+    fn a_function_marked_safe_is_a_safe_pointer_that_coerces_to_an_unsafe_one() {
+        let table = load(&Fake::with(all())).unwrap_or_else(|error| panic!("{error}"));
+        // This compiles only if the field is a safe pointer.
+        let safe: extern "C" fn() -> c_int = table.answer;
+        // A safe pointer still coerces to an unsafe one, as code written
+        // before a table marked a function safe expects.
+        let coerced: unsafe extern "C" fn() -> c_int = table.answer;
+        assert_eq!(safe(), 42);
+        // SAFETY: the pointer is `answer`, which has no requirements.
+        assert_eq!(unsafe { coerced() }, 42);
     }
 
     #[test]
@@ -334,7 +403,7 @@ mod tests {
 
         dynlib! {
             /// A table whose function takes more arguments than it names.
-            struct Formatting: extern "C" {
+            struct Formatting: unsafe extern "C" {
                 /// `stdio.h`: `int snprintf(char *str, size_t size, const
                 /// char *format, ...)`
                 fn snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
@@ -348,12 +417,12 @@ mod tests {
             // type the table declares, which is never unloaded.
             let table =
                 unsafe { Formatting::load(&library) }.unwrap_or_else(|error| panic!("{error}"));
-            let mut buffer = [0 as c_char; 32];
+            let mut buffer = [0_u8; 32];
             // SAFETY: the buffer has room for the size given, and the format
             // reads an `int`, a string and a `long`, which follow it.
             let written = unsafe {
                 (table.snprintf)(
-                    buffer.as_mut_ptr(),
+                    buffer.as_mut_ptr().cast::<c_char>(),
                     buffer.len(),
                     c"%d %s %ld".as_ptr(),
                     -7 as c_int,
@@ -362,10 +431,8 @@ mod tests {
                 )
             };
             assert_eq!(written, 15);
-            // SAFETY: `snprintf` ended what it wrote with a NUL, within the
-            // buffer.
-            let text = unsafe { CStr::from_ptr(buffer.as_ptr()) };
-            assert_eq!(text, c"-7 text 1234567");
+            // The text, up to the NUL that `snprintf` wrote inside the buffer.
+            assert_eq!(CStr::from_bytes_until_nul(&buffer), Ok(c"-7 text 1234567"));
         }
     }
 

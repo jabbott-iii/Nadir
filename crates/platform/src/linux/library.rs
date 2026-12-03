@@ -28,7 +28,55 @@ pub(super) struct Library {
     handle: NonNull<c_void>,
 }
 
+/// A system library that the Linux backend loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum System {
+    /// Xlib, the X11 client library.
+    Xlib,
+    /// EGL, through libglvnd's dispatch library for it.
+    Egl,
+    /// libglvnd's dispatch library for OpenGL, where a GL function can be
+    /// found that EGL does not give.
+    OpenGl,
+    /// alsa-lib, the ALSA sound library.
+    Asound,
+}
+
+impl System {
+    /// The library's file name, for the loader.
+    fn file_name(self) -> &'static CStr {
+        match self {
+            Self::Xlib => c"libX11.so.6",
+            Self::Egl => c"libEGL.so.1",
+            Self::OpenGl => c"libOpenGL.so.0",
+            Self::Asound => c"libasound.so.2",
+        }
+    }
+
+    /// The library's file name, for messages.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Xlib => "libX11.so.6",
+            Self::Egl => "libEGL.so.1",
+            Self::OpenGl => "libOpenGL.so.0",
+            Self::Asound => "libasound.so.2",
+        }
+    }
+}
+
 impl Library {
+    /// Loads `library`. The loader looks for it in its usual places.
+    ///
+    /// # Errors
+    ///
+    /// If the library cannot be loaded, returns what the loader said.
+    pub(super) fn system(library: System) -> Result<Self, String> {
+        // SAFETY: each of `System`'s libraries is a system library, made to
+        // be loaded into any process: its initializers set up only its own
+        // state.
+        unsafe { Self::open(library.file_name()) }
+    }
+
     /// Loads the library called `name`. The loader looks for it in its usual
     /// places.
     ///
@@ -40,7 +88,7 @@ impl Library {
     ///
     /// Loading a library runs its initializers. The library must be one that
     /// is sound to load into this process.
-    pub(super) unsafe fn open(name: &CStr) -> Result<Self, String> {
+    unsafe fn open(name: &CStr) -> Result<Self, String> {
         // SAFETY: `name` is a C string, and the caller vouches for the
         // library.
         let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
@@ -84,6 +132,13 @@ mod tests {
         let libc = unsafe { Library::open(c"libc.so.6") }.unwrap();
         assert!(!libc.symbol(c"malloc").is_null());
         assert!(libc.symbol(c"nadir_platform_has_no_such_symbol").is_null());
+    }
+
+    #[test]
+    fn each_system_library_s_two_names_agree() {
+        for library in [System::Xlib, System::Egl, System::OpenGl, System::Asound] {
+            assert_eq!(library.file_name().to_str(), Ok(library.name()));
+        }
     }
 
     #[test]

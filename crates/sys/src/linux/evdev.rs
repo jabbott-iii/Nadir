@@ -629,8 +629,10 @@ pub struct input_id {
 
 const _: () = assert!(size_of::<input_id>() == 8);
 const _: () = assert!(align_of::<input_id>() == 2);
+const _: () = assert!(offset_of!(input_id, bustype) == 0);
 const _: () = assert!(offset_of!(input_id, vendor) == 2);
 const _: () = assert!(offset_of!(input_id, product) == 4);
+const _: () = assert!(offset_of!(input_id, version) == 6);
 
 /// An absolute axis: its value and its range, as an `EVIOCGABS` request
 /// gives them.
@@ -665,8 +667,12 @@ pub struct input_absinfo {
 
 const _: () = assert!(size_of::<input_absinfo>() == 24);
 const _: () = assert!(align_of::<input_absinfo>() == 4);
+const _: () = assert!(offset_of!(input_absinfo, value) == 0);
 const _: () = assert!(offset_of!(input_absinfo, minimum) == 4);
 const _: () = assert!(offset_of!(input_absinfo, maximum) == 8);
+const _: () = assert!(offset_of!(input_absinfo, fuzz) == 12);
+const _: () = assert!(offset_of!(input_absinfo, flat) == 16);
+const _: () = assert!(offset_of!(input_absinfo, resolution) == 20);
 
 /// Reads the device's [`input_id`].
 /// `linux/input.h`: `#define EVIOCGID _IOR('E', 0x02, struct input_id)`

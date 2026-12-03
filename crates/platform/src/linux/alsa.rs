@@ -34,31 +34,26 @@
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use core::mem;
 use core::ptr::{self, NonNull};
-use std::env;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use std::{env, io};
 
 use nadir_core::log::{info, warn};
 use nadir_sys::dynlib::Library as _;
 use nadir_sys::linux::alsa::{
-    Asound, SND_PCM_ACCESS_RW_INTERLEAVED, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_NONBLOCK,
-    SND_PCM_STREAM_PLAYBACK, snd_lib_error_set_local_fn, snd_pcm_t, snd_pcm_uframes_t,
+    Asound, SND_ERROR_BEGIN, SND_PCM_ACCESS_RW_INTERLEAVED, SND_PCM_FORMAT_FLOAT_LE,
+    SND_PCM_NONBLOCK, SND_PCM_STREAM_PLAYBACK, snd_lib_error_set_local_fn, snd_pcm_t,
+    snd_pcm_uframes_t,
 };
-use nadir_sys::linux::libc::{EAGAIN, EPIPE};
+use nadir_sys::linux::libc::{EAGAIN, EINVAL, EPIPE};
 
-use super::library::Library;
+use super::library::{Library, System};
 use crate::PlatformError;
 use crate::audio::{AudioOutputConfig, AudioRender};
-
-/// The file the loader looks for.
-const LIBASOUND: &CStr = c"libasound.so.2";
-
-/// The same, for messages.
-const LIBASOUND_NAME: &str = "libasound.so.2";
 
 /// The device a stream opens: the user's choice, which a sound server
 /// usually provides.
@@ -102,19 +97,16 @@ static ALSA: OnceLock<Result<Alsa, PlatformError>> = OnceLock::new();
 /// Loads libasound, the first time it is called.
 fn alsa() -> Result<&'static Alsa, PlatformError> {
     let loaded = ALSA.get_or_init(|| {
-        // SAFETY: libasound is a system library that is sound to load into
-        // any process.
-        let library = unsafe { Library::open(LIBASOUND) }.map_err(|reason| {
-            PlatformError::LibraryNotFound {
-                library: LIBASOUND_NAME,
+        let library =
+            Library::system(System::Asound).map_err(|reason| PlatformError::LibraryNotFound {
+                library: System::Asound.name(),
                 reason,
-            }
-        })?;
+            })?;
         // SAFETY: the library is libasound, which defines these functions
         // as its headers declare them, and a `Library` is never unloaded.
         let asound =
             unsafe { Asound::load(&library) }.map_err(|missing| PlatformError::MissingSymbols {
-                library: LIBASOUND_NAME,
+                library: System::Asound.name(),
                 symbols: missing.names,
             })?;
         let found = library.symbol(c"snd_lib_error_set_local");
@@ -825,6 +817,9 @@ impl OpenFailure {
 struct Pcm {
     alsa: &'static Alsa,
     pcm: NonNull<snd_pcm_t>,
+    /// The channels of each frame, as the PCM was set up with: what every
+    /// write's samples are counted in.
+    channels: usize,
 }
 
 impl Pcm {
@@ -855,7 +850,11 @@ impl Pcm {
             return Err(OpenFailure::message("snd_pcm_open", "it gave no device"));
         };
         // From here, dropping `pcm` closes it.
-        let pcm = Self { alsa, pcm };
+        let pcm = Self {
+            alsa,
+            pcm,
+            channels: usize::from(config.channels),
+        };
 
         // SAFETY: the PCM is open, on this thread. `soft_resample` 1 lets
         // alsa-lib resample to a rate the device lacks. The latency is at
@@ -918,11 +917,16 @@ impl Pcm {
 
 impl Device for Pcm {
     fn write(&mut self, samples: &[f32], channels: usize) -> Result<usize, c_int> {
-        let frames = samples.len() / channels;
+        // ALSA reads frames of the PCM's own channels, so a caller that
+        // counts in others would have it read past `samples`.
+        if channels != self.channels {
+            return Err(-EINVAL);
+        }
+        let frames = samples.len() / self.channels;
         // SAFETY: the PCM is open, on this thread, and set to interleaved
-        // frames of `channels` little-endian `f32`s, which is the layout of
-        // `f32` here (`nadir_sys::linux::alsa` asserts it); `samples` holds
-        // `frames` of them.
+        // frames of `self.channels` little-endian `f32`s, which is the
+        // layout of `f32` here (`nadir_sys::linux::alsa` asserts it);
+        // `samples` holds `frames` of them.
         let written = unsafe {
             (self.alsa.asound.snd_pcm_writei)(
                 self.pcm.as_ptr(),
@@ -966,16 +970,35 @@ impl Drop for Pcm {
     }
 }
 
-/// What alsa-lib says of an error code.
+/// What an error code that alsa-lib returned means, given either sign.
+///
+/// A code below [`SND_ERROR_BEGIN`] is a C library error number, which
+/// alsa-lib would describe with `strerror`. POSIX does not require
+/// `strerror` to be thread-safe, and the audio thread describes errors while
+/// other threads may, so std describes those codes instead: it uses
+/// `strerror_r`, the thread-safe form, which gives the same text. alsa-lib
+/// describes its own codes with strings of its own.
 fn describe(asound: &Asound, error: c_int) -> String {
-    // SAFETY: `snd_strerror` takes any number.
-    let message = unsafe { (asound.snd_strerror)(error) };
+    let Some(code) = error.checked_abs() else {
+        // No code is this far out, and alsa-lib would overflow negating it.
+        return format!("error {error}");
+    };
+    if code < SND_ERROR_BEGIN {
+        let text = io::Error::from_raw_os_error(code).to_string();
+        // std adds the number, which these messages leave out.
+        return match text.strip_suffix(&format!(" (os error {code})")) {
+            Some(text) => text.to_owned(),
+            None => text,
+        };
+    }
+    // SAFETY: from `SND_ERROR_BEGIN` on, `snd_strerror` returns one of
+    // alsa-lib's own static strings, and does not call `strerror`.
+    let message = unsafe { (asound.snd_strerror)(code) };
     if message.is_null() {
         return format!("error {error}");
     }
-    // SAFETY: the string is not null and ends with a NUL. It is alsa-lib's
-    // or the C library's, which outlives this call, and it is copied
-    // before anything else could change it.
+    // SAFETY: the string is not null, ends with a NUL, and is alsa-lib's,
+    // which lives as long as the library. It is copied here.
     let message = unsafe { CStr::from_ptr(message) };
     message.to_string_lossy().into_owned()
 }
@@ -2391,12 +2414,55 @@ mod device_tests {
         let mut pcm = Pcm {
             alsa,
             pcm: NonNull::new(pcm).expect("an open PCM"),
+            channels: 2,
         };
         // Not set up: a write fails, and so does a recovery from an error
         // `snd_pcm_recover` does not handle (-EBADFD), with its code.
         let written = pcm.write(&[0.0; 8], 2);
         assert!(matches!(written, Err(error) if error < 0), "{written:?}");
         assert_eq!(pcm.recover(-77), Err(-77));
+    }
+
+    /// Stands in for `snd_strerror`, to show which codes reach it.
+    extern "C" fn alsa_lib_says(_errnum: c_int) -> *const c_char {
+        c"what alsa-lib says".as_ptr()
+    }
+
+    #[test]
+    fn only_alsa_lib_s_own_error_codes_reach_snd_strerror() {
+        let alsa = alsa().unwrap_or_else(|error| panic!("{error}"));
+        let asound = Asound {
+            snd_strerror: alsa_lib_says,
+            ..alsa.asound
+        };
+        // A C library error number, of either sign, is std's to describe:
+        // alsa-lib would ask `strerror`, which need not be thread-safe.
+        assert_eq!(describe(&asound, -EPIPE), "Broken pipe");
+        assert_eq!(describe(&asound, EPIPE), "Broken pipe");
+        assert_eq!(
+            describe(&asound, -(SND_ERROR_BEGIN - 1)),
+            "Unknown error 499999"
+        );
+        // alsa-lib's own codes are alsa-lib's to describe.
+        assert_eq!(describe(&asound, -SND_ERROR_BEGIN), "what alsa-lib says");
+        assert_eq!(describe(&asound, c_int::MAX), "what alsa-lib says");
+        // A code that cannot be negated reaches neither.
+        assert_eq!(describe(&asound, c_int::MIN), "error -2147483648");
+    }
+
+    #[test]
+    fn a_write_counted_in_other_channels_than_the_pcm_s_is_refused() {
+        let alsa = alsa().unwrap_or_else(|error| panic!("{error}"));
+        let config = AudioOutputConfig::default();
+        let (mut pcm, format) = Pcm::open(alsa, c"null", &config)
+            .unwrap_or_else(|failure| panic!("the null device: {failure:?}"));
+        let channels = usize::from(format.channels);
+        assert_eq!(channels, 2);
+        // Counted in fewer channels, ALSA would read twice the samples
+        // there are.
+        assert_eq!(pcm.write(&[0.0; 8], 1), Err(-EINVAL));
+        assert_eq!(pcm.write(&[0.0; 8], 3), Err(-EINVAL));
+        assert_eq!(pcm.write(&[0.0; 8], channels), Ok(4));
     }
 
     /// Silence, with one period late by three buffers.

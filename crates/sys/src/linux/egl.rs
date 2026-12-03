@@ -51,7 +51,8 @@
 //!
 //! # Calling EGL
 //!
-//! What every function in [`Egl`] requires of its caller:
+//! What every function in [`Egl`] requires of its caller, except those
+//! declared `safe` (`eglGetError` and `eglBindAPI`), which require nothing:
 //!
 //! - A `dpy` argument came from `eglGetDisplay` or `eglGetPlatformDisplay`,
 //!   and has been initialized and not terminated. The exceptions are
@@ -383,7 +384,7 @@ dynlib! {
     /// The functions we call in `libEGL.so.1`, all of EGL 1.4 or earlier.
     ///
     /// The module documentation lists what every one of them requires.
-    pub struct Egl: extern "C" {
+    pub struct Egl: unsafe extern "C" {
         /// Returns the EGL display for a display of the window system, or
         /// `EGL_NO_DISPLAY`. It does not initialize it. The same display gives
         /// the same handle, for the whole process, and the handle is never
@@ -420,7 +421,10 @@ dynlib! {
         /// Makes `api` the client API of this thread, for the contexts it makes
         /// next.
         /// `EGL/egl.h` (EGL 1.2): `EGLBoolean eglBindAPI (EGLenum api);`
-        fn eglBindAPI(api: EGLenum) -> EGLBoolean;
+        ///
+        /// Safe for any value: one that names no API fails with
+        /// `EGL_BAD_PARAMETER`, and the choice is this thread's own.
+        safe fn eglBindAPI(api: EGLenum) -> EGLBoolean;
 
         /// Writes up to `config_size` configs that match `attrib_list`, best
         /// first, to `configs`, and their number to `num_config`.
@@ -521,7 +525,9 @@ dynlib! {
         /// Returns the error of the last EGL call on this thread, and resets it
         /// to `EGL_SUCCESS`.
         /// `EGL/egl.h` (EGL 1.0): `EGLint eglGetError (void);`
-        fn eglGetError() -> EGLint;
+        ///
+        /// Safe: it takes nothing, and the error is this thread's own.
+        safe fn eglGetError() -> EGLint;
 
         /// Returns the function called `procname`, of EGL or of a client API
         /// such as OpenGL, or null. A non-null result does not mean that the
@@ -543,31 +549,17 @@ mod tests {
 
     use super::*;
     use crate::dynlib::Library;
-    use crate::linux::libc::{RTLD_LOCAL, RTLD_NOW, dlopen, dlsym};
-
-    /// A library opened with `dlopen`.
-    struct Opened(*mut c_void);
-
-    impl Library for Opened {
-        fn symbol(&self, name: &CStr) -> *const c_void {
-            // SAFETY: the handle came from `dlopen` and is never closed, and
-            // the name is a C string.
-            unsafe { dlsym(self.0, name.as_ptr()) }
-        }
-    }
+    use crate::linux::installed::{Opened, System};
 
     #[test]
     fn the_installed_egl_has_every_function_of_the_table() {
-        // SAFETY: the name is a C string, and libEGL is sound to load into
-        // any process.
-        let handle = unsafe { dlopen(c"libEGL.so.1".as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-        if handle.is_null() {
+        let Some(library) = Opened::system(System::Egl) else {
             // This machine has no EGL, so there is nothing to compare with.
             return;
-        }
+        };
         // SAFETY: the library is libEGL, which defines these functions as its
         // headers declare them, and it is never unloaded.
-        let table = unsafe { Egl::load(&Opened(handle)) };
+        let table = unsafe { Egl::load(&library) };
         let egl = match table {
             Ok(egl) => egl,
             Err(missing) => panic!("libEGL.so.1: {missing}"),
@@ -576,8 +568,7 @@ mod tests {
         // `eglGetProcAddress` finds, and then the library says it is 1.5
         // when asked without a display. Neither needs a display or a
         // driver.
-        // SAFETY: the handle came from `dlopen`, and the name is a C string.
-        let exported = unsafe { dlsym(handle, c"eglGetPlatformDisplay".as_ptr()) };
+        let exported = library.symbol(c"eglGetPlatformDisplay");
         if exported.is_null() {
             // An older library, which the platform allows for.
             return;
@@ -595,7 +586,7 @@ mod tests {
         });
         assert_eq!(
             found.map(|function| function as *const c_void),
-            Some(exported.cast_const())
+            Some(exported)
         );
         // SAFETY: `EGL_NO_DISPLAY` with `EGL_VERSION` asks the client library,
         // which on EGL 1.5 needs nothing initialized.
@@ -610,7 +601,6 @@ mod tests {
             panic!("not an EGL version: {version}");
         };
         assert!((major, minor) >= (1, 5), "{version}");
-        // SAFETY: `eglGetError` takes nothing.
-        assert_eq!(unsafe { (egl.eglGetError)() }, EGL_SUCCESS);
+        assert_eq!((egl.eglGetError)(), EGL_SUCCESS);
     }
 }
