@@ -47,6 +47,7 @@ use core::cell::{Cell, RefCell};
 use core::ptr;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use nadir_core::UVec2;
@@ -121,8 +122,11 @@ pub(crate) struct Backend {
     /// Where the window was before it went fullscreen.
     windowed_placement: Option<WINDOWPLACEMENT>,
     cursor_visible: bool,
-    /// Dropped after the window is destroyed: see `Drop`.
-    state: Box<WindowState>,
+    /// Dropped after the window is destroyed: see `Drop`. An `Rc`, not a
+    /// `Box`, because the window procedure reads it through a pointer: a
+    /// `Box` claims sole access to what it holds whenever it moves, which
+    /// would leave that pointer invalid once `new` returns the backend.
+    state: Rc<WindowState>,
 }
 
 impl Backend {
@@ -160,7 +164,10 @@ impl Backend {
         };
         // SAFETY: the struct is filled in, its class name ends with a NUL,
         // and the window procedure is a function, callable for as long as
-        // the program runs.
+        // the program runs. It is sound to enter again while it runs: it
+        // borrows the state only shared, changes it through cells, and
+        // borrows no cell across a call that sends messages (see the
+        // module's documentation).
         if unsafe { RegisterClassExW(&raw const class) } == 0 {
             return Err(PlatformError::CallFailed {
                 call: "RegisterClassExW",
@@ -205,7 +212,7 @@ impl Backend {
             resizable: config.resizable,
             windowed_placement: None,
             cursor_visible: true,
-            state: Box::new(WindowState {
+            state: Rc::new(WindowState {
                 translator: RefCell::new(Translator::new(config.size, 1.0)),
                 events: RefCell::new(Vec::new()),
                 dpi: Cell::new(USER_DEFAULT_SCREEN_DPI),
@@ -215,16 +222,15 @@ impl Backend {
                 panic: Cell::new(None),
             }),
         };
-        let state: *const WindowState = &raw const *backend.state;
+        let state: *const WindowState = Rc::as_ptr(&backend.state);
         // The window procedure turns the number back into the pointer.
         let address = state.expose_provenance().cast_signed();
-        // SAFETY: `GWLP_USERDATA` is ours to use. The pointer is to the boxed
-        // state, which stays where it is and outlives the window (see
+        // SAFETY: `GWLP_USERDATA` is ours to use. The pointer is to the
+        // shared state, which stays where it is and outlives the window (see
         // `Drop`). The previous value was 0, so the result says nothing.
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, address) };
 
-        // SAFETY: the window is ours.
-        let dpi = match unsafe { GetDpiForWindow(hwnd) } {
+        let dpi = match GetDpiForWindow(hwnd) {
             0 => USER_DEFAULT_SCREEN_DPI,
             dpi => dpi,
         };
@@ -240,18 +246,15 @@ impl Backend {
                 call: "AdjustWindowRectExForDpi",
             });
         };
-        // SAFETY: the window is ours, on this thread.
-        let sized = unsafe {
-            SetWindowPos(
-                hwnd,
-                ptr::null_mut(),
-                0,
-                0,
-                outer.x,
-                outer.y,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-        };
+        let sized = SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            0,
+            0,
+            outer.x,
+            outer.y,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         if sized == FALSE {
             return Err(PlatformError::CallFailed {
                 call: "SetWindowPos",
@@ -261,9 +264,8 @@ impl Backend {
         if config.fullscreen {
             backend.set_fullscreen(true);
         }
-        // SAFETY: the window is ours, on this thread. The result says
-        // whether it was visible before, which it was not.
-        unsafe { ShowWindow(hwnd, SW_SHOW) };
+        // The result says whether it was visible before, which it was not.
+        ShowWindow(hwnd, SW_SHOW);
         debug!(
             "opened a Win32 window of {}x{} pixels at scale {scale}",
             size.x, size.y
@@ -280,9 +282,9 @@ impl Backend {
             time: 0,
             pt: POINT::default(),
         };
-        // SAFETY: `message` is valid for writes. A null window takes the
-        // messages of every window of this thread, and of the thread.
-        while unsafe { PeekMessageW(&raw mut message, ptr::null_mut(), 0, 0, PM_REMOVE) } != FALSE {
+        // A null window takes the messages of every window of this thread,
+        // and of the thread.
+        while PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) != FALSE {
             // The results say whether characters were posted, and what the
             // window procedure returned; neither matters here.
             // SAFETY: `PeekMessageW` just filled in `message`.
@@ -369,8 +371,7 @@ impl Backend {
             );
             return;
         }
-        // SAFETY: the window is ours.
-        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..MONITORINFO::default()
@@ -386,18 +387,15 @@ impl Backend {
         self.state.fullscreen.set(true);
         self.set_style(WS_POPUP);
         let monitor = info.rcMonitor;
-        // SAFETY: the window is ours, on this thread.
-        let moved = unsafe {
-            SetWindowPos(
-                self.hwnd,
-                HWND_TOP,
-                monitor.left,
-                monitor.top,
-                monitor.right - monitor.left,
-                monitor.bottom - monitor.top,
-                SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
-            )
-        };
+        let moved = SetWindowPos(
+            self.hwnd,
+            HWND_TOP,
+            monitor.left,
+            monitor.top,
+            monitor.right - monitor.left,
+            monitor.bottom - monitor.top,
+            SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+        );
         if moved == FALSE {
             error!(
                 "could not cover the monitor: SetWindowPos failed: {}",
@@ -424,18 +422,15 @@ impl Backend {
                 );
             }
         }
-        // SAFETY: the window is ours, on this thread.
-        let applied = unsafe {
-            SetWindowPos(
-                self.hwnd,
-                ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
-            )
-        };
+        let applied = SetWindowPos(
+            self.hwnd,
+            ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+        );
         if applied == FALSE {
             error!(
                 "could not give the window its frame back: SetWindowPos failed: {}",
@@ -530,18 +525,15 @@ impl WindowState {
                 let suggested = unsafe { *(lparam as *const RECT) };
                 // The new size arrives as `WM_SIZE`, from inside this call.
                 // No cell is borrowed across it.
-                // SAFETY: the window is ours, on this thread.
-                let moved = unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        ptr::null_mut(),
-                        suggested.left,
-                        suggested.top,
-                        suggested.right - suggested.left,
-                        suggested.bottom - suggested.top,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    )
-                };
+                let moved = SetWindowPos(
+                    hwnd,
+                    ptr::null_mut(),
+                    suggested.left,
+                    suggested.top,
+                    suggested.right - suggested.left,
+                    suggested.bottom - suggested.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
                 if moved == FALSE {
                     warn!("could not resize the window for its new DPI");
                 }
@@ -575,8 +567,7 @@ impl WindowState {
             }
             WM_EXITSIZEMOVE => {
                 // This fails only if the timer did not start.
-                // SAFETY: the window is ours.
-                unsafe { KillTimer(hwnd, MODAL_TIMER) };
+                KillTimer(hwnd, MODAL_TIMER);
                 None
             }
             WM_TIMER if wparam == MODAL_TIMER => {
@@ -599,8 +590,7 @@ impl WindowState {
                     // is seen. No cell is borrowed here: both calls send
                     // messages.
                     if any_button_down {
-                        // SAFETY: the window is ours, on this thread.
-                        unsafe { SetCapture(hwnd) };
+                        SetCapture(hwnd);
                     } else {
                         ReleaseCapture();
                     }
@@ -686,12 +676,10 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // SAFETY: `hwnd` is the window this message is for, and
-    // `GWLP_USERDATA` is an index the header defines.
-    let address = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+    let address = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     let state = ptr::with_exposed_provenance::<WindowState>(address.cast_unsigned());
     // SAFETY: the value is 0, before `Backend::new` attaches the state, or
-    // a pointer to the boxed state, which outlives the window.
+    // a pointer to the shared state, which outlives the window.
     let Some(state) = (unsafe { state.as_ref() }) else {
         // SAFETY: these are the parameters of the message Windows sent.
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
@@ -733,9 +721,8 @@ pub(super) fn become_dpi_aware() {
 
 /// The window style of `hwnd`.
 fn window_style(hwnd: HWND) -> u32 {
-    // SAFETY: `GWL_STYLE` is an index the header defines. A handle that is
-    // not a window gives 0.
-    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+    // A handle that is not a window gives 0.
+    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     // A style is 32 bits, kept as a `LONG`.
     style as u32
 }

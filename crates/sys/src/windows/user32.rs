@@ -40,8 +40,14 @@
 //!   function fails, and says so through its result and `GetLastError`.
 //!
 //! Many of these functions send messages to the window procedure before they
-//! return (`SetWindowPos` sends `WM_SIZE`, for example). The window procedure
-//! must allow for being entered again while it is running.
+//! return (`SetWindowPos` sends `WM_SIZE`, for example), and some of those
+//! are safe: [`SetWindowPos`], [`ShowWindow`], [`SetCapture`],
+//! [`ReleaseCapture`] and [`PeekMessageW`]. A window procedure must therefore
+//! be sound to enter again while it runs, which [`RegisterClassExW`] makes
+//! the duty of whoever registers it, and the safe functions need no more of
+//! their callers. For a window of another thread, Windows hands the messages
+//! to that thread, which runs its window procedure when it next takes
+//! messages: still on its own thread.
 //!
 //! See also the layout notes in [`super::types`].
 
@@ -494,7 +500,10 @@ unsafe extern "system" {
     /// # Safety
     ///
     /// `class` points to a filled-in struct whose strings end with a NUL.
-    /// The window procedure stays callable for as long as the class exists.
+    /// The window procedure stays callable for as long as the class exists,
+    /// and is sound to call again while it runs: from inside any function
+    /// that sends it messages, the safe ones of this module included, such
+    /// as [`SetWindowPos`].
     pub fn RegisterClassExW(class: *const WNDCLASSEXW) -> ATOM;
 
     /// Removes a window class that has no windows left. Returns `FALSE` on
@@ -553,10 +562,11 @@ unsafe extern "system" {
     /// visible before. `WinUser.h`: `BOOL ShowWindow(HWND hWnd, int
     /// nCmdShow)`
     ///
-    /// # Safety
-    ///
-    /// Called on the thread that created the window.
-    pub fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
+    /// Safe for any handle and command, from any thread: one that is not a
+    /// window, or not a command, makes it fail, and the messages it sends
+    /// go to a window procedure that [`RegisterClassExW`] promised can take
+    /// them.
+    pub safe fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
 
     /// Takes the next message off this thread's queue, if there is one,
     /// without waiting. Returns `FALSE` if there was none. It can call
@@ -564,11 +574,11 @@ unsafe extern "system" {
     /// `WinUser.h`: `BOOL PeekMessageW(LPMSG lpMsg, HWND hWnd, UINT
     /// wMsgFilterMin, UINT wMsgFilterMax, UINT wRemoveMsg)`
     ///
-    /// # Safety
-    ///
-    /// `lpMsg` is valid for writes.
-    pub fn PeekMessageW(
-        lpMsg: *mut MSG,
+    /// Safe: it writes only a whole [`MSG`], of plain numbers and a handle,
+    /// to the reference, and it calls window procedures as
+    /// [`ShowWindow`] does.
+    pub safe fn PeekMessageW(
+        lpMsg: &mut MSG,
         hWnd: HWND,
         wMsgFilterMin: u32,
         wMsgFilterMax: u32,
@@ -595,10 +605,10 @@ unsafe extern "system" {
     /// [`GWLP_USERDATA`]. Returns 0 on failure, which can also be the value.
     /// `WinUser.h`: `LONG_PTR GetWindowLongPtrW(HWND hWnd, int nIndex)`
     ///
-    /// # Safety
-    ///
-    /// `nIndex` is one of the indices that the header defines.
-    pub fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) -> LONG_PTR;
+    /// Safe for any handle and index: one that is stale or not defined
+    /// fails, and nothing is read through what comes back, which is a
+    /// number until a caller that knows what it holds makes it a pointer.
+    pub safe fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) -> LONG_PTR;
 
     /// Changes a value kept with a window, and returns the old one.
     /// `WinUser.h`: `LONG_PTR SetWindowLongPtrW(HWND hWnd, int nIndex,
@@ -625,10 +635,8 @@ unsafe extern "system" {
     /// it, or 0 for a handle that is not a window. Windows 10 1607 and
     /// later. `WinUser.h`: `UINT GetDpiForWindow(HWND hwnd)`
     ///
-    /// # Safety
-    ///
-    /// None beyond those of the module.
-    pub fn GetDpiForWindow(hwnd: HWND) -> u32;
+    /// Safe for any handle, from any thread: it only reads.
+    pub safe fn GetDpiForWindow(hwnd: HWND) -> u32;
 
     /// Grows a rectangle for the inside of a window to the window's whole
     /// rectangle, frame included, at a DPI. Windows 10 1607 and later.
@@ -646,24 +654,14 @@ unsafe extern "system" {
         dpi: u32,
     ) -> BOOL;
 
-    /// Gets the inside of a window: its top-left is 0, 0, so the right and
-    /// bottom are its size. `WinUser.h`: `BOOL GetClientRect(HWND hWnd,
-    /// LPRECT lpRect)`
-    ///
-    /// # Safety
-    ///
-    /// `lpRect` is valid for writes.
-    pub fn GetClientRect(hWnd: HWND, lpRect: *mut RECT) -> BOOL;
-
     /// Moves, resizes or restacks a window. It sends messages to the window
     /// procedure, such as [`WM_SIZE`], before it returns.
     /// `WinUser.h`: `BOOL SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int
     /// X, int Y, int cx, int cy, UINT uFlags)`
     ///
-    /// # Safety
-    ///
-    /// None beyond those of the module.
-    pub fn SetWindowPos(
+    /// Safe for any handles, place, size and flags, from any thread, as
+    /// [`ShowWindow`] is.
+    pub safe fn SetWindowPos(
         hWnd: HWND,
         hWndInsertAfter: HWND,
         X: i32,
@@ -696,10 +694,9 @@ unsafe extern "system" {
     /// Returns the monitor a window is on.
     /// `WinUser.h`: `HMONITOR MonitorFromWindow(HWND hwnd, DWORD dwFlags)`
     ///
-    /// # Safety
-    ///
-    /// None beyond those of the module.
-    pub fn MonitorFromWindow(hwnd: HWND, dwFlags: u32) -> HMONITOR;
+    /// Safe for any handle and flags, from any thread: it only reads, and
+    /// gives a monitor's handle, or null.
+    pub safe fn MonitorFromWindow(hwnd: HWND, dwFlags: u32) -> HMONITOR;
 
     /// Gets where a monitor is. `WinUser.h`: `BOOL GetMonitorInfoW(HMONITOR
     /// hMonitor, LPMONITORINFO lpmi)`
@@ -730,10 +727,9 @@ unsafe extern "system" {
     /// Stops a timer. `WinUser.h`: `BOOL KillTimer(HWND hWnd, UINT_PTR
     /// uIDEvent)`
     ///
-    /// # Safety
-    ///
-    /// None beyond those of the module.
-    pub fn KillTimer(hWnd: HWND, uIDEvent: UINT_PTR) -> BOOL;
+    /// Safe for any handle and id: a timer that does not exist, or a window
+    /// of another thread, makes it fail.
+    pub safe fn KillTimer(hWnd: HWND, uIDEvent: UINT_PTR) -> BOOL;
 
     /// Adds 1 to this thread's pointer display count, or takes 1 away, and
     /// returns the new count. The pointer shows over the thread's windows
@@ -763,10 +759,10 @@ unsafe extern "system" {
     /// is, until [`ReleaseCapture`]. Returns the window that had them.
     /// `WinUser.h`: `HWND SetCapture(HWND hWnd)`
     ///
-    /// # Safety
-    ///
-    /// Called on the thread that created the window.
-    pub fn SetCapture(hWnd: HWND) -> HWND;
+    /// Safe for any handle, from any thread, as [`ShowWindow`] is: the
+    /// window that loses the pointer is sent `WM_CAPTURECHANGED`. Nothing
+    /// is read through the handle it returns.
+    pub safe fn SetCapture(hWnd: HWND) -> HWND;
 
     /// Ends what [`SetCapture`] started. `WinUser.h`: `BOOL
     /// ReleaseCapture(VOID)`
