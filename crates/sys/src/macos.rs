@@ -19,12 +19,16 @@ pub mod appkit;
 pub mod foundation;
 pub mod hitoolbox;
 pub mod objc;
+pub mod pthread;
 
 #[cfg(test)]
 mod tests {
     use core::ffi::CStr;
+    use std::env;
+    use std::io::{self, Write};
+    use std::process::Command;
 
-    use crate::macos::foundation::{CGFloat, NSPoint, NSRect, NSSize};
+    use crate::macos::foundation::{CGFloat, NSPoint, NSRect, NSSize, NSUInteger};
     use crate::macos::objc::{
         Class, Id, Sel, objc_autoreleasePoolPop, objc_autoreleasePoolPush, objc_getClass,
         objc_object, sel_registerName,
@@ -100,5 +104,60 @@ mod tests {
         // SAFETY: `-release` gives up our reference, and takes and returns
         // nothing.
         unsafe { msg_send![object, sel(c"release"), () -> ()] };
+    }
+
+    /// Set when the test binary runs as the child of
+    /// [`an_exception_a_method_raises_unwinds_through_its_message`].
+    const EXCEPTION_CHILD: &str = "NADIR_SYS_EXCEPTION_CHILD";
+    /// What the child writes when its guard is dropped.
+    const DROPPED: &str = "nadir-sys: the guard was dropped";
+    /// What the child writes if the message returns, which it must not.
+    const RETURNED: &str = "nadir-sys: the message returned";
+
+    #[test]
+    fn an_exception_a_method_raises_unwinds_through_its_message() {
+        if env::var_os(EXCEPTION_CHILD).is_some() {
+            raise_through_a_message();
+            return;
+        }
+        let output = Command::new(env::current_exe().expect("the test binary"))
+            .args([
+                "macos::tests::an_exception_a_method_raises_unwinds_through_its_message",
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(EXCEPTION_CHILD, "1")
+            .output()
+            .expect("run the child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // The exception ran the destructor of the frame that sent the
+        // message, which a call that may not unwind would have skipped...
+        assert!(stderr.contains(DROPPED), "{stderr}");
+        // ...and Rust, which cannot catch it, then ended the child.
+        assert!(!stderr.contains(RETURNED), "{stderr}");
+        assert!(!output.status.success(), "{stderr}");
+    }
+
+    /// Sends a message whose method raises `NSRangeException`, with a guard
+    /// on the stack that says when it is dropped.
+    fn raise_through_a_message() {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = writeln!(io::stderr(), "{DROPPED}");
+            }
+        }
+        let _guard = Guard;
+        // SAFETY: `+[NSArray array]` takes nothing and returns an empty
+        // array that the process's autorelease machinery keeps; the child
+        // ends before it would be freed.
+        let empty = unsafe { msg_send![class(c"NSArray"), sel(c"array"), () -> Id] };
+        // SAFETY: `-[NSArray objectAtIndex:(NSUInteger)]` returns an object.
+        // Past the end, as 0 is here, it raises `NSRangeException`, which
+        // unwinds through `msg_send!`'s `C-unwind` call.
+        let _ = unsafe { msg_send![empty, sel(c"objectAtIndex:"), (0 => NSUInteger) -> Id] };
+        let _ = writeln!(io::stderr(), "{RETURNED}");
     }
 }

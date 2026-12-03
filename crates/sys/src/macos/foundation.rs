@@ -105,5 +105,8 @@ unsafe extern "C" {
     /// The run-loop mode of ordinary event handling, an `NSString`.
     /// `Foundation/NSRunLoop.h`: `FOUNDATION_EXPORT NSRunLoopMode const
     /// NSDefaultRunLoopMode;` (`NSRunLoopMode` is `NSString *`)
-    pub static NSDefaultRunLoopMode: Id;
+    ///
+    /// Safe to read: the loader sets it before any of our code runs, and
+    /// `const` keeps anything from changing it.
+    pub safe static NSDefaultRunLoopMode: Id;
 }

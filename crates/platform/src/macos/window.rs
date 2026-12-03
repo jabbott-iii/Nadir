@@ -50,6 +50,7 @@ use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_char};
 use core::ptr;
 use std::panic::{self, AssertUnwindSafe};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nadir_core::log::{debug, error};
@@ -66,9 +67,11 @@ use nadir_sys::macos::foundation::{
 use nadir_sys::macos::objc::{BOOL, Id, Imp, NO, Sel, YES};
 use nadir_sys::msg_send;
 
+use self::appkit_events::{AppKitEvent, Queue};
 use super::input::{self, Incoming, Translator};
 use super::runtime::{
-    self, AutoreleasePool, Method, Owned, RETURNS_BOOL, as_id, class, ns_string, sel,
+    self, Application, AutoreleasePool, ClassObject, Method, Owned, RETURNS_BOOL, class, ns_string,
+    sel,
 };
 use crate::no_gl::NO_GL;
 use crate::{Event, GpuSurface, ModalFrame, PlatformError, WindowConfig};
@@ -101,7 +104,6 @@ macro_rules! selectors {
 selectors! {
     alloc = c"alloc",
     init = c"init",
-    shared_application = c"sharedApplication",
     set_activation_policy = c"setActivationPolicy:",
     activate_ignoring_other_apps = c"activateIgnoringOtherApps:",
     finish_launching = c"finishLaunching",
@@ -266,18 +268,24 @@ unsafe fn with_state<R>(this: Id, otherwise: R, f: impl FnOnce(&State) -> R) -> 
 // -- the content view -------------------------------------------------------
 
 /// `-[NSResponder acceptsFirstResponder]`: the view takes the keyboard.
-unsafe extern "C" fn accepts_first_responder(_this: Id, _cmd: Sel) -> BOOL {
+///
+/// It reads none of its arguments, so it is sound whatever they are, and
+/// needs no `unsafe`. The runtime calls it through the `unsafe` pointer
+/// type that `imp!` gives it.
+extern "C" fn accepts_first_responder(_this: Id, _cmd: Sel) -> BOOL {
     YES
 }
 
-/// `-[NSView isFlipped]`: the view's origin is its top left.
-unsafe extern "C" fn is_flipped(_this: Id, _cmd: Sel) -> BOOL {
+/// `-[NSView isFlipped]`: the view's origin is its top left. Sound for any
+/// arguments, as `accepts_first_responder` is.
+extern "C" fn is_flipped(_this: Id, _cmd: Sel) -> BOOL {
     YES
 }
 
 /// `keyDown:`, `keyUp:` and `flagsChanged:`. The pump has read the event
-/// already; this keeps AppKit from beeping at a key nobody handled.
-unsafe extern "C" fn ignore_event(_this: Id, _cmd: Sel, _event: Id) {}
+/// already; this keeps AppKit from beeping at a key nobody handled. Sound
+/// for any arguments, as `accepts_first_responder` is.
+extern "C" fn ignore_event(_this: Id, _cmd: Sel, _event: Id) {}
 
 // -- the window delegate ----------------------------------------------------
 
@@ -363,9 +371,9 @@ macro_rules! imp {
 
 /// Our three classes.
 struct Classes {
-    view: Id,
-    window_delegate: Id,
-    app_delegate: Id,
+    view: ClassObject,
+    window_delegate: ClassObject,
+    app_delegate: ClassObject,
 }
 
 impl Classes {
@@ -450,9 +458,9 @@ impl Classes {
             runtime::build_class(c"NadirAppDelegate", c"NSObject", &app_delegate_methods)?
         };
         Ok(Self {
-            view: as_id(view),
-            window_delegate: as_id(window_delegate),
-            app_delegate: as_id(app_delegate),
+            view,
+            window_delegate,
+            app_delegate,
         })
     }
 }
@@ -461,14 +469,17 @@ impl Classes {
 pub(crate) struct Backend {
     selectors: Selectors,
     /// The shared application. It is not ours to release.
-    app: Id,
+    app: Application,
     window: Owned,
     view: Owned,
     window_delegate: Owned,
     app_delegate: Owned,
     cursor_visible: bool,
-    /// Dropped after the objects stop pointing at it: see `Drop`.
-    state: Box<State>,
+    /// Dropped after the objects stop pointing at it: see `Drop`. An `Rc`,
+    /// not a `Box`, because the objects read it through a pointer: a `Box`
+    /// claims sole access to what it holds whenever it moves, which would
+    /// leave that pointer invalid once `new` returns the backend.
+    state: Rc<State>,
 }
 
 impl Backend {
@@ -480,10 +491,8 @@ impl Backend {
         let sel = Selectors::new();
         let classes = Classes::get()?;
 
-        // SAFETY: `+[NSApplication sharedApplication]` takes nothing and
-        // returns the application, making it the first time.
-        let app =
-            unsafe { msg_send![as_id(class(c"NSApplication")?), sel.shared_application, () -> Id] };
+        let application = Application::shared()?;
+        let app = application.id();
         // SAFETY: `-setActivationPolicy:(NSApplicationActivationPolicy)`
         // returns a `BOOL`. A program started from a terminal is no app
         // until this.
@@ -495,7 +504,7 @@ impl Backend {
             ]
         };
         if !LAUNCHED.swap(true, Ordering::Relaxed) {
-            set_main_menu(app, sel, &config.title)?;
+            set_main_menu(application, sel, &config.title)?;
             // SAFETY: `-finishLaunching` takes nothing and returns nothing.
             unsafe { msg_send![app, sel.finish_launching, () -> ()] };
         }
@@ -514,7 +523,7 @@ impl Backend {
         }
         // SAFETY: `+alloc` takes nothing and returns a new, uninitialized
         // object.
-        let blank = unsafe { msg_send![as_id(class(c"NSWindow")?), sel.alloc, () -> Id] };
+        let blank = unsafe { msg_send![class(c"NSWindow")?.id(), sel.alloc, () -> Id] };
         // SAFETY: `-[NSWindow initWithContentRect:(NSRect)
         // styleMask:(NSWindowStyleMask)style backing:(NSBackingStoreType)
         // defer:(BOOL)]` returns the window, holding a reference for us.
@@ -538,8 +547,8 @@ impl Backend {
 
         let mut backend = Self {
             selectors: sel,
-            app,
-            state: Box::new(State {
+            app: application,
+            state: Rc::new(State {
                 selectors: sel,
                 window: window.id(),
                 view: view.id(),
@@ -557,13 +566,13 @@ impl Backend {
         };
         // From here on, dropping `backend` detaches the objects from the
         // state, and closes the window.
-        let state: *const State = &raw const *backend.state;
+        let state: *const State = Rc::as_ptr(&backend.state);
         for object in [
             backend.view.id(),
             backend.window_delegate.id(),
             backend.app_delegate.id(),
         ] {
-            // SAFETY: the objects are of our classes, and the boxed state
+            // SAFETY: the objects are of our classes, and the shared state
             // outlives the time they point at it: `Drop` detaches them first.
             unsafe { runtime::set_state(object, state) };
         }
@@ -637,7 +646,7 @@ impl Backend {
         };
         // SAFETY: `+[NSColor blackColor]` takes nothing and returns a color
         // that we do not own.
-        let black = unsafe { msg_send![as_id(class(c"NSColor")?), sel.black_color, () -> Id] };
+        let black = unsafe { msg_send![class(c"NSColor")?.id(), sel.black_color, () -> Id] };
         // SAFETY: `-setBackgroundColor:(NSColor *)` keeps the color and
         // returns nothing.
         unsafe { msg_send![window, sel.set_background_color, (black => Id) -> ()] };
@@ -647,70 +656,54 @@ impl Backend {
     }
 
     pub(crate) fn pump_events(&mut self, out: &mut Vec<Event>) {
-        let _pool = AutoreleasePool::new();
-        let sel = self.selectors;
-        if let Ok(date) = class(c"NSDate") {
-            self.dispatch(date, sel);
-        }
+        let pool = AutoreleasePool::new();
+        self.dispatch(&pool);
         self.state.translator.borrow_mut().begin_pump(out);
         out.append(&mut self.state.events.borrow_mut());
     }
 
     /// Takes every waiting event off the queue, reads it, and hands it to
-    /// AppKit.
-    fn dispatch(&mut self, date: nadir_sys::macos::objc::Class, sel: Selectors) {
-        // SAFETY: `+[NSDate distantPast]` takes nothing and returns a date
-        // that the pool owns.
-        let past = unsafe { msg_send![as_id(date), sel.distant_past, () -> Id] };
-        // SAFETY: Foundation defines the constant, and nothing changes it.
-        let mode = unsafe { NSDefaultRunLoopMode };
-        loop {
-            // SAFETY: `-[NSApplication nextEventMatchingMask:(NSEventMask)
-            // untilDate:(NSDate *) inMode:(NSRunLoopMode)
-            // dequeue:(BOOL)]` returns an event that the pool owns, or nil.
-            // A date in the past makes it wait for nothing.
-            let event = unsafe {
-                msg_send![
-                    self.app,
-                    sel.next_event,
-                    (NSEventMaskAny => u64, past => Id, mode => Id, YES => BOOL) -> Id
-                ]
-            };
-            if event.is_null() {
-                break;
-            }
-            if let Some(incoming) = self.decode(event) {
+    /// AppKit. The events and their dates go to `pool`.
+    fn dispatch(&mut self, pool: &AutoreleasePool) {
+        let Ok(queue) = Queue::new(self.app, self.selectors, pool) else {
+            return;
+        };
+        while let Some(event) = queue.next() {
+            if let Some(incoming) = self.decode(&event) {
                 self.state
                     .record(|translator, events| translator.handle(incoming, events));
                 // What the key typed comes after it.
                 if let Incoming::Key { pressed: true, .. } = incoming {
-                    self.record_text(event);
+                    self.record_text(&event);
                 }
             }
-            // SAFETY: `-sendEvent:(NSEvent *)` returns nothing. It is where
-            // AppKit runs its own loop while the window is resized.
-            unsafe { msg_send![self.app, sel.send_event, (event => Id) -> ()] };
+            queue.send(&event);
             self.resume_panic();
         }
     }
 
     /// Reads a key or mouse event for our window. `None` for any other.
-    fn decode(&self, event: Id) -> Option<Incoming> {
+    ///
+    /// Each message below is one that `NSEvent` declares, so its signature
+    /// holds for any event. One that an event of another kind does not
+    /// answer raises an exception, which unwinds (ADR-0089).
+    fn decode(&self, event: &AppKitEvent<'_>) -> Option<Incoming> {
         let sel = self.selectors;
+        let object = event.id();
         // SAFETY: `-[NSEvent window]` takes nothing and returns the window
         // the event is for, or nil.
-        let window = unsafe { msg_send![event, sel.window, () -> Id] };
+        let window = unsafe { msg_send![object, sel.window, () -> Id] };
         if window != self.window.id() {
             return None;
         }
         // SAFETY: `-[NSEvent type]` takes nothing and returns an
         // `NSEventType`, which is an `NSUInteger`.
-        let event_type = unsafe { msg_send![event, sel.event_type, () -> NSUInteger] };
+        let event_type = unsafe { msg_send![object, sel.event_type, () -> NSUInteger] };
         match event_type {
             appkit::NSEventTypeKeyDown | appkit::NSEventTypeKeyUp => {
                 // SAFETY: a key event's `-keyCode` returns an `unsigned
                 // short`.
-                let code = unsafe { msg_send![event, sel.key_code, () -> u16] };
+                let code = unsafe { msg_send![object, sel.key_code, () -> u16] };
                 Some(Incoming::Key {
                     pressed: event_type == appkit::NSEventTypeKeyDown,
                     code,
@@ -718,10 +711,10 @@ impl Backend {
             }
             appkit::NSEventTypeFlagsChanged => {
                 // SAFETY: as above, for a flags-changed event.
-                let code = unsafe { msg_send![event, sel.key_code, () -> u16] };
+                let code = unsafe { msg_send![object, sel.key_code, () -> u16] };
                 // SAFETY: `-modifierFlags` takes nothing and returns an
                 // `NSEventModifierFlags`, which is an `NSUInteger`.
-                let flags = unsafe { msg_send![event, sel.modifier_flags, () -> NSUInteger] };
+                let flags = unsafe { msg_send![object, sel.modifier_flags, () -> NSUInteger] };
                 Some(Incoming::FlagsChanged { code, flags })
             }
             appkit::NSEventTypeMouseMoved
@@ -739,15 +732,15 @@ impl Backend {
                 // `-scrollingDeltaY` return `CGFloat`s, and
                 // `-hasPreciseScrollingDeltas` and
                 // `-isDirectionInvertedFromDevice` `BOOL`s.
-                let dx = unsafe { msg_send![event, sel.scrolling_delta_x, () -> CGFloat] };
+                let dx = unsafe { msg_send![object, sel.scrolling_delta_x, () -> CGFloat] };
                 // SAFETY: as above.
-                let dy = unsafe { msg_send![event, sel.scrolling_delta_y, () -> CGFloat] };
+                let dy = unsafe { msg_send![object, sel.scrolling_delta_y, () -> CGFloat] };
                 // SAFETY: as above.
                 let precise =
-                    unsafe { msg_send![event, sel.has_precise_scrolling_deltas, () -> BOOL] };
+                    unsafe { msg_send![object, sel.has_precise_scrolling_deltas, () -> BOOL] };
                 // SAFETY: as above.
                 let inverted =
-                    unsafe { msg_send![event, sel.is_direction_inverted_from_device, () -> BOOL] };
+                    unsafe { msg_send![object, sel.is_direction_inverted_from_device, () -> BOOL] };
                 Some(Incoming::Wheel(input::wheel_lines(
                     dx,
                     dy,
@@ -758,7 +751,7 @@ impl Backend {
             _ if input::is_button_event(event_type) => {
                 // SAFETY: a button event's `-buttonNumber` returns an
                 // `NSInteger`.
-                let number = unsafe { msg_send![event, sel.button_number, () -> NSInteger] };
+                let number = unsafe { msg_send![object, sel.button_number, () -> NSInteger] };
                 let (pressed, button) = input::mouse_button(event_type, number)?;
                 let (position, inside) = self.position(event);
                 // A click on the title bar is the window's, not the game's.
@@ -776,8 +769,9 @@ impl Backend {
     }
 
     /// Reports what a key press for our window typed: its `-characters`.
-    fn record_text(&self, event: Id) {
+    fn record_text(&self, event: &AppKitEvent<'_>) {
         let sel = self.selectors;
+        let event = event.id();
         // SAFETY: `-modifierFlags` takes nothing and returns an
         // `NSEventModifierFlags`, which is an `NSUInteger`.
         let flags = unsafe { msg_send![event, sel.modifier_flags, () -> NSUInteger] };
@@ -807,8 +801,9 @@ impl Backend {
 
     /// Where a mouse event happened, in physical pixels from the top left of
     /// the view, and whether that is inside it.
-    fn position(&self, event: Id) -> (Vec2, bool) {
+    fn position(&self, event: &AppKitEvent<'_>) -> (Vec2, bool) {
         let sel = self.selectors;
+        let event = event.id();
         // SAFETY: a mouse event's `-locationInWindow` returns an `NSPoint`.
         let in_window = unsafe { msg_send![event, sel.location_in_window, () -> NSPoint] };
         // SAFETY: `-[NSView convertPoint:(NSPoint) fromView:(NSView *)]`
@@ -879,7 +874,7 @@ impl Backend {
         // `+[NSCursor hide]` and `+unhide` count, like `ShowCursor` on
         // Windows; this is the only code that calls them, once each way.
         // SAFETY: both take nothing and return nothing.
-        unsafe { msg_send![as_id(cursor), selector, () -> ()] };
+        unsafe { msg_send![cursor.id(), selector, () -> ()] };
         self.cursor_visible = visible;
     }
 
@@ -923,10 +918,10 @@ impl Drop for Backend {
         unsafe { msg_send![window, sel.set_delegate, (ptr::null_mut() => Id) -> ()] };
         // SAFETY: `-[NSApplication delegate]` takes nothing and returns the
         // delegate.
-        let app_delegate = unsafe { msg_send![self.app, sel.delegate, () -> Id] };
+        let app_delegate = unsafe { msg_send![self.app.id(), sel.delegate, () -> Id] };
         if app_delegate == self.app_delegate.id() {
             // SAFETY: as for the window.
-            unsafe { msg_send![self.app, sel.set_delegate, (ptr::null_mut() => Id) -> ()] };
+            unsafe { msg_send![self.app.id(), sel.set_delegate, (ptr::null_mut() => Id) -> ()] };
         }
         // SAFETY: `-close` takes nothing and returns nothing. The window
         // was told not to release itself.
@@ -938,10 +933,14 @@ impl Drop for Backend {
 
 /// Makes an object of one of our classes: `alloc`, then `initWithFrame:`
 /// for a view, or `init`.
-fn new_object(class: Id, sel: Selectors, frame: Option<NSRect>) -> Result<Owned, PlatformError> {
+fn new_object(
+    class: ClassObject,
+    sel: Selectors,
+    frame: Option<NSRect>,
+) -> Result<Owned, PlatformError> {
     // SAFETY: `+alloc` takes nothing and returns a new, uninitialized
     // object.
-    let blank = unsafe { msg_send![class, sel.alloc, () -> Id] };
+    let blank = unsafe { msg_send![class.id(), sel.alloc, () -> Id] };
     let object = match frame {
         // SAFETY: `-[NSView initWithFrame:(NSRect)]` returns the view,
         // holding a reference for us.
@@ -960,9 +959,9 @@ fn new_object(class: Id, sel: Selectors, frame: Option<NSRect>) -> Result<Owned,
 
 /// Gives the app a menu bar with one menu, the app's, holding Quit (⌘Q).
 /// Quit asks the app delegate, which turns it into a request to close.
-fn set_main_menu(app: Id, sel: Selectors, title: &str) -> Result<(), PlatformError> {
-    let menu_class = as_id(class(c"NSMenu")?);
-    let item_class = as_id(class(c"NSMenuItem")?);
+fn set_main_menu(app: Application, sel: Selectors, title: &str) -> Result<(), PlatformError> {
+    let menu_class = class(c"NSMenu")?;
+    let item_class = class(c"NSMenuItem")?;
     let menu_bar = new_object(menu_class, sel, None)?;
     let app_item = new_object(item_class, sel, None)?;
     let app_menu = new_object(menu_class, sel, None)?;
@@ -970,7 +969,7 @@ fn set_main_menu(app: Id, sel: Selectors, title: &str) -> Result<(), PlatformErr
     let key = ns_string("q")?;
     // SAFETY: `+alloc` takes nothing and returns a new, uninitialized
     // object.
-    let blank = unsafe { msg_send![item_class, sel.alloc, () -> Id] };
+    let blank = unsafe { msg_send![item_class.id(), sel.alloc, () -> Id] };
     // SAFETY: `-[NSMenuItem initWithTitle:(NSString *) action:(SEL)
     // keyEquivalent:(NSString *)]` returns the item, holding a reference for
     // us. It copies the strings.
@@ -992,6 +991,86 @@ fn set_main_menu(app: Id, sel: Selectors, title: &str) -> Result<(), PlatformErr
     // SAFETY: as for `addItem:` above.
     unsafe { msg_send![menu_bar.id(), sel.add_item, (app_item.id() => Id) -> ()] };
     // SAFETY: `-[NSApplication setMainMenu:(NSMenu *)]` returns nothing.
-    unsafe { msg_send![app, sel.set_main_menu, (menu_bar.id() => Id) -> ()] };
+    unsafe { msg_send![app.id(), sel.set_main_menu, (menu_bar.id() => Id) -> ()] };
     Ok(())
+}
+
+/// AppKit's events, each kept in a type that only this module makes, so
+/// that a function given one is given a live `NSEvent`.
+mod appkit_events {
+    use core::marker::PhantomData;
+
+    use super::*;
+
+    /// The application's queue of events, for one pump: the events it gives,
+    /// and the date it waits until, belong to the pool `'pool`.
+    pub(super) struct Queue<'pool> {
+        app: Application,
+        sel: Selectors,
+        /// A date in the past, which makes the queue wait for nothing.
+        past: Id,
+        pool: PhantomData<&'pool AutoreleasePool>,
+    }
+
+    /// An `NSEvent` that the queue gave, which the pool `'pool` holds.
+    pub(super) struct AppKitEvent<'pool> {
+        object: Id,
+        pool: PhantomData<&'pool AutoreleasePool>,
+    }
+
+    impl<'pool> Queue<'pool> {
+        /// The queue of `app`, whose events and date go to `pool`.
+        pub(super) fn new(
+            app: Application,
+            sel: Selectors,
+            _pool: &'pool AutoreleasePool,
+        ) -> Result<Self, PlatformError> {
+            let date = class(c"NSDate")?;
+            // SAFETY: `+[NSDate distantPast]` takes nothing and returns a
+            // date that the pool owns.
+            let past = unsafe { msg_send![date.id(), sel.distant_past, () -> Id] };
+            Ok(Self {
+                app,
+                sel,
+                past,
+                pool: PhantomData,
+            })
+        }
+
+        /// Takes the next waiting event off the queue, or `None` if none is
+        /// waiting.
+        pub(super) fn next(&self) -> Option<AppKitEvent<'pool>> {
+            let mode = NSDefaultRunLoopMode;
+            // SAFETY: `-[NSApplication nextEventMatchingMask:(NSEventMask)
+            // untilDate:(NSDate *) inMode:(NSRunLoopMode) dequeue:(BOOL)]`
+            // returns an event that the pool owns, or nil. A date in the
+            // past makes it wait for nothing.
+            let object = unsafe {
+                msg_send![
+                    self.app.id(),
+                    self.sel.next_event,
+                    (NSEventMaskAny => u64, self.past => Id, mode => Id, YES => BOOL) -> Id
+                ]
+            };
+            (!object.is_null()).then_some(AppKitEvent {
+                object,
+                pool: PhantomData,
+            })
+        }
+
+        /// Hands an event to AppKit. It is where AppKit runs its own loop
+        /// while the window is resized.
+        pub(super) fn send(&self, event: &AppKitEvent<'pool>) {
+            // SAFETY: `-sendEvent:(NSEvent *)` returns nothing, and the event
+            // is one the queue gave.
+            unsafe { msg_send![self.app.id(), self.sel.send_event, (event.object => Id) -> ()] };
+        }
+    }
+
+    impl AppKitEvent<'_> {
+        /// The event, as the receiver of a message.
+        pub(super) fn id(&self) -> Id {
+            self.object
+        }
+    }
 }

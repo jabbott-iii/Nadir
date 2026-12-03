@@ -31,6 +31,19 @@
 //! `NSRect`, returns it through memory, and must be called through
 //! `objc_msgSend_stret`. On arm64 there is no `_stret`. [`MessageArguments`]
 //! chooses.
+//!
+//! # Exceptions
+//!
+//! A method may raise an Objective-C exception, as `-[NSArray
+//! objectAtIndex:]` does past the end. On both architectures it unwinds
+//! with the system's C++ unwinder, through `objc_msgSend` and into the Rust
+//! that sent the message. The senders are therefore declared, and called,
+//! as `extern "C-unwind"`: through a plain `extern "C"` function, the unwind
+//! would be undefined behavior, and the compiler could leave out the
+//! destructors on its way. Rust cannot catch the exception. It runs the
+//! destructors it passes; an `extern "C"` function it reaches ends the
+//! process, and a `catch_unwind` either ends it or returns an error, which
+//! the standard library leaves unspecified.
 
 // The types, functions and parameters keep the names their headers give
 // them (`objc_msgSend`, `extraBytes`), so that each one can be compared with
@@ -147,19 +160,6 @@ unsafe extern "C" {
     /// `str` ends with a NUL.
     pub fn sel_registerName(str: *const c_char) -> Sel;
 
-    /// Sends a message. Declared without parameters, because it has no
-    /// signature of its own: call it only through
-    /// [`msg_send!`](crate::msg_send), which casts it to the method's.
-    /// `objc/message.h`: `void objc_msgSend(void /* id self, SEL op, ... */ )`
-    pub fn objc_msgSend();
-
-    /// Sends a message to a method that returns a struct through memory, on
-    /// x86_64. Call it only through [`msg_send!`](crate::msg_send).
-    /// `objc/message.h`: `void objc_msgSend_stret(void /* id self, SEL op,
-    /// ... */ )`
-    #[cfg(target_arch = "x86_64")]
-    pub fn objc_msgSend_stret();
-
     /// Starts making a class: a subclass of `superclass` called `name`, with
     /// `extraBytes` (normally 0) more in each instance. Returns null if a
     /// class of that name exists.
@@ -248,6 +248,24 @@ unsafe extern "C" {
     pub fn objc_autoreleasePoolPop(context: *mut c_void);
 }
 
+// The senders unwind: a method may raise an exception (see "Exceptions"
+// above).
+#[link(name = "objc")]
+unsafe extern "C-unwind" {
+    /// Sends a message. Declared without parameters, because it has no
+    /// signature of its own: call it only through
+    /// [`msg_send!`](crate::msg_send), which casts it to the method's.
+    /// `objc/message.h`: `void objc_msgSend(void /* id self, SEL op, ... */ )`
+    pub fn objc_msgSend();
+
+    /// Sends a message to a method that returns a struct through memory, on
+    /// x86_64. Call it only through [`msg_send!`](crate::msg_send).
+    /// `objc/message.h`: `void objc_msgSend_stret(void /* id self, SEL op,
+    /// ... */ )`
+    #[cfg(target_arch = "x86_64")]
+    pub fn objc_msgSend_stret();
+}
+
 /// The arguments of a message, as a tuple, and how to send a message with
 /// them. [`msg_send!`](crate::msg_send) uses it; there is no need to name it.
 pub trait MessageArguments: Sized {
@@ -261,14 +279,21 @@ pub trait MessageArguments: Sized {
     /// - Its method for `selector` takes exactly these argument types and
     ///   returns exactly `R`, as C sees them.
     /// - What the method itself requires of its arguments holds.
+    ///
+    /// An exception the method raises unwinds through this call, which is
+    /// defined behavior (see "Exceptions" in the module's documentation).
     unsafe fn send<R>(receiver: Id, selector: Sel, arguments: Self) -> R;
 }
+
+/// A sender, typed as no function in particular, as [`Imp`] is, but one
+/// that may unwind.
+type Sender = unsafe extern "C-unwind" fn();
 
 /// The function that sends a message returning `R`: `objc_msgSend`, or on
 /// x86_64 `objc_msgSend_stret` for a result of more than 16 bytes, which
 /// that system's C convention returns through memory. (A `long double`
 /// would need `objc_msgSend_fpret`; nothing returns one here.)
-fn sender<R>() -> Imp {
+fn sender<R>() -> Sender {
     // A `#[cfg]` here would leave `R` unused on arm64, which clippy rejects
     // (`extra_unused_type_parameters`), so `STRET_SENDER` makes the choice
     // of system instead.
@@ -280,12 +305,12 @@ fn sender<R>() -> Imp {
 
 /// `objc_msgSend_stret`, for [`sender`] on x86_64.
 #[cfg(target_arch = "x86_64")]
-const STRET_SENDER: Option<Imp> = Some(objc_msgSend_stret);
+const STRET_SENDER: Option<Sender> = Some(objc_msgSend_stret);
 
 /// None: arm64 has no `_stret`, and `objc_msgSend` sends every message
 /// there, whatever its result.
 #[cfg(not(target_arch = "x86_64"))]
-const STRET_SENDER: Option<Imp> = None;
+const STRET_SENDER: Option<Sender> = None;
 
 /// Implements [`MessageArguments`] for tuples of these types.
 macro_rules! message_arguments {
@@ -295,11 +320,13 @@ macro_rules! message_arguments {
                 let ($($name,)*) = arguments;
                 // SAFETY: all function pointers have the same size and
                 // representation; only calling one through the wrong type is
-                // undefined behavior, and the caller promises the type.
+                // undefined behavior, and the caller promises the type. The
+                // ABI stays `C-unwind`, as the senders are declared.
                 let send = unsafe {
-                    core::mem::transmute::<Imp, unsafe extern "C" fn(Id, Sel $(, $type)*) -> R>(
-                        sender::<R>(),
-                    )
+                    core::mem::transmute::<
+                        Sender,
+                        unsafe extern "C-unwind" fn(Id, Sel $(, $type)*) -> R,
+                    >(sender::<R>())
                 };
                 // SAFETY: the caller promises that the method takes these
                 // arguments and returns `R`, and `sender` picked the entry

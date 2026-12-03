@@ -19,7 +19,7 @@ use nadir_sys::macos::foundation::{NSInteger, NSUInteger};
 use nadir_sys::macos::objc::{BOOL, Id, YES};
 use nadir_sys::msg_send;
 
-use super::runtime::{self, AutoreleasePool, Owned, as_id, class, ns_string, sel};
+use super::runtime::{self, Application, AutoreleasePool, Owned, class, ns_string, sel};
 use crate::PlatformError;
 
 /// Shows an error in an alert, and waits until the player closes it. It
@@ -35,10 +35,7 @@ pub(crate) fn alert(title: &str, message: &str) {
 }
 
 fn show(title: &str, message: &str) -> Result<(), PlatformError> {
-    // SAFETY: `+[NSApplication sharedApplication]` takes nothing and returns
-    // the application, making it the first time.
-    let app =
-        unsafe { msg_send![as_id(class(c"NSApplication")?), sel(c"sharedApplication"), () -> Id] };
+    let app = Application::shared()?.id();
     // An error can come before the window, from a program started in a
     // terminal, which is no app yet: the alert would not come to the front.
     // SAFETY: `-setActivationPolicy:(NSApplicationActivationPolicy)` returns
@@ -54,7 +51,7 @@ fn show(title: &str, message: &str) -> Result<(), PlatformError> {
     unsafe { msg_send![app, sel(c"activateIgnoringOtherApps:"), (YES => BOOL) -> ()] };
 
     let (title, message) = (ns_string(title)?, ns_string(message)?);
-    let alert_class = as_id(class(c"NSAlert")?);
+    let alert_class = class(c"NSAlert")?.id();
     // SAFETY: `+alloc` takes nothing and returns a new, uninitialized
     // object.
     let blank = unsafe { msg_send![alert_class, sel(c"alloc"), () -> Id] };
