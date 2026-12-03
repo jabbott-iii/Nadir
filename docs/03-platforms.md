@@ -45,7 +45,14 @@ releases build on `ubuntu-24.04`, whose symbols set their glibc floor
 - Pump messages with `PeekMessageW(PM_REMOVE)`, then `TranslateMessage` and
   `DispatchMessageW`.
 - The window procedure forwards to a per-window state struct, stored with
-  `SetWindowLongPtrW(GWLP_USERDATA)`.
+  `SetWindowLongPtrW(GWLP_USERDATA)`. The backend keeps the state in an
+  `Rc`, not a `Box`: a `Box` claims sole access to what it holds whenever
+  it moves, which would leave the window's pointer invalid.
+- The window procedure is sound to enter again while it runs, as
+  `RegisterClassExW` requires (ADR-0090): `SetWindowPos`, `ShowWindow`,
+  `SetCapture` and `PeekMessageW`, which `nadir-sys` declares safe, send it
+  messages from inside. It borrows its state only shared, changes it
+  through cells, and holds no cell borrowed across such a call.
 - **Modal loop problem.** Dragging or resizing the window makes
   `DefWindowProcW` enter a modal loop, so our `PeekMessageW` loop stops.
   - On `WM_ENTERSIZEMOVE`, start a `SetTimer` at about 1 ms.
@@ -179,6 +186,12 @@ we call, with the full slot ordering preserved.
   - the window delegate
   - a content `NSView` subclass that returns `YES` from
     `acceptsFirstResponder` and receives key events
+
+  Each class name ends with `_` and the address of a static of
+  `nadir-platform`'s, so that two copies of the crate in one program, of
+  two versions, never share a class whose methods read the other's state.
+  Each object points at the backend's state, which the backend keeps in an
+  `Rc`, as on Windows.
 - Push and pop an autorelease pool around every loop iteration
   (`objc_autoreleasePoolPush` / `objc_autoreleasePoolPop`) via an RAII guard.
 
@@ -341,6 +354,8 @@ directly: no locks that can block, and no allocation.
     - Set `LC_CTYPE` from the environment (`setlocale(LC_CTYPE, "")`) if it
       is still "C", as GLFW does, and back to "C" if `XSupportsLocale`
       fails: in "C", Xlib composes from `iso8859-1/Compose`, Latin-1 only.
+      This happens once in the process, for the first window, before the
+      audio thread starts: a later window leaves the locale alone.
     - Try the input method `XMODIFIERS` names (`XSetLocaleModifiers("")`),
       then Xlib's own (`"@im=none"`). Set `XNDestroyCallback`: after it is
       called, Xlib has freed the input method and its contexts. Create the
@@ -495,9 +510,11 @@ stream's drop each wait for it 2 s at most:
    `snd_pcm_get_params` for the buffer and the period (1,440 and 360
    frames). `set_params` fails unless the device takes exactly the rate
    and channels asked for, so the mixer gets what it asked for.
-3. A period at a time: render it, then `snd_pcm_writei` what fits. On
-   `-EAGAIN`, or 0 frames taken, `snd_pcm_wait(pcm, 20)`, and look at the
-   stop flag after each wait. A blocking `snd_pcm_writei` on a plugin,
+3. A period at a time: render it, then `snd_pcm_writei` what fits,
+   counted in the channels the PCM was set up with, which it keeps (a
+   write counted in others is refused with `-EINVAL`, so alsa-lib never
+   reads past the samples). On `-EAGAIN`, or 0 frames taken,
+   `snd_pcm_wait(pcm, 20)`, and look at the stop flag after each wait. A blocking `snd_pcm_writei` on a plugin,
    which `default` always is, waits for ever on a sound server that stops
    taking samples: alsa-lib polls again after each timeout. A device that
    never makes the thread wait, as `null`, which takes samples as fast as
@@ -519,7 +536,10 @@ stream's drop each wait for it 2 s at most:
    device opens, or when a try opens it but it refuses the format, once
    until that changes. A device that does not open at the start is treated
    the same way; only one that opens and refuses the format, within the
-   2 s, fails `open_audio`.
+   2 s, fails `open_audio`. The reason for an error code below
+   `SND_ERROR_BEGIN` (500000), a C library error number, comes from std,
+   which uses the thread-safe `strerror_r`, not from `snd_strerror`, which
+   would call `strerror`; alsa-lib's own codes come from `snd_strerror`.
 6. Dropping the stream sets the stop flag and joins the thread, waiting
    up to 2 s for it and for the render's own drop; past that (a suspend
    that does not end, or a plugin's open that hangs) the thread is left to

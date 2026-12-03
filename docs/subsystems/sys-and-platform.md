@@ -29,6 +29,7 @@ crates/sys/src/
 │   ├── objc.rs           # objc_* runtime fns, Class/Sel/Id/BOOL types, msg_send! macro
 │   ├── foundation.rs appkit.rs   # NSRect/NSPoint/NSSize, enum constants
 │   ├── hitoolbox.rs      # kVK_* virtual key codes
+│   ├── pthread.rs        # pthread_main_np (libSystem)
 │   ├── quartzcore.rs opengl.rs metal.rs audiotoolbox.rs gamecontroller.rs   # planned (M2.7, M6.5, M8.3, M10.1)
 ├── linux/
 │   ├── libc.rs           # dlopen/dlsym/dlerror, setlocale, ioctl, inotify_*, errno constants
@@ -49,9 +50,29 @@ crates/sys/src/
   elsewhere.
 - Use edition-2024 syntax: `unsafe extern "C" { ... }`. Mark items whose
   calling has no preconditions as `safe fn` only when that's true for every
-  argument value (rare; default to `unsafe fn`).
+  argument value (rare; default to `unsafe fn`). A parameter's type may
+  carry the precondition: Xlib's safe functions take a `&Display`, which
+  promises an open display on its own thread (ADR-0090). A function that
+  destroys or frees a resource stays `unsafe` even so, as closing a file
+  descriptor does: other code may rely on the resource.
+- Use `unsafe` only where safe code cannot do the job. For a union or a
+  struct that the OS fills, let it write into a byte array of the same size
+  and alignment, and read each field with `from_ne_bytes` at the offset
+  that `nadir-sys` asserts, rather than read a union member or mark a type
+  as valid for any bytes with an `unsafe` trait. Only the call stays
+  `unsafe`. The X11 backend's events (`RawEvent`) and the evdev requests
+  are read this way.
 - `msg_send!` must transmute `objc_msgSend` to the exact signature. Calling it
   through a varargs prototype is forbidden because of the arm64 ABI.
+  - `objc_msgSend` is declared, and cast, as `extern "C-unwind"`
+    (ADR-0089, the senders may unwind): a method may raise an Objective-C
+    exception, which unwinds through the call, and through a plain
+    `extern "C"` call that would be undefined behavior.
+    Rust cannot catch it. It runs the destructors it passes; an `extern
+    "C"` function ends the process, and a `catch_unwind` ends it or returns
+    an error (the standard library leaves which unspecified). The callbacks
+    we give the runtime stay `extern "C"`, so an exception never unwinds out
+    of them into AppKit.
   - Every call spells the signature out:
     `msg_send![receiver, selector, (argument => Type, ...) -> Result]`.
   - The cast lives in one place: `MessageArguments`, implemented for tuples
@@ -59,7 +80,10 @@ crates/sys/src/
     bytes through `objc_msgSend_stret`.
 - Prefer `dlopen`/`LoadLibraryW` for anything not guaranteed present
   (XInput, X11, EGL, ALSA, avrt, dbghelp), so the game can report a clear
-  error.
+  error. On Linux, `nadir-platform` loads only the system libraries its
+  `System` enum names (Xlib, EGL, libglvnd's OpenGL and alsa-lib), each
+  sound to load into any process, so a load needs no `unsafe` where it is
+  made.
 - A symbol table holds only functions that every version of its library we
   support exports. A newer one (EGL 1.5's `eglGetPlatformDisplay`) gets a
   function-pointer type and is looked up apart, after a version check, so an
@@ -72,6 +96,10 @@ crates/sys/src/
   - `dynlib.rs` declares the `Library` trait, whose one method looks a
     symbol up by name. `nadir-platform` implements it for what `dlopen` and
     `LoadLibraryW` return.
+  - A table is written as an `unsafe extern` block is:
+    `pub struct Egl: unsafe extern "C" { ... }`. A function in it marked
+    `safe fn` gets a safe function pointer, which its table's `unsafe`
+    vouches for, and the rest get `unsafe` ones (ADR-0090).
   - A table's `load` is `unsafe`: the caller promises that the library is
     the one the table was written for. If symbols are missing, the
     `MissingSymbols` error names every one of them.
@@ -266,16 +294,18 @@ impl HeadlessGl {
   `text` module, which every system's tests run.
 - Linux: an X input method, the one `XMODIFIERS` names or else Xlib's own
   (`@im=none`), with an input context of no preedit and no status. Opening
-  the window first takes `LC_CTYPE` from the environment if it is still "C"
-  or "POSIX", and puts "C" back if Xlib cannot work in it: in "C", Xlib
-  composes Latin-1 only. Only one window of the process at a time has an
+  the process's first window takes `LC_CTYPE` from the environment if it is
+  still "C" or "POSIX", and puts "C" back if Xlib cannot work in it: in "C",
+  Xlib composes Latin-1 only. Only one window of the process at a time has an
   input method, Xlib's locale and input-method state being process-wide and
-  unlocked. Each event is decoded, then given to `XFilterEvent`: a key it
+  unlocked. Each event is decoded from the bytes `XNextEvent` wrote, then
+  given to `XFilterEvent`: a key it
   takes is still a key, its text the input method's, which comes as a key
   press of keycode 0. A press no input method took, of a keycode whose last
   taken press is as late or later, is a copy that a server sent back, and
   is left out (GLFW's rule). If the input method stops, nothing more is
-  typed.
+  typed, and it is not closed again: Xlib closed it when it called the
+  destroy callback, even while the context was being made.
 - Windows: `WM_CHAR`, its surrogates joined, its shortcut's modifiers from
   `GetKeyState`; a key an input method editor took (`VK_PROCESSKEY`) is
   still a key, by its scan code.
@@ -378,8 +408,11 @@ impl HeadlessGl {
     what sysfs (`/sys/class/input/eventN/device/capabilities`), which
     everyone can read, says of it, is logged with a hint about the seat's
     `uaccess` udev rules and the `input` group.
-  - Each `ioctl` request is checked to read exactly the size of the value
-    it fills, from the size its number carries, before it is sent.
+  - Each `ioctl` request fills a byte array, never a struct, so any bytes
+    the driver writes are a valid value; `input_id` and `input_absinfo` are
+    read from it at the offsets `nadir-sys` asserts. The request is checked
+    to read exactly the array's size, from the size its number carries,
+    before it is sent.
   - Polling allocates nothing while no pad is plugged in or unplugged.
 
 ### Allocation counter (feature `dev`)
@@ -417,6 +450,20 @@ it requires `unsafe impl GlobalAlloc`.
   process and is never terminated: one `eglTerminate` would end it for
   every thread. The window's X11 EGL display is terminated before its X
   connection closes.
+- On Linux, every EGL handle lives in a type that only `linux/egl.rs`'s
+  `owned` module makes: an initialized `EglDisplay`, and the `Config`,
+  `Surface` and `Context` that it made, each of which keeps its display's
+  handle for the display's functions to check. A surface and a context are
+  destroyed by functions that take them. So no function there takes a raw
+  handle whose state it must assume, and the X11 display terminates itself
+  when it is dropped.
+- On macOS, a safe function that sends a message takes the object as a type
+  that promises what it is: a `ClassObject`, which only `class` and
+  `build_class` make; the `Application`, which only
+  `Application::shared` makes; or an `AppKitEvent`, which only the event
+  queue gives, and which borrows the autorelease pool that holds it. A
+  function that takes a raw `Id` is an `unsafe fn` that says what the
+  object must be.
 - The audio thread is created by `open_audio`, and makes every call of the
   system's audio API. `open_audio` waits for the device to open 2 s at
   most. Dropping `AudioStream` stops the thread and joins it, waiting up to
