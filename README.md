@@ -1,4 +1,4 @@
-# Nadir
+# [![Nadir, a 2D top-down game engine written in Rust from the ground up](docs/images/banner.svg)](https://jabbott.dev/Nadir/)
 
 Nadir is a 2D game engine for top-down games, written in Rust for Windows,
 macOS and Linux. It is made for games with tilemaps, y-sorted sprites,
