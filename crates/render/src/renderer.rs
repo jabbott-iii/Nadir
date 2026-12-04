@@ -712,24 +712,7 @@ mod gpu_tests {
     use nadir_gfx::{GfxError, ResourceKind};
 
     use super::*;
-
-    /// A device on an offscreen context, or `None` where this system has
-    /// none yet and no renderer is asked for, as the headless tests do.
-    fn device() -> Option<Device> {
-        let expected = std::env::var("NADIR_EXPECT_GL_RENDERER").unwrap_or_default();
-        match Device::new_headless() {
-            Ok(device) => {
-                let renderer = &device.caps().renderer;
-                assert!(
-                    renderer.contains(&expected),
-                    "the renderer is `{renderer}`, not `{expected}`"
-                );
-                Some(device)
-            }
-            Err(GfxError::NoOffscreenContext) if expected.is_empty() => None,
-            Err(error) => panic!("no headless device: {error}"),
-        }
-    }
+    use crate::gpu_test::device;
 
     /// The renderer's programs, in the order of `Program::ALL`.
     fn programs(renderer: &Renderer) -> [PipelineId; 4] {

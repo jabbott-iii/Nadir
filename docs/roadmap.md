@@ -980,6 +980,14 @@ testing in CI.
       (`crates/gfx/tests/headless/resources.rs`) fails on this driver:
       `glBufferData` of 1 TiB sets no `GL_OUT_OF_MEMORY`, which the GL
       specification allows. The test is unchanged, for the user to decide.
+  - Note (2026-12-04, from CI's run 47427350716, the first of this code):
+    its Windows leg failed three GPU unit tests of `nadir-render`, two in
+    `chunks::gpu_tests` and one in `renderer::gpu_tests`, on the runner's
+    OpenGL 1.1. Their `device` helpers, in `crates/render/src/chunks.rs`
+    and `renderer.rs`, skipped only on `NoOffscreenContext`: ADR-0091's
+    list of helpers missed them. Both now use
+    `crates/render/src/gpu_test.rs`, which skips as
+    `crates/render/tests/headless/common.rs` does.
   - Note (from M2.3):
     - The context takes `gpu::Claim` and overrides
       `GlContext::context_id`, or gfx refuses it with `NoContext`

@@ -443,6 +443,8 @@ mod error;
 mod font;
 mod frame;
 mod glyphs;
+#[cfg(all(test, feature = "headless-test"))]
+mod gpu_test;
 mod instance;
 mod plan;
 mod renderer;
