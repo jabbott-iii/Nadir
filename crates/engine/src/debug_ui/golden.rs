@@ -115,11 +115,10 @@ fn offscreen() -> Option<Offscreen> {
     let expected = env::var(EXPECT_RENDERER).unwrap_or_default();
     match app().offscreen(SIZE) {
         Ok(offscreen) => Some(offscreen),
-        Err(Error::Render(RenderError::Gfx(GfxError::NoOffscreenContext)))
-            if expected.is_empty() =>
-        {
-            None
-        }
+        Err(Error::Render(RenderError::Gfx(
+            GfxError::NoOffscreenContext
+            | GfxError::OffscreenContext(nadir_platform::PlatformError::GlTooOld { .. }),
+        ))) if expected.is_empty() => None,
         Err(error) => panic!("no offscreen OpenGL context: {error}"),
     }
 }

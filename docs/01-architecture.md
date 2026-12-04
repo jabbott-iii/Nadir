@@ -247,8 +247,10 @@ Rules:
 - **Window modal loops** (Windows title-bar drag/resize, macOS live resize)
   are handled in `platform`, which calls back into the loop
   (`Platform::set_modal_frame_callback`), so the ticks and frame stages keep
-  running. Those frames are unpaced, and are not drawn until `ModalFrame`
-  can present (M2.6, M2.7). See `docs/03-platforms.md`.
+  running. Those frames are unpaced. `ModalFrame` carries the window's
+  GPU surface (ADR-0092), on which the facade draws each of them; on
+  macOS it is a stand-in, which draws nothing until M2.7. See
+  `docs/03-platforms.md`.
 
 ## Stages
 

@@ -9452,3 +9452,409 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   so that `snd_strerror` could be safe; a crate outside the workspace reports
   one of these breaks; or a Wayland backend needs a display type of its
   own.
+
+## ADR-0091 — The OpenGL tests skip, and say why, where the driver has no OpenGL 3.3 core context, as on CI's Windows runners, unless `NADIR_EXPECT_GL_RENDERER` names a renderer
+
+- **Status:** Accepted: the user chose it on 2026-12-04, of the two ways
+  that roadmap task M2.6's notes gave.
+- **Date:** 2026-12-04
+- **Context:**
+  - The OpenGL tests of `nadir-platform`, `nadir-gfx`, `nadir-render` and
+    the facade draw on an offscreen context. Until M2.6, they skipped only
+    where `nadir-platform` could make no such context at all
+    (`PlatformError::Unsupported`, which `Device::new_headless` gives as
+    `GfxError::NoOffscreenContext`), and only while
+    `NADIR_EXPECT_GL_RENDERER` was empty. Any other failure failed them.
+  - M2.6 gives Windows an offscreen context, through WGL (ADR-0092). The
+    hosted Windows runners have only Microsoft's GDI Generic OpenGL 1.1,
+    with no `WGL_ARB_create_context` (`docs/04-quality.md`), so there
+    `create_headless_gl` fails with `PlatformError::GlTooOld`, and the
+    Windows leg of CI would fail.
+  - The roadmap's notes on M2.6 gave two ways out: widen the skip, or put
+    Mesa's llvmpipe beside the test binaries on the runner, a third-party
+    DLL that `docs/02-dependency-policy.md` does not cover.
+  - The tests that decide whether to skip are the helpers in
+    `crates/gfx/src/tests.rs`, `crates/gfx/tests/headless/common.rs` and
+    `offscreen.rs`, and `crates/render/tests/headless/common.rs`; the
+    facade's steady-frame, offscreen-frame, debug UI golden and game-state
+    tests; and `nadir-platform`'s own headless tests.
+- **Decision** (the user chose to widen the skip on 2026-12-04):
+  - Each of those tests also skips where the context fails with
+    `PlatformError::GlTooOld` (inside `GfxError::OffscreenContext`, where
+    the test makes a device or an `App`) and `NADIR_EXPECT_GL_RENDERER`
+    is empty. Where the test's crate logs, it says why it skipped.
+  - Any other failure still fails them, and so does `GlTooOld` while the
+    variable names a renderer.
+  - `nadir-render` cannot name `PlatformError`, as the dependency matrix
+    keeps `nadir-platform` out of its dependencies, dev ones included, so
+    its helper tells the variant by the start of its `Debug` text.
+  - Linux CI keeps `NADIR_EXPECT_GL_RENDERER=llvmpipe`, so there a
+    missing or old driver still fails the tests.
+- **Consequences:**
+  - Good:
+    - The Windows leg of CI passes with no third-party binary.
+    - On a Windows machine with a GPU driver that has OpenGL 3.3, the
+      tests draw.
+  - Bad:
+    - On CI's Windows runners no OpenGL test draws, so the WGL code is
+      checked only on a developer's Windows machine, as the goldens
+      already were (`docs/04-quality.md`).
+    - A Windows driver without OpenGL 3.3 passes the tests without
+      drawing, unless the developer sets the variable.
+    - If `GlTooOld` were renamed, render's check by name would stop
+      matching, and its tests would then fail on such a driver rather
+      than skip, which shows the rename.
+- **Alternatives considered:**
+  - Mesa's llvmpipe on the runner: the tests would draw in CI, but
+    through a third-party binary, and another build of Mesa than the one
+    that drew the references.
+  - Leaving the skip as it was: the Windows leg of CI would fail on every
+    run.
+- **Revisit when:** the hosted Windows runners get an OpenGL 3.3 driver;
+  the user approves Mesa's llvmpipe on a runner; or M2.7 meets the same
+  choice on the macOS runners, whose software renderer refuses an
+  accelerated pixel format.
+
+## ADR-0092 — Windows draws through WGL: a 3.3 core context from `WGL_ARB_create_context`, or `GlTooOld` with no legacy fallback; an offscreen context through a hidden window of its own; and `ModalFrame` carries the window's surface
+
+- **Status:** Accepted: the user accepted it as written on 2026-12-04,
+  with the break in `nadir-platform`'s API below.
+- **Date:** 2026-12-04
+- **Context:**
+  - `docs/03-platforms.md` ("GPU (OpenGL)") gives the steps: a hidden
+    window with a legacy context, to load WGL's extensions, then the real
+    window's pixel format and a 3.3 core context. WGL makes a context only
+    for a window's device context, and a window's pixel format can be set
+    only once, which is why the hidden window is needed.
+  - The roadmap's note on M2.6 (from M2.5) asks that the context fail on a
+    driver with no `WGL_ARB_create_context`, such as GDI Generic, rather
+    than fall back to a legacy context.
+  - Every backend follows ADR-0015 (one OpenGL context a thread) and
+    ADR-0016 (each context takes the thread's claim, which gives it an
+    id). ADR-0013 asks for an sRGB framebuffer.
+  - The roadmap's notes from M2.3 and M3.4 ask that `ModalFrame` carry the
+    window's `GpuSurface`, so that the facade can draw while Windows drags
+    or resizes the window. `docs/subsystems/sys-and-platform.md` foresaw
+    it: "a way to present comes with the GPU surface, and with it a
+    lifetime".
+  - `nadir-platform` is published at 0.4.0, and ADR-0089 already asks
+    that the next release be 0.5.0.
+- **Decision:**
+  - **Extensions, once a process.** The first context makes a hidden
+    1 × 1 window with a legacy pixel format and context, reads
+    `wglGetExtensionsStringARB`, and keeps `wglCreateContextAttribsARB`,
+    `wglChoosePixelFormatARB` and `wglGetPixelFormatAttribivARB`, and
+    whether the driver has an sRGB framebuffer
+    (`WGL_ARB_framebuffer_sRGB` or `WGL_EXT_framebuffer_sRGB`) and
+    `WGL_EXT_swap_control`. It destroys the window and its context, and
+    keeps the result, a failure included, for the process. Every later
+    context uses those function pointers, as GLFW does.
+  - **No fallback.** Without the three `WGL_ARB` extensions, or where the
+    driver refuses a 3.3 core context (`ERROR_INVALID_VERSION_ARB` or
+    `ERROR_INVALID_PROFILE_ARB`), the context fails with
+    `PlatformError::GlTooOld`, which names the legacy context's
+    `GL_VERSION` where it has one. The context's own version and profile
+    are then checked as on Linux.
+  - **Pixel formats.** `wglChoosePixelFormatARB` asks for a fully
+    accelerated, double-buffered RGBA format that draws to a window and
+    supports OpenGL, and for the window an sRGB-capable one where the
+    driver has the extension. Of the formats it returns, 64 at most, the
+    first with exactly 8 bits of red, green and blue wins. Where there is
+    no sRGB format, or the driver cannot make one, the window takes a
+    linear one and logs a warning, as Linux does.
+  - **The window's context.** The window class has `CS_OWNDC`, so the
+    window keeps one device context for its life. The window's state,
+    which the window procedure shares, holds the context and implements
+    `GlContext`; it drops the context before it destroys the window.
+    `WindowConfig::vsync` sets the swap interval through
+    `WGL_EXT_swap_control`, and `set_swap_interval` reads it back with
+    `wglGetSwapIntervalEXT`, puts the old interval back if the driver did
+    not take the new one exactly, and refuses a negative one.
+  - **GL functions** come from `wglGetProcAddress`, and the GL 1.1 ones,
+    for which it returns null, 1, 2, 3 or -1, from `opengl32.dll`'s
+    exports.
+  - **Offscreen.** `create_headless_gl` makes a hidden window of its own,
+    with a pixel format and a 3.3 core context, and draws only into
+    render targets, as on Linux.
+  - **`Platform::new` fails** on Windows where the window's context
+    cannot be made, as it does on Linux.
+  - **`ModalFrame<'a>`** gains `surface: GpuSurface<'a>`, borrowed for the
+    call, and loses `PartialEq` and `Eq`, which `GpuSurface`, a reference
+    to a `dyn GlContext`, does not have. `set_modal_frame_callback` takes
+    a `Box<dyn FnMut(ModalFrame<'_>)>`. On macOS the surface is the
+    stand-in until M2.7. The facade draws each modal frame on it.
+- **Consequences:**
+  - Good:
+    - Windows draws, in a window and offscreen. On the machine that built
+      it (AMD Radeon Graphics, driver 25.8.1), the window gets "OpenGL
+      3.3.0 Core Profile Context" with an sRGB pixel format.
+    - The facade can draw while the window is dragged or resized, which
+      M1.5's checks by hand still have to confirm.
+    - Tests: the unit tests of `crates/platform/src/windows/wgl.rs`; the
+      headless tests in `crates/platform/src/gl_check.rs`, now shared
+      with Linux; and three tests in `windows/window.rs` that open
+      windows, and so are `#[ignore]`d and run with
+      `--ignored --test-threads=1`: a window gets a 3.3 core context each
+      time it opens, a window and an offscreen context do not share a
+      thread, and a modal frame draws with the window's context.
+  - Bad:
+    - Breaks for crates outside the workspace: a `ModalFrame` written as
+      a literal needs `surface`, two `ModalFrame`s can no longer be
+      compared with `==`, and a callback whose type names `ModalFrame`
+      must name it `ModalFrame<'_>`.
+    - A Windows machine with no OpenGL 3.3 driver, such as GDI Generic in
+      many virtual machines, used to open the game's window and run it
+      undrawn. Now `Platform::new` fails there, and the game reports the
+      error and ends, as on Linux.
+    - The extension functions come from the hidden window's context and
+      serve every later one. WGL promises that only for contexts of the
+      same driver, so a machine whose monitors hang on GPUs of two
+      vendors might fail to make a context.
+    - The WGL constants were checked against Khronos's `wglext.h`
+      (version 20260126) by reading, not by compiling C against it as the
+      Windows SDK's types were.
+- **Alternatives considered:**
+  - Falling back to a legacy context, or to GDI Generic's OpenGL 1.1:
+    the roadmap asks for a failure, and `nadir-gfx` needs 3.3 core.
+  - Loading the extensions again for each context, through a hidden
+    window each time: slower to open, for no driver known to need it.
+  - Making the offscreen context on the extensions' hidden window and
+    keeping that window: it would tie every offscreen context to one
+    window that the first context made, on whatever thread made it.
+  - Leaving `ModalFrame` without a surface, and having the facade ask the
+    `Platform` for it: the callback runs while `pump_events` holds the
+    `Platform` mutably, so it cannot borrow it.
+  - Linear windows only: ADR-0013 blends in linear space, which needs an
+    sRGB framebuffer.
+- **Revisit when:** a player reports that a second context fails on a
+  machine with GPUs of two vendors; a player reports that the game no
+  longer opens on a Windows machine without OpenGL 3.3; or the user
+  rejects the `ModalFrame` break.
+
+## ADR-0093 — Windows plays sound through WASAPI in shared mode, woken by its event: the whole buffer filled before the start, an underrun counted when a write finds the buffer empty, and the default device opened again every second once one is lost
+
+- **Status:** Accepted: the user accepted it as written on 2026-12-04,
+  after checking it by ear and with a USB device unplugged (the roadmap's
+  M6.4). Following the default device as it changes is in the roadmap's
+  backlog.
+- **Date:** 2026-12-04
+- **Context:**
+  - ADR-0047 gives every system one audio contract, which
+    `docs/03-platforms.md` lists under "Cross-platform invariants": a
+    render of any length, `AudioRender::underrun` before the next render
+    when the device ran dry, rendering in time with no device and a try
+    every second, a panic that ends the stream, a drop that waits 2 s at
+    most, and `latency()`. ALSA, on Linux (M6.3), keeps it.
+  - `docs/03-platforms.md` ("Audio (WASAPI, shared mode, event-driven)")
+    planned the calls: COM in the multithreaded model, the default
+    device's `IAudioClient` in shared mode with
+    `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` and
+    `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`, a loop of `WaitForSingleObject`,
+    `GetCurrentPadding`, `GetBuffer` and `ReleaseBuffer`, the MMCSS task
+    `Games` from `avrt.dll`, and the default device opened again on
+    `AUDCLNT_E_DEVICE_INVALIDATED`. It left open what an underrun is, as
+    a shared-mode stream reports none, and which failures mean that there
+    is no device.
+  - The first build counted an underrun when a wake found the buffer
+    empty, as the plan's step 5 implied. On this machine's default device
+    (Windows 11 Pro 10.0.26200), a test that delays one render past the
+    buffer saw no underrun: the event resets itself only when a wait takes
+    it, so a signal from the period before the late write was still set,
+    and the wake that took it found the frames just written.
+- **Decision:**
+  - **Shared mode, event-driven.** `Initialize` takes
+    `AUDCLNT_SHAREMODE_SHARED` with `AUDCLNT_STREAMFLAGS_EVENTCALLBACK`,
+    `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` and
+    `AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`, a buffer of the config's
+    latency, and a `WAVEFORMATEXTENSIBLE` of 32-bit float samples at the
+    config's rate and channels, on the speakers Windows gives that many
+    channels (`KSAUDIO_SPEAKER_*` for one to eight, none named beyond).
+    The system converts to the device's format with its better
+    resampler, so the mixer gets the rate it asked for.
+  - **MMCSS's `Games` task**, as the plan chose. `avrt.dll` is linked, not
+    loaded with `LoadLibraryW` as `docs/subsystems/sys-and-platform.md`
+    suggested: every Windows since Vista has it, and Nadir needs
+    Windows 10. Where the system refuses the task, the thread plays at its
+    normal priority, as on Linux.
+  - **The whole buffer before the start.** The thread renders and writes
+    the whole buffer, then calls `Start`, so the first period never plays
+    silence.
+  - **Each wake** waits for the event 20 ms at most, so the stop flag is
+    seen within 20 ms; reads the padding, the frames not played yet; and
+    renders and writes the room, the buffer less the padding.
+  - **An underrun** is a buffer found empty by the padding read just
+    before a write, once the stream has started.
+  - **A lost device** is any call that fails, or 2 s in which the device
+    takes no frames. The thread releases the device, warns with the
+    reason, and renders on in time while it opens the default device
+    again every second, as ALSA does.
+  - **No device, or a refusal.** A failure before `Initialize`, such as
+    `E_NOTFOUND` where there is no output device, or one from
+    `Initialize` on with `AUDCLNT_E_DEVICE_INVALIDATED`,
+    `AUDCLNT_E_DEVICE_IN_USE`, `AUDCLNT_E_ENDPOINT_CREATE_FAILED` or
+    `AUDCLNT_E_SERVICE_NOT_RUNNING`, means there is no device: the thread
+    tries again quietly. Any other failure, such as
+    `AUDCLNT_E_UNSUPPORTED_FORMAT`, is a refusal: it fails `open_audio`
+    at the start, and later is logged once until it changes.
+  - **Errors in words.** A warning names WASAPI's own errors, with what
+    each means and its code in hex, and gives the rest in the system's
+    words (`FormatMessageW`, through the standard library), each with its
+    code.
+  - **The device it opened.** A stream stays on the device that was the
+    default when it opened until that device is lost.
+    `IMMNotificationClient`, to follow the default as it changes, is left
+    for a later task.
+- **Consequences:**
+  - Good:
+    - Windows plays sound. On this machine's default device,
+      `cargo run -p nadir-platform --example audio` reports 101 periods,
+      0 underruns and 30.0 ms of latency each second, and
+      `cargo xtask soak --audio --minutes 1 --silent` gives 6,012
+      callbacks, 0 underruns, 0 late callbacks (the longest gap 10.6 ms),
+      a mix p99 of 459 µs (4.6% of the 10 ms period), and `soak: ok`.
+    - Every channel count from one to eight opens there at 8, 44.1, 48
+      and 384 kHz.
+    - The thread's loop is tested against a fake device and a fake clock:
+      the fill before the start, underruns, stalls, each call's failure,
+      the times of the tries while there is no device, and the stop. Two
+      `#[ignore]`d tests drive the real default device: every channel
+      count at every rate, and a render made late that is counted as one
+      underrun, after which the stream plays on.
+  - Bad:
+    - The underrun count is read, not reported. A buffer found empty may
+      still be refilled before the system's next read, so the count can
+      include a near miss nobody heard; a buffer that empties between the
+      padding read and the write goes uncounted.
+    - A player who makes other headphones the default in Windows' settings
+      keeps hearing the first device until it is lost.
+    - The soak cannot read the memory on Windows, as ADR-0052 foresaw
+      (`GetProcessMemoryInfo` would read it).
+    - Unchecked by a person yet: the example by ear, and a USB device
+      unplugged and plugged in again while it plays, which M6.4's Verify
+      asks for.
+- **Alternatives considered:**
+  - Exclusive mode: a shorter path to the speakers, but it takes the
+    device from every other program and needs the device's own format.
+  - Waking on a timer instead of the device's event: wakes that do not
+    follow the device's own periods, so either more wakes or later ones.
+  - An underrun counted at the wake, the first build: the stale signal
+    hides a late write, as the context says.
+  - The `Pro Audio` task, of a higher priority: meant for audio programs,
+    and the plan chose `Games`.
+  - Opening the device at its own mix format (`GetMixFormat`) and
+    resampling in `nadir-audio`: more code, and the contract gives the
+    mixer the rate it asked for.
+  - `IMMNotificationClient` now: it needs a COM object of Nadir's own,
+    which Windows calls on threads of its own, and losing the device
+    already covers an unplugged one.
+- **Revisit when:** the user's unplug check finds that the stream does not
+  open the new default device within a second; a player reports that the
+  sound stays on the old device after they change the default; or the
+  soak counts underruns on Windows that nobody hears, or a player hears
+  crackles that it does not count.
+
+## ADR-0094 — Windows reads gamepads through XInput, loaded from the system's folder alone: each pad read every poll, an empty slot read again a second after its last read and at most one a poll, any read error taken as an unplug, and no Guide button
+
+- **Status:** Accepted: the user accepted it on 2026-12-04, after
+  checking it with a pad (the roadmap's M8.2), with what Microsoft's guide
+  recommends for empty slots added to its context and alternatives.
+- **Date:** 2026-12-04
+- **Context:**
+  - `docs/03-platforms.md` ("Gamepads") planned XInput: loaded with
+    `LoadLibraryW("xinput1_4.dll")`, or `xinput9_1_0.dll` where that
+    fails; `XInputGetState` for each of the four slots each frame; and an
+    empty slot read again at most once a second, because reading one is
+    slow. Microsoft's guide, "Getting Started With XInput" (read on
+    2026-12-04), also advises against reading an empty slot every frame,
+    and recommends checking for new controllers every few seconds
+    instead. The plan left open where the DLL is looked for, how the
+    reads of empty slots are spread, which errors mean an unplug, what a
+    pad is named, and how the axes map.
+  - A bare name given to `LoadLibraryW` is looked for in the program's own
+    folder before the system's, so a file of that name placed beside the
+    game would be loaded in place of Windows' own XInput, and would run
+    its code in the game.
+  - ADR-0065 (gamepads on Linux, M8.1) set the contract that Linux keeps:
+    a `GamepadId` is never reused, a pad's events add up to its state, and
+    an unplugged pad lets its buttons go and sets its axes to 0 before it
+    is disconnected. ADR-0074 (M8.5) makes each backend give a pad's state
+    a name and a family; XInput reads only Xbox pads and pads that act as
+    one.
+  - ADR-0090 (`safe fn` in `dynlib!` tables) asked that the functions of
+    the first table for Windows be checked for `safe`: this is that table.
+- **Decision:**
+  - **Loading.** `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32`,
+    which looks in the system's folder (`System32`) alone: first
+    `xinput1_4.dll`, which every Windows since 8 has, then
+    `xinput9_1_0.dll`. The DLL stays loaded until the process exits.
+    Without either, a warning says why, and no pad is ever reported. The
+    table's one function, `XInputGetState`, is `safe`: XInput checks the
+    slot's number, and the `&mut XINPUT_STATE` it writes is valid.
+  - **Reading.** Each slot that holds a pad is read at every poll, and
+    what changed becomes events. The first poll reads all four slots.
+    After it, at most one empty slot is read a poll: of those not read
+    for a second, the one that has waited longest. With no pad plugged
+    in, that is four reads a second, one a frame.
+  - **Unplugging.** Any error from reading a pad's slot, not only
+    `ERROR_DEVICE_NOT_CONNECTED`, means the pad is gone: events let its
+    buttons go and set its axes to 0, then `GamepadDisconnected` follows,
+    and the slot waits a second before it is read again. A pad plugged in
+    again is a new pad, with a new id, as on Linux.
+  - **Ids.** They count from 1 and are never reused. Once none is left, a
+    pad that connects is left out, and a warning says so once.
+  - **Names and family.** XInput gives no name, so a pad is named
+    "XInput controller" and its slot's number, 1 to 4. Every pad is of
+    the Xbox family.
+  - **Axes.** A stick's negative values are divided by 32,768 and the
+    rest by 32,767, so each end reaches -1 or 1 exactly and the center
+    stays 0. Its y is negated, as XInput's +Y is up and the engine's is
+    down. A trigger's 0 to 255 is divided by 255. Deadzones stay
+    `nadir-input`'s (ADR-0073).
+  - **Guide.** Never reported: only the undocumented `XInputGetStateEx`
+    has its bit, and `nadir-sys` declares only documented functions.
+- **Consequences:**
+  - Good:
+    - Windows reads gamepads behind the same API as Linux: the facade
+      and `nadir-input` need no change.
+    - A DLL of XInput's name beside the game is never loaded in place of
+      the system's.
+    - Empty slots cost about four reads a second, one a frame, rather
+      than four every frame. A pad plugged in is seen within a second and
+      four frames, at most.
+    - The reader is tested against a fake XInput and a fake clock, and
+      one test reads the system's XInput. Of 16 bugs planted by hand in
+      it, all fail the tests.
+  - Bad:
+    - No Guide button on Windows: a game that binds it gets nothing
+      there, and its button prompts should not ask for it.
+    - Every pad is of the Xbox family and is named only by its slot, so a
+      PlayStation pad that a driver makes act as an Xbox pad is prompted
+      as one.
+    - Four pads at most, and DualSense and Switch Pro pads without such a
+      driver are not read: HID stays in the backlog
+      (`docs/03-platforms.md`).
+  - Follow-up: the check with a pad (M8.2's `⏳` line), and nadir-sys's
+    two XInput tests, which this machine's Application Control policy did
+    not let run.
+- **Alternatives considered:**
+  - `LoadLibraryW` with a bare name, as planned: it looks in the
+    program's folder before the system's, as the context says.
+  - Linking `xinput.lib`: the game would not start where
+    `xinput1_4.dll` is missing, instead of playing on without pads.
+  - Windows.Gaming.Input: it reads more kinds of pad, but needs WinRT's
+    activation and many more interfaces declared by hand, and calls the
+    game back on threads of its own.
+  - `XInputGetStateEx`, for the Guide button: undocumented, so Windows
+    may change it or take it away.
+  - Reading every due empty slot in the same poll: up to four slow reads
+    in one frame, each second.
+  - Reading each empty slot every few seconds, as Microsoft's guide
+    recommends: a pad plugged in could take that long to be seen, and the
+    plan's once a second already costs one read a frame at most.
+  - Taking only `ERROR_DEVICE_NOT_CONNECTED` as an unplug: a pad whose
+    slot gives another error would stay connected, its state frozen.
+- **Revisit when:** the check with a pad finds a button, an axis or the
+  unplug wrong; a player reports a pad that Windows sees but Nadir does
+  not, which would bring HID out of the backlog; a frame's profile shows
+  the read of an empty slot as a hitch; or Microsoft documents a way to
+  read the Guide button.

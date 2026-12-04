@@ -29,15 +29,20 @@ use nadir_platform::{GpuSurface, HeadlessGl, PlatformError, create_headless_gl};
 /// have. Unset or empty, any renderer will do.
 pub(crate) const EXPECT_RENDERER: &str = "NADIR_EXPECT_GL_RENDERER";
 
-/// An offscreen context, or `None` where `nadir-platform` cannot make one
-/// yet (Windows and macOS, until M2.6 and M2.7) and no renderer is asked
-/// for. Any other failure fails the test.
+/// An offscreen context, or `None` where there is none and no renderer is
+/// asked for: where `nadir-platform` cannot make one yet (macOS, until
+/// M2.7), or the driver has no OpenGL 3.3 core, as on the hosted Windows
+/// runners of CI. Any other failure fails the test.
 pub(crate) fn headless() -> Option<HeadlessGl> {
     let expected = env::var(EXPECT_RENDERER).unwrap_or_default();
     match create_headless_gl() {
         Ok(gl) => Some(gl),
         Err(PlatformError::Unsupported) if expected.is_empty() => {
             warn!("skipped: this system has no offscreen OpenGL context yet");
+            None
+        }
+        Err(PlatformError::GlTooOld { found }) if expected.is_empty() => {
+            warn!("skipped: the driver has no OpenGL 3.3 core context ({found:?})");
             None
         }
         Err(error) => panic!(

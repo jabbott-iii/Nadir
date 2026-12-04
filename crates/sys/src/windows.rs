@@ -15,28 +15,65 @@
 //! Declarations for Windows: Win32, linked from the system's DLLs.
 //!
 //! Every function here is in a DLL that Windows 10 has, and is linked at
-//! build time through the Windows SDK's import libraries. The DPI functions
-//! need Windows 10 1703, below the engine's floor of 1809.
+//! build time through the Windows SDK's import libraries, but XInput's,
+//! which [`xinput`]'s table looks up while the program runs. The DPI
+//! functions need Windows 10 1703, below the engine's floor of 1809.
 
+pub mod avrt;
 pub mod gdi32;
 pub mod kernel32;
+pub mod ntdll;
 pub mod ole32;
+pub mod opengl32;
 pub mod shell32;
 pub mod types;
 pub mod user32;
+pub mod wasapi;
+pub mod xinput;
 
 #[cfg(test)]
 mod tests {
     use core::ptr;
 
     use super::gdi32::{BLACK_BRUSH, GetStockObject};
-    use super::kernel32::GetModuleHandleW;
+    use super::kernel32::{
+        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
+    use super::ntdll::{OSVERSIONINFOW, RtlGetVersion, STATUS_SUCCESS};
     use super::ole32::CoTaskMemFree;
     use super::shell32::{
         FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
     };
     use super::types::{GUID, PWSTR, S_OK};
     use super::user32::{IDC_ARROW, LoadCursorW};
+    use super::xinput::{
+        ERROR_BAD_ARGUMENTS, ERROR_DEVICE_NOT_CONNECTED, ERROR_SUCCESS, XINPUT_DLL, XINPUT_DLL_OLD,
+        XINPUT_STATE, XInput, XUSER_MAX_COUNT,
+    };
+    use crate::dynlib::Library;
+
+    /// A DLL from the system's folder, which is never freed.
+    struct Loaded(super::types::HMODULE);
+
+    impl Loaded {
+        fn system(name: &str) -> Option<Self> {
+            let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            // SAFETY: the name ends with a NUL, the file handle is null, and
+            // XInput's DLLs are system DLLs, sound to load into any process.
+            let module = unsafe {
+                LoadLibraryExW(name.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)
+            };
+            (!module.is_null()).then_some(Self(module))
+        }
+    }
+
+    impl Library for Loaded {
+        fn symbol(&self, name: &core::ffi::CStr) -> *const core::ffi::c_void {
+            // SAFETY: the module is loaded and never freed, and the name
+            // ends with a NUL.
+            unsafe { GetProcAddress(self.0, name.as_ptr()) }
+        }
+    }
 
     /// Asks the shell for a known folder, and returns its path.
     fn known_folder(id: &GUID) -> String {
@@ -73,6 +110,29 @@ mod tests {
     }
 
     #[test]
+    fn the_kernel_gives_a_version_of_windows_10_or_later() {
+        let mut version = OSVERSIONINFOW {
+            dwOSVersionInfoSize: 0,
+            dwMajorVersion: 0,
+            dwMinorVersion: 0,
+            dwBuildNumber: 0,
+            dwPlatformId: 0,
+            szCSDVersion: [0; 128],
+        };
+        version.dwOSVersionInfoSize =
+            u32::try_from(size_of::<OSVERSIONINFOW>()).expect("276 bytes fit a u32");
+        // SAFETY: `version` is an `OSVERSIONINFOW` that says its own size.
+        let status = unsafe { RtlGetVersion(&raw mut version) };
+        assert_eq!(status, STATUS_SUCCESS);
+        // The engine's floor is Windows 10 1809, build 17763; Windows 11 is
+        // 10.0 too.
+        assert_eq!((version.dwMajorVersion, version.dwMinorVersion), (10, 0));
+        assert!(version.dwBuildNumber >= 17763, "{}", version.dwBuildNumber);
+        // `VER_PLATFORM_WIN32_NT`.
+        assert_eq!(version.dwPlatformId, 2);
+    }
+
+    #[test]
     fn the_system_has_the_program_the_arrow_and_the_black_brush() {
         // SAFETY: a null name asks for the program itself.
         let program = unsafe { GetModuleHandleW(ptr::null()) };
@@ -82,5 +142,33 @@ mod tests {
         let arrow = unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) };
         assert!(!arrow.is_null());
         assert!(!GetStockObject(BLACK_BRUSH).is_null());
+    }
+
+    #[test]
+    fn both_xinputs_have_the_table_and_read_every_slot_or_say_it_is_empty() {
+        for name in [XINPUT_DLL, XINPUT_DLL_OLD] {
+            let library = Loaded::system(name).unwrap_or_else(|| panic!("{name} loads"));
+            // SAFETY: the library is XInput, which the table was written
+            // for, and it is never freed.
+            let xinput = unsafe { XInput::load(&library) }.expect("XInput has its function");
+            let mut state = XINPUT_STATE::default();
+            for slot in 0..XUSER_MAX_COUNT {
+                let result = (xinput.XInputGetState)(slot, &mut state);
+                assert!(
+                    result == ERROR_SUCCESS || result == ERROR_DEVICE_NOT_CONNECTED,
+                    "{name}, slot {slot}: {result}"
+                );
+            }
+            assert_eq!(
+                (xinput.XInputGetState)(XUSER_MAX_COUNT, &mut state),
+                ERROR_BAD_ARGUMENTS,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dll_that_is_not_in_the_system_s_folder_does_not_load_from_it() {
+        assert!(Loaded::system("nadir-no-such-library.dll").is_none());
     }
 }

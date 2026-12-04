@@ -67,7 +67,7 @@ pub enum PlatformError {
     /// The window was to be opened on a thread other than the main one,
     /// which macOS does not allow.
     NotMainThread,
-    /// A call to EGL or OpenGL failed.
+    /// A call to EGL, WGL or OpenGL failed.
     GpuCallFailed {
         /// The function that failed.
         call: &'static str,

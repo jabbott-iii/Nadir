@@ -76,9 +76,20 @@
 //!
 //! On Windows, the module `windows`: `windows::types` (handles, `RECT`,
 //! `GUID` and the like), and the functions and constants of `kernel32`,
-//! `user32`, `gdi32`, `shell32` and `ole32` that a window, its messages,
-//! the user's folders and a message box need. They are linked through the
-//! Windows SDK's import libraries, and are all in Windows 10.
+//! `user32`, `gdi32`, `shell32`, `ole32` and `ntdll` that a window, its
+//! messages, the user's folders, a message box and the system's version
+//! need; `windows::opengl32`, WGL (Windows' own OpenGL interface), with
+//! the constants and function types of the `WGL_ARB_*` and `WGL_EXT_*`
+//! extensions that make an OpenGL 3.3 core context; and the audio output's
+//! `windows::wasapi`, the COM interfaces, GUIDs, formats and errors of
+//! WASAPI (the Windows Audio Session API), with `windows::avrt`, the
+//! Multimedia Class Scheduler Service that raises an audio thread's
+//! priority, and the events and waits of `kernel32` and the object making
+//! of `ole32` that it needs. They are linked through the Windows SDK's
+//! import libraries, and are all in Windows 10. So is XInput, for gamepads,
+//! but `windows::xinput`'s table is looked up while the program runs, in
+//! the DLL that `kernel32`'s `LoadLibraryExW` loads from the system's
+//! folder.
 //!
 //! On macOS, the module `macos`: `macos::objc`, the Objective-C runtime
 //! and its `MessageArguments`, through which the `msg_send!` macro sends a
@@ -91,9 +102,9 @@
 //! A system's module exists only on that system. docs.rs documents this
 //! crate for Linux, Windows and macOS: choose the platform there to see one.
 //!
-//! Not declared yet: WGL and NSOpenGL (roadmap tasks M2.6 and M2.7), WASAPI
-//! and CoreAudio (M6.4 and M6.5), the gamepad APIs of Windows and macOS
-//! (XInput and GameController, M8.2 and M8.3), and Metal (M10.1).
+//! Not declared yet: NSOpenGL (roadmap task M2.7), CoreAudio
+//! (M6.5), GameController, for gamepads on macOS (M8.3), and Metal
+//! (M10.1).
 //!
 //! # Examples
 //!

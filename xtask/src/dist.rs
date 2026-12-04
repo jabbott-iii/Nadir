@@ -21,11 +21,10 @@
 //! 2. Lays out `nadir-<version>-<target>/`: the two executables, the
 //!    sandbox's cooked assets, the pack `game.kpak`, in `assets/` beside it,
 //!    where it reads them (ADR-0033, ADR-0041), a `README.txt`, and the
-//!    `LICENSE` and `NOTICE`. On
-//!    Windows and macOS the sandbox shows an empty window until the engine
-//!    draws there, which its README says ([`Target::drawing_task`]), and
-//!    plays no sound until it has audio output there
-//!    ([`Target::sound_task`]).
+//!    `LICENSE` and `NOTICE`. On macOS the sandbox shows an empty window
+//!    until the engine draws there ([`Target::drawing_task`]), and plays no
+//!    sound until it has audio output there ([`Target::sound_task`]), which
+//!    its README says.
 //! 3. Runs what it laid out. `nadir-cook --version` must print the
 //!    workspace's version; the laid-out cook must cook `assets/` into the
 //!    pack the layout holds, byte for byte; and the sandbox must
@@ -314,25 +313,23 @@ impl Target {
     }
 
     /// The roadmap task that makes the engine draw on this target, if it
-    /// does not yet: it needs an OpenGL context, which Linux has, and
-    /// Windows gets with M2.6 and macOS with M2.7. Until then the sandbox
-    /// opens its window and runs undrawn, an empty window (ADR-0019).
+    /// does not yet: it needs an OpenGL context, which Linux and Windows
+    /// have, and macOS gets with M2.7. Until then the sandbox opens its
+    /// window and runs undrawn, an empty window (ADR-0019).
     fn drawing_task(&self) -> Option<&'static str> {
         match self.os {
-            Os::Linux => None,
-            Os::Windows => Some("M2.6"),
+            Os::Linux | Os::Windows => None,
             Os::Mac => Some("M2.7"),
         }
     }
 
     /// The roadmap task that gives the engine audio output on this target,
-    /// if it has none yet: Linux has ALSA, and Windows gets WASAPI with
-    /// M6.4 and macOS an AudioUnit with M6.5. Until then the sandbox runs
-    /// without sound.
+    /// if it has none yet: Linux has ALSA and Windows WASAPI (M6.4), and
+    /// macOS gets an AudioUnit with M6.5. Until then the sandbox runs
+    /// without sound there.
     fn sound_task(&self) -> Option<&'static str> {
         match self.os {
-            Os::Linux => None,
-            Os::Windows => Some("M6.4"),
+            Os::Linux | Os::Windows => None,
             Os::Mac => Some("M6.5"),
         }
     }
@@ -368,21 +365,29 @@ fn readme(release: &Release, glibc: Option<&str>) -> String {
     );
     let sandbox = run("sandbox");
     let commands = format!("    {cook} --help\n    {cook} SOURCE OUT\n    {sandbox}\n");
-    let draws = match target.drawing_task() {
-        None => "The sandbox needs an X11 server (or XWayland) and OpenGL 3.3 through\n\
-                 EGL."
+    let draws = match (target.drawing_task(), target.os) {
+        (None, Os::Linux | Os::Mac) => {
+            "The sandbox needs an X11 server (or XWayland) and OpenGL 3.3 through\n\
+             EGL."
+                .to_string()
+        }
+        (None, Os::Windows) => "The sandbox needs a graphics driver\n\
+                                with OpenGL 3.3."
             .to_string(),
-        Some(task) => format!(
+        (Some(task), _) => format!(
             "On this system the sandbox opens its window and runs, but shows an\n\
              empty window: the engine draws here once roadmap task {task} gives it\n\
              an OpenGL context."
         ),
     };
-    let sounds = match target.sound_task() {
-        None => "It plays its sound through ALSA (libasound2), and is silent\n\
-                 without it."
+    let sounds = match (target.sound_task(), target.os) {
+        (None, Os::Linux) => "It plays its sound through ALSA (libasound2), and is silent\n\
+                              without it."
             .to_string(),
-        Some(task) => format!(
+        (None, Os::Windows | Os::Mac) => "It plays its sound on the default audio\n\
+                                          device."
+            .to_string(),
+        (Some(task), _) => format!(
             "It plays no sound until roadmap task {task} gives the\n\
              engine audio output."
         ),
@@ -875,15 +880,18 @@ mod tests {
             "    .\\nadir-cook.exe --help",
             "    .\\sandbox.exe\n",
             "    .\\sandbox.exe --scene stress-sprites",
-            "shows an\nempty window: the engine draws here once roadmap task M2.6",
-            "an OpenGL context. It plays no sound until roadmap task M6.4 gives the\n\
-             engine audio output. Its log is %LOCALAPPDATA%\\Nadir\\Sandbox\\nadir.log.",
+            "The sandbox needs a graphics driver\n\
+             with OpenGL 3.3. It plays its sound on the default audio\n\
+             device. Its log is %LOCALAPPDATA%\\Nadir\\Sandbox\\nadir.log.",
             "Windows 10 or newer",
             "SmartScreen",
         ] {
             assert!(windows.contains(line), "`{line}` is not in:\n{windows}");
         }
+        assert!(!windows.contains("empty window"), "{windows}");
+        assert!(!windows.contains("EGL"), "{windows}");
         assert!(!windows.contains("ALSA"), "{windows}");
+        assert!(!windows.contains("no sound"), "{windows}");
         let mac = readme(&release("aarch64-apple-darwin", "0.1.0"), None);
         for line in [
             "macOS on Apple silicon",

@@ -531,9 +531,8 @@ fn download(download: &Download, version: &str, repository: &str) -> String {
          <code>./sandbox</code>; its README names the scenes and keys. The \
          <a href=\"{repository}/releases\">releases</a> carry the sandbox and the cook of \
          each tagged version for Windows, macOS, and Linux on x86_64 and aarch64. On \
-         Windows and macOS, the sandbox's window stays empty until the engine can draw \
-         there: its OpenGL contexts on those systems are roadmap tasks M2.6 and \
-         M2.7.</p>\n\
+         macOS, the sandbox's window stays empty until the engine can draw there: its \
+         OpenGL context there is roadmap task M2.7.</p>\n\
          \x20       </div>",
         repository = escape(repository),
         path = escape(&download_path(download, version)),
@@ -902,8 +901,8 @@ fn download_text(download: &Download, version: &str, repository: &str) -> String
          {requirements}; {size}; SHA-256 {sha}. Unpack it and run `./sandbox`; its README \
          names the scenes and keys. The releases ({repository}/releases) carry the sandbox \
          and the cook of each tagged version for Windows, macOS, and Linux on x86_64 and \
-         aarch64. On Windows and macOS, the sandbox's window stays empty until the engine can \
-         draw there: its OpenGL contexts on those systems are roadmap tasks M2.6 and M2.7.",
+         aarch64. On macOS, the sandbox's window stays empty until the engine can draw there: \
+         its OpenGL context there is roadmap task M2.7.",
         file = download.file,
         path = download_path(download, version),
         requirements = requirements(download),

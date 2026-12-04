@@ -20,8 +20,10 @@ use std::time::Duration;
 use crate::PlatformError;
 #[cfg(target_os = "linux")]
 use crate::linux::alsa as backend;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use crate::no_audio as backend;
+#[cfg(target_os = "windows")]
+use crate::windows::wasapi as backend;
 
 /// What audio output to open, as [`open_audio`] takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,13 +86,18 @@ pub trait AudioRender: Send + 'static {
     /// Overwrites every sample of `out` with `out.len() / channels`
     /// interleaved frames of `channels` samples, from −1 to 1, at
     /// `sample_rate` frames a second, which follow those of the call
-    /// before. The length can change from one call to the next; on Linux
-    /// it is one period of the device, until the device is opened again.
+    /// before. The length can change from one call to the next: on Linux
+    /// it is one period of the device, until the device is opened again;
+    /// on Windows, the room the device's buffer has each time the device
+    /// takes samples.
     fn render(&mut self, out: &mut [f32], channels: u16, sample_rate: u32);
 
     /// The device ran out of samples (an underrun), so that a gap was
-    /// heard. Called on the audio thread, once for each the system reports,
-    /// before the next [`render`](AudioRender::render).
+    /// heard. Called on the audio thread, before the next
+    /// [`render`](AudioRender::render), once for each underrun: each that
+    /// ALSA reports on Linux, and on Windows, where WASAPI reports none,
+    /// each time the device's buffer is found empty as samples are handed
+    /// to it.
     fn underrun(&mut self);
 }
 
@@ -130,11 +137,14 @@ impl AudioStream {
 /// is none, or after 2 s, when the device is slow to open, as a sound
 /// server that does not answer makes it: the stream then starts without
 /// it. Until the stream is dropped, the thread calls
-/// [`AudioRender::render`] for a period of the device at a time, and
-/// writes it as room comes, so that what plays keeps time with the device;
-/// a device with no clock of its own, which takes samples as fast as they
-/// come, as ALSA's `null`, is held to the system's clock. Each underrun is
-/// [`AudioRender::underrun`], and the device is recovered.
+/// [`AudioRender::render`] for as many frames as the device has room for,
+/// and hands them over as room comes, so that what plays keeps time with
+/// the device: on Linux, a period of the device at a time; on Windows, a
+/// whole buffer at the start, then the room the buffer has each time the
+/// device takes frames. A device with no clock of its own, which takes
+/// samples as fast as they come, as ALSA's `null`, is held to the system's
+/// clock. Each underrun is [`AudioRender::underrun`], and the stream plays
+/// on.
 ///
 /// If there is no device, or it stops working, as when it is unplugged, or
 /// takes no samples for 2 s, the thread logs a warning, and goes on
@@ -150,19 +160,26 @@ impl AudioStream {
 ///   and not empty. `libasound.so.2` is loaded when audio is first opened,
 ///   not linked. The device takes the rate and channels asked for, as ALSA
 ///   converts and resamples where it must, or the call fails.
-/// - **Windows and macOS:** not built yet (roadmap tasks M6.4 and M6.5):
-///   this returns [`PlatformError::Unsupported`].
+/// - **Windows:** the default output device, through WASAPI in shared mode,
+///   in which the system mixes the stream with other programs' sound and
+///   converts the rate and channels asked for to the device's. The stream
+///   stays on the device that was the default when it opened until that
+///   device is lost, as when it is unplugged; then it opens the default of
+///   the moment. The audio thread joins the "Games" task of the Multimedia
+///   Class Scheduler Service, which raises its priority.
+/// - **macOS:** not built yet (roadmap task M6.5): this returns
+///   [`PlatformError::Unsupported`].
 ///
 /// # Errors
 ///
 /// - [`PlatformError::InvalidAudioConfig`] for a field of `config` out of
 ///   its range, on every system.
 /// - [`PlatformError::LibraryNotFound`] or [`PlatformError::MissingSymbols`]
-///   if the system's audio library is missing or too old.
+///   if the system's audio library is missing or too old, on Linux.
 /// - [`PlatformError::AudioCallFailed`] if the device opens but does not
-///   take `config`, within the 2 s, or the thread cannot be started. A
-///   device that does not open is no error: the stream starts without one,
-///   as above.
+///   take `config`, within the 2 s, or the thread cannot be started, or,
+///   on Windows, cannot start COM. A device that does not open is no error:
+///   the stream starts without one, as above.
 ///
 /// # Examples
 ///

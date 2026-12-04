@@ -289,6 +289,11 @@ impl ActionSet for NoActions {
     }
 }
 
+/// What the loop runs while the system's own event loop holds it: a frame,
+/// given the size of the inside of the window, in physical pixels, and the
+/// surface to draw it on, if there is one.
+type ModalCallback = Box<dyn FnMut(UVec2, Option<GpuSurface<'_>>)>;
+
 /// Where the loop gets the window's events from, and the surface it draws
 /// on: the platform in a game, and a script in tests.
 trait EventSource {
@@ -308,7 +313,7 @@ trait EventSource {
 
     /// Sets what to call while the system's own event loop keeps
     /// [`EventSource::pump_events`] from returning.
-    fn set_modal_frame_callback(&mut self, callback: Box<dyn FnMut(ModalFrame)>);
+    fn set_modal_frame_callback(&mut self, callback: ModalCallback);
 
     /// The surface to draw on, if there is one.
     fn gpu_surface(&self) -> Option<GpuSurface<'_>> {
@@ -344,8 +349,11 @@ impl EventSource for Platform {
         self.gamepad_state(id).map(GamepadState::family)
     }
 
-    fn set_modal_frame_callback(&mut self, callback: Box<dyn FnMut(ModalFrame)>) {
-        Platform::set_modal_frame_callback(self, callback);
+    fn set_modal_frame_callback(&mut self, mut callback: ModalCallback) {
+        Platform::set_modal_frame_callback(
+            self,
+            Box::new(move |frame: ModalFrame<'_>| callback(frame.size, Some(frame.surface))),
+        );
     }
 
     fn gpu_surface(&self) -> Option<GpuSurface<'_>> {
@@ -1484,14 +1492,14 @@ impl App {
     /// last three runs' files beside it, as `nadir.log.1` to `nadir.log.3`.
     /// If the file cannot be opened, the game goes on without it.
     ///
-    /// Where the system has no OpenGL device yet (Windows and macOS, until
-    /// roadmap M2.6 and M2.7), the error is logged and the game runs
+    /// Where the system has no OpenGL device yet (macOS, until roadmap
+    /// M2.7), the error is logged and the game runs
     /// without drawing.
     ///
     /// It opens the default audio output, 48 kHz stereo, with the mixer,
     /// once the window is open, and closes it when the loop ends, before an
-    /// error is shown. Where it does not open (Windows and macOS until
-    /// roadmap M6.4 and M6.5, Linux without `libasound.so.2`), a warning
+    /// error is shown. Where it does not open (macOS until roadmap M6.5,
+    /// Linux without `libasound.so.2`), a warning
     /// says why and the game runs without sound; with no mixer left
     /// ([`App::take_mixer`], or an [`App::update`] before), the log says so.
     /// A missing device is no error: the output starts without one, and
@@ -1622,10 +1630,11 @@ impl App {
     ///
     /// While the system runs an event loop of its own, as Windows does while
     /// the window is dragged and macOS while it is resized, the pump does not
-    /// return. Frames then run from the modal frame callback, unpaced and
-    /// undrawn: the system calls it every 10 to 16 ms on Windows, and once
-    /// for each step of the resize on macOS. (Drawing there needs a surface
-    /// in `ModalFrame`, roadmap M2.6 and M2.7.)
+    /// return. Frames then run from the modal frame callback, unpaced, and
+    /// drawn on the surface the callback is given: the system calls it every
+    /// 10 to 16 ms on Windows, and once for each step of the resize on
+    /// macOS, which draws nothing until it has an OpenGL context (roadmap
+    /// M2.7).
     fn run_loop(
         mut self,
         window: &mut dyn EventSource,
@@ -1665,11 +1674,11 @@ impl App {
             reload,
         }));
         let modal_core = Rc::clone(&core);
-        window.set_modal_frame_callback(Box::new(move |_frame| {
+        window.set_modal_frame_callback(Box::new(move |size, surface| {
             // The loop borrows the core only between pumps, and this runs
             // during one, so the borrow always succeeds.
             if let Ok(mut core) = modal_core.try_borrow_mut() {
-                core.frame(&[], None);
+                core.frame(&[], surface.map(|surface| (surface, size)));
             }
         }));
         let mut events = Vec::with_capacity(256);
@@ -1735,8 +1744,8 @@ impl App {
     /// # Errors
     ///
     /// [`Error::Render`] where there is no offscreen OpenGL context
-    /// ([`GfxError::NoOffscreenContext`](nadir_gfx::GfxError) on Windows
-    /// and macOS, until roadmap M2.6 and M2.7) or it cannot be made, or the
+    /// ([`GfxError::NoOffscreenContext`](nadir_gfx::GfxError) on macOS,
+    /// until roadmap M2.7) or it cannot be made, or the
     /// renderer or a target of `size` cannot be.
     pub fn offscreen(mut self, size: UVec2) -> Result<Offscreen, Error> {
         let mut device = Device::new_headless()?;
@@ -2336,7 +2345,7 @@ mod tests {
         asked_to_close: bool,
         /// How many modal frames to run during the pump of this number.
         modal_frames: Box<dyn FnMut(u32) -> u32>,
-        modal_frame_callback: Option<Box<dyn FnMut(ModalFrame)>>,
+        modal_frame_callback: Option<ModalCallback>,
     }
 
     impl Script {
@@ -2361,13 +2370,14 @@ mod tests {
             // A loop that missed the request would never end. Fail instead.
             assert!(!self.asked_to_close, "the loop went on after a close");
             self.pumps += 1;
-            let frame = ModalFrame {
-                size: UVec2::new(800, 600),
-                scale_factor: 1.0,
-            };
             for _ in 0..(self.modal_frames)(self.pumps) {
                 let callback = self.modal_frame_callback.as_mut();
-                (callback.expect("the loop set a modal frame callback"))(frame);
+                // A window with nothing to draw on, as the loop has no
+                // device here.
+                (callback.expect("the loop set a modal frame callback"))(
+                    UVec2::new(800, 600),
+                    None,
+                );
             }
             // Other events do not end the loop.
             out.push(Event::Focused(true));
@@ -2378,7 +2388,7 @@ mod tests {
             }
         }
 
-        fn set_modal_frame_callback(&mut self, callback: Box<dyn FnMut(ModalFrame)>) {
+        fn set_modal_frame_callback(&mut self, callback: ModalCallback) {
             self.modal_frame_callback = Some(callback);
         }
     }
@@ -2711,7 +2721,7 @@ mod tests {
             }
         }
 
-        fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {}
+        fn set_modal_frame_callback(&mut self, _callback: ModalCallback) {}
     }
 
     #[test]
@@ -2779,7 +2789,7 @@ mod tests {
             (self.polls == 1 && id.raw() == 1).then_some(GamepadFamily::Nintendo)
         }
 
-        fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {}
+        fn set_modal_frame_callback(&mut self, _callback: ModalCallback) {}
     }
 
     #[test]
@@ -2815,7 +2825,7 @@ mod tests {
             assert!(self.pumps < 10, "the game did not quit");
         }
 
-        fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {}
+        fn set_modal_frame_callback(&mut self, _callback: ModalCallback) {}
 
         fn set_fullscreen(&mut self, on: bool) {
             self.asked.push(format!("fullscreen {on}"));
@@ -3302,7 +3312,7 @@ mod tests {
             }
         }
 
-        fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {}
+        fn set_modal_frame_callback(&mut self, _callback: ModalCallback) {}
     }
 
     #[test]
@@ -3409,9 +3419,10 @@ mod tests {
             app
         }
 
-        /// `app` drawn offscreen, or `None` where this system has no
-        /// offscreen context yet (Windows and macOS, until M2.6 and M2.7)
-        /// and `NADIR_EXPECT_GL_RENDERER` asks for none.
+        /// `app` drawn offscreen, or `None` where there is no offscreen
+        /// context, as the system cannot make one yet (macOS, until M2.7)
+        /// or the driver has no OpenGL 3.3 core, and
+        /// `NADIR_EXPECT_GL_RENDERER` asks for none.
         fn offscreen(app: App, size: UVec2) -> Option<Offscreen> {
             let expected = env::var("NADIR_EXPECT_GL_RENDERER").unwrap_or_default();
             let assets = app.config.assets.clone();
@@ -3421,9 +3432,10 @@ mod tests {
                     assert!(renderer.contains(&expected), "{renderer} is not {expected}");
                     Some(offscreen)
                 }
-                Err(Error::Render(RenderError::Gfx(GfxError::NoOffscreenContext)))
-                    if expected.is_empty() =>
-                {
+                Err(Error::Render(RenderError::Gfx(
+                    GfxError::NoOffscreenContext
+                    | GfxError::OffscreenContext(nadir_platform::PlatformError::GlTooOld { .. }),
+                ))) if expected.is_empty() => {
                     fs::remove_dir_all(&assets).expect("remove the asset folder");
                     None
                 }
@@ -3951,7 +3963,7 @@ mod tests {
                 }
             }
 
-            fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {}
+            fn set_modal_frame_callback(&mut self, _callback: ModalCallback) {}
 
             fn gpu_surface(&self) -> Option<GpuSurface<'_>> {
                 self.gl.as_ref().map(|gl| GpuSurface::Gl(gl))
@@ -4147,7 +4159,7 @@ mod tests {
                 }
             }
 
-            fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {}
+            fn set_modal_frame_callback(&mut self, _callback: ModalCallback) {}
 
             fn gpu_surface(&self) -> Option<GpuSurface<'_>> {
                 self.gl.as_ref().map(|gl| GpuSurface::Gl(gl))
@@ -4158,14 +4170,19 @@ mod tests {
             }
         }
 
-        /// An offscreen context, or `None` where `nadir-platform` cannot
-        /// make one yet (Windows and macOS, until M2.6 and M2.7) and no
+        /// An offscreen context, or `None` where there is none and no
         /// renderer is asked for in `NADIR_EXPECT_GL_RENDERER`, as for the
-        /// gfx and render tests. Any other failure fails the test.
+        /// gfx and render tests: where `nadir-platform` cannot make one yet
+        /// (macOS, until M2.7), or the driver has no OpenGL 3.3 core. Any
+        /// other failure fails the test.
         pub(super) fn headless(expected: &str) -> Option<HeadlessGl> {
             match create_headless_gl() {
                 Ok(gl) => Some(gl),
-                Err(PlatformError::Unsupported) if expected.is_empty() => None,
+                Err(PlatformError::Unsupported | PlatformError::GlTooOld { .. })
+                    if expected.is_empty() =>
+                {
+                    None
+                }
                 Err(error) => panic!(
                     "no offscreen OpenGL context: {error}. With libglvnd, Mesa can be chosen \
                      with __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json"
@@ -4523,7 +4540,7 @@ mod tests {
                 }
             }
 
-            fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {}
+            fn set_modal_frame_callback(&mut self, _callback: ModalCallback) {}
 
             fn gpu_surface(&self) -> Option<GpuSurface<'_>> {
                 Some(GpuSurface::Gl(&self.gl))

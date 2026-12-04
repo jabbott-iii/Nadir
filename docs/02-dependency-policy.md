@@ -34,7 +34,7 @@ intended path.
 
 | OS | Libraries / frameworks | How |
 | :- | :- | :- |
-| Windows | `kernel32`, `user32`, `gdi32`, `opengl32`, `winmm`, `ole32`, `shell32`, `dbghelp`, `avrt`, `xinput1_4` (fallback `xinput9_1_0`) | Linked import libraries from the MSVC toolchain; XInput, avrt and dbghelp loaded with `LoadLibraryW` |
+| Windows | `kernel32`, `user32`, `gdi32`, `opengl32`, `winmm`, `ole32`, `shell32`, `dbghelp`, `avrt`, `xinput1_4` (fallback `xinput9_1_0`) | Linked import libraries from the MSVC toolchain, `avrt` among them (ADR-0093); XInput loaded while the program runs with `LoadLibraryExW`, from the system's folder alone (ADR-0094), and dbghelp the same way, from M11.3 |
 | macOS | `libobjc`, `Foundation`, `AppKit`, `QuartzCore`, `OpenGL`, `Metal`, `AudioToolbox`, `CoreAudio`, `CoreFoundation`, `GameController` | `#[link(name = "objc")]`, and `#[link(name = "...", kind = "framework")]` for the frameworks, in `nadir-sys` |
 | Linux | `libc` (glibc), `libX11.so.6`, `libEGL.so.1`, `libOpenGL.so.0` (fallback for GL symbols), `libasound.so.2`; later `libXi.so.6` | glibc linked; everything else loaded with `dlopen`, so a missing library produces a clear error message instead of a loader failure |
 

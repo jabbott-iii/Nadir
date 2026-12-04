@@ -99,15 +99,33 @@ releases build on `ubuntu-24.04`, whose symbols set their glibc floor
 - **Mouse:** position and buttons from `WM_MOUSEMOVE`, the button messages and
   `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`. Relative motion (for future aim modes)
   uses Raw Input, `RegisterRawInputDevices` on usage page 0x01, usage 0x02.
-- **Gamepads:** XInput, loaded with
-  `LoadLibraryW("xinput1_4.dll")` (fallback `xinput9_1_0.dll`).
-  - Poll `XInputGetState` for 4 slots each frame.
+- **Gamepads:** XInput, built in M8.2 as described here (ADR-0094), in
+  `crates/platform/src/windows/xinput.rs`. It is loaded with
+  `LoadLibraryExW("xinput1_4.dll", LOAD_LIBRARY_SEARCH_SYSTEM32)`, or
+  `xinput9_1_0.dll` where that fails: from the system's folder alone, so
+  that a DLL of that name beside the game is never loaded in its place.
+  Without either, there are no pads, and a warning says why.
+  - Poll `XInputGetState` for each slot that holds a pad, each frame. Any
+    error there, not only `ERROR_DEVICE_NOT_CONNECTED`, means the pad was
+    unplugged: it is put at rest, then disconnected.
   - **Polling a disconnected slot is slow.** Re-probe disconnected slots at
-    most once per second.
+    most once per second; after the first poll, which reads all four, at
+    most one a frame, so that the cost is spread over the frames.
+  - Every pad is of the Xbox family, and is named "XInput controller" and
+    its slot's number, as XInput gives no name. The sticks, -32768 to 32767
+    with +Y up, become -1 to 1 with +Y down, each side in a straight line;
+    the triggers, 0 to 255, become 0 to 1. `XInputGetState` has no bit for
+    the Guide button (only the undocumented `XInputGetStateEx` has), so it
+    is never reported.
   - XInput only covers Xbox-protocol pads. DualSense and Switch Pro on
     Windows need HID; that's backlog.
 
 ### GPU (OpenGL)
+
+Built in M2.6 as described here, with the choices of ADR-0092: the
+extensions are loaded once a process, a driver without them fails with
+`PlatformError::GlTooOld` rather than falling back to a legacy context,
+and `create_headless_gl` makes a hidden window of its own.
 
 1. Create a hidden dummy window with a legacy context (`ChoosePixelFormat`,
    `SetPixelFormat`, `wglCreateContext`), make it current, and load
@@ -124,21 +142,64 @@ releases build on `ubuntu-24.04`, whose symbols set their glibc floor
 
 ### Audio (WASAPI, shared mode, event-driven)
 
-1. `CoInitializeEx(COINIT_MULTITHREADED)` on the audio thread.
+Built in M6.4 as described here (ADR-0093), in
+`crates/platform/src/windows/wasapi.rs`, to the contract that
+"Cross-platform invariants" below lists (ADR-0047, one audio contract for
+every system). The audio thread, `nadir-audio`, makes every COM call,
+and `open_audio` and the stream's drop each wait for it 2 s at most:
+
+1. `CoInitializeEx(COINIT_MULTITHREADED)` on the audio thread, which then
+   joins the Multimedia Class Scheduler Service's `Games` task with
+   `AvSetMmThreadCharacteristicsW` from `avrt.dll`, so that its priority
+   rises. Where the system refuses, the thread plays at its normal
+   priority.
 2. `CoCreateInstance(CLSID_MMDeviceEnumerator)` →
    `GetDefaultAudioEndpoint(eRender, eConsole)` → `Activate(IAudioClient)`.
-3. Call `Initialize` with `AUDCLNT_SHAREMODE_SHARED`,
-   `AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`,
-   requesting `f32` at the rate and channels of `AudioOutputConfig` (48 kHz
-   stereo by default).
-4. `SetEventHandle`, then `GetService(IAudioRenderClient)`, then `Start`.
-5. Loop: `WaitForSingleObject` → `GetCurrentPadding` → `GetBuffer` → mix →
-   `ReleaseBuffer`.
-6. Boost the thread with `AvSetMmThreadCharacteristicsW(L"Games")` from
-   `avrt.dll`.
-7. On `AUDCLNT_E_DEVICE_INVALIDATED`, tear down and reopen the default
-   device. `IMMNotificationClient` for proactive default-device switching is
-   a later task.
+   A failure here, as `E_NOTFOUND` (`0x80070490`) where there is no output
+   device, means there is no device.
+3. `Initialize` with `AUDCLNT_SHAREMODE_SHARED`,
+   `AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+   AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`, a buffer of the config's
+   latency, and a `WAVEFORMATEXTENSIBLE` of 32-bit float samples
+   (`KSDATAFORMAT_SUBTYPE_IEEE_FLOAT`) at its rate and channels, on the
+   speakers that Windows gives that many channels (`KSAUDIO_SPEAKER_STEREO`
+   for two, `KSAUDIO_SPEAKER_5POINT1_SURROUND` for six). The system converts
+   them to the device's own format, with its better resampler, so the mixer
+   gets what it asked for. `GetBufferSize` gives the buffer, which holds at
+   least the latency asked for.
+4. An event that resets itself (`CreateEventW`), for `SetEventHandle`,
+   then `GetService(IAudioRenderClient)`.
+5. Fill the whole buffer (render, `GetBuffer`, a copy, `ReleaseBuffer`),
+   then `Start`. Then, in a loop: `WaitForSingleObject(event, 20)`, so that
+   the stop flag is seen within 20 ms; `GetCurrentPadding`, the frames not
+   played yet; render the room, the buffer less the padding; and hand it
+   over. WASAPI reports no underrun to a shared-mode stream, so the thread
+   reads the padding again just before it hands frames over: a buffer found
+   empty then, because the wake or the render came late, is
+   `AudioRender::underrun`, before the next render.
+6. The device is lost on any call that fails, as all do with
+   `AUDCLNT_E_DEVICE_INVALIDATED` once it is unplugged or disabled, or when
+   it takes no frames for 2 s. The thread stops and releases it, logs a
+   warning with the reason (WASAPI's own errors by name, the rest in the
+   system's words, each with its code in hex), and renders on in time while
+   it opens the default device again every second, as on Linux. It logs
+   again when one opens, or when one opens but refuses the format, once
+   until that changes. Where step 2 fails, or `Initialize` fails with
+   `AUDCLNT_E_DEVICE_INVALIDATED`, `AUDCLNT_E_DEVICE_IN_USE` (another
+   program holds the device in exclusive mode),
+   `AUDCLNT_E_ENDPOINT_CREATE_FAILED` or `AUDCLNT_E_SERVICE_NOT_RUNNING`,
+   there is no device, which is tried again quietly. Any other failure from
+   `Initialize` on, as `AUDCLNT_E_UNSUPPORTED_FORMAT`, is a refusal, which
+   at the start fails `open_audio`.
+7. Dropping the stream sets the stop flag and joins the thread, waiting up
+   to 2 s; `Stop` and the releases drop what was not played, and the event
+   is closed after the stream. However the thread ends, even by a panic,
+   `latency()` is `None` from then.
+
+A stream stays on the device that was the default when it opened: making
+another device the default, in Windows' settings, moves it only once the
+first is lost. `IMMNotificationClient`, to follow the default as it
+changes, is in the roadmap's backlog.
 
 COM interfaces are hand-written `#[repr(C)]` vtable structs: only the methods
 we call, with the full slot ordering preserved.
@@ -586,15 +647,16 @@ PipeWire backend is backlog.
   (48 kHz stereo by default), in `f32`, or the backend converts, and the
   mixer gets what it asked for.
 - Audio output keeps one contract on every system (`nadir_platform::open_audio`,
-  ADR-0047), which M6.4 and M6.5 must keep too, and which only Linux tests
-  until they land:
+  ADR-0047), which M6.5 must keep too, and which the tests check on Linux
+  and Windows (M6.3, M6.4):
   - `AudioRender::render` fills a buffer of any length, which can change
     from one call to the next, in frames that follow those of the call
     before;
   - `AudioRender::underrun` hears of each underrun the system reports:
-    `-EPIPE` on ALSA; on WASAPI, a wake with nothing left to play; on
-    macOS, the processor-overload notification, which comes on another
-    thread and reaches the next callback through an atomic;
+    `-EPIPE` on ALSA; on WASAPI, which reports none, a buffer found empty
+    as frames are handed to it (ADR-0093); on macOS, the processor-overload
+    notification, which comes on another thread and reaches the next
+    callback through an atomic;
   - with no device, the backend goes on rendering in time while it tries
     to open one again every second, and logs once when it loses one and
     once when one opens;

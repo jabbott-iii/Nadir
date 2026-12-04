@@ -35,8 +35,8 @@ pub struct DisplaySettings {
     /// Whether each frame waits for the display's refresh: a swap interval
     /// of 1. A driver may refuse a change, as llvmpipe refuses 0 (it offers
     /// 1 alone): then the log says so, and [`App::run`](crate::App::run)
-    /// puts the value that holds back here. Windows and macOS have no
-    /// OpenGL context yet, and refuse every change (roadmap M2.6 and M2.7).
+    /// puts the value that holds back here. macOS has no OpenGL context
+    /// yet, and refuses every change (roadmap M2.7).
     pub vsync: bool,
 }
 

@@ -486,9 +486,10 @@ mod tests {
         assert!(log(&app).is_empty(), "and no tick ran: {:?}", log(&app));
     }
 
-    /// `app` drawn offscreen, or `None` where this system has no offscreen
-    /// context yet (Windows and macOS, until M2.6 and M2.7) and
-    /// `NADIR_EXPECT_GL_RENDERER` asks for none.
+    /// `app` drawn offscreen, or `None` where there is no offscreen
+    /// context, as the system cannot make one yet (macOS, until M2.7) or the
+    /// driver has no OpenGL 3.3 core, and `NADIR_EXPECT_GL_RENDERER` asks
+    /// for none.
     fn offscreen(app: App) -> Option<Offscreen> {
         let expected = env::var("NADIR_EXPECT_GL_RENDERER").unwrap_or_default();
         match app.offscreen(UVec2::new(32, 18)) {
@@ -497,11 +498,10 @@ mod tests {
                 assert!(renderer.contains(&expected), "{renderer} is not {expected}");
                 Some(offscreen)
             }
-            Err(Error::Render(RenderError::Gfx(GfxError::NoOffscreenContext)))
-                if expected.is_empty() =>
-            {
-                None
-            }
+            Err(Error::Render(RenderError::Gfx(
+                GfxError::NoOffscreenContext
+                | GfxError::OffscreenContext(nadir_platform::PlatformError::GlTooOld { .. }),
+            ))) if expected.is_empty() => None,
             Err(error) => panic!("no offscreen OpenGL context: {error}"),
         }
     }

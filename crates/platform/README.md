@@ -25,33 +25,35 @@ Built today:
   factors, focus, physical keys with repeats, typed text, mouse motion,
   buttons and the wheel. When the window loses the focus, every key and
   button still down gets a release right after.
-- On Linux, gamepads (`poll_gamepads`, `gamepad_state`), read from the
-  kernel's event devices: pads plugged in and unplugged while the game
-  runs, their buttons by their place on the pad, their sticks from -1 to 1
-  and their triggers from 0 to 1, with no dead zone; each pad's family
-  (`GamepadState::family`: Xbox, PlayStation, Nintendo or another), from
-  its driver or its vendor id, for button prompts; and the pads Steam
-  tells a game to skip skipped, as SDL skips them.
+- On Linux and Windows, gamepads (`poll_gamepads`, `gamepad_state`): pads
+  plugged in and unplugged while the game runs, their buttons by their
+  place on the pad, their sticks from -1 to 1 and their triggers from 0 to
+  1, with no dead zone; and each pad's family (`GamepadState::family`:
+  Xbox, PlayStation, Nintendo or another), for button prompts. On Linux
+  they are read from the kernel's event devices, each pad's family comes
+  from its driver or its vendor id, and the pads Steam tells a game to skip
+  are skipped, as SDL skips them. On Windows they are read through XInput,
+  which reads Xbox pads and pads that act as one, four at most.
 - Typed text (`Event::Text`), a character at a time after the key press
   that typed it, composed characters included: on Linux from an X input
   method, on Windows from `WM_CHAR`, on macOS from a key press's
   `characters`, with no input method there yet.
 - Frames while Windows drags or resizes the window, or macOS resizes it
   (`set_modal_frame_callback`).
-- On Linux, an OpenGL 3.3 core context for the window, and one that draws
-  offscreen with no display (`create_headless_gl`), which can wait until
-  the GPU has done the work sent to it (`HeadlessGl::finish`).
-- On Linux, audio output (`open_audio`): an audio thread that feeds ALSA's
-  default device from a callback, recovers from underruns, and opens the
-  device again when it is lost.
+- On Linux and Windows, an OpenGL 3.3 core context for the window, and one
+  that draws offscreen with no display (`create_headless_gl`), which can
+  wait until the GPU has done the work sent to it (`HeadlessGl::finish`).
+- On Linux and Windows, audio output (`open_audio`): an audio thread that
+  feeds the default device from a callback, through ALSA on Linux and
+  WASAPI on Windows, counts underruns, and opens the device again when it
+  is lost.
 - `user_dirs`, the folders for settings, saves and logs; `show_error_dialog`;
   `os_description`, the system on one line (on Linux with the distribution
   and the kernel's version); `precise_sleep`, for a frame limiter.
 - With the `dev` feature, an allocation counter.
 
-Not yet: OpenGL on Windows and macOS (roadmap tasks M2.6 and M2.7), audio
-output on Windows and macOS (M6.4 and M6.5), gamepads on Windows and macOS
-(M8.2 and M8.3), Metal
+Not yet: OpenGL on macOS (roadmap task M2.7), audio
+output on macOS (M6.5), gamepads on macOS (M8.3), Metal
 (M10.1), showing a text being composed, an input method on macOS, noticing
 that the window was minimized, holding the pointer inside the window, and
 native Wayland.
@@ -155,14 +157,23 @@ fn main() -> Result<(), PlatformError> {
   factor is read once, from `Xft.dpi`, when the window opens.
 - **Windows** 10 and later: a Win32 window, aware of each monitor's DPI,
   with scale-factor changes, borderless fullscreen and an error message
-  box. It builds and passes its tests in CI, but still awaits its checks by
-  hand (roadmap task M1.5). It has no OpenGL context yet (M2.6): its GPU
-  surface has no functions, and swapping fails with
-  `PlatformError::Unsupported`, as does `create_headless_gl`.
+  box. It builds and passes its tests in CI, and was checked by hand
+  (roadmap task M1.5). The window's context and `create_headless_gl`
+  are OpenGL 3.3 core through WGL (Windows' own OpenGL interface), which
+  needs a driver with `WGL_ARB_create_context`,
+  `WGL_ARB_create_context_profile` and `WGL_ARB_pixel_format`: without
+  them, both fail with `PlatformError::GlTooOld`. Audio plays to the
+  default output device through WASAPI (the Windows Audio Session API) in
+  shared mode, which converts the format to the device's; once that
+  device is lost, the stream opens the new default (M6.4). Gamepads
+  are read through XInput, loaded from the system's folder while the
+  program runs, and were checked with a pad (M8.2).
 - **macOS** 12 and later: an AppKit window, opened on the main thread only,
   with Retina scale factors, native fullscreen and an error alert. It
   builds and passes its tests in CI, but still awaits its checks by hand
-  (M1.6). It has no OpenGL context yet (M2.7), as on Windows.
+  (M1.6). It has no OpenGL context yet (M2.7): its GPU surface has no
+  functions, and swapping fails with `PlatformError::Unsupported`, as does
+  `create_headless_gl`.
 
 On any other system, opening a window, `user_dirs` and `create_headless_gl`
 return `PlatformError::Unsupported`.

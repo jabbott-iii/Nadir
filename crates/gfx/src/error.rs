@@ -133,7 +133,7 @@ pub enum GfxError {
     Present(PlatformError),
     /// This system has no offscreen OpenGL context yet, so
     /// [`Device::new_headless`](crate::Device::new_headless) cannot make a
-    /// device: Windows and macOS, until roadmap M2.6 and M2.7.
+    /// device: macOS, until roadmap M2.7.
     NoOffscreenContext,
     /// The offscreen OpenGL context for
     /// [`Device::new_headless`](crate::Device::new_headless) could not be

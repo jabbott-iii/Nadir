@@ -140,10 +140,9 @@ impl Device {
     /// # Errors
     ///
     /// - [`GfxError::NoOffscreenContext`] where `nadir-platform` cannot make
-    ///   an offscreen context yet: Windows and macOS, until roadmap M2.6
-    ///   and M2.7.
+    ///   an offscreen context yet: macOS, until roadmap M2.7.
     /// - [`GfxError::OffscreenContext`] if the context cannot be made: for
-    ///   instance with no EGL driver, with a driver that has no OpenGL 3.3
+    ///   instance with no EGL driver on Linux, with a driver that has no OpenGL 3.3
     ///   core (`PlatformError::GlTooOld`), or when this thread already has a
     ///   context.
     /// - As [`Device::new`] for the rest, such as

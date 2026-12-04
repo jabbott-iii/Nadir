@@ -97,9 +97,12 @@ sequenceDiagram
 
 `App::run` opens the log file, the window and its OpenGL context, then the
 device and the renderer, then the audio output with the mixer, and enters
-`run_loop`. Windows and macOS have no OpenGL context yet (roadmap M2.6 and
-M2.7), so there the game runs undrawn, and no audio output (M6.4, M6.5),
-so it runs silent.
+`run_loop`. macOS has no OpenGL context yet (roadmap M2.7), so there the
+game runs undrawn, and no audio output yet (M6.5), so there it runs
+silent. The diagram shows Linux, whose window makes its context through
+EGL, and whose audio thread opens ALSA; on Windows the window makes its
+own through WGL, Windows' own OpenGL interface, and the audio thread opens
+WASAPI, in the same places.
 
 ```mermaid
 sequenceDiagram
@@ -147,12 +150,12 @@ sequenceDiagram
     end
     alt the App still holds the mixer
         Run->>Out: open_audio(48 kHz stereo, MixerOutput(mixer))
-        alt Linux, with libasound
+        alt Linux, with libasound, or Windows
             Out-)Thr: spawn it: the mixer moves there
             Thr->>Thr: snd_pcm_open default, set_params, or none yet
             Thr-->>Out: opened, or not, within 2 s
             Out-->>Run: the AudioStream
-        else Windows, macOS, or no libasound
+        else macOS, or no libasound
             Out-->>Run: Err: a warning, the game runs silent
         end
     else taken, or an update ran first
@@ -705,18 +708,21 @@ sequenceDiagram
 The listener and the emitters that play are placed when they move, and a
 move that the half-full queue dropped is sent again the next frame. With no device, lost or not
 there yet, the thread renders on in time and tries the device every
-second.
+second. The diagram shows ALSA. On Windows, the thread fills WASAPI's
+whole buffer at the start, then, each time the device has taken frames
+(every 10 ms on the default device), renders the room the buffer has and
+hands it over with `GetBuffer` and `ReleaseBuffer`; a buffer found empty
+as it does so is an underrun.
 
 ## Not shown
 
 Not built yet:
 
-- Gamepads on Windows and macOS (M8.2, M8.3): there `poll_gamepads`
-  appends nothing.
-- Drawing on Windows and macOS (M2.6, M2.7), and the Metal backend (M10).
+- Gamepads on macOS (M8.3): there `poll_gamepads` appends nothing.
+- Drawing on macOS (M2.7), and the Metal backend (M10).
   There the loop runs as section 3 shows, with no `Graphics`.
-- Sound on Windows and macOS (M6.4, M6.5): there `open_audio` fails, and
-  the game runs silent.
+- Sound on macOS (M6.5): there `open_audio` fails, and the game runs
+  silent.
 
 Built, but left out to keep the diagrams readable:
 
@@ -753,5 +759,5 @@ Built, but left out to keep the diagrams readable:
 - `crates/gfx/src/device.rs`, `gl/mod.rs`
 - `crates/platform/src/lib.rs`, `sleep.rs`, `audio.rs`, `linux/x11.rs`,
   `linux/x11/input.rs`, `linux/x11/connection.rs`, `linux/egl.rs`,
-  `linux/alsa.rs`
+  `linux/alsa.rs`, `windows/wasapi.rs`
 - `games/sandbox/src/main.rs`, `replay.rs`, `capture.rs`

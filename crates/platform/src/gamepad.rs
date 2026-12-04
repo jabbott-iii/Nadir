@@ -135,7 +135,10 @@ pub struct GamepadState {
 const _: () = assert!(GamepadButton::ALL.len() <= u32::BITS as usize);
 
 impl GamepadState {
-    /// The name the pad gives itself, such as "Microsoft X-Box 360 pad".
+    /// The name the pad gives itself, such as "Microsoft X-Box 360 pad". On
+    /// Windows, XInput gives no name: a pad is "XInput controller" and the
+    /// number of its slot, 1 to 4, which an Xbox 360 pad's ring of lights
+    /// shows.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -148,9 +151,10 @@ impl GamepadState {
     ///   and `hid-sony` PlayStation's, `hid-nintendo` Nintendo's. Those
     ///   drivers also take pads by other makers, such as PDP's and PowerA's
     ///   Xbox pads (`xpad`) and Hori's Switch pads (`hid-nintendo`).
-    /// - Otherwise it comes from the pad's USB vendor id: Microsoft's,
-    ///   Sony's or Nintendo's. Any other pad is
-    ///   [`GamepadFamily::Other`].
+    ///   Otherwise it comes from the pad's USB vendor id: Microsoft's,
+    ///   Sony's or Nintendo's. Any other pad is [`GamepadFamily::Other`].
+    /// - On Windows, every pad is [`GamepadFamily::Xbox`]: XInput reads
+    ///   only Xbox pads and pads that act as one.
     pub fn family(&self) -> GamepadFamily {
         self.family
     }
@@ -167,9 +171,9 @@ impl GamepadState {
     }
 }
 
-// The backends' side. Only Linux has pads yet; Windows gets them with M8.2
-// and macOS with M8.3, and calls these then.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// The backends' side. Linux and Windows have pads; macOS gets them with
+// M8.3, and calls these then.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 impl GamepadState {
     /// A pad at rest: no button down, every axis at 0.
     pub(crate) fn new(name: String, family: GamepadFamily) -> Self {

@@ -311,9 +311,10 @@
 //! # Platforms
 //!
 //! The crate is the same code on Linux, Windows and macOS. What it draws on
-//! is the OpenGL context that `nadir-platform` makes, which exists on Linux
-//! only so far (X11, through EGL; offscreen too). On Windows (roadmap
-//! M2.6) and macOS (M2.7), a window's surface has no OpenGL functions, so
+//! is the OpenGL context that `nadir-platform` makes, for a window or
+//! offscreen, which exists on Linux (X11, through EGL) and Windows (through
+//! WGL, Windows' own OpenGL interface) so far. On macOS (roadmap M2.7), a
+//! window's surface has no OpenGL functions, so
 //! [`Device::new`] fails with [`GfxError::MissingFunction`], and
 //! [`Device::new_headless`] fails with [`GfxError::NoOffscreenContext`].
 //!

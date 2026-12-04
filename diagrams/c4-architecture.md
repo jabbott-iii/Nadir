@@ -22,13 +22,14 @@ does not have yet is drawn dashed and labeled "planned".
 ## 1. System context
 
 The game built on Nadir and Nadir's own tools, with the people, editors,
-OS interfaces, and services they deal with. The Windows and macOS windows
-are written but still wait to be checked by hand on those systems (roadmap
-tasks M1.5 and M1.6). There the game runs without drawing until their
-OpenGL contexts are built (M2.6 and M2.7), and without sound until their
-audio output is (M6.4 and M6.5). On Linux, a game reads gamepads through
-evdev and binds them to its actions (M8.1 and M8.4); Windows and macOS
-have no pads yet (M8.2 and M8.3).
+OS interfaces, and services they deal with. The macOS window is written
+but still waits to be checked by hand on macOS (roadmap task M1.6).
+Windows draws through WGL, its own OpenGL interface;
+on macOS the game runs without drawing until its OpenGL context is built
+(M2.7). Windows plays sound through WASAPI (M6.4); macOS runs without
+sound until its audio output is (M6.5). A game reads gamepads through
+evdev on Linux and XInput on Windows, and binds them to its actions
+(M8.1, M8.2 and M8.4); macOS has no pads yet (M8.3).
 
 ```mermaid
 flowchart TB
@@ -45,11 +46,12 @@ flowchart TB
     editors["Image editors and font generators<br/>PNG images, BMFont .fnt fonts"]
     fs[("Filesystem<br/>assets/ sources, target/cooked/ files and game.kpak, the game's logs and crash reports")]
     os["OS window and input APIs<br/>X11 on Linux, Win32 on Windows, AppKit on macOS"]
-    gpu["GPU driver<br/>OpenGL 3.3 core through EGL, on Linux"]
-    gpu_planned["GPU on Windows and macOS<br/>WGL and NSOpenGL contexts, then Metal: planned"]
-    audio["OS audio API<br/>ALSA, through libasound, on Linux"]
-    audio_planned["Audio on Windows and macOS<br/>WASAPI and CoreAudio: planned"]
-    pad_api["Gamepad APIs<br/>evdev, on Linux; XInput, GameController: planned"]
+    gpu["GPU driver<br/>OpenGL 3.3 core through EGL on Linux and WGL on Windows"]
+    gpu_planned["GPU on macOS<br/>an NSOpenGL context, then Metal: planned"]
+    audio["OS audio API<br/>ALSA, through libasound, on Linux; WASAPI on Windows"]
+    audio_planned["Audio on macOS<br/>CoreAudio: planned"]
+    pad_api["Gamepad APIs<br/>evdev, on Linux; XInput, on Windows"]
+    pad_planned["Gamepads on macOS<br/>GameController: planned"]
     gha["GitHub Actions<br/>workflows CI, CodeQL, Pages and Release"]
     pages["GitHub Pages<br/>the site: features, demos and plans, instructions, and architecture, at jabbott.dev/Nadir"]
     channels["Release channels<br/>GitHub release and apt repository, the cook's image on ghcr.io, the crates on crates.io"]
@@ -67,10 +69,11 @@ flowchart TB
     player -->|"plays with keyboard, mouse, or gamepad"| game
     game -->|"opens a window, reads its events"| os
     game -->|"draws through OpenGL 3.3 core"| gpu
-    game -.->|"planned M2.6, M2.7, M10"| gpu_planned
-    game -->|"plays sound through ALSA"| audio
-    game -.->|"planned M6.4, M6.5"| audio_planned
-    game -->|"reads gamepads through evdev"| pad_api
+    game -.->|"planned M2.7, M10"| gpu_planned
+    game -->|"plays sound through ALSA or WASAPI"| audio
+    game -.->|"planned M6.5"| audio_planned
+    game -->|"reads gamepads through evdev or XInput"| pad_api
+    game -.->|"planned M8.3"| pad_planned
     gha -->|"runs cargo xtask"| tools
     gha -->|"deploys the site"| pages
     gha -->|"publishes a tagged release"| channels
@@ -84,7 +87,7 @@ flowchart TB
     class developer,player person
     class game,tools system
     class aseprite,ldtk,editors,fs,os,gpu,audio,pad_api,gha,pages,channels external
-    class gpu_planned,audio_planned planned
+    class gpu_planned,audio_planned,pad_planned planned
 ```
 
 ## 2. Containers
@@ -179,12 +182,12 @@ flowchart TB
         n_collision["nadir-collision<br/>shapes, tile grids, spatial hash, move-and-slide, sweeps, queries, triggers, A* paths, flow fields"]
     end
     subgraph L1["Layer 1: OS behavior and formats"]
-        n_platform["nadir-platform<br/>window and events, GL context through EGL on Linux, audio output through ALSA on Linux, gamepads through evdev on Linux, user folders, error dialog, precise sleep, dev allocation counter"]
+        n_platform["nadir-platform<br/>window and events, GL context through EGL on Linux and WGL on Windows, audio output through ALSA on Linux and WASAPI on Windows, gamepads through evdev on Linux and XInput on Windows, user folders, error dialog, precise sleep, dev allocation counter"]
         n_codec["nadir-codec<br/>inflate, PNG behind the png feature, QOI, QOA, WAV, the sound file and resampling, KLZ, JSON and JSONC, KBJ, BMFont, Aseprite, LDtk, atlas, font, level, prefab, pack and save files"]
     end
     subgraph L0["Layer 0: foundations"]
         n_core["nadir-core<br/>math, color, rects, time, logging, RNG, hashing, handles, keys, profile scopes, CLI parser"]
-        n_sys["nadir-sys<br/>raw FFI: Win32, Cocoa and objc, X11, EGL, ALSA, evdev and inotify, OpenGL types, dynamic loading"]
+        n_sys["nadir-sys<br/>raw FFI: Win32 and WGL, Cocoa and objc, X11, EGL, ALSA, evdev and inotify, OpenGL types, dynamic loading"]
     end
 
     n_sandbox --> n_engine

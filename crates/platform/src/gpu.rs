@@ -28,8 +28,10 @@ use nadir_sys::gl::PFNGLFINISHPROC;
 use crate::PlatformError;
 #[cfg(target_os = "linux")]
 use crate::linux::Headless;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use crate::no_gl::NoHeadless as Headless;
+#[cfg(target_os = "windows")]
+use crate::windows::Headless;
 
 /// What the GPU draws the window with, as [`Platform::gpu_surface`] gives
 /// it: for now always [`GpuSurface::Gl`]. Metal joins it on macOS later.
@@ -38,8 +40,8 @@ use crate::no_gl::NoHeadless as Headless;
 #[non_exhaustive]
 #[derive(Clone, Copy)]
 pub enum GpuSurface<'a> {
-    /// An OpenGL context, current on this thread. On Windows and macOS, for
-    /// now, a stand-in with no functions: see [`Platform::gpu_surface`].
+    /// An OpenGL context, current on this thread. On macOS, for now, a
+    /// stand-in with no functions: see [`Platform::gpu_surface`].
     ///
     /// [`Platform::gpu_surface`]: crate::Platform::gpu_surface
     Gl(&'a dyn GlContext),
@@ -151,15 +153,15 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// This thread's one claim to an OpenGL context, which every context of ours
 /// holds: there can be only one at a time. Dropping it gives the claim up,
 /// and its id is then no longer current.
-// Only Linux makes contexts so far; Windows (M2.6) and macOS (M2.7) will.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// Linux and Windows make contexts so far; macOS will (M2.7).
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) struct Claim {
     id: GlContextId,
     /// The claim is this thread's, so it stays on it.
     _thread: PhantomData<*const ()>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 impl Claim {
     /// Takes this thread's claim, with a new id, if no context of ours has
     /// it.
@@ -279,8 +281,8 @@ unsafe impl GlContext for HeadlessGl {
     }
 }
 
-/// Makes an OpenGL 3.3 core context that draws offscreen, with no window and
-/// no display server, and makes it current on this thread.
+/// Makes an OpenGL 3.3 core context that draws offscreen, with no window
+/// shown and no display server, and makes it current on this thread.
 ///
 /// ```no_run
 /// use nadir_platform::{GpuSurface, create_headless_gl};
@@ -295,13 +297,21 @@ unsafe impl GlContext for HeadlessGl {
 /// platform (`EGL_MESA_platform_surfaceless`), which Mesa and NVIDIA have.
 /// The EGL display it uses stays initialized until the process exits.
 ///
+/// On Windows it needs a driver with `WGL_ARB_create_context`,
+/// `WGL_ARB_create_context_profile` and `WGL_ARB_pixel_format`, and makes a
+/// hidden window of its own, as WGL makes a context only for a window.
+///
 /// # Errors
 ///
 /// - [`PlatformError::GlContextExists`] if this thread already has an
 ///   OpenGL context.
-/// - [`PlatformError::Unsupported`] on every system but Linux, for now.
+/// - [`PlatformError::Unsupported`] on macOS, for now, and any other system
+///   but Linux and Windows.
 /// - On Linux, if EGL is missing, or the driver cannot make a 3.3 core
 ///   context.
+/// - On Windows, [`PlatformError::GlTooOld`] if the driver lacks those
+///   extensions or a 3.3 core context, and another error if a call to WGL
+///   fails.
 pub fn create_headless_gl() -> Result<HeadlessGl, PlatformError> {
     Ok(HeadlessGl {
         inner: Headless::new()?,

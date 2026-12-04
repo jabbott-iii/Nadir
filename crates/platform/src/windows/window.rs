@@ -44,6 +44,7 @@
 
 use core::any::Any;
 use core::cell::{Cell, RefCell};
+use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
@@ -59,7 +60,7 @@ use nadir_sys::windows::types::{
     LONG_PTR, LPARAM, LRESULT, POINT, RECT, TRUE, UINT_PTR, WPARAM,
 };
 use nadir_sys::windows::user32::{
-    AdjustWindowRectExForDpi, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW,
+    AdjustWindowRectExForDpi, CS_HREDRAW, CS_OWNDC, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW,
     DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_STYLE, GWLP_USERDATA, GetDpiForWindow,
     GetKeyState, GetMonitorInfoW, GetWindowLongPtrW, GetWindowPlacement, HWND_TOP, IDC_ARROW,
     KillTimer, LoadCursorW, MINMAXINFO, MONITOR_DEFAULTTONEAREST, MONITORINFO, MSG,
@@ -75,9 +76,9 @@ use nadir_sys::windows::user32::{
 };
 
 use super::input::{Incoming, Modifiers, Translator};
+use super::wgl::WindowGl;
 use super::wide;
-use crate::no_gl::NO_GL;
-use crate::{Event, GpuSurface, ModalFrame, PlatformError, WindowConfig};
+use crate::{Event, GlContext, GlContextId, GpuSurface, ModalFrame, PlatformError, WindowConfig};
 
 /// The widest and tallest window we ask for, in pixels.
 const MAX_DIMENSION: u32 = 32767;
@@ -93,10 +94,16 @@ const MODAL_TIMER_INTERVAL: u32 = 1;
 static NEXT_CLASS: AtomicU32 = AtomicU32::new(1);
 
 /// The modal frame callback, as the platform takes it.
-type ModalFrameCallback = Box<dyn FnMut(ModalFrame)>;
+type ModalFrameCallback = Box<dyn FnMut(ModalFrame<'_>)>;
 
-/// What the window procedure and the backend share.
+/// What the window procedure and the backend share. It is also the window's
+/// [`GlContext`], which the modal frame callback is given from inside the
+/// window procedure.
 struct WindowState {
+    /// The window's OpenGL context, from just after the window is made until
+    /// just before it is destroyed. It is borrowed mutably only then, by
+    /// `Backend::new` and `Drop`.
+    gl: RefCell<Option<WindowGl>>,
     translator: RefCell<Translator>,
     /// The events since the last pump.
     events: RefCell<Vec<Event>>,
@@ -149,7 +156,8 @@ impl Backend {
         let arrow = unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) };
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
+            // `CS_OWNDC` for OpenGL: see the `wgl` module.
+            style: CS_HREDRAW | CS_VREDRAW | CS_OWNDC,
             lpfnWndProc: Some(window_proc),
             cbClsExtra: 0,
             cbWndExtra: 0,
@@ -213,6 +221,7 @@ impl Backend {
             windowed_placement: None,
             cursor_visible: true,
             state: Rc::new(WindowState {
+                gl: RefCell::new(None),
                 translator: RefCell::new(Translator::new(config.size, 1.0)),
                 events: RefCell::new(Vec::new()),
                 dpi: Cell::new(USER_DEFAULT_SCREEN_DPI),
@@ -229,6 +238,12 @@ impl Backend {
         // shared state, which stays where it is and outlives the window (see
         // `Drop`). The previous value was 0, so the result says nothing.
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, address) };
+
+        // SAFETY: the window is of this thread, of a class with `CS_OWNDC`,
+        // and new, so it has no pixel format. `Drop` drops the context
+        // before it destroys the window.
+        let gl = unsafe { WindowGl::new(hwnd, config.vsync) }?;
+        *backend.state.gl.borrow_mut() = Some(gl);
 
         let dpi = match GetDpiForWindow(hwnd) {
             0 => USER_DEFAULT_SCREEN_DPI,
@@ -345,8 +360,7 @@ impl Backend {
     }
 
     pub(crate) fn gpu_surface(&self) -> GpuSurface<'_> {
-        // No OpenGL context yet.
-        GpuSurface::Gl(&NO_GL)
+        GpuSurface::Gl(&*self.state)
     }
 
     /// Unwinds with a panic that the window procedure caught, if it caught
@@ -464,6 +478,8 @@ impl Drop for Backend {
         if !self.cursor_visible {
             ShowCursor(TRUE);
         }
+        // The context is released and deleted while its window exists.
+        drop(self.state.gl.borrow_mut().take());
         // The window gets its last messages here, while the state is still
         // alive: the field is dropped after this.
         // SAFETY: the window is ours, on this thread.
@@ -623,6 +639,7 @@ impl WindowState {
             ModalFrame {
                 size: translator.size(),
                 scale_factor: translator.scale(),
+                surface: GpuSurface::Gl(self),
             }
         };
         // The callback is taken out while it runs. If it panics, it is
@@ -633,6 +650,45 @@ impl WindowState {
         callback(frame);
         let replaced = self.modal_frame.take();
         self.modal_frame.set(replaced.or(Some(callback)));
+    }
+}
+
+// SAFETY: `WindowGl` keeps the promises of the trait: it takes the thread's
+// one claim to a context, makes a 3.3 core context current on this thread
+// until it is dropped, and looks functions up for it. Without one, before
+// `Backend::new` makes it and after `Drop` takes it, no function is given.
+// The state holds cells, so it is neither `Send` nor `Sync`.
+unsafe impl GlContext for WindowState {
+    fn get_proc_address(&self, name: &CStr) -> *const c_void {
+        self.gl
+            .borrow()
+            .as_ref()
+            .map_or(ptr::null(), |gl| gl.get_proc_address(name))
+    }
+
+    fn swap_buffers(&self) -> Result<(), PlatformError> {
+        match self.gl.borrow().as_ref() {
+            Some(gl) => gl.swap_buffers(),
+            None => Err(PlatformError::GpuCallFailed {
+                call: "SwapBuffers",
+                error: "the window has no OpenGL context".to_string(),
+            }),
+        }
+    }
+
+    fn set_swap_interval(&self, interval: i32) -> bool {
+        self.gl
+            .borrow()
+            .as_ref()
+            .is_some_and(|gl| gl.set_swap_interval(interval))
+    }
+
+    fn drawable_size(&self) -> UVec2 {
+        self.translator.borrow().size()
+    }
+
+    fn context_id(&self) -> Option<GlContextId> {
+        self.gl.borrow().as_ref().map(WindowGl::id)
     }
 }
 
@@ -787,6 +843,80 @@ mod tests {
     };
 
     use super::*;
+
+    fn test_config() -> WindowConfig {
+        WindowConfig {
+            title: "Nadir test".to_string(),
+            size: UVec2::new(320, 180),
+            min_size: UVec2::ZERO,
+            resizable: true,
+            fullscreen: false,
+            vsync: true,
+        }
+    }
+
+    #[test]
+    #[ignore = "opens windows and needs OpenGL 3.3: run it with --ignored --test-threads=1"]
+    fn a_window_gets_an_opengl_3_3_core_context_each_time() {
+        // Three times: each window gives its context up, and its claim with
+        // it, before it is destroyed.
+        for _ in 0..3 {
+            let backend = Backend::new(&test_config()).unwrap();
+            let GpuSurface::Gl(gl) = backend.gpu_surface();
+            crate::gl_check::gl_test::check_context_and_draw(gl);
+            let id = gl.context_id().unwrap();
+            assert!(id.is_current());
+            assert_eq!(gl.drawable_size(), backend.window_size());
+            assert!(!gl.set_swap_interval(-1));
+            for _ in 0..3 {
+                gl.swap_buffers().unwrap();
+            }
+            drop(backend);
+            assert!(!id.is_current());
+        }
+    }
+
+    #[test]
+    #[ignore = "opens windows and needs OpenGL 3.3: run it with --ignored --test-threads=1"]
+    fn a_window_and_an_offscreen_context_do_not_share_a_thread() {
+        let headless = crate::create_headless_gl().unwrap();
+        assert_eq!(
+            Backend::new(&test_config()).err(),
+            Some(PlatformError::GlContextExists)
+        );
+        drop(headless);
+        let backend = Backend::new(&test_config()).unwrap();
+        assert_eq!(
+            crate::create_headless_gl().err(),
+            Some(PlatformError::GlContextExists)
+        );
+        drop(backend);
+        assert!(crate::create_headless_gl().is_ok());
+    }
+
+    #[test]
+    #[ignore = "opens a window and needs OpenGL 3.3: run it with --ignored --test-threads=1"]
+    fn a_modal_frame_draws_with_the_window_context() {
+        let mut backend = Backend::new(&test_config()).unwrap();
+        let window_id = {
+            let GpuSurface::Gl(gl) = backend.gpu_surface();
+            gl.context_id()
+        };
+        let frames = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&frames);
+        backend.set_modal_frame_callback(Box::new(move |frame| {
+            let GpuSurface::Gl(gl) = frame.surface;
+            assert_eq!(gl.context_id(), window_id);
+            assert_eq!(gl.drawable_size(), frame.size);
+            crate::gl_check::gl_test::check_context_and_draw(gl);
+            gl.swap_buffers().unwrap();
+            counted.set(counted.get() + 1);
+        }));
+        // What the modal timer runs, as `WM_TIMER` calls it.
+        backend.state.run_modal_frame();
+        backend.state.run_modal_frame();
+        assert_eq!(frames.get(), 2);
+    }
 
     #[test]
     fn the_scale_factor_is_the_dpi_over_96() {

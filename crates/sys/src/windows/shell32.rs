@@ -12,16 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The shell: the user's known folders (`shell32.dll`).
+//! The shell: the user's known folders, and opening a folder in File
+//! Explorer (`shell32.dll`).
 //!
-//! Sources: `shlobj_core.h` and `KnownFolders.h` of the Windows SDK.
+//! Sources: `shlobj_core.h`, `KnownFolders.h` and `shellapi.h` of the
+//! Windows SDK.
 
 // The functions, parameters and constants keep the names their headers give
 // them (`FOLDERID_LocalAppData`), so that each one can be compared with its
 // header.
 #![allow(non_snake_case, non_upper_case_globals)]
 
-use super::types::{GUID, HANDLE, HRESULT, PWSTR};
+use super::types::{GUID, HANDLE, HINSTANCE, HRESULT, HWND, LPCWSTR, PWSTR};
 
 /// The folder for data that follows the user from machine to machine:
 /// `%APPDATA%`, by default `C:\Users\<user>\AppData\Roaming`.
@@ -72,4 +74,27 @@ unsafe extern "system" {
         hToken: HANDLE,
         ppszPath: *mut PWSTR,
     ) -> HRESULT;
+
+    /// Does `lpOperation` to `lpFile` as the shell would: with a null
+    /// operation and a folder for the file, opens the folder in File
+    /// Explorer. Returns a value greater than 32 on success, and an error
+    /// code of 32 or less, as an `HINSTANCE`, on failure. Microsoft asks
+    /// that COM be initialized on the thread first (`CoInitializeEx`), as
+    /// the shell's extensions may need it.
+    /// `shellapi.h`: `HINSTANCE ShellExecuteW(HWND hwnd, LPCWSTR
+    /// lpOperation, LPCWSTR lpFile, LPCWSTR lpParameters, LPCWSTR
+    /// lpDirectory, INT nShowCmd)`
+    ///
+    /// # Safety
+    ///
+    /// `hwnd` is null or a window; `lpFile` ends with a NUL, and so does each
+    /// other string that is not null.
+    pub fn ShellExecuteW(
+        hwnd: HWND,
+        lpOperation: LPCWSTR,
+        lpFile: LPCWSTR,
+        lpParameters: LPCWSTR,
+        lpDirectory: LPCWSTR,
+        nShowCmd: i32,
+    ) -> HINSTANCE;
 }

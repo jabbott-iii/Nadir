@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The stand-in for gamepads on a system that has none yet: Windows until
-//! roadmap task M8.2, macOS until M8.3.
+//! The stand-in for gamepads on a system that has none yet: macOS until
+//! roadmap task M8.3.
 
 use crate::{Event, GamepadId, GamepadState};
 

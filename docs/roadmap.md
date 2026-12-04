@@ -386,42 +386,55 @@ loop on Linux, Windows and macOS. No GPU yet.
   - Note: CI, which runs `cargo xtask ci` (tests included) on
     `windows-latest`, was green on 2026-10-18, as the user reported; the
     session could not see CI itself.
-  - ⏳ needs Windows: the events example checklist (`cargo run -p
-    nadir-platform --example events`):
-    - keys by position on a non-QWERTY layout, repeats, side buttons, the
-      wheel
-    - pointer positions in physical pixels from the top left
-    - resizes, and the size limit of `--fixed`
-    - a DPI change when the window moves to a monitor of another scale
-    - focus loss releasing held keys
-    - F, C and T
-    - Alt alone not freezing the window, and Alt+F4 and the close button
-      giving `CloseRequested`
-    - "modal frames ran" after dragging the window
-  - ⏳ needs Windows: `cargo run -p sandbox` ticks at 60 Hz ± 1% over 10 s
-    (`precise_sleep` relies on `std::thread::sleep`, which on Windows 10
-    1803+ should use a high-resolution waitable timer), and keeps ticking
-    while the window is dragged.
-  - ⏳ needs Windows (moved from M7.9 on 2026-11-11, the user's choice):
-    typed text in the events example: `Text` after its key, and with
-    repeats; a character outside the Basic Multilingual Plane (an emoji
-    from Win+.); Alt Gr characters on a German layout; nothing typed with
-    Control+Space, Control+1 or the Windows key, nor with Alt+key; with
-    Microsoft Pinyin on, the keys still reported. And `cargo test -p
-    nadir-platform` there, for the translator's typed-text tests.
-  - ⏳ needs Windows (moved from M9.6 on 2026-11-19, the user's choice,
-    ADR-0071), to write and run there:
-    - the next launch's crash notice as a box that offers to open the
-      `crashes` folder (`MB_YESNO`, then `ShellExecuteW` on the folder), in
-      place of `show_error_dialog`'s OK box that names the report
-      (`crash::tell_of_unseen` in `crates/engine/src/crash.rs`);
-    - `os_description` with the system's version (`RtlGetVersion`, from
-      `ntdll.dll`), in place of `Windows (x86_64)`;
-    - `cargo dev --debug-panic`: the report in
-      `%LOCALAPPDATA%\Nadir\Sandbox\crashes`, its box once the window has
-      closed, and the notice at the next launch; on a display scaled to
-      150%, the window after that notice still DPI-aware (`message_box`
-      sets the awareness first now, written on Linux and not run).
+  - Note (2026-12-04, Windows 11 Pro 10.0.26200): the user ran the events
+    example's checklist (`cargo run -p nadir-platform --example events`),
+    and reports that every item passed: keys by position on a non-QWERTY
+    layout, repeats, side buttons and the wheel; pointer positions in
+    physical pixels from the top left; resizes, and `--fixed`; a DPI
+    change; focus loss releasing held keys; F, C and T; Alt alone not
+    freezing the window, and Alt+F4 and the close button giving
+    `CloseRequested`; and "modal frames ran" after a drag. The output of
+    two of the runs shows, among the rest: a held A repeating, each press
+    followed by its `Text('a')`; Alt+Tab releasing the held A and Alt as
+    focus left; F to fullscreen at 1440 × 900 and back to 640 × 360; "19
+    modal frames ran while the system held the loop" after a drag; and
+    `CloseRequested` from the close button and from Alt+F4.
+  - Note (2026-12-04, Windows 11 Pro 10.0.26200): the sandbox
+    (`target/debug/sandbox.exe`, as `cargo run -p sandbox` builds it), run
+    for 22 s, ticked at 59.92 Hz over its first 10 s and 59.99 Hz over its
+    last 10 s (601 ticks in 10.030 s, then in 10.018 s, by the log's
+    times), within 60 Hz ± 1%. Each second's rate stayed between 59.84
+    and 60.89 Hz (a second of 61 ticks), and it drew 59.8 to 60 frames a
+    second with vsync. So `precise_sleep`, through `std::thread::sleep`,
+    keeps the rate on Windows. The user saw it keep ticking while its
+    window was dragged.
+  - Note (2026-12-04, the typed-text checks moved from M7.9 on
+    2026-11-11): in the events example, `Text` came after its key and
+    with repeats, an emoji from Win+. came as one character, and nothing
+    was typed with Control+Space, Control+1, the Windows key or Alt+key,
+    as the user saw. The user chose not to run the two checks that need
+    another language, Alt Gr characters on a German layout and the keys
+    with Microsoft Pinyin on; both are in the roadmap's backlog.
+  - ⏳ needs Windows, where the policy lets its test program run, or CI:
+    `cargo test -p nadir-sys`, which the Verify line asks for, and which
+    has not run since `nadir-sys`'s Windows modules changed on
+    2026-12-04.
+  - Note (2026-12-04): `cargo test -p nadir-platform --all-features`,
+    the translator's typed-text tests among them, passed on Windows 11
+    Pro 10.0.26200: 127 unit tests, with 5 more `#[ignore]`d that need a
+    window or the audio device, and 9 others.
+  - Note (2026-12-04, the crash checks that moved from M9.6, ADR-0071):
+    the user ran `cargo dev --debug-panic` twice on Windows 11 Pro
+    10.0.26200, and reports the crash's box as expected. Each run wrote
+    its report in `%LOCALAPPDATA%\Nadir\Sandbox\crashes`, whose `System:`
+    line reads `Windows 11 (10.0.26200, x86_64)`: `os_description` reads
+    the system's version through `RtlGetVersion`. The second launch took
+    the first report off the list of unseen reports (`unseen.txt`) before
+    it wrote its own; `crash::tell_of_unseen` does that just before it
+    shows the notice. At the sandbox's next launch, the notice came as a
+    box that offers to open the `crashes` folder (`MB_YESNO`), and **Yes**
+    opened it (`ShellExecuteW`), as the user saw; on a display scaled to
+    150%, the window after the notice stayed sharp, still DPI-aware.
   - Note: written on Linux on 2026-10-17, without a Windows target or SDK
     headers. A copy of the workspace with the OS `cfg`s swapped compiled the
     Windows code on Linux:
@@ -939,7 +952,34 @@ testing in CI.
   - Accept: the workflow is updated; findings are recorded.
   - Verify: workflow YAML review; CI results, if visible to the session
 
-- [ ] **M2.6 — platform (Windows): WGL context**
+- [x] **M2.6 — platform (Windows): WGL context**
+  - Note (2026-12-04, done on Windows 11 Pro, AMD Radeon Graphics, driver
+    25.8.1): built as `docs/03-platforms.md` says, with the choices of
+    ADR-0092, which the user accepted on 2026-12-04: the extensions
+    load once a process through a hidden window, a driver without them
+    or without a 3.3 core context fails with `GlTooOld` (no legacy
+    fallback), the offscreen context has a hidden window of its own, and
+    `ModalFrame<'a>` carries the window's `GpuSurface`, a break in
+    `nadir-platform`'s API.
+    - The window gets "OpenGL 3.3.0 Core Profile Context" with an sRGB
+      pixel format. `cargo xtask golden`: all 16 scenes ok against the
+      llvmpipe references, drawn by `AMD Radeon(TM) Graphics`.
+    - The GL tests of platform, gfx, render and the facade also skip on
+      `GlTooOld` while `NADIR_EXPECT_GL_RENDERER` is empty, as on CI's
+      Windows runners: ADR-0091, the user's choice on 2026-12-04.
+    - The version check moved from `linux/egl.rs` to `gl_check.rs`, which
+      Linux and Windows share, with the headless tests.
+    - Modal frames draw on the window's surface (`app.rs`). Whether a
+      title-bar drag draws, and M3's exit criterion (`cargo dev`, a
+      character that moves smoothly), are left to M1.5's checks by hand.
+    - The sandbox drew its menu at 31 frames a second with vsync, in
+      debug and release, and about 1,800 without: the display's refresh
+      rate was not read, so whether vsync halves the rate here is not
+      known yet.
+    - `running_out_of_memory_loses_the_device`
+      (`crates/gfx/tests/headless/resources.rs`) fails on this driver:
+      `glBufferData` of 1 TiB sets no `GL_OUT_OF_MEMORY`, which the GL
+      specification allows. The test is unchanged, for the user to decide.
   - Note (from M2.3):
     - The context takes `gpu::Claim` and overrides
       `GlContext::context_id`, or gfx refuses it with `NoContext`
@@ -4243,7 +4283,48 @@ by the batched sprite renderer.
       Through `default`, PipeWire moves the stream instead, and ALSA
       reports nothing.
 
-- [ ] **M6.4 — platform (Windows): WASAPI backend**
+- [x] **M6.4 — platform (Windows): WASAPI backend**
+  - Note (2026-12-04, written and checked on Windows 11 Pro 10.0.26200,
+    on its default output device): built as `docs/03-platforms.md` says,
+    with the choices of ADR-0093, which the user accepted on 2026-12-04:
+    shared mode woken by its event, the whole buffer filled before the
+    start, an underrun counted when a write finds the buffer empty, and
+    the default device opened again every second once one is lost.
+    - nadir-sys: `windows/wasapi.rs` (the COM interfaces, their GUIDs and
+      the wave format) and `windows/avrt.rs`, and what `ole32` and
+      `kernel32` gained, each layout, value and GUID compared with the
+      Windows SDK 10.0.26100.0 by C programs.
+    - nadir-platform: `windows/wasapi.rs` replaces `no_audio.rs` on
+      Windows; macOS keeps the stand-in until M6.5.
+    - `cargo run -p nadir-platform --example audio -- --seconds 3
+      --volume 0`: 101 periods, 0 underruns and 30.0 ms of latency each
+      second.
+    - `cargo xtask soak --audio --minutes 1 --silent`: 6,012 callbacks,
+      0 underruns, 0 late (the longest gap 10.6 ms), a period of 480
+      frames (10 ms at 48 kHz), a mix p50 of 281 µs and p99 of 459 µs
+      (4.6% of the period), the longest 568 µs; 29 to 38 voices; 0
+      commands dropped; the memory not read; `soak: ok`.
+    - Every channel count from 1 to 8 opened at 8, 44.1, 48 and 384 kHz.
+    - The first build counted an underrun at a wake that found the buffer
+      empty, and a test that makes one render late on the real device saw
+      none: the event, which resets itself only when a wait takes it,
+      still held the signal of the period before, so that wake found the
+      late frames already written. Now the padding is read again just
+      before each write.
+    - Of 16 bugs planted by hand in the loop, the format and the errors,
+      14 failed the tests at first, one passed them, and one hung them. A
+      test added (a device that takes frames now and then, for four times
+      the stall's time, is never given up on), and an assertion in the
+      allocation test's fake device, which spun forever under a loop that
+      missed its stop, make all 16 fail them.
+    - Tests: 25 unit tests against a fake device and a fake clock, and 5
+      on the default device, 2 of them `#[ignore]`d (every channel count
+      at every rate; a render made late, counted as one underrun), run
+      here with `--include-ignored`, four times.
+  - Note (2026-12-04, the checks by hand, which the user ran on this
+    machine): `cargo run -p nadir-platform --example audio` worked fully
+    by ear; and with the default device, a USB one, unplugged while it
+    played, the sound recovered.
   - Note (from M6.3, ADR-0047): keep `open_audio`'s contract, as
     `docs/03-platforms.md` lists it: `render` of any length (a wake's
     `buffer − padding`), `underrun` for a wake with nothing left to play,
@@ -5708,6 +5789,39 @@ by the batched sprite renderer.
     `cargo run -p nadir-platform --example events` (manual)
 
 - [ ] **M8.2 — Windows: XInput with throttled probing**
+  - Note (2026-12-04, written and checked on Windows 11 Pro 10.0.26200):
+    built as `docs/03-platforms.md` says, with the choices of ADR-0094,
+    which the user accepted on 2026-12-04: XInput loaded from the
+    system's folder alone, each pad read every poll, an empty slot read
+    again a second after it was last read and one a poll after the first,
+    any read error taken as an unplug, and no Guide button.
+    - nadir-sys: `windows/xinput.rs` (the state, the button bits, the
+      errors and the `XInput` table, whose `XInputGetState` is safe, as
+      ADR-0090 asks of a new table), and `LoadLibraryExW` with
+      `LOAD_LIBRARY_SEARCH_SYSTEM32` in `kernel32`; `dynlib!` now builds
+      on Windows too. A C program compared every layout and value with
+      the Windows SDK 10.0.26100.0: 30 checks, none failed.
+    - nadir-platform: `windows/xinput.rs` replaces `no_gamepads.rs` on
+      Windows; macOS keeps the stand-in until M8.3.
+    - Of 16 bugs planted by hand in the reader, 15 failed the tests at
+      first. The one that passed them logged "no gamepad ids are left"
+      at every poll; a test that counts that warning makes all 16 fail
+      them.
+    - Tests: 8 unit tests against a fake XInput and a fake clock, and one
+      on the system's XInput, which reads each slot or says it is empty,
+      and refuses a fifth. Two tests in nadir-sys, that both XInput DLLs
+      have the table, and that a DLL is not loaded from outside the
+      system's folder, were not run: this machine's Application Control
+      policy blocked nadir-sys's test program (os error 4551).
+  - Note (2026-12-04): the user ran `cargo run -p nadir-platform
+    --example events` with a pad on this machine: it connected as
+    "XInput controller 1", of the Xbox family, and nothing came from it
+    at rest; every button came out in the terminal; both triggers and
+    both sticks worked, the sticks negative up and left; and the pad,
+    unplugged and plugged in again while in use, connected again. The
+    window stays black, as the example draws nothing.
+  - ⏳ needs Windows, where the policy lets its test program run, or CI:
+    `cargo test -p nadir-sys`, for its two XInput tests.
   - Note (from M8.5, ADR-0074): a backend makes each pad's state with
     `GamepadState::new(name, family)`. XInput reads Xbox pads, and pads
     that act as one, so its pads are of the `Xbox` family.
@@ -7168,6 +7282,8 @@ development builds.
 | TrueType rasterizer in cook (glyf outlines → bitmap atlases) | Localization beyond the hand-made bitmap fonts |
 | 2D lighting pass (`light2d`) | Art direction asks for it |
 | Native PipeWire audio | ALSA-compatibility issues reported |
+| Typed text on Windows checked by hand in another language: Alt Gr characters on a German layout (`@` from AltGr+Q), and the keys still reported with Microsoft Pinyin on. Written and unit-tested in M1.5; left unchecked by the user's choice on 2026-12-04 | A player reports an Alt Gr character missing or wrong on Windows, or the IME row is scheduled |
+| Windows' sound following the default output device as it changes (`IMMNotificationClient`, ADR-0093): today a stream stays on the device it opened until that device is lost | A player reports that the sound stays on the old device after they change the default in Windows' settings |
 | A level's music, ambience and camera bounds: the cook maps an LDtk level's own fields to the level file's `music`, `ambience` and `camera`, which it writes none of yet (it drops a level's fields with a warning, ADR-0038); `load_level` loads the music and the ambience with `load_now_in` in `Scope::Level` and plays them, the ambience looped on `Bus::Ambience`, and `unload_level` stops them. The task decides how a level's music and its `MusicArea`s share the music (ADR-0051) | A game that needs music, ambience or camera bounds of each level |
 | QOA's first frame primed for a loop: the cook's encoder starts a file with an empty predictor, so a looped track whose first samples are loud decodes them wrong (by up to 593 of 32,768 in a draft of the sandbox's south tune) and ticks each time the loop comes round. QOA keeps the predictor's state in each frame's header, so the cook could write the first frame's from the loop's last samples; until then the sandbox's tunes start at a zero crossing (M6.6, ADR-0051) | Music whose loop must start loud |
 | Windows installer | A non-Steam/itch distribution channel requires one |

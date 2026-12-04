@@ -16,6 +16,8 @@
 
 #[cfg(target_os = "linux")]
 use crate::linux::os_description as system_description;
+#[cfg(target_os = "windows")]
+use crate::windows::os_description as system_description;
 
 /// Describes the operating system the game runs on and the processor's
 /// architecture, in one line, for crash reports and logs.
@@ -24,9 +26,11 @@ use crate::linux::os_description as system_description;
 ///   version and the architecture, such as
 ///   `Ubuntu 24.04.1 LTS (Linux 6.8.0-49-generic, x86_64)`. A part that
 ///   cannot be read is left out, or said to be unknown.
-/// - On Windows and macOS: the system's name and the architecture only, as
-///   `Windows (x86_64)` or `macOS (aarch64)`, until roadmap M1.5 and M1.6
-///   read their versions.
+/// - On Windows: Windows 10 or 11, the version the kernel gives and the
+///   architecture, such as `Windows 11 (10.0.26100, x86_64)`. Windows 11
+///   calls itself 10.0 too, and is told apart by its build, 22000 or later.
+/// - On macOS: the system's name and the architecture only, as
+///   `macOS (aarch64)`, until roadmap M1.6 reads its version.
 ///
 /// On Linux it reads two small files, so call it once, not every frame.
 pub fn os_description() -> String {
@@ -34,7 +38,7 @@ pub fn os_description() -> String {
 }
 
 /// The system's name and the architecture: what every system can say.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn system_description() -> String {
     use std::env::consts::{ARCH, OS};
 
@@ -43,7 +47,7 @@ fn system_description() -> String {
 
 /// The name of `os`, one of [`std::env::consts::OS`]'s values, as people
 /// write it.
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "windows"))))]
 fn system_name(os: &str) -> &str {
     match os {
         "linux" => "Linux",

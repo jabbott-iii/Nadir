@@ -99,9 +99,9 @@
     {
       "name": "OpenGL 3.3 on every desktop",
       "area": "Graphics",
-      "summary": "An OpenGL 3.3 core context with vsync through EGL on Linux, and an offscreen context that the tests and these recordings draw with. WGL on Windows and NSOpenGL on macOS will follow.",
+      "summary": "An OpenGL 3.3 core context with vsync, through EGL on Linux and WGL on Windows, and an offscreen context on both that the tests and these recordings draw with. NSOpenGL on macOS will follow.",
       "tasks": ["M2.1", "M2.2", "M2.6", "M2.7"],
-      "ticked": ["M2.1", "M2.2"]
+      "ticked": ["M2.1", "M2.2", "M2.6"]
     },
     {
       "name": "A small graphics interface",
@@ -239,9 +239,9 @@
     {
       "name": "Audio output on every desktop",
       "area": "Platform",
-      "summary": "On Linux, sound goes out through ALSA, which the engine loads while it runs, on an audio thread of its own: about 30 ms from the mix to the device, with each underrun recovered and counted. A device that is unplugged, busy, slow to open, or not there yet is logged once and tried again every second, while what plays keeps its time, and the game never waits on the device more than 2 s, to start or to quit. Windows will play through WASAPI and macOS through AudioUnit, behind the same API.",
+      "summary": "On Linux, sound goes out through ALSA, which the engine loads while it runs, on an audio thread of its own: about 30 ms from the mix to the device, with each underrun recovered and counted. A device that is unplugged, busy, slow to open, or not there yet is logged once and tried again every second, while what plays keeps its time, and the game never waits on the device more than 2 s, to start or to quit. On Windows, sound goes out through WASAPI in shared mode, woken by the device, with the same promises: a device that is lost, such as one unplugged, is logged, and the default device is opened again every second while what plays keeps its time. macOS will play through AudioUnit, behind the same API.",
       "tasks": ["M6.3", "M6.4", "M6.5"],
-      "ticked": ["M6.3"]
+      "ticked": ["M6.3", "M6.4"]
     },
     {
       "name": "Bitmap text",
@@ -260,7 +260,7 @@
     {
       "name": "Gamepads",
       "area": "Platform",
-      "summary": "On Linux, games read gamepads straight from the kernel's input devices (evdev), plugged in and out without a restart. A game binds a pad's buttons, its sticks, half of a stick, or a trigger to its actions as it binds keys, and every connected pad drives them as one. The face buttons are named by their place, so the bottom one is A on every pad. A stick's deadzone (the part of its travel that reads as 0) is radial: the stick counts from a fifth of the way out and reads full length from 95 percent, so a worn stick neither creeps nor falls short. A trigger counts from a tenth. A stick pushed part of the way walks slower than one pushed all the way, and replays play its values back exactly. While the window is in the background, the pads are held at rest, and the game knows whether the keyboard and mouse or a pad was used last. For button prompts, the engine tells each pad's family, Xbox, PlayStation, Nintendo, or another, from its driver or its maker, and a table the game cooks says what each family prints on each button, trigger, and stick: the bottom button is A on an Xbox pad, ✕ on a PlayStation one, and B on a Nintendo one. A pad that Steam tells games to skip, because Steam gives them a copy of it, is skipped, as games built on SDL (the library most games read pads through) skip it, so no pad is heard twice. A wired Xbox pad was checked by hand. Pads on Windows (XInput) and macOS (GameController.framework) will come.",
+      "summary": "On Linux, games read gamepads straight from the kernel's input devices (evdev), plugged in and out without a restart. A game binds a pad's buttons, its sticks, half of a stick, or a trigger to its actions as it binds keys, and every connected pad drives them as one. The face buttons are named by their place, so the bottom one is A on every pad. A stick's deadzone (the part of its travel that reads as 0) is radial: the stick counts from a fifth of the way out and reads full length from 95 percent, so a worn stick neither creeps nor falls short. A trigger counts from a tenth. A stick pushed part of the way walks slower than one pushed all the way, and replays play its values back exactly. While the window is in the background, the pads are held at rest, and the game knows whether the keyboard and mouse or a pad was used last. For button prompts, the engine tells each pad's family, Xbox, PlayStation, Nintendo, or another, from its driver or its maker, and a table the game cooks says what each family prints on each button, trigger, and stick: the bottom button is A on an Xbox pad, ✕ on a PlayStation one, and B on a Nintendo one. A pad that Steam tells games to skip, because Steam gives them a copy of it, is skipped, as games built on SDL (the library most games read pads through) skip it, so no pad is heard twice. A wired Xbox pad was checked by hand on Linux. On Windows, XInput reads Xbox pads and pads that act as one, four at most, all of the Xbox family; it is built, tested against the system's XInput, and checked with a pad, and will be done once CI runs its last two tests. Pads on macOS (GameController.framework) will come.",
       "tasks": ["M8.1", "M8.2", "M8.3", "M8.4", "M8.5"],
       "ticked": ["M8.1", "M8.4", "M8.5"]
     },

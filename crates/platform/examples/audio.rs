@@ -36,6 +36,15 @@
 //! leaves the device alone, unplug it while the beeps play, and plug it in
 //! again: the log says that the stream stopped, with ALSA's reason, then
 //! that it is open again, and the beeps go on in time.
+//!
+//! On Windows, the stream plays on the device that is the default when it
+//! opens, and stays on it until it is lost. To see that, unplug that
+//! device, such as a USB headset, while the beeps play: the log says that
+//! the stream stopped, with WASAPI's reason
+//! (`AUDCLNT_E_DEVICE_INVALIDATED`), then, within a second, that it is
+//! open again on the device Windows made the default, and the beeps go on
+//! in time. With no other device, it opens once the first is plugged in
+//! again. A stream does not follow the default back to the first device.
 
 use std::error::Error;
 use std::f64::consts::TAU;

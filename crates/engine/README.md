@@ -88,10 +88,10 @@ Built:
 
 Not built yet:
 
-- drawing on Windows and macOS: the window stays empty until the OpenGL
-  contexts there land (roadmap tasks M2.6 and M2.7), and sound there
-  (M6.4 and M6.5);
-- gamepads on Windows and macOS (roadmap tasks M8.2 and M8.3);
+- drawing on macOS: the window stays empty until its OpenGL context lands
+  (roadmap task M2.7);
+- sound on macOS (M6.5);
+- gamepads on macOS (roadmap task M8.3);
 - the Metal backend for macOS (M10).
 
 ## What you need
@@ -476,8 +476,8 @@ sticks' and triggers' deadzones (the part of their travel that reads as 0)
 are on `Input`, with `set_deadzones`, and `Input::active_device` says
 whether the keyboard and mouse or a pad was used last, for the game's
 prompts. While the window is in the background, the pads are held at rest.
-Pads work on Linux; Windows and macOS have none yet (roadmap tasks M8.2 and
-M8.3).
+Pads work on Linux and Windows, where XInput reads Xbox pads and pads that
+act as one (roadmap task M8.2); macOS has none yet (M8.3).
 
 A button prompt names the button as the player's pad prints it. A
 `GamepadButton` names a place, so `A` is the bottom face button on every
@@ -838,12 +838,18 @@ cargo run --features dev
   XWayland. Drawing needs OpenGL 3.3, through EGL, and sound ALSA's
   `libasound.so.2`, whose `default` device a sound server, PipeWire or
   PulseAudio, usually provides.
-- **Windows and macOS:** a game builds, and the engine's tests pass, but its
-  window stays empty: there is no OpenGL context there yet (roadmap tasks
-  M2.6 and M2.7). `App::run` logs the error and runs the game without
-  drawing, and so without reloading; `App::offscreen` returns the error.
-  Nor is there audio output yet (M6.4 and M6.5): `App::run` logs that, and
-  the game is silent. Gamepads are not read there yet (M8.2 and M8.3).
+- **Windows** 10 and later: drawing works as on Linux, and needs OpenGL
+  3.3, through WGL (Windows' own OpenGL interface). Sound plays through
+  WASAPI to the default output device, and to the new default once that
+  one is lost (roadmap task M6.4). Gamepads are read through XInput: Xbox
+  pads and pads that act as one, four at most, each of the Xbox family,
+  with no Guide button (M8.2).
+- **macOS:** a game builds, and the engine's tests pass, but its window
+  stays empty: there is no OpenGL context there yet (M2.7). `App::run` logs
+  the error and runs the game without drawing, and so without reloading;
+  `App::offscreen` returns the error. Nor is there audio output yet (M6.5):
+  `App::run` logs that, and the game is silent. Gamepads are not read there
+  yet (M8.3).
 - Call `App::run` on the main thread: macOS opens windows only there.
 
 ## The sandbox

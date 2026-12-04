@@ -19,12 +19,12 @@ crates/sys/src/
 ├── dynlib.rs             # dynlib! macro: struct of fn pointers + load(&dyn Library) -> Result<Self, MissingSymbols>
 ├── windows/
 │   ├── types.rs          # HWND, HRESULT, GUID, RECT, POINT, ...
-│   ├── kernel32.rs user32.rs gdi32.rs shell32.rs ole32.rs
+│   ├── kernel32.rs user32.rs gdi32.rs shell32.rs ole32.rs ntdll.rs avrt.rs
 │   ├── winmm.rs          # not written yet
-│   ├── wgl.rs            # planned (M2.6): WGL + ARB extension enums
-│   ├── com.rs            # planned (M6.4): IUnknown vtable, GUID consts
-│   ├── wasapi.rs         # planned (M6.4): IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudioRenderClient vtables
-│   ├── xinput.rs dbghelp.rs avrt.rs   # planned (M8.2, M11.3, M6.4): dynlib! tables
+│   ├── opengl32.rs       # WGL functions, the WGL_ARB/WGL_EXT constants and function types (M2.6)
+│   ├── wasapi.rs         # IUnknown, IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudioRenderClient vtables, their GUIDs, WAVEFORMATEXTENSIBLE (M6.4)
+│   ├── xinput.rs         # XINPUT_STATE, the button bits, the XInput dynlib! table (M8.2)
+│   ├── dbghelp.rs        # planned (M11.3): a dynlib! table
 ├── macos/
 │   ├── objc.rs           # objc_* runtime fns, Class/Sel/Id/BOOL types, msg_send! macro
 │   ├── foundation.rs appkit.rs   # NSRect/NSPoint/NSSize, enum constants
@@ -78,12 +78,14 @@ crates/sys/src/
   - The cast lives in one place: `MessageArguments`, implemented for tuples
     of up to four arguments. On x86_64 it sends a result of more than 16
     bytes through `objc_msgSend_stret`.
-- Prefer `dlopen`/`LoadLibraryW` for anything not guaranteed present
-  (XInput, X11, EGL, ALSA, avrt, dbghelp), so the game can report a clear
-  error. On Linux, `nadir-platform` loads only the system libraries its
-  `System` enum names (Xlib, EGL, libglvnd's OpenGL and alsa-lib), each
-  sound to load into any process, so a load needs no `unsafe` where it is
-  made.
+- Prefer `dlopen`/`LoadLibraryExW` for anything not guaranteed present
+  (XInput, X11, EGL, ALSA, dbghelp), so the game can report a clear
+  error; on Windows, with `LOAD_LIBRARY_SEARCH_SYSTEM32`, from the
+  system's folder alone (ADR-0094). Windows' `avrt.dll` is linked instead: every Windows since Vista
+  has it (ADR-0093). On Linux, `nadir-platform` loads only the system
+  libraries its `System` enum names (Xlib, EGL, libglvnd's OpenGL and
+  alsa-lib), each sound to load into any process, so a load needs no
+  `unsafe` where it is made.
 - A symbol table holds only functions that every version of its library we
   support exports. A newer one (EGL 1.5's `eglGetPlatformDisplay`) gets a
   function-pointer type and is looked up apart, after a version check, so an
@@ -250,9 +252,9 @@ impl HeadlessGl {
   that no other context of the process gets, and overrides
   `GlContext::context_id`. `is_current` is `true` while that context
   exists on the thread. `nadir-gfx` keeps the id instead of a borrow, so a
-  device can live beside `Platform`'s `&mut` calls. WGL (M2.6) and
-  NSOpenGL (M2.7) must take the claim too; a context without an id gets
-  `NoContext` from gfx.
+  device can live beside `Platform`'s `&mut` calls. WGL's contexts take
+  the claim too, and NSOpenGL's (M2.7) must; a context without an id
+  gets `NoContext` from gfx.
 - **`HeadlessGl`** draws only into render targets. It has no default
   framebuffer: `drawable_size` is zero, `swap_buffers` does nothing, and
   `set_swap_interval` returns `false`.
@@ -263,17 +265,28 @@ impl HeadlessGl {
   swaps to about 288 a second, not to the display. `WindowConfig::vsync` is
   applied once, when the window opens. If
   the driver refuses it, a warning is logged and the window opens anyway.
-- **Until M2.6 and M2.7**, Windows and macOS have no OpenGL context. Their
-  `gpu_surface` is a context with no functions, whose swaps fail with
-  `Unsupported`, and `create_headless_gl` returns `Unsupported`. They
-  ignore `WindowConfig::vsync`.
+- **WGL on Windows** (M2.6, ADR-0092): the extensions are loaded once a
+  process, through a hidden window with a legacy context, and a driver
+  without `WGL_ARB_create_context`, its profile extension and
+  `WGL_ARB_pixel_format`, or without a 3.3 core context, fails with
+  `GlTooOld`, with no legacy fallback. The window's class has `CS_OWNDC`;
+  its pixel format is the first exactly 8-bit RGB one the driver offers,
+  sRGB where it can be, else linear with a warning. `create_headless_gl`
+  makes a hidden window of its own. `set_swap_interval` reads the interval
+  back with `wglGetSwapIntervalEXT`. The code is in
+  `crates/platform/src/windows/wgl.rs`; the version check and the shared
+  headless tests are in `gl_check.rs`.
+- **Until M2.7**, macOS has no OpenGL context. Its `gpu_surface` is a
+  context with no functions, whose swaps fail with `Unsupported`, and
+  `create_headless_gl` returns `Unsupported`. It ignores
+  `WindowConfig::vsync`.
 
 ### Modal frames (Windows move/resize, macOS live resize)
 
 - While the OS runs a modal loop, the platform calls the registered callback
-  with a `ModalFrame` (current size and scale; a way to present comes with
-  the GPU surface, and with it a lifetime). This lets the
-  facade run one simulation/render iteration.
+  with a `ModalFrame`: the current size and scale, and the window's
+  `GpuSurface`, borrowed for the call (ADR-0092). This lets the facade run
+  one simulation and render iteration, and draw it.
 - The facade keeps its state in a structure the callback can reach without
   borrowing `Platform` mutably. For example, `Rc<RefCell<EngineCore>>` held
   by both the loop and the callback, with `Platform` passed in separately.
@@ -340,8 +353,14 @@ impl HeadlessGl {
 - Pads are read whether or not the window has the focus. The input layer
   holds them back from the game while the window lacks it (M8.4,
   ADR-0073).
-- Windows (M8.2) and macOS (M8.3) report no pads yet: the backend is a
-  stand-in, `no_gamepads`.
+- macOS (M8.3) reports no pads yet: the backend is a stand-in,
+  `no_gamepads`.
+- **Windows** (`windows/xinput.rs`), following `docs/03-platforms.md`
+  (M8.2, ADR-0094): XInput's four slots, each pad read every poll, an
+  empty slot a second after it was last read, and one empty slot a poll
+  after the first poll, which reads all four. Every pad is of the Xbox
+  family, named "XInput controller" and its slot's number. The Guide
+  button is never reported.
 - **Linux** (`linux/evdev.rs`), following `docs/03-platforms.md`:
   - A device is a pad if it has `EV_KEY`, `EV_ABS` and `BTN_SOUTH`.
   - A pad's family is its driver's, read from sysfs

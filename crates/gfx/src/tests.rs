@@ -70,13 +70,18 @@ mod gl {
         VertexLayout, VertexStep,
     };
 
-    /// An offscreen context, or `None` where there is none yet and no
-    /// renderer is asked for.
+    /// An offscreen context, or `None` where there is none, because the
+    /// system cannot make one yet or the driver has no OpenGL 3.3 core, and
+    /// no renderer is asked for.
     fn headless() -> Option<HeadlessGl> {
         let expected = env::var("NADIR_EXPECT_GL_RENDERER").unwrap_or_default();
         match create_headless_gl() {
             Ok(gl) => Some(gl),
-            Err(PlatformError::Unsupported) if expected.is_empty() => None,
+            Err(PlatformError::Unsupported | PlatformError::GlTooOld { .. })
+                if expected.is_empty() =>
+            {
+                None
+            }
             Err(error) => panic!("no offscreen OpenGL context: {error}"),
         }
     }

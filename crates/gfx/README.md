@@ -17,7 +17,7 @@ Version 0.4: the API will change before 1.0.
 
 Built:
 
-- one backend, OpenGL 3.3 core, which draws on Linux today;
+- one backend, OpenGL 3.3 core, which draws on Linux and Windows today;
 - 2D textures (`Rgba8`, `Rgba8Srgb`, `R8`), vertex and index buffers, color
   render targets and pipelines, each named by a generational id;
 - passes with viewport and scissor, instanced and indexed draws, uniform
@@ -31,7 +31,7 @@ Built:
 
 Not yet:
 
-- the OpenGL contexts of Windows (roadmap M2.6) and macOS (M2.7);
+- the OpenGL context of macOS (roadmap M2.7);
 - the Metal backend (M10.2).
 
 ## Usage
@@ -145,9 +145,11 @@ macOS. What it can draw on depends on the OpenGL context that
 
 - **Linux (X11):** a window's context and an offscreen one (EGL). Everything
   works.
-- **Windows and macOS:** no OpenGL context yet. `Device::new` on a window's
-  surface fails with `GfxError::MissingFunction`, and `Device::new_headless`
-  with `GfxError::NoOffscreenContext`.
+- **Windows:** a window's context and an offscreen one (WGL), with a driver
+  that has OpenGL 3.3 core. Everything works.
+- **macOS:** no OpenGL context yet. `Device::new` on a window's surface
+  fails with `GfxError::MissingFunction`, and `Device::new_headless` with
+  `GfxError::NoOffscreenContext`.
 
 ## Documentation
 

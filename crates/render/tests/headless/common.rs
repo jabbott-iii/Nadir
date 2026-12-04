@@ -31,8 +31,20 @@ use nadir_render::{
 /// have. Unset or empty, any renderer will do.
 pub(crate) const EXPECT_RENDERER: &str = "NADIR_EXPECT_GL_RENDERER";
 
-/// A device on an offscreen context, or `None` where this system has none
-/// yet and no renderer is asked for. Any other failure fails the test.
+/// Whether `error` says that the driver has no OpenGL 3.3 core context.
+/// Render cannot name `nadir_platform::PlatformError`, as `cargo xtask
+/// layers` keeps `nadir-platform` out of its dependencies, dev ones
+/// included, so the variant is told by its name.
+fn no_gl_3_3(error: &GfxError) -> bool {
+    matches!(
+        error,
+        GfxError::OffscreenContext(platform) if format!("{platform:?}").starts_with("GlTooOld")
+    )
+}
+
+/// A device on an offscreen context, or `None` where there is none, because
+/// the system cannot make one yet or the driver has no OpenGL 3.3 core, and
+/// no renderer is asked for. Any other failure fails the test.
 pub(crate) fn device() -> Option<Device> {
     let expected = env::var(EXPECT_RENDERER).unwrap_or_default();
     match Device::new_headless() {
@@ -45,6 +57,7 @@ pub(crate) fn device() -> Option<Device> {
             Some(device)
         }
         Err(GfxError::NoOffscreenContext) if expected.is_empty() => None,
+        Err(error) if no_gl_3_3(&error) && expected.is_empty() => None,
         Err(error) => panic!(
             "no headless device: {error}. With libglvnd, Mesa can be chosen with \
              __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json"

@@ -27,15 +27,15 @@ shows only a few of its fields and methods: the ones the design rests on.
   error type of a `Result` are left out.
 
 Nothing here is planned work: the diagrams show only what is built. The
-Metal backend, audio's output on Windows and macOS, and gamepads on
-Windows and macOS are not built yet (see `docs/roadmap.md`), so they do
-not appear; audio's mixer is (M6.2), its output on Linux (M6.3), its
+Metal backend, audio's output on macOS, and gamepads on macOS are not
+built yet (see `docs/roadmap.md`), so they do not appear; audio's mixer
+is (M6.2), its output on Linux and Windows (M6.3, M6.4), its
 assets (M6.9), and the game's sound (M6.6); bitmap text in the world is
 (M7.1), the UI pass (M7.8), the debug UI (M7.2), which the facade's `dev`
 shows (M7.10), its stats overlay and profiler (M7.3), and the inspector,
 console and other debug tools (M7.4 to M7.6); saves are (M9.4),
-pathfinding (M9.5), and gamepads on Linux (M8.1, M8.4), whose types are in
-the input crate's docs rather than here.
+pathfinding (M9.5), and gamepads on Linux and Windows (M8.1, M8.2,
+M8.4), whose types are in the input crate's docs rather than here.
 The members only the `dev` feature compiles, the facade's hot reload's
 (roadmap M5.8), are marked `dev`. One member that exists in the code for
 planned work, `ShaderSource::msl`, carries a note.
@@ -1833,9 +1833,9 @@ classDiagram
 `Device` is the render hardware interface. It is one concrete type, not a
 trait: today it wraps the OpenGL 3.3 core backend, `GlDevice`, and
 `BackendKind` has only `OpenGl`. A device draws to a platform `GpuSurface`,
-or to its own headless context. The Linux window's EGL context also
-implements `GlContext`. On Windows and macOS a stand-in with no functions
-does, until their GL contexts land.
+or to its own headless context. The Linux window's EGL context and the
+Windows window's WGL context also implement `GlContext`. On macOS a
+stand-in with no functions does, until its GL context lands.
 
 ```mermaid
 classDiagram
@@ -2343,7 +2343,8 @@ classDiagram
 ## platform: audio output
 
 `open_audio` starts the audio thread, which opens the device (ALSA's, on
-Linux) and calls the `AudioRender` for each period, until the
+Linux; the default device, through WASAPI, on Windows) and calls the
+`AudioRender` for each period, until the
 `AudioStream` is dropped. The facade's private `MixerOutput` wraps the
 `Mixer` in an `AudioRender`, whose `underrun` calls
 `Mixer::count_underrun`, and `App::run` opens the output with it (M6.6).
@@ -2376,6 +2377,16 @@ classDiagram
     class Pcm["linux::alsa::Pcm"] {
         -pcm NonNull~snd_pcm_t~
     }
+    class WasapiStream["windows::wasapi::Stream"] {
+        -stop Arc~AtomicBool~
+        -thread JoinHandle
+        -buffer_frames Arc~AtomicUsize~
+    }
+    class Endpoint["windows::wasapi::Endpoint"] {
+        -renderer ComPtr~IAudioRenderClient~
+        -client ComPtr~IAudioClient~
+        -event Event
+    }
     class MixerOutput["nadir::MixerOutput"] {
         -0 Mixer
     }
@@ -2383,9 +2394,12 @@ classDiagram
     open_audio ..> AudioOutputConfig : takes
     open_audio ..> AudioRender : moves to the thread
     open_audio ..> AudioStream : returns
-    AudioStream *-- Stream
+    AudioStream *-- Stream : on Linux
     Stream ..> Pcm : its thread opens, writes and closes
     Stream ..> AudioRender : its thread calls
+    AudioStream *-- WasapiStream : on Windows
+    WasapiStream ..> Endpoint : its thread opens, writes and closes
+    WasapiStream ..> AudioRender : its thread calls
     AudioRender <|.. MixerOutput
     MixerOutput *-- Mixer
 ```
@@ -3038,7 +3052,7 @@ The main files these diagrams were drawn from:
   `sort.rs`, `tiles.rs`, `chunks.rs`, `atlas.rs`, `texture.rs`, `view.rs`
 - `crates/gfx/src/device.rs`, `types.rs`, `pod.rs`, `gl/mod.rs`
 - `crates/platform/src/gpu.rs`, `no_gl.rs`, `linux/x11.rs`, `audio.rs`,
-  `linux/alsa.rs`
+  `linux/alsa.rs`, `windows/wasapi.rs`
 - `crates/collision/src/world.rs`, `shape.rs`, `grid.rs`, `hash.rs`,
   `slide.rs`, `sweep.rs`, `trigger.rs`
 - `crates/audio/src/lib.rs`, `asset.rs`, `audio.rs`, `mixer.rs`,

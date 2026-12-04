@@ -226,8 +226,8 @@ and plays them, and re-exports the crate as `nadir::audio`.
   `Config::volumes`. `App::run` opens the default output, 48 kHz stereo,
   with the mixer, once the window and the GPU device are open, and closes
   it as soon as the loop ends, before an error is shown (2 s at most).
-  Where it does not open, on Windows and macOS until M6.4 and M6.5, or on
-  Linux without `libasound.so.2`, a warning says why and the game runs
+  Where it does not open, on macOS until M6.5, or on Linux without
+  `libasound.so.2`, a warning says why and the game runs
   silent. A missing device is no error: the output plays on without one
   and opens it when it comes (M6.3).
 - **What is silent:** `App::update`'s first call drops a mixer the app
@@ -299,8 +299,8 @@ and plays them, and re-exports the crate as `nadir::audio`.
 - **Not built yet:** a level's own `music` and `ambience`, which
   `load_level` does not play, as the cook writes neither (the roadmap's
   backlog, ADR-0051); the components in prefabs and levels; an emitter
-  that comes back on its own when its voice is stolen; output on Windows
-  and macOS (M6.4, M6.5).
+  that comes back on its own when its voice is stolen; output on macOS
+  (M6.5).
 
 ## Tests
 

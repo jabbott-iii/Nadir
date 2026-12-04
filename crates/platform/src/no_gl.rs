@@ -15,29 +15,29 @@
 //! Stand-ins for the OpenGL contexts that this system cannot make yet.
 
 use core::ffi::{CStr, c_void};
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 use core::ptr;
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 use nadir_core::UVec2;
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 use crate::GlContext;
 use crate::PlatformError;
 use crate::gpu::GlContextId;
 
 /// The OpenGL context of a window that has none yet. It has no functions,
 /// and cannot show anything.
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) struct NoGl;
 
 /// The one stand-in, which every window shares.
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) static NO_GL: NoGl = NoGl;
 
 // SAFETY: `get_proc_address` never returns a pointer, so the trait promises
 // nothing else.
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 unsafe impl GlContext for NoGl {
     fn get_proc_address(&self, _name: &CStr) -> *const c_void {
         ptr::null()
@@ -83,7 +83,7 @@ mod tests {
         assert_eq!(create_headless_gl().err(), Some(PlatformError::Unsupported));
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_window_surface_has_no_functions_and_shows_nothing() {
         use nadir_core::UVec2;

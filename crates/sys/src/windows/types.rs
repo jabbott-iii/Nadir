@@ -27,8 +27,11 @@
 //! handles 8. They were not read off the Rust types. 32-bit Windows is not a
 //! target, and on it the assertions fail the build.
 //!
-//! Verify on Windows: this session had no Windows SDK headers, so the
-//! numbers come from the declarations as Microsoft documents them.
+//! They were checked against the Windows SDK on 2026-12-04: a C program,
+//! built with MSVC against the headers of SDK 10.0.26100.0, printed the
+//! same sizes, alignments and offsets for every struct that this crate's
+//! Windows modules assert, and the same values for each of their integer
+//! constants.
 
 // The types and fields keep the names their headers give them
 // (`UINT_PTR`, `cbSize`), so that each one can be compared with its header.
@@ -83,6 +86,15 @@ pub type HRESULT = i32;
 /// `winerror.h`: `#define S_OK ((HRESULT)0L)`
 pub const S_OK: HRESULT = 0;
 
+/// Success, though the call had nothing to do, as `CoInitializeEx` on a
+/// thread where COM runs already. `winerror.h`: `#define S_FALSE
+/// ((HRESULT)1L)`
+pub const S_FALSE: HRESULT = 1;
+
+/// `CoInitializeEx`'s failure on a thread where COM runs in another model.
+/// `winerror.h`: `#define RPC_E_CHANGED_MODE _HRESULT_TYPEDEF_(0x80010106L)`
+pub const RPC_E_CHANGED_MODE: HRESULT = 0x8001_0106_u32.cast_signed();
+
 /// The error code of a call that may not do what it was asked, as
 /// `GetLastError` returns it (and `std::io::Error::raw_os_error`, which has
 /// this type). `winerror.h`: `#define ERROR_ACCESS_DENIED 5L`
@@ -95,6 +107,27 @@ pub type PWSTR = *mut u16;
 /// A UTF-16 string that the callee only reads, ending with a NUL.
 /// `winnt.h`: `typedef _Null_terminated_ CONST WCHAR *LPCWSTR, *PCWSTR;`
 pub type LPCWSTR = *const u16;
+
+/// A string of 8-bit characters that the callee only reads, ending with a
+/// NUL, such as the name of a function to look up.
+/// `winnt.h`: `typedef _Null_terminated_ CONST CHAR *LPCSTR, *PCSTR;`
+pub type LPCSTR = *const core::ffi::c_char;
+
+/// The address of a function that a DLL exports, as `GetProcAddress`
+/// returns it, or null. `minwindef.h`: `typedef INT_PTR (FAR WINAPI
+/// *FARPROC)();`
+///
+/// It is kept as an address, not as a Rust function pointer: the caller
+/// converts it to the function's real type, which the header leaves out.
+pub type FARPROC = *const c_void;
+
+/// The address of an OpenGL function, as `wglGetProcAddress` returns it.
+/// `minwindef.h`: `typedef INT_PTR (WINAPI *PROC)();`
+///
+/// It is kept as an address, as [`FARPROC`] is, and also because some
+/// drivers return 1, 2, 3 or -1, not null, for a function they lack: none
+/// of those may be called.
+pub type PROC = *const c_void;
 
 // ---------------------------------------------------------------------------
 // Handles
@@ -133,6 +166,14 @@ pub type HBRUSH = *mut c_void;
 /// `DECLARE_HANDLE(HGDIOBJ);` (with `STRICT`; `typedef void *HGDIOBJ;`
 /// without)
 pub type HGDIOBJ = *mut c_void;
+
+/// A device context: what GDI and OpenGL draw into a window through.
+/// `windef.h`: `DECLARE_HANDLE(HDC);`
+pub type HDC = *mut c_void;
+
+/// An OpenGL rendering context of WGL, the Windows API for OpenGL.
+/// `windef.h`: `DECLARE_HANDLE(HGLRC);`
+pub type HGLRC = *mut c_void;
 
 /// A display monitor. `windef.h`: `DECLARE_HANDLE(HMONITOR);`
 pub type HMONITOR = *mut c_void;

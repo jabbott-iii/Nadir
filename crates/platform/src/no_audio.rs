@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The stand-in for audio output on a system that has none yet: Windows
-//! until roadmap task M6.4, macOS until M6.5.
+//! The stand-in for audio output on a system that has none yet: macOS,
+//! until roadmap task M6.5.
 
 use std::time::Duration;
 

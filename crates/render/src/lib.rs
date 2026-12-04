@@ -417,8 +417,8 @@
 //!
 //! # Platforms
 //!
-//! It draws wherever `nadir-gfx` has a device: on Linux so far. Windows
-//! and macOS have no OpenGL context yet (roadmap M2.6 and M2.7). What needs
+//! It draws wherever `nadir-gfx` has a device: on Linux and Windows so
+//! far. macOS has no OpenGL context yet (roadmap M2.7). What needs
 //! no GPU, such as frames, tile layers, atlases, fonts and their layout, and
 //! the [`SpriteBatcher`], works on all three.
 //!

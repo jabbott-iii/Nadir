@@ -52,11 +52,14 @@ pub fn check_sized<T: std::fmt::Debug>(
 - `NADIR_EXPECT_GL_RENDERER`, when set and not empty, makes the headless
   OpenGL tests of `nadir-platform`, `nadir-gfx`, `nadir-render` and the
   facade fail unless the renderer's name contains it (`llvmpipe` in CI).
-  Otherwise they log the renderer and take any. Where `nadir-platform` has
-  no offscreen context yet (Windows and macOS, until M2.6 and M2.7), the
-  gfx and render tests skip, the facade's steady-frame test runs without
-  drawing, and its offscreen-frame tests (`App::offscreen`, ADR-0029)
-  return early, but only while the variable is unset.
+  Otherwise they log the renderer and take any. Where there is no
+  offscreen context, because `nadir-platform` cannot make one yet (macOS,
+  until M2.7) or the driver has no OpenGL 3.3 core context
+  (`PlatformError::GlTooOld`, as on CI's Windows runners: ADR-0091, the
+  user's choice to skip rather than bring Mesa), the platform, gfx and
+  render tests skip, the facade's steady-frame test runs without drawing,
+  and its offscreen-frame tests (`App::offscreen`, ADR-0029) return early,
+  but only while the variable is unset.
   - The facade's tests are behind its `dev` feature, not `headless-test`,
     so `cargo test -p nadir_engine --features dev` on Linux needs EGL and an
     OpenGL 3.3 driver.
@@ -401,8 +404,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   builds nadir-bench's second binary, `soak`, in release mode and runs it
   (ADR-0052): `N` minutes, 10 by default, the M6 exit criterion's. It
   needs an audio device: Linux's `default`, or the ALSA device that
-  `NADIR_ALSA_DEVICE` names, such as `null`, which plays nothing; Windows
-  and macOS once M6.4 and M6.5 open output there.
+  `NADIR_ALSA_DEVICE` names, such as `null`, which plays nothing; Windows'
+  default output device (M6.4, where it reads no memory: the report says
+  "not read"); macOS once M6.5 opens output there.
 - **The load:** 32 voices, each replaced at random as it ends, from five
   sounds made in code from a fixed seed: mono and stereo, at 48 kHz and at
   44.1 and 22.05 kHz, which the mixer resamples, three played once and two
@@ -694,12 +698,12 @@ or macOS runner yet, so the "reported" points are other projects'.
     (tasksmack#2256). The same project found, on its own machine, that GDI
     Generic has no `WGL_ARB_create_context` (tasksmack#2113), so it has no
     3.3 core context.
-  - The gfx and render GL tests skip only when there is no offscreen
-    context at all (`PlatformError::Unsupported`, which
-    `Device::new_headless` gives as `GfxError::NoOffscreenContext`) and
-    `NADIR_EXPECT_GL_RENDERER` is empty. Any other error fails them. So
-    once M2.6 has a WGL context, the Windows leg fails on this runner,
-    unless M2.6 widens the skip or brings llvmpipe.
+  - Since M2.6, the GL tests skip on this runner: the WGL context fails
+    with `PlatformError::GlTooOld`, and ADR-0091 (the user's choice on
+    2026-12-04) skips the tests on that error while
+    `NADIR_EXPECT_GL_RENDERER` is empty. Any other error still fails
+    them. So the Windows leg draws nothing, and the WGL code is checked
+    on a developer's Windows machine.
   - The image installs no Mesa and no other OpenGL driver.
   - Jobs run in an interactive desktop session, where windows can be
     created (reported, not documented).
@@ -739,7 +743,8 @@ or macOS runner yet, so the "reported" points are other projects'.
 - **So:** goldens run in CI only on Linux. Windows and macOS goldens run
   locally before each release, and the release checklist requires it.
   Look again:
-  - at M2.6: Mesa on the Windows runner, if the user approves the binary
+  - Mesa on the Windows runner, if the user approves the binary: M2.6
+    skipped the GL tests there instead (ADR-0091)
   - at M2.7: the software renderer, which needs references of its own
   - at M10.4: Metal goldens on the arm64 runners, within Apple5
 

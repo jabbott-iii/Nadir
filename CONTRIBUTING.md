@@ -107,11 +107,11 @@ held up on:
 | Windows 10+ (x64 or Arm) | The MSVC build tools and the Windows SDK (Visual Studio Build Tools). |
 | macOS 12+ | The Xcode command-line tools (`xcode-select --install`). Full Xcode is not needed. |
 
-Only Linux draws and plays sound so far. The Windows and macOS windows are
-written but still wait to be checked by hand there (roadmap tasks M1.5 and
-M1.6), and they stay empty and silent until the OpenGL contexts (M2.6 and
-M2.7) and the audio output (M6.4 and M6.5) on those systems are built.
-Everything else builds and tests on all three.
+Linux and Windows draw and play sound so far. The macOS window is
+written but still waits to be checked by hand there (roadmap task M1.6);
+it stays empty until its OpenGL context (M2.7) is built, and silent
+until its audio output (M6.5) is. Everything else builds and tests on all
+three.
 
 Optional:
 
@@ -202,6 +202,11 @@ Mesa's software renderer:
 ```bash
 LIBGL_ALWAYS_SOFTWARE=1 NADIR_EXPECT_GL_RENDERER=llvmpipe cargo xtask ci
 ```
+
+On Windows, the OpenGL tests draw with the machine's graphics driver. Where
+it has no OpenGL 3.3 core context, as on CI's Windows runners, they log
+that and pass without drawing, unless `NADIR_EXPECT_GL_RENDERER` names a
+renderer.
 
 Then, as the change needs:
 

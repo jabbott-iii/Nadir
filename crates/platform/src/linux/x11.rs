@@ -328,7 +328,7 @@ impl Backend {
         self.cursor_visible = visible;
     }
 
-    pub(crate) fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {
+    pub(crate) fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame<'_>)>) {
         // X11 has no event loop of its own that would keep the pump from
         // returning, so there is nothing to call it for.
     }
@@ -648,7 +648,7 @@ mod tests {
             };
             let backend = Backend::new(&config).unwrap();
             let GpuSurface::Gl(gl) = backend.gpu_surface();
-            super::super::egl::gl_test::check_context_and_draw(gl);
+            crate::gl_check::gl_test::check_context_and_draw(gl);
             assert!(gl.context_id().is_some_and(GlContextId::is_current));
             assert_eq!(gl.drawable_size(), backend.window_size());
             assert!(!gl.set_swap_interval(-1));

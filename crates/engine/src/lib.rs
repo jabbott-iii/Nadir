@@ -37,14 +37,15 @@
 //! ```
 //!
 //! This is version 0.4, and the API will change before 1.0. The engine
-//! draws and plays sound on Linux (X11, ALSA). On Windows and macOS a game
-//! runs, but its window stays empty until roadmap tasks M2.6 and M2.7, and
-//! it plays no sound until M6.4 and M6.5. Text is drawn in the world
+//! draws on Linux (X11) and Windows, and plays sound on Linux (ALSA) and
+//! Windows (WASAPI). On macOS a game runs, but its window stays empty until
+//! roadmap task M2.7, and it plays no sound until M6.5. Text is
+//! drawn in the world
 //! (`nadir::render::Font`, `RenderFrame::texts`), and on the window with
 //! the UI's sprites (`RenderFrame::ui`); development builds show a
 //! [debug UI](#the-debug-ui) of the game's own windows and the engine's
-//! debug tools. On Linux, a game binds gamepads to its actions as it binds
-//! keys; Windows and macOS have no pads yet (M8.2 and M8.3). Saves are
+//! debug tools. On Linux and Windows, a game binds gamepads to its actions
+//! as it binds keys; macOS has no pads yet (M8.3). Saves are
 //! nadir-scene's (`nadir::scene`), not yet the `App`'s. The
 //! [README](https://github.com/jabbott-iii/Nadir/blob/main/crates/engine/README.md)
 //! is a guide to how the parts fit together, with a game that walks a hero

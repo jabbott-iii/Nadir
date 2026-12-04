@@ -43,8 +43,9 @@
 //! - [`Platform::set_modal_frame_callback`] sets what runs while the system
 //!   holds the event loop, and `pump_events` does not return: while Windows
 //!   drags or resizes the window, and while macOS resizes it. The callback
-//!   gets a [`ModalFrame`] with the size and the scale factor, so that the
-//!   game can run frames meanwhile. Linux never calls it.
+//!   gets a [`ModalFrame`] with the size, the scale factor and the window's
+//!   [`GpuSurface`], so that the game can run and draw frames meanwhile.
+//!   Linux never calls it.
 //!
 //! # Events
 //!
@@ -113,7 +114,7 @@
 //!   with [`PlatformError::GlContextExists`]. Each context this crate makes
 //!   has a [`GlContextId`] ([`GlContext::context_id`]), which says whether
 //!   the context still exists, so that a user can keep the id in place of a
-//!   borrow. The stand-in of Windows and macOS (below) has none.
+//!   borrow. The stand-in of macOS (below) has none.
 //!
 //! # Audio
 //!
@@ -122,9 +123,10 @@
 //!   default), and starts an audio thread that feeds it until the
 //!   [`AudioStream`] it returns is dropped. [`AudioStream::latency`] is the
 //!   device's buffer, or `None` while there is no device.
-//! - The thread calls an [`AudioRender`], given to `open_audio`, a period
-//!   at a time: [`AudioRender::render`] fills it, and
-//!   [`AudioRender::underrun`] hears of each time the device ran dry. It
+//! - The thread calls an [`AudioRender`], given to `open_audio`, for as
+//!   many frames as the device has room for: [`AudioRender::render`] fills
+//!   them, and [`AudioRender::underrun`] hears of each time the device ran
+//!   dry. It
 //!   must not block, allocate, free or log, as `nadir-audio`'s mixer does
 //!   not; a panic in it ends the stream.
 //! - A device that stops working, as one unplugged does, or that is not
@@ -272,8 +274,9 @@
 //! # }
 //! ```
 //!
-//! The `headless-test` feature is for the workspace's own tests, which need
-//! an EGL driver with OpenGL 3.3 on Linux.
+//! The `headless-test` feature is for the workspace's own tests, which draw
+//! on an offscreen OpenGL 3.3 core context: through EGL on Linux, and WGL on
+//! Windows.
 //!
 //! # Platforms
 //!
@@ -295,17 +298,28 @@
 //!   Xbox pad over Bluetooth its own axes, which are read too.
 //! - **Windows** 10 and later: a Win32 window, aware of each monitor's DPI,
 //!   with borderless fullscreen. It builds and passes its tests in CI, and
-//!   still awaits its checks by hand (roadmap task M1.5). It has no OpenGL
-//!   context yet (M2.6): [`Platform::gpu_surface`] is a stand-in with no
-//!   functions, whose swaps fail with [`PlatformError::Unsupported`], and
-//!   [`create_headless_gl`] returns that error. [`WindowConfig::vsync`] is
-//!   ignored there for now, and [`open_audio`] returns
-//!   [`PlatformError::Unsupported`] until M6.4. It reports no gamepads until
-//!   M8.2.
+//!   was checked by hand (roadmap task M1.5). The window's
+//!   context and [`create_headless_gl`] are OpenGL 3.3 core through WGL
+//!   (Windows' own OpenGL interface), which needs the driver's
+//!   `WGL_ARB_create_context`, `WGL_ARB_create_context_profile` and
+//!   `WGL_ARB_pixel_format`: without them, both fail with
+//!   [`PlatformError::GlTooOld`]. The headless context draws through a
+//!   hidden window of its own. The window's framebuffer is sRGB where the
+//!   driver offers an sRGB pixel format, and otherwise linear, with a
+//!   warning; vsync needs `WGL_EXT_swap_control`. [`open_audio`] plays to
+//!   the default output device through WASAPI (the Windows Audio Session
+//!   API) in shared mode, which converts the format to the device's; once
+//!   that device is lost, the stream opens the new default (M6.4).
+//!   Gamepads come through XInput, loaded from the system's folder
+//!   while the program runs: Xbox pads and pads that act as one, four at
+//!   most, checked with a pad (M8.2).
 //! - **macOS** 12 and later: an AppKit window, whose fullscreen is the
 //!   system's own, in a Space of its own. It builds and passes its tests in
 //!   CI, and still awaits its checks by hand (M1.6). It has no OpenGL context
-//!   yet (M2.7): the same stand-in as on Windows, and `vsync` is ignored.
+//!   yet (M2.7): [`Platform::gpu_surface`] is a stand-in with no
+//!   functions, whose swaps fail with [`PlatformError::Unsupported`],
+//!   [`create_headless_gl`] returns that error, and
+//!   [`WindowConfig::vsync`] is ignored.
 //!   Nor has it audio output yet (M6.5), nor gamepads (M8.3).
 //! - On any other system, [`Platform::new`], [`user_dirs`],
 //!   [`create_headless_gl`] and [`open_audio`] return
@@ -332,6 +346,8 @@ mod dialog;
 mod error;
 mod event;
 mod gamepad;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod gl_check;
 mod gpu;
 mod paths;
 mod sleep;
@@ -343,11 +359,11 @@ mod text;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 mod no_audio;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 mod no_gamepads;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 mod no_gl;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod unsupported;
@@ -359,7 +375,7 @@ use nadir_core::UVec2;
 #[cfg(feature = "dev")]
 pub use alloc_counter::{AllocCounts, process_alloc_counts, thread_alloc_counts};
 pub use audio::{AudioOutputConfig, AudioRender, AudioStream, open_audio};
-pub use dialog::show_error_dialog;
+pub use dialog::{show_error_dialog, show_error_dialog_with_folder};
 pub use error::PlatformError;
 pub use event::Event;
 pub use gamepad::{GamepadFamily, GamepadId, GamepadState};
@@ -374,12 +390,14 @@ use linux::Backend;
 use linux::Gamepads;
 #[cfg(target_os = "macos")]
 use macos::Backend;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use no_gamepads::Gamepads;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 use unsupported::Backend;
 #[cfg(target_os = "windows")]
 use windows::Backend;
+#[cfg(target_os = "windows")]
+use windows::Gamepads;
 
 /// What window to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -400,24 +418,28 @@ pub struct WindowConfig {
     /// Whether a swap waits for the display's refresh, so that frames do not
     /// tear: a swap interval of 1, or else 0. If the driver cannot do it, the
     /// window opens anyway, and a warning is logged. See
-    /// [`GlContext::set_swap_interval`]. Windows and macOS ignore it for now.
+    /// [`GlContext::set_swap_interval`]. macOS ignores it for now.
     pub vsync: bool,
 }
 
 /// What a modal frame callback is told: see
 /// [`Platform::set_modal_frame_callback`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ModalFrame {
+#[derive(Clone, Copy, Debug)]
+pub struct ModalFrame<'a> {
     /// The size of the inside of the window, in physical pixels.
     pub size: UVec2,
     /// The window's scale factor, as [`Platform::scale_factor`] gives it.
     pub scale_factor: f32,
+    /// What the GPU draws the window with, as [`Platform::gpu_surface`]
+    /// gives it, for the callback to draw a frame with. It is borrowed for
+    /// the call only.
+    pub surface: GpuSurface<'a>,
 }
 
 /// The game's window and its connection to the operating system.
 ///
-/// It stays on the thread that created it. On Linux it holds that thread's
-/// OpenGL context, so the thread cannot have another (see [`GlContext`]).
+/// It stays on the thread that created it. On Linux and Windows it holds
+/// that thread's OpenGL context, so the thread cannot have another (see [`GlContext`]).
 pub struct Platform {
     backend: Backend,
     gamepads: Gamepads,
@@ -438,8 +460,8 @@ impl Platform {
     ///
     /// Fails if this system has no backend, if there is no display server
     /// to connect to, or if a system library is missing or too old. On
-    /// macOS it fails on any thread but the main one. On Linux it also fails
-    /// if the graphics driver cannot make an OpenGL 3.3 core context for the
+    /// macOS it fails on any thread but the main one. On Linux and Windows
+    /// it also fails if the graphics driver cannot make an OpenGL 3.3 core context for the
     /// window, or if this thread already has an OpenGL context.
     pub fn new(config: &WindowConfig) -> Result<Self, PlatformError> {
         Ok(Self {
@@ -473,9 +495,15 @@ impl Platform {
     /// `SDL_GAMECONTROLLER_IGNORE_DEVICES`, or every pad but those in
     /// `SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT` where that lists any; and
     /// Steam's own virtual pad, unless
-    /// `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD` is set. Windows
-    /// (roadmap task M8.2, XInput) and macOS (M8.3, GameController) report
-    /// no pads yet.
+    /// `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD` is set.
+    ///
+    /// Windows reads XInput's four slots, which hold Xbox pads and pads that
+    /// act as one: each pad at every call, and an empty slot a second after
+    /// it was last read, one empty slot a call after the first call, as
+    /// reading one is slow. So a pad plugged in is reported within a second
+    /// or so. XInput's public interface has no Guide button, so Windows
+    /// never reports [`nadir_core::GamepadButton::Guide`]. macOS reports no
+    /// pads yet (roadmap task M8.3, GameController).
     pub fn poll_gamepads(&mut self, out: &mut Vec<Event>) {
         self.gamepads.poll(out);
     }
@@ -522,13 +550,13 @@ impl Platform {
     ///
     /// The events of that time come from the next pump, after the loop.
     /// On Linux there is no such loop, and the callback is never called.
-    pub fn set_modal_frame_callback(&mut self, callback: Box<dyn FnMut(ModalFrame)>) {
+    pub fn set_modal_frame_callback(&mut self, callback: Box<dyn FnMut(ModalFrame<'_>)>) {
         self.backend.set_modal_frame_callback(callback);
     }
 
-    /// What the GPU draws the window with. On Linux it is the window's
-    /// OpenGL context, current on this thread. On Windows and macOS, for
-    /// now, it is a context with no functions, whose swaps fail with
+    /// What the GPU draws the window with. On Linux and Windows it is the
+    /// window's OpenGL context, current on this thread. On macOS, for now,
+    /// it is a context with no functions, whose swaps fail with
     /// [`PlatformError::Unsupported`].
     pub fn gpu_surface(&self) -> GpuSurface<'_> {
         self.backend.gpu_surface()

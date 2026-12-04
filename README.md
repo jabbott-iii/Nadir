@@ -53,24 +53,26 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
     the game's own windows, and the engine's stats overlay (F1),
     inspector (F2), profiler with a Chrome trace (F3), debug drawing (F4),
     console (the backtick) and time controls (F5 to F7).
-- **On Windows and macOS,** everything builds and passes the tests, but the
-  window stays empty until the OpenGL contexts land (roadmap tasks M2.6 and
-  M2.7).
+- **On Windows and macOS,** everything builds and passes the tests. Windows
+  draws, through OpenGL 3.3, plays sound, through WASAPI, and reads Xbox
+  pads and pads that act as one, through XInput (roadmap task M8.2); on
+  macOS the window stays empty until its OpenGL context lands (M2.7).
 - **Audio:** on Linux the game plays its sound through ALSA: a mixer of
   voices on four buses, with QOA music streamed as it plays; sounds that
   play at entities, panned and faded by where they are from the listener;
   and music that crossfades as the listener goes from one area to another.
   The cook turns WAVs into the game's sound files and QOA, resampled to
-  48 kHz, which the asset server loads. Windows and macOS have no audio
-  output yet (roadmap M6.4, M6.5), so there the game is silent.
+  48 kHz, which the asset server loads. On Windows the same sound plays
+  through WASAPI (roadmap M6.4); macOS has no audio output yet (M6.5), so
+  there the game is silent.
 - **Settings:** `settings.jsonc` in the game's settings folder keeps the
   display, the buses' volumes, the UI scale and language, the pads'
   deadzones, the bindings, and the log's levels from one run to the next.
   Each setting the file gets wrong falls back to its default alone, and
   what the file holds that the engine does not know is kept (roadmap task
   M9.3).
-- **Not built yet:** gamepads on Windows and macOS (roadmap tasks M8.2 and
-  M8.3), and the Metal backend (M10).
+- **Not built yet:** gamepads on macOS (roadmap task M8.3), and the Metal
+  backend (M10).
 
 ## Build and run
 
@@ -95,7 +97,7 @@ cargo run -p sandbox
 draws from. Run it again after you change the assets.
 
 In the sandbox, WASD, the arrow keys, or a gamepad's left stick walk (a
-pad works on Linux only, for now). On Linux you hear your steps,
+pad works on Linux and Windows, for now). On Linux you hear your steps,
 a pond, and the music change as you walk from the north of the field into
 its south. Close the window to quit.
 
@@ -195,9 +197,9 @@ releases"; ADR-0036). Each one has:
 - **Programs** on the
   [GitHub release](https://github.com/jabbott-iii/Nadir/releases/latest),
   for Linux, Windows and macOS on x86_64 and arm64: `nadir-cook`, the asset
-  pipeline, and the sandbox game, which draws and plays sound on Linux
-  only so far (an empty, silent window on Windows and macOS until roadmap
-  tasks M2.6 and M2.7, and M6.4 and M6.5).
+  pipeline, and the sandbox game, which draws and plays sound on Linux and
+  Windows so far (an empty, silent window on macOS until roadmap tasks
+  M2.7 and M6.5).
   They are not signed yet.
 - **apt** packages `nadir-cook` and `nadir-sandbox`, for amd64 and arm64:
 

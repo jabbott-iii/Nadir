@@ -48,7 +48,8 @@
 <h3 id="what-works">What works today</h3>
 <ul>
   <li><strong>Linux</strong>, under X11 or under Wayland through XWayland: everything in this guide.</li>
-  <li><strong>Windows 10 and later, and macOS 12 and later:</strong> a game builds and opens its window, but the window stays empty, the game is silent, and it reads no gamepads. The engine cannot draw, play sound, or read pads there until its OpenGL contexts (roadmap tasks M2.6 and M2.7), its audio output (M6.4 and M6.5), and its gamepad readers (M8.2 and M8.3) on those systems are built. The window code there also still waits to be checked by hand.</li>
+  <li><strong>Windows 10 and later:</strong> a game opens its window, draws through OpenGL 3.3, plays sound through WASAPI, and reads Xbox pads, and pads that act as one, through XInput.</li>
+  <li><strong>macOS 12 and later:</strong> a game builds and opens its window, but the window stays empty, the game is silent, and it reads no gamepads. The engine cannot draw, play sound, or read pads there until its OpenGL context (M2.7), its audio output (M6.5), and its gamepad reader (M8.3) there are built. The window code there also still waits to be checked by hand.</li>
   <li><strong>Not built yet:</strong> packages and installers for players (roadmap milestone M11), the Metal renderer on macOS (M10), and gameplay scripts in Lunaferra, a scripting language derived from Lua (M13). <a href="../demos-and-plans/#roadmap">The roadmap</a> lists every task, done and to come.</li>
 </ul>
 

@@ -6,10 +6,10 @@ check on another OS stays unticked, with a `⏳ needs <OS>` note. The next task
 is the first unticked one whose dependencies are all ticked, skipping one
 whose remaining work needs an OS you cannot run. This document also describes
 what is not built yet, such as the Metal backend (and
-`cargo xtask golden --backend`), audio's devices on Windows and macOS
-(its mixer, its assets and its Linux output are built), and gamepads on
-Windows and macOS (XInput, M8.2; GameController, M8.3; on Linux, evdev,
-pad bindings and button prompts are built, M8.1, M8.4 and M8.5).
+`cargo xtask golden --backend`), audio's device on macOS (its mixer, its
+assets and its output on Linux and Windows are built), and gamepads on
+macOS (GameController, M8.3; evdev on Linux, XInput on Windows, pad
+bindings and button prompts are built, M8.1, M8.2, M8.4 and M8.5).
 Some of what it mentions may not exist yet, and some exists before its
 roadmap task is ticked: check before assuming.
 
@@ -101,7 +101,7 @@ roadmap task is ticked: check before assuming.
 | Path | Package | Purpose | `unsafe` |
 | :- | :- | :- | :- |
 | `crates/core` | `nadir-core` | Math, color, rects, time, logging, RNG, hashing/CRC32, generational handles, key enums, profiling scopes, CLI parsing, errors, test helpers | deny |
-| `crates/sys` | `nadir-sys` | Hand-written raw FFI declarations (Win32, Cocoa/objc, X11, EGL, GL, ALSA, evdev and inotify; CoreAudio, WASAPI and XInput to come) | allowed |
+| `crates/sys` | `nadir-sys` | Hand-written raw FFI declarations (Win32, WASAPI, XInput, Cocoa/objc, X11, EGL, GL, ALSA, evdev and inotify; CoreAudio to come) | allowed |
 | `crates/platform` | `nadir-platform` | Windows, event loop, input devices, GL/Metal surfaces, audio device output, paths, dynamic loading | allowed |
 | `crates/gfx` | `nadir-gfx` | Small render hardware interface (RHI) with an OpenGL 3.3 core backend and, from M10, a Metal backend | allowed |
 | `crates/codec` | `nadir-codec` | Adler-32, inflate, PNG (feature `png`, cook only), QOI, QOA, WAV, the sound file (KPCM) and a resampler, KLZ block compression, JSON(C), binary JSON (KBJ), BMFont, Aseprite exports and LDtk projects (cook only), the cook's atlas, font and level files, prefab files, pack files, save files (KSAV) | deny |

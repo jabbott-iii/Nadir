@@ -15,6 +15,7 @@
 //! Telling the player about an error that stops the game.
 
 use std::io::{self, Write};
+use std::path::Path;
 
 /// Tells the player about an error that stops the game, such as a window
 /// that will not open. `title` names the game, and `message` says what went
@@ -31,6 +32,35 @@ pub fn show_error_dialog(title: &str, message: &str) {
     crate::macos::alert(title, message);
     #[cfg(target_os = "windows")]
     crate::windows::message_box(title, message);
+}
+
+/// Tells the player about an error, as [`show_error_dialog`] does, and
+/// offers to open `folder`, which holds what the message names, such as
+/// the crash reports.
+///
+/// The message goes to stderr, as one line, on every system.
+///
+/// - On Windows, the message box asks `Open <folder>?` under the message,
+///   with Yes and No; Yes opens the folder in File Explorer, and a folder
+///   that does not open is logged as a warning. This returns when the
+///   player answers.
+/// - On macOS, the alert of [`show_error_dialog`] shows the message, until
+///   roadmap M1.6 offers the folder there.
+/// - On Linux, the line on stderr is all, as for [`show_error_dialog`]: the
+///   game starts no other program to open a folder.
+pub fn show_error_dialog_with_folder(title: &str, message: &str, folder: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        // There is nowhere left to report a failure to write to stderr.
+        let _ = write_error(&mut io::stderr().lock(), title, message);
+        crate::windows::message_box_with_folder(title, message, folder);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // Only Windows offers to open the folder, for now.
+        let _ = folder;
+        show_error_dialog(title, message);
+    }
 }
 
 /// Writes the error as one line of text.

@@ -24,8 +24,9 @@ use nadir_platform::PlatformError;
 
 use crate::common::{EXPECT_RENDERER, Gpu};
 
-/// A headless device, or `None` where this system has no offscreen context
-/// yet and no renderer is asked for. It must be the renderer asked for.
+/// A headless device, or `None` where there is no offscreen context, because
+/// the system cannot make one yet or the driver has no OpenGL 3.3 core, and
+/// no renderer is asked for. It must be the renderer asked for.
 fn headless_device() -> Option<Device> {
     let expected = env::var(EXPECT_RENDERER).unwrap_or_default();
     match Device::new_headless() {
@@ -37,7 +38,10 @@ fn headless_device() -> Option<Device> {
             );
             Some(device)
         }
-        Err(GfxError::NoOffscreenContext) if expected.is_empty() => None,
+        Err(
+            GfxError::NoOffscreenContext
+            | GfxError::OffscreenContext(PlatformError::GlTooOld { .. }),
+        ) if expected.is_empty() => None,
         Err(error) => panic!("no headless device: {error}"),
     }
 }

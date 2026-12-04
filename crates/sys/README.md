@@ -30,14 +30,17 @@ Declared today:
   and the kernel's input devices (evdev): the key codes, a gamepad's codes,
   records and requests, with `ioctl` and `inotify`.
 - Windows: the Win32 types and functions of `kernel32`, `user32`, `gdi32`,
-  `shell32` and `ole32` that a window, its messages, the user's folders and
-  a message box need.
+  `shell32`, `ole32` and `ntdll` that a window, its messages, the user's
+  folders, a message box and the system's version need; WGL, the OpenGL
+  interface of `opengl32`, with the extensions that make an OpenGL 3.3
+  core context; WASAPI, the Windows Audio Session API, with the
+  Multimedia Class Scheduler Service of `avrt`, for audio output; and
+  XInput's table, for gamepads, which is looked up while the program runs.
 - macOS: the Objective-C runtime with a `msg_send!` macro, and the numbers
   of Foundation, AppKit and HIToolbox's key codes.
 
-Not declared yet: WGL and NSOpenGL (roadmap tasks M2.6 and M2.7), WASAPI
-and CoreAudio (M6.4 and M6.5), the gamepad APIs of Windows and macOS
-(M8.2 and M8.3), and Metal (M10.1).
+Not declared yet: NSOpenGL (roadmap task M2.7), CoreAudio
+(M6.5), GameController, for gamepads on macOS (M8.3), and Metal (M10.1).
 
 ## Usage
 

@@ -60,8 +60,8 @@ use core::ffi::c_void;
 use core::mem::offset_of;
 
 use super::types::{
-    ATOM, BOOL, DPI_AWARENESS_CONTEXT, HBRUSH, HCURSOR, HICON, HINSTANCE, HMENU, HMONITOR, HWND,
-    LONG_PTR, LPARAM, LPCWSTR, LRESULT, POINT, RECT, UINT_PTR, WPARAM,
+    ATOM, BOOL, DPI_AWARENESS_CONTEXT, HBRUSH, HCURSOR, HDC, HICON, HINSTANCE, HMENU, HMONITOR,
+    HWND, LONG_PTR, LPARAM, LPCWSTR, LRESULT, POINT, RECT, UINT_PTR, WPARAM,
 };
 
 // ---------------------------------------------------------------------------
@@ -128,6 +128,11 @@ pub const CS_HREDRAW: u32 = 0x0002;
 /// A class style: redraw the whole window when its height changes.
 /// `WinUser.h`: `#define CS_VREDRAW 0x0001`
 pub const CS_VREDRAW: u32 = 0x0001;
+
+/// A class style: each window has a device context of its own, which keeps
+/// its pixel format and lives as long as the window, as OpenGL needs.
+/// `WinUser.h`: `#define CS_OWNDC 0x0020`
+pub const CS_OWNDC: u32 = 0x0020;
 
 /// The standard arrow pointer, for [`LoadCursorW`].
 /// `WinUser.h`: `#define IDC_ARROW MAKEINTRESOURCE(32512)`
@@ -488,6 +493,19 @@ pub const MB_OK: u32 = 0x0000_0000;
 /// MB_ICONHAND`, `#define MB_ICONHAND 0x00000010L`
 pub const MB_ICONERROR: u32 = 0x0000_0010;
 
+/// For [`MessageBoxW`]: two buttons, Yes and No. `WinUser.h`: `#define
+/// MB_YESNO 0x00000004L`
+pub const MB_YESNO: u32 = 0x0000_0004;
+
+/// For [`MessageBoxW`]: the warning icon. `WinUser.h`: `#define
+/// MB_ICONWARNING MB_ICONEXCLAMATION`, `#define MB_ICONEXCLAMATION
+/// 0x00000030L`
+pub const MB_ICONWARNING: u32 = 0x0000_0030;
+
+/// What [`MessageBoxW`] returns when the user chose Yes. `WinUser.h`:
+/// `#define IDYES 6`
+pub const IDYES: i32 = 6;
+
 // ---------------------------------------------------------------------------
 // Functions
 // ---------------------------------------------------------------------------
@@ -637,6 +655,18 @@ unsafe extern "system" {
     ///
     /// Safe for any handle, from any thread: it only reads.
     pub safe fn GetDpiForWindow(hwnd: HWND) -> u32;
+
+    /// Returns the device context of the inside of a window, or null on
+    /// failure. `WinUser.h`: `HDC GetDC(HWND hWnd)`
+    ///
+    /// The context of a window whose class has [`CS_OWNDC`] is the window's
+    /// own: every call gives the same one, it lives as long as the window,
+    /// and nothing releases it. Any other must be given back with
+    /// `ReleaseDC`, or it is leaked, which is not a memory error.
+    ///
+    /// Safe for any handle: one that is not a window makes it fail, and null
+    /// gives the context of the whole screen.
+    pub safe fn GetDC(hWnd: HWND) -> HDC;
 
     /// Grows a rectangle for the inside of a window to the window's whole
     /// rectangle, frame included, at a DPI. Windows 10 1607 and later.

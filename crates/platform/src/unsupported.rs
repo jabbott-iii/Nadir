@@ -57,7 +57,7 @@ impl Backend {
         match *self {}
     }
 
-    pub(crate) fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame)>) {
+    pub(crate) fn set_modal_frame_callback(&mut self, _callback: Box<dyn FnMut(ModalFrame<'_>)>) {
         match *self {}
     }
 

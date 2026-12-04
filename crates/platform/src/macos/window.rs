@@ -77,7 +77,7 @@ use crate::no_gl::NO_GL;
 use crate::{Event, GpuSurface, ModalFrame, PlatformError, WindowConfig};
 
 /// The modal frame callback, as the platform takes it.
-type ModalFrameCallback = Box<dyn FnMut(ModalFrame)>;
+type ModalFrameCallback = Box<dyn FnMut(ModalFrame<'_>)>;
 
 /// Whether the application has finished launching, which it does once.
 static LAUNCHED: AtomicBool = AtomicBool::new(false);
@@ -230,6 +230,8 @@ impl State {
             ModalFrame {
                 size: translator.size(),
                 scale_factor: translator.scale(),
+                // No OpenGL context yet (M2.7).
+                surface: GpuSurface::Gl(&NO_GL),
             }
         };
         // The callback is taken out while it runs. If it panics, it is

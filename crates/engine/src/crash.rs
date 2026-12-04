@@ -37,7 +37,7 @@ use std::time::SystemTime;
 
 use nadir_core::civil::DateTime;
 use nadir_core::log::{self, error, warn};
-use nadir_platform::{os_description, show_error_dialog, user_dirs};
+use nadir_platform::{os_description, show_error_dialog, show_error_dialog_with_folder, user_dirs};
 
 use crate::Config;
 
@@ -127,15 +127,18 @@ pub(crate) fn set_gpu(description: String) {
 }
 
 /// Tells the player of the reports that the hook wrote since they were last
-/// told, if any, in the log and with [`show_error_dialog`], and forgets
-/// them.
+/// told, if any, in the log and with [`show_error_dialog_with_folder`],
+/// which offers to open the folder on Windows; and forgets them.
 pub(crate) fn tell_of_unseen(title: &str) {
-    let folder = lock()
+    let Some(folder) = lock()
         .as_ref()
-        .and_then(|context| context.folder.clone().ok());
-    if let Some(message) = folder.and_then(|folder| take_unseen(&folder)) {
+        .and_then(|context| context.folder.clone().ok())
+    else {
+        return;
+    };
+    if let Some(message) = take_unseen(&folder) {
         warn!("{message}");
-        show_error_dialog(title, &message);
+        show_error_dialog_with_folder(title, &message, &folder);
     }
 }
 

@@ -148,9 +148,9 @@ OpenGL context, for the workspace's CI. A user does not need it.
 
 ## Platforms
 
-The renderer draws wherever `nadir-gfx` has a device: on Linux today. On
-Windows and macOS there is no OpenGL context yet (roadmap M2.6 and M2.7),
-so no device to draw with. Everything that needs no GPU, such as the frame,
+The renderer draws wherever `nadir-gfx` has a device: on Linux and Windows
+today. On macOS there is no OpenGL context yet (roadmap M2.7), so no device
+to draw with. Everything that needs no GPU, such as the frame,
 the tile layers, the atlas and the `SpriteBatcher`, works on all three.
 
 ## Documentation
