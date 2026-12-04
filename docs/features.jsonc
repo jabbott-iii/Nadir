@@ -78,9 +78,9 @@
     {
       "name": "Native windows on every desktop",
       "area": "Platform",
-      "summary": "Windows, keys, mouse, focus, resizing, display scaling (DPI), and borderless fullscreen through each system's own API, declared by hand. Linux, through X11 loaded at run time, is done. The Win32 and Cocoa versions build and pass CI, and will be done once they are checked by hand on Windows and macOS.",
+      "summary": "Windows, keys, mouse, focus, resizing, display scaling (DPI), and borderless fullscreen through each system's own API, declared by hand. Linux, through X11 loaded at run time, and Windows, through Win32, are done, each checked by hand. The Cocoa version builds and passes CI, and will be done once it is checked by hand on macOS.",
       "tasks": ["M1.1", "M1.2", "M1.5", "M1.6"],
-      "ticked": ["M1.1", "M1.2"]
+      "ticked": ["M1.1", "M1.2", "M1.5"]
     },
     {
       "name": "Fixed-tick main loop",
@@ -92,9 +92,9 @@
     {
       "name": "Log files and fatal errors",
       "area": "Platform",
-      "summary": "On Linux the game finds its folders where the system expects them, writes each run's log there and keeps the last three, and logs and reports an error that ends the game before it exits. Windows and macOS will follow, with their windows.",
+      "summary": "On Linux and Windows the game finds its folders where the system expects them, writes each run's log there and keeps the last three, and logs and reports an error that ends the game before it exits. macOS will follow, with its window.",
       "tasks": ["M1.4", "M1.5", "M1.6"],
-      "ticked": ["M1.4"]
+      "ticked": ["M1.4", "M1.5"]
     },
     {
       "name": "OpenGL 3.3 on every desktop",
@@ -260,9 +260,9 @@
     {
       "name": "Gamepads",
       "area": "Platform",
-      "summary": "On Linux, games read gamepads straight from the kernel's input devices (evdev), plugged in and out without a restart. A game binds a pad's buttons, its sticks, half of a stick, or a trigger to its actions as it binds keys, and every connected pad drives them as one. The face buttons are named by their place, so the bottom one is A on every pad. A stick's deadzone (the part of its travel that reads as 0) is radial: the stick counts from a fifth of the way out and reads full length from 95 percent, so a worn stick neither creeps nor falls short. A trigger counts from a tenth. A stick pushed part of the way walks slower than one pushed all the way, and replays play its values back exactly. While the window is in the background, the pads are held at rest, and the game knows whether the keyboard and mouse or a pad was used last. For button prompts, the engine tells each pad's family, Xbox, PlayStation, Nintendo, or another, from its driver or its maker, and a table the game cooks says what each family prints on each button, trigger, and stick: the bottom button is A on an Xbox pad, ✕ on a PlayStation one, and B on a Nintendo one. A pad that Steam tells games to skip, because Steam gives them a copy of it, is skipped, as games built on SDL (the library most games read pads through) skip it, so no pad is heard twice. A wired Xbox pad was checked by hand on Linux. On Windows, XInput reads Xbox pads and pads that act as one, four at most, all of the Xbox family; it is built, tested against the system's XInput, and checked with a pad, and will be done once CI runs its last two tests. Pads on macOS (GameController.framework) will come.",
+      "summary": "On Linux, games read gamepads straight from the kernel's input devices (evdev), plugged in and out without a restart. A game binds a pad's buttons, its sticks, half of a stick, or a trigger to its actions as it binds keys, and every connected pad drives them as one. The face buttons are named by their place, so the bottom one is A on every pad. A stick's deadzone (the part of its travel that reads as 0) is radial: the stick counts from a fifth of the way out and reads full length from 95 percent, so a worn stick neither creeps nor falls short. A trigger counts from a tenth. A stick pushed part of the way walks slower than one pushed all the way, and replays play its values back exactly. While the window is in the background, the pads are held at rest, and the game knows whether the keyboard and mouse or a pad was used last. For button prompts, the engine tells each pad's family, Xbox, PlayStation, Nintendo, or another, from its driver or its maker, and a table the game cooks says what each family prints on each button, trigger, and stick: the bottom button is A on an Xbox pad, ✕ on a PlayStation one, and B on a Nintendo one. A pad that Steam tells games to skip, because Steam gives them a copy of it, is skipped, as games built on SDL (the library most games read pads through) skip it, so no pad is heard twice. A wired Xbox pad was checked by hand on Linux. On Windows, XInput reads Xbox pads and pads that act as one, four at most, all of the Xbox family, plugged in and out without a restart, and was checked by hand with a pad on Windows 11. Pads on macOS (GameController.framework) will come.",
       "tasks": ["M8.1", "M8.2", "M8.3", "M8.4", "M8.5"],
-      "ticked": ["M8.1", "M8.4", "M8.5"]
+      "ticked": ["M8.1", "M8.2", "M8.4", "M8.5"]
     },
     {
       "name": "Game states, menus and settings",

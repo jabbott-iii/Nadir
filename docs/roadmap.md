@@ -382,7 +382,7 @@ loop on Linux, Windows and macOS. No GPU yet.
   - Accept: unit tests for path resolution with fake env vars.
   - Verify: `cargo test -p nadir-platform`
 
-- [ ] **M1.5 — sys + platform (Windows)**
+- [x] **M1.5 — sys + platform (Windows)**
   - Note: CI, which runs `cargo xtask ci` (tests included) on
     `windows-latest`, was green on 2026-10-18, as the user reported; the
     session could not see CI itself.
@@ -415,10 +415,12 @@ loop on Linux, Windows and macOS. No GPU yet.
     as the user saw. The user chose not to run the two checks that need
     another language, Alt Gr characters on a German layout and the keys
     with Microsoft Pinyin on; both are in the roadmap's backlog.
-  - ⏳ needs Windows, where the policy lets its test program run, or CI:
-    `cargo test -p nadir-sys`, which the Verify line asks for, and which
-    has not run since `nadir-sys`'s Windows modules changed on
-    2026-12-04.
+  - Note (2026-12-04, from CI's run 47438598849, of commit `ef9697b`):
+    `cargo test -p nadir-sys`, which the Verify line asks for and this
+    machine's Application Control policy kept from running here, passed
+    on `windows-latest`: 13 tests, the five Windows ones among them, as
+    the session read in the job's log. The run passed on Linux and macOS
+    too.
   - Note (2026-12-04): `cargo test -p nadir-platform --all-features`,
     the translator's typed-text tests among them, passed on Windows 11
     Pro 10.0.26200: 127 unit tests, with 5 more `#[ignore]`d that need a
@@ -987,7 +989,8 @@ testing in CI.
     and `renderer.rs`, skipped only on `NoOffscreenContext`: ADR-0091's
     list of helpers missed them. Both now use
     `crates/render/src/gpu_test.rs`, which skips as
-    `crates/render/tests/headless/common.rs` does.
+    `crates/render/tests/headless/common.rs` does. CI's next run,
+    47438598849, of commit `ef9697b`, passed on Linux, Windows and macOS.
   - Note (from M2.3):
     - The context takes `gpu::Claim` and overrides
       `GlContext::context_id`, or gfx refuses it with `NoContext`
@@ -5796,7 +5799,7 @@ by the batched sprite renderer.
   - Verify: `cargo test -p nadir-platform`;
     `cargo run -p nadir-platform --example events` (manual)
 
-- [ ] **M8.2 — Windows: XInput with throttled probing**
+- [x] **M8.2 — Windows: XInput with throttled probing**
   - Note (2026-12-04, written and checked on Windows 11 Pro 10.0.26200):
     built as `docs/03-platforms.md` says, with the choices of ADR-0094,
     which the user accepted on 2026-12-04: XInput loaded from the
@@ -5828,8 +5831,11 @@ by the batched sprite renderer.
     both sticks worked, the sticks negative up and left; and the pad,
     unplugged and plugged in again while in use, connected again. The
     window stays black, as the example draws nothing.
-  - ⏳ needs Windows, where the policy lets its test program run, or CI:
-    `cargo test -p nadir-sys`, for its two XInput tests.
+  - Note (2026-12-04, from CI's run 47438598849, of commit `ef9697b`):
+    nadir-sys's two tests above,
+    `both_xinputs_have_the_table_and_read_every_slot_or_say_it_is_empty`
+    and `a_dll_that_is_not_in_the_system_s_folder_does_not_load_from_it`,
+    passed on `windows-latest`, as the session read in the job's log.
   - Note (from M8.5, ADR-0074): a backend makes each pad's state with
     `GamepadState::new(name, family)`. XInput reads Xbox pads, and pads
     that act as one, so its pads are of the `Xbox` family.
