@@ -20,12 +20,15 @@
   measured every line of text at the sizes below, in a monospace font, so
   change a size here only with its constant there. The colors use
   jabbott.dev's tokens (--teal, --text, --line...), from its stylesheet,
-  which each page loads first. A flowchart box that a `classDef` colors
-  carries its colors as attributes (.dg-node--styled), which these rules
-  leave alone, so the C4 legends stay true.
+  which each page loads first, so the diagrams follow its light theme
+  too. A flowchart box that a `classDef` colors carries its colors as
+  attributes (.dg-node--styled), which these rules leave alone, so the C4
+  legends stay true in both themes.
 */
 
 .dg {
+  /* The edge labels' background, a little darker than a panel. */
+  --dg-label-bg: #0f1214;
   display: block;
   height: auto;
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -33,9 +36,11 @@
   text-transform: none;
 }
 
+[data-theme="light"] .dg { --dg-label-bg: #f7f9fa; }
+
 /* ---------- Arrowheads ---------- */
 
-.dg-marker path { fill: rgba(238, 242, 243, 0.72); stroke: none; }
+.dg-marker path { fill: color-mix(in srgb, var(--text) 72%, transparent); stroke: none; }
 .dg-marker--planned path { fill: var(--text-3); }
 .dg--sequence .dg-marker path,
 .dg--class .dg-marker path { fill: var(--teal); }
@@ -45,14 +50,14 @@
 /* ---------- Flowcharts: the C4 views ---------- */
 
 .dg-frame__box {
-  fill: rgba(92, 203, 203, 0.035);
-  stroke: rgba(92, 203, 203, 0.5);
+  fill: color-mix(in srgb, var(--teal) 3.5%, transparent);
+  stroke: color-mix(in srgb, var(--teal) 50%, transparent);
   stroke-width: 1.2;
   stroke-dasharray: 7 5;
 }
 .dg-frame__title { fill: var(--teal); }
 
-.dg-edge { fill: none; stroke: rgba(238, 242, 243, 0.5); stroke-width: 1.4; }
+.dg-edge { fill: none; stroke: color-mix(in srgb, var(--text) 50%, transparent); stroke-width: 1.4; }
 .dg-edge--dotted { stroke: var(--text-3); stroke-dasharray: 5 4; }
 
 .dg-node__shape,
@@ -63,13 +68,13 @@
 .dg-node__title { font-size: 13px; font-weight: 600; }
 .dg-node__body { font-size: 12px; }
 
-.dg-label__bg { fill: #0f1214; stroke: var(--line); }
+.dg-label__bg { fill: var(--dg-label-bg); stroke: var(--line); }
 .dg-label__text { fill: var(--text-2); }
 .dg-label--dotted .dg-label__text { fill: var(--text-3); }
 
 /* ---------- Sequence diagrams: the game loop ---------- */
 
-.dg-group__band { fill: rgba(92, 203, 203, 0.045); stroke: rgba(92, 203, 203, 0.3); }
+.dg-group__band { fill: color-mix(in srgb, var(--teal) 4.5%, transparent); stroke: color-mix(in srgb, var(--teal) 30%, transparent); }
 .dg-group__title { fill: var(--teal); }
 
 .dg-lifeline { fill: none; stroke: var(--line-2); stroke-width: 1.2; stroke-dasharray: 3 4; }
@@ -77,26 +82,26 @@
 .dg-participant__name { fill: var(--text); }
 
 .dg-message { fill: none; stroke: var(--teal); stroke-width: 1.3; }
-.dg-message--reply { stroke: rgba(92, 203, 203, 0.7); stroke-dasharray: 5 4; }
+.dg-message--reply { stroke: color-mix(in srgb, var(--teal) 70%, transparent); stroke-dasharray: 5 4; }
 .dg-message__text { fill: var(--text-2); }
 
-.dg-fragment__box { fill: rgba(242, 194, 0, 0.025); stroke: rgba(242, 194, 0, 0.45); stroke-width: 1.1; }
-.dg-fragment__tab { fill: rgba(242, 194, 0, 0.14); stroke: rgba(242, 194, 0, 0.45); stroke-width: 1.1; }
+.dg-fragment__box { fill: color-mix(in srgb, var(--amber) 2.5%, transparent); stroke: color-mix(in srgb, var(--amber) 45%, transparent); stroke-width: 1.1; }
+.dg-fragment__tab { fill: color-mix(in srgb, var(--amber) 14%, transparent); stroke: color-mix(in srgb, var(--amber) 45%, transparent); stroke-width: 1.1; }
 .dg-fragment__keyword { fill: var(--amber); }
 .dg-fragment__text { fill: var(--text-2); }
-.dg-fragment__divider { fill: none; stroke: rgba(242, 194, 0, 0.4); stroke-width: 1.1; stroke-dasharray: 5 4; }
+.dg-fragment__divider { fill: none; stroke: color-mix(in srgb, var(--amber) 40%, transparent); stroke-width: 1.1; stroke-dasharray: 5 4; }
 
-.dg-note__box { fill: rgba(165, 140, 255, 0.1); stroke: rgba(165, 140, 255, 0.55); stroke-width: 1.1; }
+.dg-note__box { fill: color-mix(in srgb, var(--violet) 10%, transparent); stroke: color-mix(in srgb, var(--violet) 55%, transparent); stroke-width: 1.1; }
 .dg-note__text { fill: var(--text); }
 
 /* ---------- Class diagrams: the main types ---------- */
 
-.dg-class__box { fill: var(--panel-solid); stroke: rgba(92, 203, 203, 0.6); stroke-width: 1.3; }
+.dg-class__box { fill: var(--panel-solid); stroke: color-mix(in srgb, var(--teal) 60%, transparent); stroke-width: 1.3; }
 .dg-class--trait .dg-class__box,
-.dg-class--unsafe-trait .dg-class__box { stroke: rgba(165, 140, 255, 0.75); }
-.dg-class--enumeration .dg-class__box { stroke: rgba(242, 194, 0, 0.6); }
+.dg-class--unsafe-trait .dg-class__box { stroke: color-mix(in srgb, var(--violet) 75%, transparent); }
+.dg-class--enumeration .dg-class__box { stroke: color-mix(in srgb, var(--amber) 60%, transparent); }
 .dg-class--function .dg-class__box,
-.dg-class--alias .dg-class__box { stroke: rgba(61, 220, 151, 0.6); }
+.dg-class--alias .dg-class__box { stroke: color-mix(in srgb, var(--green) 60%, transparent); }
 .dg-class__rule { fill: none; stroke: var(--line-2); }
 .dg-class__name { fill: var(--text); font-size: 13px; font-weight: 600; }
 .dg-class__annotation { fill: var(--teal); font-size: 11px; font-style: italic; }
@@ -108,7 +113,7 @@
 .dg-class__members { fill: var(--text-2); }
 .dg-class__static { text-decoration: underline; }
 
-.dg-relation { fill: none; stroke: rgba(92, 203, 203, 0.7); stroke-width: 1.3; }
+.dg-relation { fill: none; stroke: color-mix(in srgb, var(--teal) 70%, transparent); stroke-width: 1.3; }
 .dg-relation--dashed { stroke-dasharray: 5 4; }
 .dg-count { fill: var(--text-3); }
-.dg-note-link { fill: none; stroke: rgba(165, 140, 255, 0.6); stroke-width: 1.1; stroke-dasharray: 3 3; }
+.dg-note-link { fill: none; stroke: color-mix(in srgb, var(--violet) 60%, transparent); stroke-width: 1.1; stroke-dasharray: 3 3; }

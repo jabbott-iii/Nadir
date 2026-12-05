@@ -20,8 +20,22 @@
   Architecture pages' diagrams sit in; diagrams.css draws the diagrams
   themselves. They sit on jabbott.dev's stylesheet, which each page loads
   first, and use its tokens (--teal, --panel, --font...) so the site
-  follows that site's look, as Doctrina's does.
+  follows that site's look, as Doctrina's does, in its dark theme and in
+  the light one that the header's theme button chooses. A color those
+  tokens lack is one of Nadir's own below, which the light theme
+  redefines.
 */
+
+:root {
+  --nadir-hex: #1d2a2e;
+  --nadir-fact-bg: rgba(16, 19, 21, 0.7);
+  --nadir-planned-bg: rgba(16, 19, 21, 0.55);
+}
+[data-theme="light"] {
+  --nadir-hex: #fff;
+  --nadir-fact-bg: rgba(255, 255, 255, 0.7);
+  --nadir-planned-bg: rgba(255, 255, 255, 0.55);
+}
 
 .nadir-sep { color: var(--text-3); letter-spacing: 0; }
 .nadir-mono { font-family: var(--mono); font-size: 0.92em; letter-spacing: 0; text-transform: none; }
@@ -47,7 +61,7 @@
 .hex-avatar__inner {
   display: grid; place-items: center;
   width: calc(var(--size) - 4px); height: calc(var(--size) * 1.06 - 4px);
-  background: radial-gradient(circle at 50% 35%, #1d2a2e, var(--slate-2) 70%);
+  background: radial-gradient(circle at 50% 35%, var(--nadir-hex), var(--slate-2) 70%);
   clip-path: inherit;
 }
 .hex-avatar__mark { width: 62%; height: 62%; color: var(--teal); }
@@ -64,7 +78,7 @@
 }
 .nadir-facts li {
   padding: 5px 11px;
-  background: rgba(16, 19, 21, 0.7);
+  background: var(--nadir-fact-bg);
   border: 1px solid var(--line);
 }
 .nadir-facts strong { color: var(--text); font-weight: 600; }
@@ -98,12 +112,13 @@
 .js .nadir-scene + .nadir-scene { margin-top: 0; }
 .nadir-scene[hidden] { display: none; }
 
+/* The scenes' screen stays black in both themes, around the game's frames. */
 .nadir-screen {
   position: relative;
   aspect-ratio: 16 / 9;
   background: #000;
   border: 1px solid var(--line-2);
-  box-shadow: 0 0 0 1px rgba(92, 203, 203, 0.12), 0 18px 50px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--teal) 12%, transparent), 0 18px 50px color-mix(in srgb, var(--shadow) 50%, transparent);
   overflow: hidden;
 }
 .nadir-video {
@@ -137,9 +152,9 @@
 .nadir-download__meta code {
   padding: 0.05em 0.35em;
   font-family: var(--mono); font-size: 0.95em;
-  color: #a9ecec;
-  background: rgba(92, 203, 203, 0.08);
-  border: 1px solid rgba(92, 203, 203, 0.16);
+  color: var(--code-inline);
+  background: color-mix(in srgb, var(--teal) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--teal) 16%, transparent);
 }
 .nadir-hash { overflow-wrap: anywhere; font-size: 11px; }
 
@@ -172,7 +187,7 @@
   padding: 0 12px 0 40px;
   font: 500 15px/1 var(--font);
   color: var(--text);
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--tint) 4%, transparent);
   border: 1px solid var(--line-2);
   border-radius: 0;
 }
@@ -214,19 +229,19 @@
 }
 .item[hidden] { display: none; }
 .item[data-status="in-progress"] { --accent: var(--amber); }
-.item[data-status="planned"] { --accent: var(--text-3); background: rgba(16, 19, 21, 0.55); }
+.item[data-status="planned"] { --accent: var(--text-3); background: var(--nadir-planned-bg); }
 .item:hover,
 .item:target {
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   border-top-color: var(--accent);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 36px color-mix(in srgb, var(--shadow) 40%, transparent);
 }
-.item:target { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent), 0 12px 36px rgba(0, 0, 0, 0.4); }
+.item:target { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent), 0 12px 36px color-mix(in srgb, var(--shadow) 40%, transparent); }
 .item__meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 .item__file { font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: var(--text-3); }
 .item__name { margin: 0 0 10px; font-size: 19px; font-weight: 600; line-height: 1.25; letter-spacing: 0.05em; text-transform: uppercase; }
 .item__name a { color: var(--text); }
-.item__name a:hover { color: color-mix(in srgb, var(--accent) 55%, #fff); }
+.item__name a:hover { color: color-mix(in srgb, var(--accent) 55%, var(--tint)); }
 .item__summary { flex: 1; margin: 0 0 16px; color: var(--text-2); font-size: 14.5px; line-height: 1.65; }
 .item[data-status="planned"] .item__name a { color: var(--text-2); }
 
@@ -246,7 +261,7 @@
 .nadir-status--in-progress { --status: var(--amber); }
 .nadir-status--planned { --status: var(--text-3); }
 .nadir-feature__tasks .tag { font-family: var(--mono); font-size: 11px; padding: 2px 8px; }
-.nadir-feature__tasks a.tag:hover { color: var(--teal-hi); border-color: rgba(92, 203, 203, 0.55); }
+.nadir-feature__tasks a.tag:hover { color: var(--teal-hi); border-color: color-mix(in srgb, var(--teal) 55%, transparent); }
 
 /* ---------- Roadmap ---------- */
 
@@ -267,7 +282,7 @@
   -webkit-backdrop-filter: blur(10px);
           backdrop-filter: blur(10px);
 }
-.nadir-stage[data-state="active"] details { border-color: rgba(242, 194, 0, 0.35); }
+.nadir-stage[data-state="active"] details { border-color: color-mix(in srgb, var(--amber) 35%, transparent); }
 .nadir-stage summary {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr) auto;
@@ -306,7 +321,7 @@
   color: var(--text-2);
   scroll-margin-top: calc(var(--header-h, 68px) + 16px);
 }
-.nadir-task:target { background: rgba(92, 203, 203, 0.1); outline: 1px solid rgba(92, 203, 203, 0.4); }
+.nadir-task:target { background: color-mix(in srgb, var(--teal) 10%, transparent); outline: 1px solid color-mix(in srgb, var(--teal) 40%, transparent); }
 .nadir-task[data-state="done"] { color: var(--text); }
 .nadir-task__id { font-family: var(--mono); font-size: 12.5px; color: var(--text-3); }
 .nadir-task__title code { font-size: 0.88em; }
@@ -317,7 +332,7 @@
   font-size: 11px; font-weight: 600;
   letter-spacing: 0.08em; text-transform: uppercase;
   color: var(--amber);
-  border: 1px solid rgba(242, 194, 0, 0.4);
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
   border-radius: 999px;
 }
 /* A task's state: a tick in a ring when done, a half ring when its code
@@ -334,7 +349,7 @@
   content: "";
   position: absolute; left: 3.5px; top: 0.5px;
   width: 3.5px; height: 7px;
-  border: solid #071012; border-width: 0 2px 2px 0;
+  border: solid var(--on-accent); border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
 .nadir-task__mark[data-state="needs"] {

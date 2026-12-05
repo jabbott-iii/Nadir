@@ -946,6 +946,16 @@ mod tests {
                     // cells on the right.
                     "<svg class=\"space__art space__art--circuits\"".to_string(),
                     "<svg class=\"space__art space__art--synapses\"".to_string(),
+                    // jabbott.dev's theme button, the head's script that
+                    // applies a saved light theme before the first paint,
+                    // and the mark's letter, which follows the theme.
+                    "<button class=\"theme-toggle\" type=\"button\" aria-pressed=\"false\" \
+                     data-theme-toggle>"
+                        .to_string(),
+                    "if (localStorage.getItem('jabbott:theme') === 'light') \
+                     root.dataset.theme = 'light';"
+                        .to_string(),
+                    "fill=\"#eef2f3\" class=\"mark__glyph\"/>".to_string(),
                 ] {
                     assert!(html.contains(&expected), "{key}: missing {expected:?}");
                 }

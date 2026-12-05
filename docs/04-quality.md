@@ -608,10 +608,18 @@ understood.
   The pages load jabbott.dev's own stylesheet and script as that site
   serves them, and their backdrop repeats that site's: a change to that
   site's markup or classes may need `site/layout.html` and the bodies to
-  follow. Their header and footer are Nadir's own. Each page's head
-  carries what search and answer engines read: a title and a description
-  of its own (a test keeps them within 60 and 160 characters), the
-  canonical address, Open Graph and Twitter cards with the first scene's
+  follow. Their header and footer are Nadir's own. They follow that
+  site's two color themes: dark by default, and light once a reader
+  presses the header's theme button. That site's script runs the button
+  and keeps the choice in the browser's local storage, under the key that
+  site uses: the two sites share an origin, so one choice covers both.
+  `nadir.css` and `diagrams.css` color Nadir's own parts with that site's
+  tokens, so they change with the theme. The scenes' screen stays black,
+  and the C4 diagrams' boxes keep the colors their `classDef` gives them.
+  Each page's head carries what search and answer engines read: a title
+  and a description of its own (a test keeps them within 60 and 160
+  characters), the canonical address, Open Graph and Twitter cards with
+  the first scene's
   poster (and its video on the home page and Demos and Plans),
   breadcrumbs, and one JSON-LD graph of the site, its author, the engine
   (`SoftwareSourceCode`), and the page, with what it holds: the sections
