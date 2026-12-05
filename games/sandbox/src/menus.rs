@@ -16,7 +16,12 @@
 //! kit, `nadir::menu`, on the game states:
 //!
 //! - `Boot` goes on to `MainMenu`, whose page has Play, which loads the
-//!   field (`Loading("field")`, then `InGame`), Settings and Quit.
+//!   field (`Loading("field")`, then `InGame`), Settings and Quit. Once
+//!   the field's slot has a save (`level.rs`), Play is New game, and
+//!   Continue, above it, loads the save.
+//! - Walking out through the field's gate wins: the game goes to
+//!   `MainMenu`, which opens at the win page, whose one button goes on to
+//!   the main page.
 //! - In the game, the pause action (Escape, or the pad's Start) pauses it;
 //!   so does the Pause button at the top-right, for the mouse, which shows
 //!   while the pointer moves and hides once it has rested
@@ -50,7 +55,7 @@ use nadir::render::{Align, Font, TextDraw, UiScale, UiView};
 use nadir::{DisplaySettings, Quit};
 
 use crate::controls::{self, Placed, ROWS};
-use crate::{Act, FIELD_LEVEL};
+use crate::{Act, FIELD_LEVEL, level};
 
 /// The menus' actions, among the sandbox's.
 pub(crate) const MENU_ACTIONS: MenuActions<Act> = MenuActions {
@@ -87,10 +92,12 @@ pub(crate) enum Page {
     Display,
     Audio,
     Controls,
+    /// The win: every gem found, and out through the gate.
+    Won,
 }
 
 impl Page {
-    const COUNT: usize = 6;
+    const COUNT: usize = 7;
 }
 
 /// What a page asks for.
@@ -102,6 +109,8 @@ enum Go {
     /// The page before, its focus where it was.
     Back(Page),
     Play,
+    /// Loads the field's save.
+    Continue,
     Resume,
     MainMenu,
     Quit,
@@ -132,6 +141,12 @@ pub(crate) struct Menus {
     /// The row a rebinding listens for, and what the last one did.
     pub(crate) listening: Option<usize>,
     pub(crate) note: &'static str,
+    /// Whether the field's slot had a save to continue as the main menu
+    /// opened: its file or its backup was there.
+    pub(crate) can_continue: bool,
+    /// Whether the game was won, for the main menu to open at the win page:
+    /// the level sets it as it goes there.
+    pub(crate) won: bool,
     /// The pads' labels, unless they did not load.
     prompts: Option<Handle<ButtonPrompts>>,
     /// A row's value, written each tick.
@@ -254,9 +269,16 @@ impl Menus {
             rest: POINTER_REST_TICKS,
             listening: None,
             note: "",
+            can_continue: false,
+            won: false,
             prompts,
             value: String::new(),
         })
+    }
+
+    /// The menus' font, which the field's HUD writes in too.
+    pub(crate) fn font(&self) -> Handle<Font> {
+        self.main_style.font
     }
 
     /// The style a state's page is drawn in, its rows' top that of `page`.
@@ -281,12 +303,20 @@ fn to_main_menu(world: &World, _transition: &Transition) {
         .set(GameState::MainMenu);
 }
 
-/// The main menu opens at its first page, its first item focused, with no
-/// rebinding.
+/// The main menu opens at its first page, or at the win page after a win,
+/// its first item focused, with no rebinding, and Continue offered if the
+/// field's slot has a save: asked here, as the menu opens, so that its
+/// ticks ask the disk nothing.
 fn open_main_menu(world: &World, _transition: &Transition) {
     let mut menus = world.resource_mut::<Menus>();
-    menus.page = Page::Main;
+    menus.page = if std::mem::take(&mut menus.won) {
+        Page::Won
+    } else {
+        Page::Main
+    };
     menus.pages[Page::Main as usize].reset();
+    menus.pages[Page::Won as usize].reset();
+    menus.can_continue = world.resource::<Saves>().exists(level::SLOT);
     stop_listening(world, &mut menus);
 }
 
@@ -354,13 +384,25 @@ fn run_menus(world: &World, _tick: &Tick) {
         pages,
         listening,
         note,
+        can_continue,
         value,
         prompts,
         ..
     } = menus;
+    // A Continue whose save did not load leaves the game here.
+    let failed = world
+        .resource::<Events<SaveEvent>>()
+        .tick_events()
+        .iter()
+        .any(|event| matches!(event, SaveEvent::LoadFailed { .. }));
+    if main && failed {
+        *note = "The save could not be loaded";
+        *can_continue = world.resource::<Saves>().exists(level::SLOT);
+    }
     let mut menu = pages[*page as usize].begin(&input, &style);
     let go = match *page {
-        Page::Main => main_page(&mut menu),
+        Page::Main => main_page(&mut menu, *can_continue),
+        Page::Won => won_page(&mut menu),
         Page::Pause => pause_page(&mut menu, pause_pressed && listening.is_none()),
         Page::Settings => settings_page(&mut menu, *settings_from),
         Page::Display => display_page(&mut menu, &mut world.resource_mut::<DisplaySettings>()),
@@ -403,6 +445,7 @@ fn run_menus(world: &World, _tick: &Tick) {
         Go::Play => world
             .resource_mut::<StateMachine>()
             .set(GameState::Loading(LevelId::new(FIELD_LEVEL))),
+        Go::Continue => world.resource_mut::<Saves>().load(level::SLOT),
         Go::Resume => world.resource_mut::<StateMachine>().set(GameState::InGame),
         Go::MainMenu => world
             .resource_mut::<StateMachine>()
@@ -488,12 +531,17 @@ fn hint(world: &World, prompts: Option<Handle<ButtonPrompts>>, out: &mut String)
     };
 }
 
-fn main_page(menu: &mut MenuPage<'_>) -> Go {
+/// The main page: Play, or Continue and New game when the field's slot
+/// has a save (`can_continue`); Settings; and Quit.
+fn main_page(menu: &mut MenuPage<'_>, can_continue: bool) -> Go {
     menu.title("Sandbox");
     menu.text("A walk in a field");
     menu.space();
     let mut go = Go::Stay;
-    if menu.button("Play") {
+    if can_continue && menu.button("Continue") {
+        go = Go::Continue;
+    }
+    if menu.button(if can_continue { "New game" } else { "Play" }) {
         go = Go::Play;
     }
     if menu.button("Settings") {
@@ -501,6 +549,22 @@ fn main_page(menu: &mut MenuPage<'_>) -> Go {
     }
     if menu.button("Quit") {
         go = Go::Quit;
+    }
+    go
+}
+
+/// The win page, which goes on, or back, to the main page.
+fn won_page(menu: &mut MenuPage<'_>) -> Go {
+    menu.title("You win");
+    menu.text("Every gem found, and out through the gate");
+    menu.space();
+    let mut go = if menu.back() {
+        Go::Back(Page::Main)
+    } else {
+        Go::Stay
+    };
+    if menu.button("Main menu") {
+        go = Go::Back(Page::Main);
     }
     go
 }

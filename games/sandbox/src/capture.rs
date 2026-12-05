@@ -25,7 +25,8 @@
 //!   the ticks took, and the renderer.
 //!
 //! In the field, the person walks [`TOUR`], unless `--replay` plays a
-//! replay in place of the keys. In the other scenes the people walk by
+//! replay in place of the keys: no enemy catches them, and they find the
+//! gem on the path of row 12. In the other scenes the people walk by
 //! themselves.
 
 use std::error::Error;
@@ -292,8 +293,13 @@ mod tests {
             key_changes(held, keys, &mut events);
             held = keys;
             app.update(TICK, &events);
+            let caught = app.world().resource::<crate::level::Play>().is_caught();
+            assert!(!caught, "caught in frame {frame}");
             at.push(crate::tests::position(&app, player));
         }
+        // On the way, it finds the gem on the path of row 12, in the cell
+        // (40, 12).
+        assert_eq!(app.world().read::<crate::level::Gem>().len(), 7);
         let cell = |p: Vec2| ((p.x / 16.0).floor() as i32, (p.y / 16.0).floor() as i32);
         // The frame at the end of step `step`.
         let end = |step: usize| {

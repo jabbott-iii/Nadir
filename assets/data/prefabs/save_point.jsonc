@@ -1,0 +1,27 @@
+// A save point of the field (assets/levels/field.ldtk): a ring of gold on
+// the ground, under the people (sort layer 0, on the ground's tiles),
+// glowing (the tag `glow` of assets/sprites/save_point.json), its feet the
+// bottom middle of its tile, with a trigger of 12 × 12 over the ring that
+// the people's colliders set off and that stops nothing. The person saves
+// the game by walking onto it (games/sandbox/src/level.rs).
+{
+  "name": "save_point",
+  "components": {
+    "Sprite": {
+      "atlas": "atlas/sprites.kbj",
+      "sprite": "sprites/save_point",
+      "frame": 0,
+      "layer": 0,
+      "sort": { "Fixed": 0 }
+    },
+    "Animator": { "clip": "sprites/save_point/glow" },
+    "Collider": {
+      "shape": { "Aabb": { "half": [6, 6] } },
+      "offset": [0, -8],
+      "layer": [],
+      "mask": ["People"],
+      "kind": "Trigger"
+    },
+    "SavePoint": {}
+  }
+}

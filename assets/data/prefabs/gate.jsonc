@@ -1,0 +1,20 @@
+// The gate in the field's south wall (assets/levels/field.ldtk), standing
+// in the gap of two cells it closes: y-sorted among the people (sort layer
+// 1), its lintel over the cells above, closed (the tag `closed` of
+// assets/sprites/gate.json), with a box of 32 × 16 over the gap stopping
+// what walks into it. Once every gem is picked up, it opens, and walking
+// through it wins (games/sandbox/src/level.rs).
+{
+  "name": "gate",
+  "components": {
+    "Sprite": { "atlas": "atlas/sprites.kbj", "sprite": "sprites/gate", "frame": 0, "layer": 1 },
+    "Animator": { "clip": "sprites/gate/closed" },
+    "Collider": {
+      "shape": { "Aabb": { "half": [16, 8] } },
+      "offset": [0, -8],
+      "layer": ["World"],
+      "mask": ["World"]
+    },
+    "Gate": {}
+  }
+}

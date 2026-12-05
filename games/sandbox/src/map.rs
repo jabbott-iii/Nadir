@@ -30,7 +30,13 @@
 //! | `W` | grass under a tall wall: a sprite of two tiles, its face in the cell and its top in the one above | yes |
 //! | `T` `R` | grass under a tree or a rock, which stands at the cell's bottom with a collider at its foot | no |
 //!
-//! Stone walls go all round, since cells outside a grid are not solid.
+//! Stone walls go all round, since cells outside a grid are not solid, but
+//! for the two cells of the south wall where the gate stands (`GATE`):
+//! its collider is the wall there until it opens (`level.rs`). The path
+//! down to it runs from row 40, in columns 33 and 34.
+//!
+//! The level's gems, save points and gate stand on the map too, where the
+//! tests' `GEMS`, `SAVE_POINTS` and `GATE` say.
 
 use nadir::prelude::*;
 
@@ -64,6 +70,30 @@ mod tile {
 }
 #[cfg(test)]
 use tile::*;
+
+/// The cells of the level's gems: each stands 2 pixels above the bottom
+/// middle of its cell.
+#[cfg(test)]
+pub(crate) const GEMS: [IVec2; 8] = [
+    IVec2::new(7, 4),
+    IVec2::new(35, 2),
+    IVec2::new(57, 19),
+    IVec2::new(30, 27),
+    IVec2::new(11, 31),
+    IVec2::new(40, 12),
+    IVec2::new(3, 38),
+    IVec2::new(61, 45),
+];
+
+/// The cells of the level's save points: each lies at the bottom middle of
+/// its cell.
+#[cfg(test)]
+pub(crate) const SAVE_POINTS: [IVec2; 2] = [IVec2::new(20, 3), IVec2::new(57, 39)];
+
+/// The two cells of the south wall where the level's gate stands, path in
+/// the map: the gate's feet are at the bottom of the wall, between them.
+#[cfg(test)]
+pub(crate) const GATE: [IVec2; 2] = [IVec2::new(33, 47), IVec2::new(34, 47)];
 
 /// The layer of what the map's walls, water, trees and rocks are, which
 /// the grid's tiles are on.
@@ -121,13 +151,13 @@ pub(crate) const MAP: [&str; HEIGHT as usize] = [
     "#.....,...;.....R.........;...;.......;;....;;....:........;...#",
     "#..,.,......;..............;..........;,.....;....:....;..;....#",
     "#...;...............:::::::::::::::::::::::::::::::............#",
-    "#.......;.......;.........,.......................,.;..........#",
-    "#.;.....T.....,.........******................................;#",
-    "#.................,.....******.................................#",
-    "#.....,................;......,...........R.......;....;T;.....#",
-    "#;....;................,..;............;.........;.............#",
-    "#...,......................;............;......................#",
-    "################################################################",
+    "#.......;.......;.........,......::...............,.;..........#",
+    "#.;.....T.....,.........******...::...........................;#",
+    "#.................,.....******...::............................#",
+    "#.....,................;......,..::.......R.......;....;T;.....#",
+    "#;....;................,..;......::....;.........;.............#",
+    "#...,......................;.....::.....;......................#",
+    "#################################::#############################",
 ];
 
 /// What the map makes.
@@ -141,6 +171,9 @@ pub(crate) struct Map {
     pub(crate) walls: Vec<Vec2>,
     /// The trees and rocks, with their feet.
     pub(crate) props: Vec<(Prop, Vec2)>,
+    /// The level's gems, save points and gate, in the level's order: each
+    /// prefab's name, and its feet.
+    pub(crate) items: Vec<(&'static str, Vec2)>,
 }
 
 /// Reads the map, with `set` as the ground's tile set.
@@ -177,11 +210,18 @@ pub(crate) fn build(set: TileSet) -> Map {
             }
         }
     }
+    let bottom = |cell: IVec2| Vec2::new((cell.x as f32 + 0.5) * TILE, (cell.y + 1) as f32 * TILE);
+    let gems = GEMS
+        .iter()
+        .map(|&cell| ("gem", bottom(cell) - Vec2::new(0.0, 2.0)));
+    let points = SAVE_POINTS.iter().map(|&cell| ("save_point", bottom(cell)));
+    let gate = ("gate", (bottom(GATE[0]) + bottom(GATE[1])) * 0.5);
     Map {
         ground,
         grid,
         walls,
         props,
+        items: gems.chain(points).chain([gate]).collect(),
     }
 }
 
@@ -211,7 +251,10 @@ mod tests {
             let edge = y == 0 || y == HEIGHT as usize - 1;
             for (x, letter) in row.bytes().enumerate() {
                 assert!(b".,;:*~#WTR".contains(&letter), "({x}, {y}) is {letter}");
-                if edge || x == 0 || x == WIDTH as usize - 1 {
+                let cell = IVec2::new(x as i32, y as i32);
+                if GATE.contains(&cell) {
+                    assert_eq!(letter, b':', "({x}, {y}) is the gate's");
+                } else if edge || x == 0 || x == WIDTH as usize - 1 {
                     assert_eq!(letter, b'#', "({x}, {y}) is on the edge");
                 }
             }
@@ -250,9 +293,13 @@ mod tests {
         }
 
         // The level's entities: the tall walls, then the trees and rocks,
-        // in the map's order, each at its feet.
+        // in the map's order, then the gems, the save points and the gate,
+        // each at its feet.
         let entities = level.entities();
-        assert_eq!(entities.len(), map.walls.len() + map.props.len());
+        assert_eq!(
+            entities.len(),
+            map.walls.len() + map.props.len() + map.items.len()
+        );
         let transforms = world.read::<Transform>();
         let feet: Vec<Vec2> = entities
             .iter()
@@ -263,6 +310,7 @@ mod tests {
             .iter()
             .copied()
             .chain(map.props.iter().map(|&(_, feet)| feet))
+            .chain(map.items.iter().map(|&(_, feet)| feet))
             .collect();
         assert_eq!(feet, made);
         // A tall wall is the tile set's column 4, rows 0 and 1: its top and
@@ -354,8 +402,8 @@ mod tests {
             .collect();
         assert_eq!(walls, map.walls);
 
-        // The trees and rocks, in the map's order, as prefabs at their
-        // feet.
+        // The trees and rocks, in the map's order, then the gems, the save
+        // points and the gate, as prefabs at their feet.
         let props: Vec<(&str, Vec2)> = level
             .entities
             .iter()
@@ -372,6 +420,7 @@ mod tests {
                 Prop::Tree => ("tree", feet),
                 Prop::Rock => ("rock", feet),
             })
+            .chain(map.items.iter().copied())
             .collect();
         assert_eq!(props, made);
     }

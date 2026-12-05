@@ -30,6 +30,15 @@ sample for sample:
                                    light, C major pentatonic at 120 BPM
   audio/music/south.wav            the south's, 8 s, a loop: calmer and
                                    darker, A minor at 90 BPM in 3/4
+  audio/sfx/gem.wav                a gem picked up: two bell notes a fifth
+                                   apart, 0.7 s
+  audio/sfx/saved.wav              the game saved: a soft rising triad,
+                                   1.1 s
+  audio/sfx/gate.wav               the gate opening: an iron clank and the
+                                   bars' rattle, 0.9 s
+  audio/sfx/caught.wav             caught: a thud and a falling pair, 1 s
+  audio/sfx/win.wav                the field left: a rising arpeggio and a
+                                   held chord, 2 s
 
 and prints each WAV's size, its peak and loudness, and its seam: the jump
 from its last sample to its first, beside the largest jump between two
@@ -358,6 +367,88 @@ def south():
     return tune(beat, melody, bass, chords, voices, wet=0.4)
 
 
+def one_shot(seconds, notes, peak_db):
+    """A sound of `seconds` that does not loop: `notes`, each (start in s,
+    MIDI note, partials, attack, held, damping, level), as `note` makes them,
+    added from their starts; its peak at `peak_db` dBFS. The notes must end
+    before it does, as `note` ends each at 0, so that it ends at 0 too."""
+    frames = round(seconds * RATE)
+    out = [0.0] * frames
+    for start, midi, partials, attack, held, damp, level in notes:
+        made = note(hz(midi), partials, attack, held, damp)
+        at = round(start * RATE)
+        assert at + len(made) <= frames, f"a note at {start} s outlasts the sound"
+        for i, x in enumerate(made):
+            out[at + i] += level * x
+    return out, 10 ** (peak_db / 20) / peak(out)
+
+
+# A small bell: its partials inharmonic, as a struck bar's are, each dying
+# faster than the one below it.
+BELL = [(1, 1.0, 0.30), (2.76, 0.35, 0.12), (5.40, 0.12, 0.05)]
+
+# A soft marimba, the north tune's melody's.
+MARIMBA = [(1, 1.0, 0.55), (2, 0.12, 0.20), (4, 0.06, 0.05)]
+
+
+def gem():
+    """A gem picked up: two bell notes a fifth apart, E6 then B6, 60 ms
+    apart, ringing for about half a second."""
+    notes = [(0.0, 88, BELL, 0.002, 0.0, 0.10, 1.0), (0.06, 95, BELL, 0.002, 0.0, 0.10, 0.9)]
+    return one_shot(0.70, notes, -4)
+
+
+def saved():
+    """The game saved: C, E and G rising on the marimba, a triad held at the
+    end, soft."""
+    notes = [(0.00, 72, MARIMBA, 0.004, 0.05, 0.10, 1.0), (0.09, 76, MARIMBA, 0.004, 0.05, 0.10, 1.0),
+             (0.18, 79, MARIMBA, 0.004, 0.20, 0.12, 1.0), (0.18, 72, MARIMBA, 0.004, 0.20, 0.12, 0.5)]
+    return one_shot(1.10, notes, -6)
+
+
+def gate():
+    """The gate opening: an iron clank, a low thud of noise under a struck
+    chord of inharmonic partials, then the bars' rattle as they rise: four
+    quieter clicks, each a little higher."""
+    frames = round(0.90 * RATE)
+    rng = random.Random("gate")
+    noise = [rng.uniform(-1, 1) for _ in range(frames)]
+    thud = low_pass(noise, 160, loop=False)
+    thud = scaled([x * (fade_in(i / RATE, 0.004) * math.exp(-i / RATE / 0.06)) for i, x in enumerate(thud)], 1.0)
+    clank = [0.0] * frames
+    iron = [(1, 1.0, 0.25), (2.32, 0.6, 0.15), (4.25, 0.35, 0.08), (6.8, 0.2, 0.04)]
+    for start, midi, level in [(0.0, 45, 1.0), (0.18, 57, 0.35), (0.30, 59, 0.3), (0.42, 61, 0.28),
+                               (0.54, 62, 0.25)]:
+        made = note(hz(midi), iron, 0.001, 0.0, 0.05)
+        at = round(start * RATE)
+        for i, x in enumerate(made[:frames - at]):
+            clank[at + i] += level * x
+    out = mix([0.7 * x for x in thud], scaled(clank, 0.6))
+    fade = round(0.05 * RATE)
+    for i in range(fade):
+        out[frames - fade + i] *= math.cos((i + 1) / fade * math.pi / 2) ** 2
+    return out, 10 ** (-4 / 20) / peak(out)
+
+
+def caught():
+    """Caught: a low thud, and a falling pair on a muted bass, D4 then A3,
+    darker than the rest."""
+    bass = [(1, 1.0, 0.35), (2, 0.4, 0.15), (3, 0.15, 0.08)]
+    notes = [(0.0, 62, bass, 0.003, 0.08, 0.08, 1.0), (0.16, 57, bass, 0.003, 0.20, 0.12, 1.0),
+             (0.16, 45, bass, 0.003, 0.20, 0.12, 0.6)]
+    return one_shot(1.00, notes, -4)
+
+
+def win():
+    """The field left through the gate: C, E, G and C up the marimba, then
+    the chord held, bright, with a bell an octave over its top."""
+    notes = [(0.00, 72, MARIMBA, 0.004, 0.06, 0.08, 1.0), (0.12, 76, MARIMBA, 0.004, 0.06, 0.08, 1.0),
+             (0.24, 79, MARIMBA, 0.004, 0.06, 0.08, 1.0), (0.36, 84, MARIMBA, 0.004, 0.60, 0.15, 1.0),
+             (0.36, 72, MARIMBA, 0.004, 0.60, 0.15, 0.6), (0.36, 76, MARIMBA, 0.004, 0.60, 0.15, 0.6),
+             (0.36, 79, MARIMBA, 0.004, 0.60, 0.15, 0.6), (0.36, 96, BELL, 0.002, 0.0, 0.25, 0.4)]
+    return one_shot(2.00, notes, -4)
+
+
 SIDECAR = """// The pond's water, made by games/sandbox/make_sounds.py: a loop, which
 // ends where it begins, not in silence.
 { "loop": true }
@@ -386,6 +477,11 @@ SOUNDS = [
     ("audio/ambience/pond.wav", pond, True, -6),
     ("audio/music/north.wav", north, True, -3),
     ("audio/music/south.wav", south, True, -3),
+    ("audio/sfx/gem.wav", gem, False, -3),
+    ("audio/sfx/saved.wav", saved, False, -3),
+    ("audio/sfx/gate.wav", gate, False, -3),
+    ("audio/sfx/caught.wav", caught, False, -3),
+    ("audio/sfx/win.wav", win, False, -3),
 ]
 
 

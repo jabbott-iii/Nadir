@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! The workspace's own `assets/`, which the sandbox draws and plays: each
-//! frame the cook packs is its PNG's cell, pixel for pixel, the person's
-//! clips are their Aseprite export's tags, and the atlas file is one the
+//! frame the cook packs is its PNG's cell, pixel for pixel, each sprite's
+//! clips are its Aseprite export's tags, and the atlas file is one the
 //! game's reader takes; the field's LDtk project cooks to its level file,
 //! and its prefabs to theirs; its sounds, mono at 48 kHz, are not
 //! resampled. The sandbox's tests check the level against its map.
@@ -70,9 +70,18 @@ fn the_sandbox_s_sprites_cook_to_their_sources_pixels() {
             "audio/ambience/pond",
             "audio/music/north",
             "audio/music/south",
+            "audio/sfx/caught",
+            "audio/sfx/gate",
+            "audio/sfx/gem",
+            "audio/sfx/saved",
             "audio/sfx/step",
+            "audio/sfx/win",
             "data/input/prompts",
+            "data/prefabs/gate",
+            "data/prefabs/gem",
+            "data/prefabs/person",
             "data/prefabs/rock",
+            "data/prefabs/save_point",
             "data/prefabs/tree",
             "ldtk/levels/field"
         ]
@@ -88,20 +97,20 @@ fn the_sandbox_s_sprites_cook_to_their_sources_pixels() {
             .counts
     };
 
-    // The field: one level, whose trees and rocks are its 16 entities, which
-    // the game's reader takes; and its prefabs, which the prefab reader
-    // takes.
+    // The field: one level, which the game's reader takes, whose 27
+    // entities are its 16 trees and rocks, its eight gems, its two save
+    // points and its gate; and its prefabs, which the prefab reader takes.
     assert_eq!(
         counts("ldtk/levels/field"),
         Some(Counts::Levels {
             levels: 1,
-            entities: 16
+            entities: 27
         })
     );
     let field = fs::read(out.join("levels/field.klvl")).expect("the field's level file");
     let field = level::parse(&field, Limits::default()).expect("a level the game reads");
     assert_eq!(field.size, [1024, 768]);
-    for name in ["rock", "tree"] {
+    for name in ["gate", "gem", "person", "rock", "save_point", "tree"] {
         let path = format!("data/prefabs/{name}.kbj");
         let bytes = fs::read(out.join(&path)).expect("the prefab file");
         let file = prefab::parse(&bytes, Limits::default()).expect("a prefab the game reads");
@@ -119,9 +128,12 @@ fn the_sandbox_s_sprites_cook_to_their_sources_pixels() {
     assert_eq!(
         names,
         [
+            "sprites/gate",
+            "sprites/gem",
             "sprites/grass",
             "sprites/person",
             "sprites/rock",
+            "sprites/save_point",
             "sprites/tiles",
             "sprites/tree"
         ]
@@ -145,7 +157,15 @@ fn the_sandbox_s_sprites_cook_to_their_sources_pixels() {
 
     // Every other frame: its cell's pixels in its trimmed rectangle, and
     // nothing the cell shows outside it.
-    for (name, frame_width) in [("person", 12), ("tree", 24), ("rock", 16), ("grass", 32)] {
+    for (name, frame_width) in [
+        ("person", 12),
+        ("tree", 24),
+        ("rock", 16),
+        ("grass", 32),
+        ("gem", 12),
+        ("gate", 32),
+        ("save_point", 16),
+    ] {
         let source = source(name);
         for (index, frame) in frames(sprite(&atlas, &format!("sprites/{name}")))
             .iter()
@@ -217,26 +237,65 @@ fn the_sandbox_s_sprites_cook_to_their_sources_pixels() {
             ("walk", true, vec![(1, 100), (2, 100), (3, 100), (4, 100)])
         ]
     );
-    assert!(
-        parsed
-            .sprites
-            .iter()
-            .filter(|sprite| sprite.name != "sprites/person")
-            .all(|sprite| sprite.clips.is_empty())
+    // The field's gem, gate and save point, from games/sandbox/make_sprites.py:
+    // the gem's shine and the save point's glow loop; the gate's opening
+    // plays once, from closed to open. The cook sorts each sprite's clips by
+    // name. No other sprite has clips.
+    let clips_of = |name: &str| {
+        crate::common::clips(
+            parsed
+                .sprites
+                .iter()
+                .find(|sprite| sprite.name == name)
+                .unwrap_or_else(|| panic!("the sprite {name}")),
+        )
+    };
+    assert_eq!(
+        clips_of("sprites/gem"),
+        [("shine", true, vec![(0, 150), (1, 150), (2, 150), (3, 150)])]
     );
+    assert_eq!(
+        clips_of("sprites/gate"),
+        [
+            ("closed", true, vec![(0, 100)]),
+            ("open", true, vec![(3, 100)]),
+            (
+                "opening",
+                false,
+                vec![(0, 100), (1, 100), (2, 100), (3, 100)]
+            )
+        ]
+    );
+    assert_eq!(
+        clips_of("sprites/save_point"),
+        [("glow", true, vec![(0, 200), (1, 200), (2, 200), (3, 200)])]
+    );
+    for name in [
+        "sprites/grass",
+        "sprites/rock",
+        "sprites/tiles",
+        "sprites/tree",
+    ] {
+        assert_eq!(clips_of(name), [], "{name}");
+    }
     // The tree and the rock are trimmed.
     let tree = &frames(sprite(&atlas, "sprites/tree"))[0];
     assert_eq!((int(tree, "h"), int(tree, "oy")), (44, 4));
 
     // The sounds, made by games/sandbox/make_sounds.py at the rate the cook
-    // cooks to: the step and the pond's water as sound files, sample for
-    // sample, and the two tunes as music, QOA, which the game's reader
-    // takes.
+    // cooks to: the step, the field's five, and the pond's water as sound
+    // files, sample for sample, and the two tunes as music, QOA, which the
+    // game's reader takes.
     for (job, length, file) in [
         ("audio/ambience/pond", 192_000, "audio/ambience/pond.kpcm"),
         ("audio/music/north", 384_000, "audio/music/north.qoa"),
         ("audio/music/south", 384_000, "audio/music/south.qoa"),
+        ("audio/sfx/caught", 48_000, "audio/sfx/caught.kpcm"),
+        ("audio/sfx/gate", 43_200, "audio/sfx/gate.kpcm"),
+        ("audio/sfx/gem", 33_600, "audio/sfx/gem.kpcm"),
+        ("audio/sfx/saved", 52_800, "audio/sfx/saved.kpcm"),
         ("audio/sfx/step", 3840, "audio/sfx/step.kpcm"),
+        ("audio/sfx/win", 96_000, "audio/sfx/win.kpcm"),
     ] {
         let source = fs::read(assets().join(format!("{job}.wav"))).expect("the sound's WAV");
         let source = wav::decode(&source, Limits::default()).expect("a WAV");
@@ -298,7 +357,7 @@ fn the_sandbox_s_pack_reads_as_its_loose_files_do() {
     let out = dir("workspace_pack");
     cook(assets(), &out).expect("a cook");
     // The sprites' atlas file and its two pages, the menus' atlas file, its
-    // page and their font's file, the four sounds, the button prompts'
-    // table, the two prefabs and the field.
-    assert_eq!(round_trip(&out), 14);
+    // page and their font's file, the nine sounds, the button prompts'
+    // table, the six prefabs and the field.
+    assert_eq!(round_trip(&out), 23);
 }

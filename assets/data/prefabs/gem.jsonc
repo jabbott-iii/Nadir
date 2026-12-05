@@ -1,0 +1,21 @@
+// A gem of the field (assets/levels/field.ldtk), floating over its shadow:
+// y-sorted among the people (sort layer 1), glinting (the tag `shine` of
+// assets/sprites/gem.json), with a trigger of 10 × 10 at its feet that the
+// people's colliders set off and nothing else, and that stops nothing. The
+// person picks it up by walking into it (games/sandbox/src/level.rs); once
+// every gem is picked up, the gate opens.
+{
+  "name": "gem",
+  "components": {
+    "Sprite": { "atlas": "atlas/sprites.kbj", "sprite": "sprites/gem", "frame": 0, "layer": 1 },
+    "Animator": { "clip": "sprites/gem/shine" },
+    "Collider": {
+      "shape": { "Aabb": { "half": [5, 5] } },
+      "offset": [0, -5],
+      "layer": [],
+      "mask": ["People"],
+      "kind": "Trigger"
+    },
+    "Gem": {}
+  }
+}

@@ -6534,6 +6534,42 @@ by the batched sprite renderer.
     same day: gems scattered in the field, which open a gate in the south
     once all are found; walking through the gate wins; a guard or the pack
     that catches the person sends them back to the last save point.
+  - Note: built and checked on Linux (x86_64) on 2026-12-05, as the user
+    designed it: the sandbox, its content and the cook's workspace test,
+    with no engine crate changed.
+    - The content: the LDtk level's eight gems, two save points and the
+      gate (27 entities with the 16 trees and rocks), and a path from the
+      path of row 40 down to the gate, columns 33–34 of rows 41–46; the
+      prefabs `gem`, `gate`, `save_point` and `person`; the sprites, as
+      Aseprite exports made by `games/sandbox/make_sprites.py` (the gem's
+      `shine`, the gate's
+      `closed`, `opening` and `open`, the save point's `glow`); and five
+      sounds made by `make_sounds.py` (`gem`, `saved`, `gate`, `caught`,
+      `win`). The music is M6.6's two tunes.
+    - `games/sandbox/src/level.rs`: a gem the person walks over is found;
+      the gate is solid until no gem is left, then a trigger whose gateway
+      wins, which the main menu's win page says. A save point saves into
+      the slot `field`. An enemy within 16 px of the person (`CATCH`,
+      `REACH` + 2) catches them: they stand still for 60 ticks, then the
+      slot loads if this play saved into it or loaded it, or else the
+      field starts afresh, as it does when that load fails. The top-left
+      corner counts the gems left, and a line at the bottom says what
+      happened, for 3 s, allocating nothing.
+    - The main menu: Continue while the slot exists, New game, and the
+      win page; a Continue whose save does not load says so.
+    - The meadow guard's round (M9.5's second) starts at its south-east
+      corner, (61, 22), so that it does not catch the demo page's tour,
+      which now finds the gem on the path of row 12.
+    - 18 new tests: 13 in `level/tests.rs`, 3 in `menus/tests.rs`, and 2
+      split from the enemies' tests, which are rewritten for catches. The
+      cook's workspace test checks the new files (23 in the pack).
+    - For the playtest: the guard on the path of row 12 sees a person who
+      stands still at the start within about a second, and catches them.
+  - ⏳ needs a person on Linux, Windows and macOS: a playtester outside the
+    team finishes the level (every gem found, then out through the gate)
+    with the keys and with a gamepad, including a catch, a save point and
+    Continue after quitting, and writes playtest notes per OS. macOS waits
+    for M1.6, M2.7, M6.5 and M8.3 (its window, OpenGL, sound and pads).
   - Note (from M9.8, ADR-0078), for the save point:
     - `Saves::save("slot")` at the save point, `Saves::load` on a catch and
       for "Continue" (`Saves::exists` shows it), and `SaveEvent` to tell

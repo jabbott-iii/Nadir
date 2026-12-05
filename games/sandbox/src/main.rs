@@ -14,8 +14,10 @@
 
 //! The sandbox game. It drives the Nadir engine's requirements.
 //!
-//! It opens at its main menu (`menus.rs`): Play, Settings and Quit. Play
-//! loads the field behind a loading screen. Escape, the pad's Start, or the
+//! It opens at its main menu (`menus.rs`): Play, Settings and Quit, or,
+//! once the field has been saved, Continue, New game, Settings and Quit.
+//! Play and New game load the field afresh behind a loading screen, and
+//! Continue loads its save. Escape, the pad's Start, or the
 //! Pause button that shows at the top-right while the mouse moves, pauses
 //! it: Resume, Settings, Main menu and Quit. Settings has the display's
 //! fullscreen and vsync, each sound bus's volume, and the controls, whose
@@ -36,11 +38,20 @@
 //! the person when they see them, along paths the engine finds; a violet
 //! pack in the south-west hunts them down a flow field while they are in
 //! the south, and goes home when they leave (`enemies.rs`). They stop
-//! beside the person and do no harm, and the person walks through them.
-//! Once a second it logs how fast the
-//! simulation ticks and the frames come, how long the ticks take, and what
-//! was drawn; with the `dev` feature, also how often the frames allocated.
-//! Close the window to quit.
+//! beside the person, and the person walks through them.
+//!
+//! The field is a level to finish (`level.rs`). Eight gems lie about it,
+//! each found as the person walks over it; finding the last opens the
+//! gate in the south wall, and walking out through it wins, which the
+//! main menu's win page says. Two save points save the game as the person
+//! steps onto one. A guard or the pack that catches the person sends them
+//! back to where they last saved, or to the start if they have not. The
+//! top-left corner counts the gems left, and a line at the bottom says
+//! what just happened.
+//!
+//! Once a second it logs how fast the simulation ticks and the frames
+//! come, how long the ticks take, and what was drawn; with the `dev`
+//! feature, also how often the frames allocated. Close the window to quit.
 //!
 //! - `--fps N`: at most `N` frames a second; 0 for no limit (default 60)
 //! - `--no-vsync`: do not wait for the display's refresh
@@ -72,8 +83,11 @@
 //! the demo page's download has them, or else from the workspace's
 //! `target/cooked`. Without `dev` they are read from the cook's pack there,
 //! `game.kpak`, which is all the download and the release files hold; with
-//! it, from the loose files of `target/cooked` (ADR-0041). The person's clips are the tags of their Aseprite
-//! export, `assets/sprites/person.json`. The sounds are cooked too, and
+//! it, from the loose files of `target/cooked` (ADR-0041). The sprites'
+//! clips are the tags of their Aseprite exports: the person's,
+//! `assets/sprites/person.json`, and the gem's, the gate's and the save
+//! point's, which `make_sprites.py`, beside `src/`, made. The sounds are
+//! cooked too, and
 //! read from the same place, from the WAVs of `assets/audio/` that
 //! `make_sounds.py`, beside `src/`, made; one that does not load is
 //! logged, and the game goes on without it.
@@ -112,6 +126,7 @@
 mod capture;
 mod controls;
 mod enemies;
+mod level;
 mod map;
 mod menus;
 mod replay;
@@ -751,30 +766,34 @@ const FIELD_LEVEL: &str = "field";
 /// What the field spawns of its own, beside its level's entities, each
 /// time it is played ([`spawn_field`]), and those it spawned.
 struct Field {
-    /// The person as they are drawn.
+    /// The person as they are drawn, which the enemies are drawn as,
+    /// tinted.
     person: Sprite,
     /// The pond's water, and the north's and the south's music, unless they
     /// did not load.
     pond: Option<Handle<Sound>>,
     north: Option<Handle<Music>>,
     south: Option<Handle<Music>>,
-    /// The entities spawned since the field was last cleared.
+    /// The entities spawned since the field was last cleared, but the
+    /// person, whom a load spawns anew.
     spawned: Vec<Entity>,
 }
 
 /// The field, on the game states: from the main menu (`start`
 /// [`Start::Menu`]) or straight into the loading of the level `field`
 /// ([`FIELD_LEVEL`]). The loading loads the level, its ground, grid, tall
-/// walls, trees and rocks; then the game, as it enters, spawns the person,
-/// the camera on them, the field's sound, the music of the north and the
-/// south, which crossfades from one to the other as the camera crosses
-/// [`SOUTH_TOP`], and the pond's water, and its enemies, the guards and the
-/// pack ([`spawn_field`]). The menus are `menus.rs`'s.
+/// walls, trees and rocks, gems, save points and gate; then the game, as
+/// it enters, spawns the person, the camera on them, the field's sound,
+/// the music of the north and the south, which crossfades from one to the
+/// other as the camera crosses [`SOUTH_TOP`], and the pond's water, and its
+/// enemies, the guards and the pack ([`spawn_field`]). The gems, the gate,
+/// the saves and the catches are `level.rs`'s, and the menus `menus.rs`'s.
 ///
 /// # Errors
 ///
-/// If the menus' font cannot be loaded: it says to cook the assets. A level
-/// that does not load ends the game with the engine's dialog.
+/// If the person's prefab, the gate's clips or the menus' font cannot be
+/// loaded: it says to cook the assets. A level that does not load ends the
+/// game with the engine's dialog.
 fn field(app: App, sprites: &Sprites, start: Start) -> Result<App, Box<dyn Error>> {
     let app = app.collision_layers(&COLLISION_LAYERS);
     let pond = load_sound::<Sound>(&app, POND, "the pond is silent");
@@ -789,7 +808,7 @@ fn field(app: App, sprites: &Sprites, start: Start) -> Result<App, Box<dyn Error
         Start::Menu => GameState::Boot,
         Start::Playing => GameState::Loading(LevelId::new(FIELD_LEVEL)),
     };
-    let app = enemies::add(app)
+    let app = level::add(enemies::add(app))?
         .insert_resource(Field {
             person,
             pond,
@@ -825,10 +844,12 @@ fn field(app: App, sprites: &Sprites, start: Start) -> Result<App, Box<dyn Error
 }
 
 /// As the game enters from the loading, with the level loaded: spawns the
-/// person, with their collider at their feet, the music's areas and the
-/// pond's water, then the enemies, in that order, so that the level's
-/// entities and these keep the ids they had when the field was set up
-/// before the game states. Back from the pause, it spawns nothing.
+/// person of their prefab, with their collider at their feet
+/// ([`level::spawn_person`]), the music's areas and the pond's water, then
+/// the enemies, in that order, so that the level's entities and these keep
+/// the ids they had when the field was set up before the game states. A
+/// load that waits for the level then puts the saved person in place of
+/// the new one. Back from the pause, it spawns nothing.
 fn spawn_field(world: &World, transition: &Transition) {
     if !matches!(transition.from, Some(GameState::Loading(_))) {
         return;
@@ -836,10 +857,7 @@ fn spawn_field(world: &World, transition: &Transition) {
     let gait = *world.resource::<Gait>();
     let mut field = world.resource_mut::<Field>();
     let mut commands = world.commands();
-    let player = spawn_player(&mut commands, field.person, &gait)
-        .with(at_feet(Vec2::new(5.0, 3.0), map::PEOPLE, map::WORLD))
-        .id();
-    field.spawned.push(player);
+    level::spawn_person(world, &mut commands);
     for (music, top, bottom) in [
         (field.north, 0.0, SOUTH_TOP),
         (field.south, SOUTH_TOP, FIELD.y),
@@ -870,14 +888,22 @@ fn spawn_field(world: &World, transition: &Transition) {
 }
 
 /// As the game enters the main menu or the loading: despawns what
-/// [`spawn_field`] spawned, so that nothing of the last play walks on
-/// behind the menu, and the next play starts afresh. The level's own
-/// entities stay until the next level replaces them.
+/// [`spawn_field`] spawned, and each entity with a save id that is not the
+/// level's, the person, whom a load may have spawned anew, so that nothing
+/// of the last play walks on behind the menu, and the next play starts
+/// afresh. The level's own entities stay until the next level replaces
+/// them.
 fn clear_field(world: &World, _transition: &Transition) {
     let mut field = world.resource_mut::<Field>();
     let mut commands = world.commands();
     for entity in field.spawned.drain(..) {
         commands.despawn(entity);
+    }
+    let level = world.resource::<nadir::CurrentLevel>();
+    for (entity, _) in world.read::<SaveId>().iter() {
+        if !level.entities().contains(&entity) {
+            commands.despawn(entity);
+        }
     }
 }
 
@@ -899,9 +925,16 @@ fn spawn_player<'w>(
 }
 
 /// Walks the person by the `Move` action, faces them the way they go, and
-/// plays their walk while they go, or has them stand.
+/// plays their walk while they go, or has them stand: they stand, too,
+/// while the field's enemies have caught them (`level.rs`).
 fn move_player(world: &World, _tick: &Tick) {
-    let direction = world.resource::<ActionState<Act>>().axis2(Act::Move);
+    let caught =
+        world.contains_resource::<level::Play>() && world.resource::<level::Play>().is_caught();
+    let direction = if caught {
+        Vec2::ZERO
+    } else {
+        world.resource::<ActionState<Act>>().axis2(Act::Move)
+    };
     let gait = world.resource::<Gait>();
     let players = world.read::<Player>();
     let mut velocities = world.write::<Velocity>();
@@ -1565,11 +1598,13 @@ mod tests {
                 "tick  PostMovement: nadir::parent_offsets (conditional)",
                 "tick  PostMovement: nadir::triggers (conditional)",
                 "tick  PostMovement: nadir::navigation (conditional)",
+                "tick  PostMovement: play_field (conditional)",
                 "tick  Cleanup: count_ticks",
                 "tick  Cleanup: footsteps",
                 "frame Animate: nadir::animate",
                 "frame Camera: follow_camera",
                 "frame Ui: report",
+                "frame Ui: draw_hud (conditional)",
                 "frame Ui: draw_main_menu (conditional)",
                 "frame Ui: draw_pause_menu (conditional)",
                 "frame Ui: draw_pause_button (conditional)",
@@ -1683,9 +1718,25 @@ mod tests {
         let map = map::build(sprites.tiles);
         assert_eq!(
             out.sprites.len(),
-            map.walls.len() + map.props.len() + 1 + enemies::COUNT
+            map.walls.len() + map.props.len() + 1 + enemies::COUNT + map.items.len()
         );
-        assert!(out.sprites.iter().all(|sprite| sprite.layer == 1));
+        // Every one y-sorted among the people, on layer 1, but the save
+        // points, which lie on the ground, on layer 0, under the people
+        // and over the tiles.
+        let mut flat: Vec<(Vec2, u8, SortMode)> = out
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.layer != 1)
+            .map(|sprite| (sprite.position, sprite.layer, sprite.sort))
+            .collect();
+        flat.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        let points: Vec<(Vec2, u8, SortMode)> = map
+            .items
+            .iter()
+            .filter(|&&(name, _)| name == "save_point")
+            .map(|&(_, feet)| (feet, 0, SortMode::Fixed(0)))
+            .collect();
+        assert_eq!(flat, points);
         // The person, and the enemies, people tinted.
         let tinted = |tint| {
             out.sprites
@@ -1750,7 +1801,7 @@ mod tests {
     }
 
     /// Holds `key` down for `ticks` ticks.
-    fn hold(app: &mut App, key: Key, ticks: u32) {
+    pub(crate) fn hold(app: &mut App, key: Key, ticks: u32) {
         let press = nadir::Event::Key {
             key,
             pressed: true,
@@ -1769,7 +1820,7 @@ mod tests {
     }
 
     /// Moves the player to `feet`, between ticks.
-    fn put(app: &mut App, feet: Vec2) {
+    pub(crate) fn put(app: &mut App, feet: Vec2) {
         let player = player(app);
         app.world()
             .write::<Transform>()

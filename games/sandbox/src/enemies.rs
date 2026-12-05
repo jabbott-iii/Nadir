@@ -26,10 +26,12 @@
 //!   its members walk through the people, each other included, so that the
 //!   first home do not bar the den to the rest.
 //!
-//! They stop beside the person, and do them no harm: there is no health
-//! yet. Their colliders are on the people's layer, and stop at the walls,
-//! the trees, the rocks, each other and the person; the person's stop at
-//! the world's only, so the person walks through them.
+//! They stop beside the person, [`REACH`] from them, and one that comes
+//! that near catches them, which `level.rs` handles: the person stands
+//! still, then goes back to where they last saved. Their colliders are on
+//! the people's layer, and stop at the walls, the trees, the rocks, each
+//! other and the person; the person's stop at the world's only, so the
+//! person walks through them.
 //!
 //! Paths and flow fields see a grid's tiles only, and the field's trees
 //! and rocks are colliders on open cells: an enemy that met one head-on
@@ -85,12 +87,15 @@ pub(crate) const PACK_TINT: Color = Color::rgb(170, 130, 255);
 const ROUNDS: [&[IVec2]; 3] = [
     // Along the path of row 12.
     &[IVec2::new(8, 12), IVec2::new(44, 12)],
-    // Round the meadow east of the path, above the flowers.
+    // Round the meadow east of the path, above the flowers, from its
+    // south-east corner: there, it is out of sight of the path of column
+    // 50 while the person walks down it in the demo page's tour
+    // (`capture.rs`), and does not catch them.
     &[
-        IVec2::new(53, 16),
-        IVec2::new(61, 16),
         IVec2::new(61, 22),
         IVec2::new(53, 22),
+        IVec2::new(53, 16),
+        IVec2::new(61, 16),
     ],
     // Round the grass west of the tall wall of column 40.
     &[
@@ -643,6 +648,7 @@ const AROUND: [IVec2; 8] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::{CATCH, CAUGHT_TICKS, Play};
     use crate::tests::{TICK, player, position, sandbox};
 
     /// The guard that starts nearest `cell`.
@@ -687,8 +693,41 @@ mod tests {
         }
     }
 
+    /// Where nothing sees the person: the field's north-west corner, out of
+    /// every guard's sight and north of the pack's hunt.
+    const SAFE: Vec2 = Vec2::new(40.0, 40.0);
+
+    /// Runs ticks until an enemy catches the person, at most `max`, and
+    /// returns how many it ran.
+    fn until_caught(app: &mut App, max: usize) -> usize {
+        for tick in 1..=max {
+            app.update(TICK, &[]);
+            if app.world().resource::<Play>().is_caught() {
+                return tick;
+            }
+        }
+        panic!("not caught in {max} ticks");
+    }
+
+    /// How far each of `members` is from the person whose feet are at
+    /// `feet`, center to center.
+    fn apart(app: &App, members: &[Entity], feet: Vec2) -> Vec<f32> {
+        members
+            .iter()
+            .map(|&m| center(position(app, m)).distance(center(feet)))
+            .collect()
+    }
+
+    fn nearest(apart: &[f32]) -> f32 {
+        apart.iter().copied().fold(f32::INFINITY, f32::min)
+    }
+
+    fn velocity(app: &App, entity: Entity) -> Option<Vec2> {
+        app.world().read::<Velocity>().get(entity).map(|it| it.0)
+    }
+
     #[test]
-    fn a_guard_that_sees_the_person_chases_them_and_gives_up_out_of_sight() {
+    fn a_guard_that_sees_the_person_chases_and_catches_them_and_stops_beside_them() {
         let mut app = sandbox();
         let guard = guard_at(&app, IVec2::new(8, 12));
         // 90 px east along the path, in sight.
@@ -696,21 +735,35 @@ mod tests {
         put_person(&mut app, feet);
         app.update(TICK, &[]);
         assert_eq!(mode(&app, guard), Mode::Chase);
-        // It runs to them, and stops beside them.
-        ticks(&mut app, 90);
+        // It runs the 74 px to them at 96 px a second, and catches them.
+        until_caught(&mut app, 60);
+        let apart = center(position(&app, guard)).distance(center(feet));
+        assert!(apart <= CATCH, "{apart} px apart");
+        // Caught, they stand still, and it stops beside them.
+        ticks(&mut app, 10);
+        assert_eq!(position(&app, player(&app)), feet);
         let apart = center(position(&app, guard)).distance(center(feet));
         assert!(apart <= REACH + 1.0, "{apart} px apart");
-        assert_eq!(
-            app.world().read::<Velocity>().get(guard).map(|it| it.0),
-            Some(Vec2::ZERO)
-        );
-        // Gone south, past the tall walls, out of sight: it goes on for
-        // three seconds after it last saw them, then back to its round.
+        assert_eq!(velocity(&app, guard), Some(Vec2::ZERO));
+    }
+
+    #[test]
+    fn a_guard_gives_up_three_seconds_after_it_last_saw_the_person() {
+        let mut app = sandbox();
+        let guard = guard_at(&app, IVec2::new(8, 12));
+        let feet = position(&app, guard) + Vec2::new(90.0, 0.0);
+        put_person(&mut app, feet);
+        app.update(TICK, &[]);
+        assert_eq!(mode(&app, guard), Mode::Chase);
+        // Gone south, past the tall walls, out of sight before it reaches
+        // them: it goes on for three seconds after it last saw them, then
+        // back to its round.
         put_person(&mut app, Vec2::new(600.0, 700.0));
         ticks(&mut app, FORGET_TICKS as usize);
         assert_eq!(mode(&app, guard), Mode::Chase);
         ticks(&mut app, 2);
         assert_eq!(mode(&app, guard), Mode::Round);
+        assert!(!app.world().resource::<Play>().is_caught());
         // Its paths came from the engine's queue.
         let navigation = app.world().resource::<Navigation>();
         assert!(
@@ -722,8 +775,10 @@ mod tests {
     #[test]
     fn a_guard_walks_its_round_from_point_to_point() {
         let mut app = sandbox();
-        // The eastern guard, far from the person.
-        let guard = guard_at(&app, IVec2::new(53, 16));
+        // Out of every guard's sight, so that none chases them.
+        put_person(&mut app, SAFE);
+        // The eastern guard, from the south-east corner of its round.
+        let guard = guard_at(&app, IVec2::new(61, 22));
         let next = |app: &App| {
             app.world()
                 .read::<Guard>()
@@ -732,15 +787,16 @@ mod tests {
                 .next
         };
         assert_eq!(next(&app), 1);
-        // 8 cells east, 128 px at 60 px a second: there in about 130 ticks.
+        // 8 cells west, 128 px at 60 px a second: there in about 130 ticks.
         ticks(&mut app, 150);
         assert_eq!(mode(&app, guard), Mode::Round);
         assert_eq!(next(&app), 2);
-        let corner = middle(IVec2::new(61, 16));
+        let corner = middle(IVec2::new(53, 22));
         assert!(center(position(&app, guard)).distance(corner) < 24.0);
         // And on, round the meadow.
         ticks(&mut app, 120);
         assert_eq!(next(&app), 3);
+        assert!(!app.world().resource::<Play>().is_caught());
     }
 
     #[test]
@@ -748,26 +804,35 @@ mod tests {
         // Where the review found the pack pinned on a rock or a tree when
         // its field saw the tiles only: on the way to the person, or home.
         for cell in [IVec2::new(48, 38), IVec2::new(44, 42), IVec2::new(60, 44)] {
+            let feet = middle(cell) + Vec2::new(0.0, HALF.y);
+            // To the person: one of them catches them, and the rest come
+            // round them while they stand caught, until the last tick before
+            // they are taken back.
             let mut app = sandbox();
             let members: Vec<Entity> = app.world().read::<PackMember>().entities().to_vec();
-            let start: Vec<Vec2> = members.iter().map(|&m| position(&app, m)).collect();
-            let feet = middle(cell) + Vec2::new(0.0, HALF.y);
             put_person(&mut app, feet);
-            ticks(&mut app, 720);
-            let apart: Vec<f32> = members
-                .iter()
-                .map(|&m| center(position(&app, m)).distance(center(feet)))
-                .collect();
-            // Round them, the nearest beside them and the rest as near as the
-            // others let them be. A sweep of 119 cells of the south had none
-            // further than 54 px.
-            let nearest = apart.iter().copied().fold(f32::INFINITY, f32::min);
-            assert!(nearest <= REACH + 1.0, "{cell:?}: {apart:?}");
-            assert!(
-                apart.iter().all(|&apart| apart < 64.0),
-                "{cell:?}: {apart:?}"
-            );
-            put_person(&mut app, crate::PLAYER_START);
+            until_caught(&mut app, 720);
+            assert!(nearest(&apart(&app, &members, feet)) <= CATCH, "{cell:?}");
+            ticks(&mut app, CAUGHT_TICKS as usize - 1);
+            let near = apart(&app, &members, feet);
+            assert!(nearest(&near) <= REACH + 1.0, "{cell:?}: {near:?}");
+            assert!(near.iter().all(|&apart| apart < 64.0), "{cell:?}: {near:?}");
+            // Home: from near the person, who goes north before they are
+            // caught.
+            let mut app = sandbox();
+            let start: Vec<Vec2> = members.iter().map(|&m| position(&app, m)).collect();
+            put_person(&mut app, feet);
+            let mut came = false;
+            for _ in 0..720 {
+                app.update(TICK, &[]);
+                if nearest(&apart(&app, &members, feet)) <= 48.0 {
+                    came = true;
+                    break;
+                }
+            }
+            assert!(came, "{cell:?}: the pack did not come within 48 px");
+            assert!(!app.world().resource::<Play>().is_caught(), "{cell:?}");
+            put_person(&mut app, SAFE);
             ticks(&mut app, 1_200);
             for (&member, &spot) in members.iter().zip(&start) {
                 let home = position(&app, member).distance(spot);
@@ -796,7 +861,10 @@ mod tests {
         app.update(TICK, &[]);
         assert_eq!(mode(&app, guard), Mode::Chase);
         put_person(&mut app, feet);
-        ticks(&mut app, 120);
+        until_caught(&mut app, 120);
+        // Round the trunk and beside them, by the last tick before they
+        // are taken back.
+        ticks(&mut app, CAUGHT_TICKS as usize - 1);
         let apart = center(position(&app, guard)).distance(center(feet));
         assert!(
             apart <= REACH + 1.0,
@@ -806,32 +874,46 @@ mod tests {
     }
 
     #[test]
-    fn the_pack_hunts_the_person_in_the_south_and_goes_home_when_they_leave() {
+    fn the_pack_hunts_the_person_in_the_south_and_catches_them() {
         let mut app = sandbox();
         let members: Vec<Entity> = app.world().read::<PackMember>().entities().to_vec();
         assert_eq!(members.len(), 5);
-        let start: Vec<Vec2> = members.iter().map(|&m| position(&app, m)).collect();
         // In the south, twelve cells east of the den.
         let feet = middle(DEN + IVec2::new(12, 0)) + Vec2::new(0.0, HALF.y);
+        let start = apart(&app, &members, feet);
         put_person(&mut app, feet);
-        ticks(&mut app, 240);
+        until_caught(&mut app, 240);
         assert!(app.world().resource::<Pack>().hunt.goal().is_some());
-        let apart: Vec<f32> = members
-            .iter()
-            .map(|&m| center(position(&app, m)).distance(center(feet)))
-            .collect();
-        // Round them, each as near as the others let it be.
-        let nearest = apart.iter().copied().fold(f32::INFINITY, f32::min);
-        assert!(nearest <= REACH + 1.0, "{apart:?}");
-        for (&now, &then) in apart.iter().zip(&start) {
-            assert!(
-                now < 64.0 && now < center(then).distance(center(feet)) / 2.0,
-                "{apart:?}"
-            );
+        assert!(nearest(&apart(&app, &members, feet)) <= CATCH);
+        // Round them while they stand caught, each as near as the others
+        // let it be, by the last tick before they are taken back.
+        ticks(&mut app, CAUGHT_TICKS as usize - 1);
+        let near = apart(&app, &members, feet);
+        assert!(nearest(&near) <= REACH + 1.0, "{near:?}");
+        for (&now, &then) in near.iter().zip(&start) {
+            assert!(now < 64.0 && now < then / 2.0, "{near:?}");
         }
-        // North again: each back to its spot in the den.
-        put_person(&mut app, crate::PLAYER_START);
+    }
+
+    #[test]
+    fn the_pack_goes_home_when_the_person_leaves_the_south() {
+        let mut app = sandbox();
+        let members: Vec<Entity> = app.world().read::<PackMember>().entities().to_vec();
+        let start: Vec<Vec2> = members.iter().map(|&m| position(&app, m)).collect();
+        let feet = middle(DEN + IVec2::new(12, 0)) + Vec2::new(0.0, HALF.y);
+        let before = apart(&app, &members, feet);
+        put_person(&mut app, feet);
+        // A second of the hunt: each came nearer.
+        ticks(&mut app, 60);
+        assert!(app.world().resource::<Pack>().hunt.goal().is_some());
+        let near = apart(&app, &members, feet);
+        for (&now, &then) in near.iter().zip(&before) {
+            assert!(now < then, "{near:?} from {before:?}");
+        }
+        // North again, out of sight: each back to its spot in the den.
+        put_person(&mut app, SAFE);
         ticks(&mut app, 480);
+        assert!(!app.world().resource::<Play>().is_caught());
         for (&member, &spot) in members.iter().zip(&start) {
             let home = position(&app, member).distance(spot);
             assert!(home <= ARRIVE + 0.5, "{member:?} is {home} px from home");

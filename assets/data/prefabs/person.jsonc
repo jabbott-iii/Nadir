@@ -1,0 +1,22 @@
+// The person the player walks, as games/sandbox/src/main.rs spawns them in
+// the field and a load of a save makes them again: y-sorted among the
+// trees and rocks (sort layer 1), standing (the tag `stand` of
+// assets/sprites/person.json), facing right, with a box of 10 × 6 at their
+// feet on the people's layer that the world's walls, trees and rocks stop.
+// A save keeps their place and the way they face; this gives the rest.
+{
+  "name": "person",
+  "components": {
+    "Player": {},
+    "Sprite": { "atlas": "atlas/sprites.kbj", "sprite": "sprites/person", "frame": 0, "layer": 1 },
+    "Animator": { "clip": "sprites/person/stand" },
+    "Velocity": [0, 0],
+    "Facing": "Right",
+    "Collider": {
+      "shape": { "Aabb": { "half": [5, 3] } },
+      "offset": [0, -3],
+      "layer": ["People"],
+      "mask": ["World"]
+    }
+  }
+}

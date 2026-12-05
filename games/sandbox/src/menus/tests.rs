@@ -479,3 +479,144 @@ fn a_steady_menu_frame_allocates_nothing() {
     let allocated = nadir::thread_alloc_counts().since(start);
     assert_eq!(allocated, nadir::AllocCounts::default());
 }
+
+/// The texts the last frame's UI drew, in order.
+fn texts(app: &App) -> Vec<String> {
+    app.world()
+        .resource::<RenderFrame>()
+        .ui
+        .iter()
+        .filter_map(|(draw, _)| match draw {
+            nadir::render::UiDraw::Text(_, text) => Some(text.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// From the game, the main menu by the pause page: Main menu is two down
+/// from Resume.
+fn to_main_menu(app: &mut App) {
+    tap(app, Key::Escape);
+    assert_eq!(state(app), GameState::Paused);
+    tap(app, Key::Down);
+    tap(app, Key::Down);
+    tap(app, Key::Enter);
+    assert_eq!(state(app), GameState::MainMenu);
+}
+
+#[test]
+fn once_the_field_is_saved_the_main_menu_continues_it_or_starts_a_new_game() {
+    let mut app = menu_app();
+    let folder =
+        std::env::temp_dir().join(format!("nadir-sandbox-continue-{}", std::process::id()));
+    // A folder an earlier run of the test left, if any.
+    let _ = std::fs::remove_dir_all(&folder);
+    app.world().resource_mut::<Saves>().set_folder(&folder);
+    let hint = "Enter: choose   Escape: back";
+    frame(&mut app, &[]);
+    assert_eq!(
+        texts(&app),
+        [
+            "Sandbox",
+            "A walk in a field",
+            "Play",
+            "Settings",
+            "Quit",
+            hint
+        ]
+    );
+    tap(&mut app, Key::Enter);
+    until(&mut app, StateKind::InGame, 3);
+    // Onto the first save point, at the bottom middle of the cell (20, 3).
+    let point = Vec2::new(328.0, 64.0);
+    crate::tests::put(&mut app, point);
+    frame(&mut app, &[]);
+    frame(&mut app, &[]);
+    assert!(folder.join("field.ksav").is_file());
+    to_main_menu(&mut app);
+    frame(&mut app, &[]);
+    assert_eq!(
+        texts(&app),
+        [
+            "Sandbox",
+            "A walk in a field",
+            "Continue",
+            "New game",
+            "Settings",
+            "Quit",
+            hint
+        ]
+    );
+    assert_eq!(app.world().resource::<Menus>().pages[0].focused(), Some(2));
+    // Continue: back at the save point.
+    tap(&mut app, Key::Enter);
+    until(&mut app, StateKind::InGame, 3);
+    frame(&mut app, &[]);
+    assert_eq!(position(&app, player(&app)), point);
+    // New game, one down from Continue: at the start.
+    to_main_menu(&mut app);
+    tap(&mut app, Key::Down);
+    tap(&mut app, Key::Enter);
+    until(&mut app, StateKind::InGame, 3);
+    assert_eq!(position(&app, player(&app)), crate::PLAYER_START);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_continue_whose_save_will_not_load_says_so_on_the_main_menu() {
+    let mut app = menu_app();
+    let folder = std::env::temp_dir().join(format!(
+        "nadir-sandbox-continue-fails-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("the saves' folder");
+    // A save file that is not one.
+    std::fs::write(folder.join("field.ksav"), b"not a save").expect("written");
+    app.world().resource_mut::<Saves>().set_folder(&folder);
+    // The menu asks for the slot as it opens: back to it from Settings
+    // does not open it, so open it again by a play and the pause.
+    tap(&mut app, Key::Enter);
+    until(&mut app, StateKind::InGame, 3);
+    to_main_menu(&mut app);
+    assert!(app.world().resource::<Menus>().can_continue);
+    tap(&mut app, Key::Enter);
+    assert_eq!(state(&app), GameState::MainMenu);
+    assert_eq!(
+        app.world().resource::<Menus>().note,
+        "The save could not be loaded"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn walking_out_through_the_gate_shows_the_win_page_which_goes_on_to_the_main_page() {
+    let mut app = menu_app();
+    tap(&mut app, Key::Enter);
+    until(&mut app, StateKind::InGame, 3);
+    let gems: Vec<Entity> = app.world().read::<crate::level::Gem>().entities().to_vec();
+    for gem in gems {
+        app.world_mut().despawn(gem);
+    }
+    frame(&mut app, &[]);
+    crate::tests::put(&mut app, Vec2::new(544.0, 740.0));
+    crate::tests::hold(&mut app, Key::S, 10);
+    assert_eq!(state(&app), GameState::MainMenu);
+    assert_eq!(page(&app), Page::Won);
+    assert_eq!(
+        texts(&app),
+        [
+            "You win",
+            "Every gem found, and out through the gate",
+            "Main menu",
+            "Enter: choose   Escape: back"
+        ]
+    );
+    tap(&mut app, Key::Enter);
+    assert_eq!(page(&app), Page::Main);
+    // Won again only by a win: the next main menu opens at its main page.
+    tap(&mut app, Key::Enter);
+    until(&mut app, StateKind::InGame, 3);
+    to_main_menu(&mut app);
+    assert_eq!(page(&app), Page::Main);
+}
