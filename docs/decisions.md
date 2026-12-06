@@ -6597,7 +6597,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   chose its four open points that day (levels edited as LDtk projects in
   the studio; a milestone M12 after M11; the demo as a release build with
   a `diagnostics` feature; Saira and JetBrains Mono baked as bitmap
-  fonts), and accepted it as written the same day
+  fonts), and accepted it as written the same day; ADR-0097 keeps it
+  built from Nadir's own code, and gives it Cargobay's IDE style in
+  place of its look
 - **Date:** 2026-11-18
 - **Context:**
   - The user asked for a GUI in the style of jabbott.dev for asset
@@ -10085,3 +10087,125 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - binutils' `addr2line` cannot read the debug information a new Rust
     writes;
   - or M11.1 sets the build hash.
+
+## ADR-0097 — The studio (M12) is built from Nadir's own code, not Cargobay's crates, and takes Cargobay's IDE style: its workbench's layout and its jabbott.dev theme
+
+- **Status:** Accepted: the user chose both points on 2026-12-06
+- **Date:** 2026-12-06
+- **Context:**
+  - ADR-0070 (the studio, M12, a development GUI for assets, LDtk
+    levels, the demo and bug tickets) builds the studio from the
+    engine's own parts: the facade's window, nadir-debug's immediate-mode
+    UI, the codecs, and no third-party crate. Its look is jabbott.dev's
+    palette, motifs and type, read from the site's stylesheet on
+    2026-11-18: text at 16 px and 1.65 line height, corners cut at
+    10 px, and, in M12.1, a shell of a sidebar of pages (Assets, Levels,
+    Demo, Tickets, Settings) and a status bar. None of M12 is built.
+  - ADR-0084 (every crate that only the user's accounts own and publish
+    is first party), accepted after ADR-0070, lets Nadir use such a
+    crate from crates.io, by an exact pin, once the user approves it.
+  - Cargobay (<https://github.com/jabbott-iii/Cargobay>), called Tidepool
+    when ADR-0087 named it the IDE for a game's scripts and for mods, is
+    the user's own integrated development environment (IDE) in Rust,
+    with no third-party crates, at version 0.1. ADR-0087 keeps it a
+    program of its own: no Nadir crate depends on a Cargobay crate, and
+    it rejected Cargobay's crates inside Nadir.
+  - Cargobay has its own UI toolkit, `cargobay-ui`: a retained widget
+    tree (widgets kept from frame to frame, where nadir-debug's
+    immediate-mode UI declares its widgets again each frame), drawn by
+    `cargobay-gui` on the CPU, with its own TrueType rasterizer. Its
+    theme, `cargobay-dark`, follows jabbott.dev, and its contrast is
+    checked against WCAG AA. Its shell lays the window out as an IDE: a
+    title strip with a teal glow rule; an activity bar (a column of
+    icons down the left edge, one for each view); a side panel and a
+    bottom panel of tabs beside splitters (dividers dragged to resize
+    the panes on each side); an editor area; a status bar; and a command
+    palette (a search field that finds a command by name and runs it).
+    Read at Cargobay's commit `8de6e96` on 2026-12-06, in its
+    `docs/subsystems/ui-and-theme.md` and `docs/subsystems/editor.md`
+    ("Shell layout").
+  - Cargobay's style has the colors M12 lists, with the same values but
+    the panel's, and adds some (an error red `#ff8a80`, a status bar
+    fill). It differs from M12 in three places:
+    - its type is smaller: the UI's body in Saira at 13 px and 1.5 line
+      height, the labels of buttons, chips and tabs at 12 px, eyebrows
+      (the small labels over a group) and table headers at 11 px, and
+      the status bar in JetBrains Mono at 12 px;
+    - its buttons are the site's header tiles (a panel's fill in a
+      hairline border), with bracket corners in their accent color and a
+      glow in one corner, and no widget cuts its corners;
+    - and its panel is translucent, `rgba(16,19,21,0.78)`, with
+      `#14181a` the solid fill of menus and tooltips.
+  - On 2026-12-06 the user asked that M12 be built with first-party code,
+    as the rest of the engine is, without centering it on Cargobay, and
+    that Cargobay's IDE style stay the studio's UI style. Asked the same
+    day, the user chose Nadir's own code over Cargobay's UI crates, and
+    Cargobay's layout and theme over its theme alone.
+- **Decision** (the user chose both points on 2026-12-06):
+  - **Nadir's own code.** ADR-0070's "built from the engine" stands. The
+    studio uses the facade's window, nadir-debug's UI, the codecs and
+    Nadir's other crates, and no Cargobay crate. The dependency matrix,
+    the dependency policy and `cargo xtask deps` do not change. Where the
+    studio needs a widget Cargobay has, such as a tab strip, a splitter,
+    a tree view or a command palette, Nadir writes its own, in
+    nadir-debug's UI or in the studio.
+  - **Cargobay's IDE style.** The studio looks and is laid out like
+    Cargobay:
+    - **Layout:** a title strip with the teal glow rule; an activity bar
+      of the studio's pages (Assets, Levels, Demo, Tickets, Settings),
+      each an outline icon with a tooltip; a side panel beside a
+      splitter, with the page's list (assets by kind, levels, sessions,
+      tickets); the main area, with what is open (an asset's preview,
+      the level being edited, a ticket); a bottom panel of tabs, with
+      the demo's live log, the cook's output, and problems such as
+      broken references; a status bar, with the cook's and the demo's
+      state as status dots and the project's path; and a command palette
+      of the studio's commands. The side and bottom panels can be hidden.
+    - **Theme:** `cargobay-dark`'s values, taken into the studio's theme
+      for nadir-debug's UI: its colors, its type scale, and its
+      components' sizes and states. Saira and JetBrains Mono stay bitmap
+      fonts (ADR-0070), baked at Cargobay's sizes.
+    - **Reference:** Cargobay's two specs at commit `8de6e96`. Where they
+      and ADR-0070's look differ, Cargobay's wins: its type, its tiled
+      buttons and its translucent panels.
+- **Consequences:**
+  - Good:
+    - The studio and Cargobay work alike, so someone who writes a game's
+      scripts in Cargobay (ADR-0087) and edits its levels in the studio
+      moves between two windows with one layout and one look.
+    - M12 waits on nothing outside Nadir: no Cargobay release, no crate
+      to approve, and no second repository's versions to follow.
+    - Cargobay's spec already settles sizes, states and contrast, so
+      M12.1 copies values instead of designing them.
+  - Bad:
+    - Nadir writes again what Cargobay has built: the shell, tab strips,
+      splitters, lists, tree views, tables, dialogs, tooltips, toasts and
+      the palette, in an immediate-mode UI where Cargobay's is a retained
+      tree. M12.1's shell grows, and the studio's later tasks each build
+      the widgets they need.
+    - The two copies of the style can drift apart. Nothing checks the
+      studio against Cargobay, and a change to Cargobay's theme reaches
+      the studio only when someone carries it over.
+    - Each type size is a bitmap font of its own, baked ahead of time,
+      where Cargobay rasterizes its fonts at any size.
+  - Follow-up, in this change: M12's opening and M12.1 in
+    `docs/roadmap.md`, and ADR-0070's status line.
+- **Alternatives considered:**
+  - Cargobay's UI crates in the studio (`cargobay-ui`, `cargobay-gui`,
+    `cargobay-font`), first party under ADR-0084: the studio would match
+    Cargobay by construction, but Nadir's releases would follow
+    Cargobay's versions, the studio would carry a second window, renderer
+    and font stack beside the engine's, and ADR-0087 rejected Cargobay's
+    crates inside Nadir. The user chose Nadir's own code.
+  - Cargobay's theme alone, with M12.1's sidebar of pages: less to build,
+    but the studio would not work like Cargobay. The user chose the
+    layout too.
+  - ADR-0070's look as it stood, from jabbott.dev's stylesheet: the user
+    asked for Cargobay's IDE style.
+- **Revisit when:**
+  - Cargobay changes its theme's values or its shell's layout after
+    commit `8de6e96`, and the studio must choose whether to follow;
+  - the user wants the studio built on Cargobay's UI crates, taken from
+    crates.io as ADR-0084 requires;
+  - or the widgets the studio needs make M12.1 touch more than three
+    crates.

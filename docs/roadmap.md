@@ -6878,32 +6878,66 @@ four open points that day: LDtk projects edited in the studio, this
 milestone after M11, the demo as a release build with a `diagnostics`
 feature, and the site's fonts baked as bitmap fonts).
 
+**Note (2026-12-06, the user's choice, ADR-0097):** the studio is built
+from Nadir's own code, as the rest of the engine is, and from none of
+Cargobay's crates. Its look and layout are those of Cargobay, the user's
+own integrated development environment (IDE), in place of the look
+ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
+
 - It is built from the engine's own parts, with no third-party crates: a
   window of the facade, the immediate-mode UI of nadir-debug, the cook,
   the codecs. It never links the game: it runs the cook and the demo as
   processes, and talks to the demo over the child's pipes. Nothing leaves
   the machine: no network, no upload.
-- **Its look is jabbott.dev's** (`assets/css/style.css` there, read on
-  2026-11-18), a dark "deep space" theme:
-  - Background `#0b0c0d`, raised `#121517`, panels `#14181a` (78% opaque
-    over the backdrop where it shows), slate `#29353a` and `#1b2326`;
-    lines white at 8% and 16%.
+- **Its look is Cargobay's IDE style** (ADR-0097). Cargobay
+  (<https://github.com/jabbott-iii/Cargobay>) follows jabbott.dev's
+  dark "deep space" theme, with smaller type than the site's, as an IDE
+  fits more into a window. The
+  reference is Cargobay's `docs/subsystems/ui-and-theme.md` (its theme,
+  `cargobay-dark`) and `docs/subsystems/editor.md` ("Shell layout"),
+  read at its commit `8de6e96` on 2026-12-06. The studio takes their
+  values and shares no code with Cargobay.
+  - Layout: a title strip with a teal glow rule; an activity bar (a
+    column of icons down the left edge) of the studio's pages (Assets,
+    Levels, Demo, Tickets, Settings), each an outline icon with a
+    tooltip; a side panel beside a splitter (a divider dragged to resize
+    the panes on each side), with the page's list (assets by kind,
+    levels, sessions, tickets); the
+    main area, with what is open (an asset's preview, the level being
+    edited, a ticket); a bottom panel of tabs (the demo's live log, the
+    cook's output, problems such as broken references); a status bar,
+    with the cook's and the demo's state as status dots and the
+    project's path; and a command palette (a search field that finds
+    any of the studio's commands by name and runs it). The side and
+    bottom panels can be hidden.
+  - Surfaces: background `#0b0c0d`, raised `#121517`, panels
+    `rgba(16,19,21,0.78)` over the backdrop (`#14181a` solid, for menus
+    and tooltips), slate `#29353a` and `#1b2326`; lines white at 8% and
+    16%; the status bar `rgba(30,37,40,0.72)`.
   - Text `#eef2f3`, secondary `#b3bdc1`, muted `#7d898e`.
   - Accents: teal `#5ccbcb` (hover `#8fe5e5`, a wash at 10%, a glow at
     35%), the main one, for focus, links and selection; amber `#f2c200`
-    (hover `#ffd84a`) for the one action that matters most; green
-    `#3ddc97`, rust `#f09a4a` and violet `#a58cff` to tell kinds apart.
-  - Type: Saira (300 to 700) for text, 16 px at 1.65 line height,
-    headings at weight 500; JetBrains Mono (400, 600) for paths, numbers
-    and logs.
-  - Motifs: labels and buttons in capitals, letter-spaced 0.08 to 0.32
-    em; corners cut at 10 px rather than rounded; panels with bracket
-    corners; kickers like `// Assets`; titles underlined with `===` and
-    `---`; numbered lists (`01`, `02`); a 2 px teal focus ring; a faint
-    teal and amber glow in the backdrop. Buttons: ghost, teal, amber and
-    slate.
+    for the one action that matters most; green `#3ddc97`, rust
+    `#f09a4a` and violet `#a58cff` to tell kinds apart; red `#ff8a80`
+    for errors.
+  - Type: Saira for the UI, its body at 13 px and 1.5 line height,
+    labels of buttons, chips and tabs at 12 px and weight 600, eyebrows
+    (the small labels over a group) and table headers at 11 px;
+    JetBrains Mono for paths, numbers and
+    logs, at 12 px in the status bar.
+  - Motifs: labels, buttons and panel tabs in capitals, letter-spaced;
+    buttons as tiles in four kinds (ghost, teal, amber and slate): a
+    panel's fill in a hairline border, with bracket corners in the
+    button's accent color and a glow in one corner; panels
+    with a hairline border, and bracket corners on the focused one, the
+    palette and dialogs; section titles with a 3 px teal rule; a 2 px
+    teal focus ring; status dots; jabbott.dev's backdrop behind an empty
+    main area.
 
 - [ ] **M12.1 — studio: the crate, its window, theme and fonts**
+  - Note (2026-12-06, the user's choice, ADR-0097): the theme takes
+    Cargobay's values, and the shell Cargobay's layout in place of a
+    sidebar of pages. The code stays Nadir's own.
   - Depends: M11.8
   - Do:
     - `tools/studio`, package `nadir-studio`, in layer 6, with its row in
@@ -6915,19 +6949,24 @@ feature, and the site's fonts baked as bitmap fonts).
       a release build without hot reload, placeholders or the engine's
       own debug windows (an ADR), and keep the shipped game's tree free of
       it (`cargo xtask release-no-dev`).
-    - A theme for nadir-debug's UI: its colors, fonts, spacing, corner
-      cuts and bracket corners as tokens, the engine's present look the
-      default; the studio's from the palette above.
-    - Saira and JetBrains Mono baked to bitmap fonts at the UI's sizes
-      with a BMFont-compatible generator (ADR-0012 keeps fonts in such
-      tools), cooked by the font pipeline (M7.7), their SIL OFL 1.1 text
-      beside them and in the release's notices.
-    - The shell: a sidebar of the studio's pages (Assets, Levels, Demo,
-      Tickets, Settings), a status bar, the window's place and the last
-      project kept across runs.
-  - Accept: the studio opens a window in the theme; a golden image of its
-    shell; the default theme leaves every existing golden image as it is;
-    no third-party crate; the shipped game's tree has no studio UI.
+    - A theme for nadir-debug's UI: its colors, fonts, type sizes,
+      spacing, bracket corners and its widgets' states as tokens, the
+      engine's present look the default; the studio's from Cargobay's
+      look above.
+    - Saira and JetBrains Mono baked to bitmap fonts at the type's sizes
+      above with a BMFont-compatible generator (ADR-0012 keeps fonts in
+      such tools), cooked by the font pipeline (M7.7), their SIL OFL 1.1
+      text beside them and in the release's notices.
+    - The shell in the layout above: the title strip, the activity bar,
+      the side and bottom panels beside splitters, the status bar and
+      the command palette, as widgets of nadir-debug's UI, which the
+      later tasks fill with each page's content; the window's place, the
+      panels shown and the last project kept across runs.
+  - Accept: the studio opens a window in the theme; golden images of its
+    shell, and of the shell with the command palette open; the default
+    theme leaves every existing golden image as it is; no third-party
+    crate and no Cargobay crate; the shipped game's tree has no studio
+    UI.
   - Verify: `cargo xtask ci`; `cargo xtask golden`; `cargo run -p
     nadir-studio`, looked at (manual)
 
