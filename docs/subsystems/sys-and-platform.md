@@ -234,6 +234,7 @@ impl AudioStream {
 pub fn user_dirs(studio: &str, game: &str) -> Result<UserDirs, PlatformError>;  // config, data, logs
 pub fn show_error_dialog(title: &str, message: &str);
 pub fn os_description() -> String;  // one line, for crash reports: system, its version where known, architecture
+pub fn program_load_address() -> Option<usize>;  // where the program's file starts in memory, for crash reports; Linux only so far
 pub fn precise_sleep(until: std::time::Instant);
 pub fn create_headless_gl() -> Result<HeadlessGl, PlatformError>;               // tests/goldens; HeadlessGl: GlContext, !Send, !Sync
 impl HeadlessGl {
@@ -496,6 +497,18 @@ it requires `unsafe impl GlobalAlloc`.
   `Pop!_OS 24.04 LTS (Linux 7.2.15-76070215-generic, x86_64)`. On Windows
   and macOS it gives the system's name and the architecture only, until
   M1.5 and M1.6 read their versions (ADR-0071).
+- `program_load_address` gives the address where the file holding the
+  engine's code starts in memory, which changes at every launch (address
+  space layout randomization, ASLR). A crash report gives it, so that
+  `cargo xtask symbolicate` can turn the backtrace's addresses into offsets
+  in the program's file (ADR-0096: crash reports carry the load address and
+  the full backtrace). On Linux it reads `/proc/self/maps`: the mapping
+  that holds its own code names the file, by device and inode, and the
+  load address is the start of that file's last mapping of offset 0 at or
+  below the code. "Last", because std maps the program's file again,
+  read-only, to read its symbols for a backtrace, and that mapping is
+  never between the program's start and its code. On Windows it returns `None` until M11.3, and on macOS
+  until M1.6.
 
 ## Tests
 

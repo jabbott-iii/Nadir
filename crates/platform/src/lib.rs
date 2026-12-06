@@ -147,6 +147,9 @@
 //! - [`os_description`] names the system and the processor's architecture
 //!   on one line, for crash reports: on Linux the distribution and the
 //!   kernel's version too.
+//! - [`program_load_address`] says where the program's file starts in
+//!   memory, so that a crash report's addresses can be looked up in the
+//!   program's symbols later: on Linux only, so far.
 //! - [`precise_sleep`] blocks until an [`Instant`](std::time::Instant), for
 //!   a frame limiter. It sleeps, then spins through the last millisecond,
 //!   and never returns early.
@@ -382,7 +385,7 @@ pub use gamepad::{GamepadFamily, GamepadId, GamepadState};
 pub use gpu::{GlContext, GlContextId, GpuSurface, HeadlessGl, create_headless_gl};
 pub use paths::{UserDirs, user_dirs};
 pub use sleep::precise_sleep;
-pub use system::os_description;
+pub use system::{os_description, program_load_address};
 
 #[cfg(target_os = "linux")]
 use linux::Backend;

@@ -9952,3 +9952,136 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:**
   - the crates reach 1.0, when a break needs a major version;
   - or the crates stop sharing one version.
+
+## ADR-0096 — Crash reports give the program's load address and the backtrace in full; `cargo xtask dist` keeps Linux's symbols in a release archive, read by `cargo xtask symbolicate` with binutils' `addr2line`; M11.3 split, with macOS's part moved to M1.6
+
+- **Status:** Accepted: the user chose its four open points on
+  2026-12-06 (listed in the context), and accepted the rest on 2026-12-06
+- **Date:** 2026-12-06
+- **Context:**
+  - M11.3 asks for Windows minidumps, symbols archived per build hash, and
+    `xtask symbolicate <report>` "using external tools".
+    `docs/05-release.md` named `llvm-symbolizer` for Linux, `atos` for
+    macOS and WinDbg or `cdb` for Windows minidumps, and asked that each
+    tool's availability be checked when the task is built.
+  - A crash report's backtrace was `Backtrace::force_capture()` in std's
+    short form (ADR-0071). That form prints a frame whose symbol std
+    cannot find as `<unknown>`, with no address, and never prints
+    addresses. `cargo build --release`, which `cargo xtask dist` runs,
+    keeps no debug information (cargo strips it when `debug` is off), so
+    a released program's frames have names but no files or lines, and no
+    tool can look them up later.
+  - Checked on 2026-12-06 on the agent's machine (Pop!_OS 24.04, x86_64):
+    - `llvm-symbolizer` is not installed, and the toolchain's
+      `llvm-tools` component (Rust 1.100.0) has none;
+    - binutils 2.42's `addr2line` is installed. Given a release build
+      with `debug = "line-tables-only"`, it named the function, file and
+      line of addresses printed by a copy stripped with
+      `objcopy --strip-debug`, once each address was made an offset from
+      the program's load address, read from `/proc/self/maps`;
+    - with `split-debuginfo = "packed"`, the plan in
+      `docs/05-release.md`, the program keeps its line tables, and the
+      `.dwp` beside it cannot be read without them.
+  - Nothing sets `NADIR_BUILD_HASH` until M11.1 (ADR-0071, the user's
+    choice), so no build hash exists to file symbols under.
+  - M11.3 touched nadir-sys, nadir-platform, the facade, xtask, the
+    sandbox and the release build: more than the three crates that
+    `CLAUDE.md` gives a task before it counts as scoped wrong.
+- **Decision** (the user chose the split, `addr2line`, the version and
+  target as the key, and macOS's part in M1.6, on 2026-12-06):
+  - **The split:** a new task, M11.9, does the work Linux can check end
+    to end: everything below. M11.3 keeps the Windows minidumps and
+    Windows's part of symbolication: `program_load_address` from
+    `GetModuleHandleW(NULL)`, the `.pdb`s in the symbols archive, and
+    `cdb` in `symbolicate`, for reports and `.dmp` files. M1.6 takes
+    macOS's part: `program_load_address` from `_dyld_get_image_header`,
+    the `.dSYM`s, and `atos`. M11.8 waits for M11.9 too.
+  - **The report:** a `Program:` line after `Thread:` gives the program's
+    file name, its target as `<arch>-<os>` (`std::env::consts`), and its
+    load address: `Program: sandbox, x86_64-linux, loaded at
+    0x5e48d247c000`, or `loaded at an unknown address` where the system
+    does not say. The file name stands alone, without its folder, which
+    can hold the player's user name. The backtrace is std's full form
+    (`{:#}`, what `RUST_BACKTRACE=full` prints): every frame, each with
+    its address.
+  - **`nadir_platform::program_load_address()`:** the address of the
+    first byte of the running program's file in memory. On Linux it reads
+    `/proc/self/maps`: the mapping that holds this function's code names
+    the program's file; the load address is the start of that file's
+    mapping of offset 0, the last such at or below the code. It needs no
+    `unsafe`. It returns `None` on Windows until M11.3, and on macOS until
+    M1.6. The facade reads it once, when `App::run` sets the panic hook.
+  - **The symbols archive:** `cargo xtask dist` on Linux builds with
+    `debug = "line-tables-only"` (through `--config`, for its build
+    only), lays out copies of the programs stripped with
+    `objcopy --strip-debug`, and packs the programs as built into
+    `nadir-<version>-<triple>-symbols.tar.gz`, beside the release's
+    archive, with a `README.txt`. Its version and target are its key,
+    until M11.1's hash. The release workflow uploads every file of
+    `target/dist`, so each release publishes it.
+  - **`cargo xtask symbolicate REPORT [--symbols DIR]`:**
+    - reads the report's engine version, `Program:` line and backtrace;
+    - finds `nadir-<version>-<triple>-symbols.tar.gz` in `DIR`
+      (`target/dist` if not given), and unpacks it with `tar` into
+      `target/symbolicate`;
+    - refuses a program that is not position-independent (ELF type
+      `ET_DYN`), as its offsets would not be its addresses;
+    - runs `addr2line -a -f -i -C` once, over each frame's address less
+      the load address, less one (as std does, to name the call rather
+      than the instruction after it);
+    - and prints the report with the functions, files and lines below
+      each frame, inlined calls included. A frame of another library
+      resolves to nothing, and stays as it is.
+    - It refuses a report of Windows (until M11.3) or macOS (until M1.6),
+      or one whose load address is unknown, saying why.
+  - **The tools:** binutils' `addr2line` and `objcopy` join the OS tools
+    that `xtask` runs (`docs/02-dependency-policy.md`).
+- **Consequences:**
+  - Good:
+    - A released Linux program's report maps to its functions, files and
+      lines, inlined calls included, with the symbols its release
+      published.
+    - The shipped programs carry no debug information, as before.
+    - No new `unsafe`.
+    - binutils is the package whose linker Rust's Linux targets already
+      need, so the tools are there wherever the programs are built.
+  - Bad:
+    - The full backtrace is longer than the short one: it keeps std's
+      frames before and after the game's, and names keep their hashes
+      (`std[c60ef17cbf7de79f]::…`).
+    - A report from a build that `dist` did not make has no archive to
+      read.
+    - Local `dist` builds of one version and target overwrite each
+      other's symbols. Releases do not, as a version is tagged once.
+    - Each Linux release gains an archive of symbols, and `dist` builds
+      take longer, as every crate is compiled with line tables. On
+      x86_64 Linux at 0.5.0 (2026-12-06), the archive is 8.7 MB, holding
+      the sandbox at 20.9 MB and the cook at 12.3 MB unstripped, while
+      the shipped copies are 4.2 MB and 2.0 MB, and the game's archive
+      3.3 MB.
+  - Follow-up: M11.3 (Windows), M1.6 (macOS), and M11.1, whose hash would
+    key the archive better than the version.
+- **Alternatives considered:**
+  - `llvm-symbolizer`, the spec's choice: it reads PDB and dSYM files
+    too, so one tool could serve all three systems; but it needs LLVM
+    installed apart from Rust and the system.
+  - Shipping the line tables in the programs: reports would name files
+    and lines with no tool at all, but every program would grow, and
+    carry the build machine's paths.
+  - `split-debuginfo = "packed"`: the `.dwp` cannot be read without the
+    program's own line tables.
+  - The short backtrace plus a list of addresses: two copies of every
+    frame.
+  - The program's end address in the report too: on aarch64, segments
+    aligned to 64 KiB can leave gaps between the program's mappings, so
+    its memory is not one span, and frames of other libraries resolve to
+    nothing anyway.
+  - `dist` setting `NADIR_BUILD_HASH` now: reverses the user's choice in
+    ADR-0071.
+  - A DWARF reader in xtask: far more code than calling a tool that every
+    Linux toolchain has.
+- **Revisit when:**
+  - a released program's report does not symbolicate with its archive;
+  - binutils' `addr2line` cannot read the debug information a new Rust
+    writes;
+  - or M11.1 sets the build hash.

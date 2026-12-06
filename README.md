@@ -45,7 +45,9 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
     through the save's level, finding the level's entities again by the
     ids the cook gives them;
   - crash reports: every panic writes a report into the game's data
-    folder, and the next launch tells the player;
+    folder, and the next launch tells the player; on Linux,
+    `cargo xtask symbolicate` names a report's frames from the symbols
+    that `cargo xtask dist` keeps beside the release's stripped programs;
   - assets loaded on worker threads;
   - an offline cook that packs PNG images, Aseprite exports and bitmap fonts
     into atlases, and turns LDtk levels into level files, which the game

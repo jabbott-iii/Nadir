@@ -515,6 +515,15 @@ loop on Linux, Windows and macOS. No GPU yet.
     - `cargo dev --debug-panic`: the report in
       `~/Library/Application Support/Sandbox/crashes`, its alert once the
       window has closed, and the notice at the next launch.
+  - ⏳ needs macOS (moved from M11.3 on 2026-12-06, the user's choice,
+    ADR-0096), to write and run there, once M11.9 is ticked:
+    - `program_load_address` from `_dyld_get_image_header(0)`, in place
+      of `None`;
+    - `cargo xtask dist` building the programs with line tables, and
+      keeping their `.dSYM`s in the symbols archive;
+    - `cargo xtask symbolicate` reading a macOS report with
+      `atos -o <dSYM> -l <load address>`, checked on a `--debug-panic`
+      report from a release build.
   - Note: written on Linux on 2026-10-17, without a macOS target or SDK
     headers. A copy of the workspace with the OS `cfg`s swapped compiled the
     macOS code on Linux, on its x86_64 path only (the arm64 `BOOL` and the
@@ -6728,7 +6737,58 @@ by the batched sprite renderer.
     packages and the approved store upload to it, and signs the engine's
     archives too.
 
+- [x] **M11.9 — platform, facade and xtask: symbols and `xtask symbolicate` (Linux)**
+  - Note (2026-12-06): built as ADR-0096 describes. The load address is
+    the start of the last mapping of offset 0, at or below the code, of
+    the file that holds `program_load_address`'s own code, named by
+    device and inode: std maps the program again, read-only, to read its
+    symbols for a backtrace. `symbolicate` looks each frame up at its
+    address less the load address, less 1, since a return address points
+    past its call, and prints `addr2line`'s lines under the report's.
+  - Note (2026-12-06): checked end to end on x86_64 Linux: the sandbox,
+    built in release with `dev` and line tables, stripped by `objcopy`,
+    run with `--debug-panic`; `cargo xtask symbolicate` found 21 of the
+    report's 24 frames, `sandbox::debug_panic` at
+    `games/sandbox/src/main.rs:976` among them, with the calls inlined
+    into it. The same report with its load address unknown, or as from
+    Windows, was refused, saying why. Sizes at 0.5.0: the symbols archive
+    8.7 MB; the sandbox 20.9 MB unstripped, 4.2 MB shipped.
+  - Note (for M11.3 and M1.6): `Target::symbols_task` in
+    `xtask/src/dist.rs`, `Report::parse` in `xtask/src/symbolicate.rs`
+    and `load_address` in `crates/platform/src/system.rs` name the task
+    that builds each OS's part; each OS's task replaces its `None` or
+    refusal there.
+  - Split from M11.3 on 2026-12-06 (ADR-0096), the user's choice: the
+    symbols first, in a task that Linux can check end to end. M11.3 keeps
+    the Windows minidumps and Windows's part of this task, and M1.6 takes
+    macOS's.
+  - Depends: M9.6
+  - Do:
+    - `nadir_platform::program_load_address`, on Linux from
+      `/proc/self/maps` (`docs/subsystems/sys-and-platform.md`);
+    - the report's `Program:` line and its backtrace in full, with each
+      frame's address (`docs/05-release.md`, "Crash reporting");
+    - `cargo xtask dist` on Linux: its programs built with line tables,
+      shipped stripped with `objcopy`, and kept as built in
+      `nadir-<version>-<triple>-symbols.tar.gz`;
+    - `cargo xtask symbolicate REPORT [--symbols DIR]` over binutils'
+      `addr2line` ("Symbolication").
+  - Accept: a panic in a stripped program built as `dist` builds gives a
+    report whose game frames `cargo xtask symbolicate` names with their
+    functions, files and lines, from the symbols archive; a report of
+    Windows or macOS, or with no load address, is refused, saying why.
+  - Verify: `cargo test -p nadir-platform -p nadir_engine -p xtask`;
+    `cargo xtask dist`; the sandbox built in release with `dev` as `dist`
+    builds, stripped, and run with `--debug-panic`, then
+    `cargo xtask symbolicate` on its report (manual)
+
 - [ ] **M11.3 — Windows minidumps, symbol archiving, `xtask symbolicate`**
+  - Note (2026-12-06, ADR-0096, the user's choice): split. M11.9 takes the
+    symbols and `symbolicate` for Linux: the report's `Program:` line and
+    full backtrace, `nadir_platform::program_load_address`, the symbols
+    archive that `cargo xtask dist` packs, and `addr2line`. macOS's part
+    moved to M1.6. This task keeps the minidumps and Windows's part of
+    symbolication, and now waits for M11.9.
   - Note (from M9.6, ADR-0071): a panic's report is `crashes/<stamp>.txt`
     in the data folder (`crates/engine/src/crash.rs`), named in
     `crashes/unseen.txt`, which the next launch tells of. A dump named
@@ -6736,13 +6796,22 @@ by the batched sprite renderer.
     the notice speaks of crash reports; widen both for dumps. A report's
     backtrace has the build's version and `NADIR_BUILD_HASH` (M11.1's note)
     above it, for `symbolicate` to find the symbols by.
-  - Depends: M9.6
-  - Do: `SetUnhandledExceptionFilter` → `MiniDumpWriteDump`; archive symbols
-    per build hash; `xtask symbolicate <report>` using external tools.
-  - Accept: a forced native crash on Windows writes a `.dmp`; a panic report
-    symbolicates on each OS (manual).
+  - Depends: M9.6, M11.9
+  - Do:
+    - `SetUnhandledExceptionFilter` → `MiniDumpWriteDump`, from
+      `dbghelp.dll` loaded out of the system's folder
+      (`docs/02-dependency-policy.md`), into `crashes/<ts>.dmp`, named in
+      `unseen.txt`;
+    - `program_load_address` on Windows (`GetModuleHandleW(NULL)`);
+    - `cargo xtask dist` on Windows: the programs built with line tables,
+      and their `.pdb`s in the symbols archive;
+    - `cargo xtask symbolicate` reading a Windows report, and a `.dmp`,
+      with `cdb` (Debugging Tools for Windows).
+  - Accept: a forced native crash on Windows writes a `.dmp`, which the
+    next launch tells of; a Windows panic report and a `.dmp` symbolicate
+    with the release's symbols archive (manual).
   - Verify: on Windows: forced crash (manual); `cargo xtask symbolicate` on
-    a sample report
+    a sample report and dump
 
 - [ ] **M11.4 — `--smoke-test` mode and the release smoke step**
   - Depends: M11.1
@@ -6788,7 +6857,7 @@ by the batched sprite renderer.
   - Verify: `cargo doc --workspace --no-deps`
 
 - [ ] **M11.8 — release-candidate dry run**
-  - Depends: M11.2–M11.7
+  - Depends: M11.2–M11.7, M11.9
   - Do: work through the full release checklist in `docs/05-release.md`.
   - Accept: every checklist item is checked, with evidence linked.
   - Verify: the completed checklist (human sign-off)

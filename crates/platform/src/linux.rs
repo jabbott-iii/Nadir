@@ -21,6 +21,7 @@ mod egl;
 mod evdev;
 mod keymap;
 mod library;
+mod maps;
 mod os_release;
 mod x11;
 mod xdg;
@@ -28,6 +29,7 @@ mod xresources;
 
 pub(crate) use egl::Headless;
 pub(crate) use evdev::Gamepads;
+pub(crate) use maps::program_load_address;
 pub(crate) use os_release::os_description;
 pub(crate) use x11::Backend;
 pub(crate) use xdg::user_dirs;

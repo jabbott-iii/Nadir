@@ -49,7 +49,9 @@ Built today:
   is lost.
 - `user_dirs`, the folders for settings, saves and logs; `show_error_dialog`;
   `os_description`, the system on one line (on Linux with the distribution
-  and the kernel's version); `precise_sleep`, for a frame limiter.
+  and the kernel's version); `program_load_address`, where the program is
+  in memory, for crash reports (Linux only so far); `precise_sleep`, for a
+  frame limiter.
 - With the `dev` feature, an allocation counter.
 
 Not yet: OpenGL on macOS (roadmap task M2.7), audio

@@ -17,8 +17,13 @@
 //! on each of the six targets and publishes what it writes (ADR-0036).
 //!
 //! 1. Cooks `assets/` into `target/cooked`, as `cargo xtask cook` does,
-//!    and builds `nadir-cook` and the sandbox in release, `--locked`.
-//! 2. Lays out `nadir-<version>-<target>/`: the two executables, the
+//!    and builds `nadir-cook` and the sandbox in release, `--locked`. On
+//!    Linux every crate is built with line tables (`debug =
+//!    "line-tables-only"`), the debug information that maps the code to its
+//!    source's files and lines, for the symbols (step 6).
+//! 2. Lays out `nadir-<version>-<target>/`: the two executables (on Linux
+//!    copies stripped of their debug information with binutils'
+//!    `objcopy --strip-debug`, which moves none of their code), the
 //!    sandbox's cooked assets, the pack `game.kpak`, in `assets/` beside it,
 //!    where it reads them (ADR-0033, ADR-0041), a `README.txt`, and the
 //!    `LICENSE` and `NOTICE`. On macOS the sandbox shows an empty window
@@ -37,6 +42,12 @@
 //!    [`SANDBOX_DEB`] with `dpkg-deb`. `dpkg-shlibdeps` finds the packages
 //!    of the libraries each executable links; the sandbox also depends on
 //!    those it loads when it runs: X11, EGL, OpenGL and ALSA's libasound.
+//! 6. On Linux, packs the two executables as they were built, with their
+//!    line tables, and a `README.txt`, into
+//!    `nadir-<version>-<target>-symbols.tar.gz`: the symbols that
+//!    `cargo xtask symbolicate` reads a crash report's frames with
+//!    (ADR-0096). Windows keeps its programs' symbols from roadmap M11.3,
+//!    and macOS from M1.6 ([`Target::symbols_task`]).
 //!
 //! On Windows the executables link the C runtime statically
 //! (`.cargo/config.toml`), so that they need no Visual C++
@@ -77,6 +88,10 @@ const BUILD: &[&str] = &[
 ];
 
 /// What the sandbox says when asked for the scene `none`.
+/// What [`BUILD`] adds where the release keeps the programs' symbols: the
+/// line tables, for this build alone.
+const LINE_TABLES: &[&str] = &["--config", "profile.release.debug=\"line-tables-only\""];
+
 const NO_SCENE: &str = "there is no scene `none`";
 
 /// The libraries the sandbox loads when it runs, by their Debian
@@ -148,11 +163,13 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
         out,
         &format!("{} for {}", release.version, release.target.triple),
     )?;
+    let target = &release.target;
     cargo::run(root, &crate::cook_command(false))?;
-    let messages = cargo::capture(root, BUILD)?;
+    let build = build_command(target);
+    let messages = cargo::capture(root, &build)?;
     let built = |name: &str| {
         site::executable(&messages, name).ok_or_else(|| Error::UnexpectedOutput {
-            command: cargo::display(BUILD),
+            command: cargo::display(&build),
             detail: format!("no executable named `{name}` among the artifacts"),
         })
     };
@@ -163,9 +180,21 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
     let stem = release.stem();
     let dir = work.join(&stem);
     site::make_dir(&dir)?;
-    let target = &release.target;
-    site::copy(&cook, &dir.join(target.executable("nadir-cook")))?;
-    site::copy(&sandbox, &dir.join(target.executable("sandbox")))?;
+    let symbols = target
+        .symbols_task()
+        .is_none()
+        .then(|| work.join(release.symbols_stem()));
+    for (program, name) in [(&cook, "nadir-cook"), (&sandbox, "sandbox")] {
+        let file = target.executable(name);
+        match &symbols {
+            Some(folder) => {
+                site::make_dir(folder)?;
+                site::copy(program, &folder.join(&file))?;
+                strip(program, &dir.join(&file))?;
+            }
+            None => site::copy(program, &dir.join(&file))?,
+        }
+    }
     site::copy_pack(&root.join(COOKED), &dir.join("assets"))?;
     site::copy(&root.join("LICENSE"), &dir.join("LICENSE"))?;
     site::copy(&root.join("NOTICE"), &dir.join("NOTICE"))?;
@@ -180,6 +209,13 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
     smoke(root, &dir, &work, &release)?;
 
     let mut written = vec![pack(&work, &stem, &output, target)?];
+    if let Some(folder) = &symbols {
+        site::write(
+            &folder.join("README.txt"),
+            symbols_readme(&release).as_bytes(),
+        )?;
+        written.push(pack(&work, &release.symbols_stem(), &output, target)?);
+    }
     if target.os == Os::Linux {
         for deb in [COOK_DEB, SANDBOX_DEB] {
             written.push(debian(&deb, &dir, &work, &output, &release)?);
@@ -205,6 +241,34 @@ impl Release {
     fn stem(&self) -> String {
         format!("nadir-{}-{}", self.version, self.target.triple)
     }
+
+    /// The name of the symbols' folder and archive, without an extension:
+    /// [`Release::stem`]'s, then `-symbols`.
+    fn symbols_stem(&self) -> String {
+        format!("{}-symbols", self.stem())
+    }
+}
+
+/// The cargo arguments that build the release's programs for `target`:
+/// [`BUILD`], with [`LINE_TABLES`] where the release keeps their symbols.
+fn build_command(target: &Target) -> Vec<&'static str> {
+    let mut command = BUILD.to_vec();
+    if target.symbols_task().is_none() {
+        command.extend(LINE_TABLES);
+    }
+    command
+}
+
+/// Copies the program `from` to `to` without its debug information, with
+/// binutils' `objcopy`. Its code, and the names of its functions, stay as
+/// they were, at the same addresses.
+fn strip(from: &Path, to: &Path) -> Result<(), Error> {
+    site::run(
+        Command::new("objcopy")
+            .arg("--strip-debug")
+            .arg(from)
+            .arg(to),
+    )
 }
 
 /// Reads the release from the workspace at `root`: the facade's version
@@ -334,6 +398,18 @@ impl Target {
         }
     }
 
+    /// The roadmap task that keeps this target's symbols, if the release
+    /// does not yet: Linux keeps its programs as built (ADR-0096), Windows
+    /// will keep their `.pdb`s with M11.3, and macOS their `.dSYM`s with
+    /// M1.6.
+    fn symbols_task(&self) -> Option<&'static str> {
+        match self.os {
+            Os::Linux => None,
+            Os::Windows => Some("M11.3"),
+            Os::Mac => Some("M1.6"),
+        }
+    }
+
     /// The Debian architecture.
     fn debian_arch(&self) -> &'static str {
         match self.arch {
@@ -442,6 +518,38 @@ Licensed under the Apache License 2.0: see LICENSE and NOTICE.
         underline = "=".repeat("Nadir ".len() + release.version.len()),
         homepage = release.about.homepage.as_deref().unwrap_or_default(),
         platform = target.platform(),
+        repository = release.about.repository.as_deref().unwrap_or_default(),
+    )
+}
+
+/// The `README.txt` of the symbols archive of `release`.
+fn symbols_readme(release: &Release) -> String {
+    let title = format!("Nadir {}: symbols", release.version);
+    format!(
+        "\
+{title}
+{underline}
+
+This archive holds the programs of {stem}
+as they were built, with their line tables: the debug information that
+maps their code to the files and lines of their source. The programs
+that the release ships are the same, without it.
+
+A crash report of the sandbox gives the address of each frame of its
+backtrace, and where its program was loaded. With binutils installed,
+in a clone of the engine's repository at {repository},
+put this archive in a folder and run:
+
+    cargo xtask symbolicate REPORT --symbols FOLDER
+
+It prints the report with the function, file and line of each frame
+of the program.
+
+Licensed under the Apache License 2.0: see LICENSE and NOTICE in
+{stem}.
+",
+        underline = "=".repeat(title.len()),
+        stem = release.stem(),
         repository = release.about.repository.as_deref().unwrap_or_default(),
     )
 }
@@ -852,6 +960,48 @@ mod tests {
     fn the_archive_is_named_for_the_version_and_target() {
         let release = release("aarch64-pc-windows-msvc", "0.2.0-rc.1");
         assert_eq!(release.stem(), "nadir-0.2.0-rc.1-aarch64-pc-windows-msvc");
+        assert_eq!(
+            release.symbols_stem(),
+            "nadir-0.2.0-rc.1-aarch64-pc-windows-msvc-symbols"
+        );
+    }
+
+    /// Linux builds with line tables and keeps its symbols; Windows and macOS
+    /// build as before, until their tasks.
+    #[test]
+    fn only_linux_keeps_its_symbols_so_far() {
+        let mut with_line_tables = BUILD.to_vec();
+        with_line_tables.extend(["--config", "profile.release.debug=\"line-tables-only\""]);
+        for (triple, task, command) in [
+            ("x86_64-unknown-linux-gnu", None, with_line_tables.clone()),
+            ("aarch64-unknown-linux-gnu", None, with_line_tables),
+            ("x86_64-pc-windows-msvc", Some("M11.3"), BUILD.to_vec()),
+            ("aarch64-pc-windows-msvc", Some("M11.3"), BUILD.to_vec()),
+            ("x86_64-apple-darwin", Some("M1.6"), BUILD.to_vec()),
+            ("aarch64-apple-darwin", Some("M1.6"), BUILD.to_vec()),
+        ] {
+            let target = Target::parse(triple).unwrap();
+            assert_eq!(target.symbols_task(), task, "{triple}");
+            assert_eq!(build_command(&target), command, "{triple}");
+        }
+    }
+
+    #[test]
+    fn the_symbols_readme_says_what_they_are_and_how_to_read_a_report_with_them() {
+        let text = symbols_readme(&release("x86_64-unknown-linux-gnu", "0.5.0"));
+        assert!(
+            text.starts_with("Nadir 0.5.0: symbols\n====================\n\n"),
+            "{text}"
+        );
+        for line in [
+            "This archive holds the programs of nadir-0.5.0-x86_64-unknown-linux-gnu\nas they were \
+             built, with their line tables:",
+            "in a clone of the engine's repository at https://github.com/jabbott-iii/Nadir,\n",
+            "\n    cargo xtask symbolicate REPORT --symbols FOLDER\n\n",
+            "see LICENSE and NOTICE in\nnadir-0.5.0-x86_64-unknown-linux-gnu.\n",
+        ] {
+            assert!(text.contains(line), "{line:?} in:\n{text}");
+        }
     }
 
     #[test]

@@ -723,8 +723,13 @@ box on Windows or an alert on macOS.
 before it, which runs first. Every panic from then on, on any thread,
 writes a crash report into `crashes` in the game's data folder, on Linux
 `~/.local/share/<game>/crashes`, named after the time: the panic's
-message and place, a backtrace, the engine's version, the system, the
-GPU, and the log's last 200 records. A panic that ends `App::run` is
+message and place, the backtrace in full, with each frame's address, the
+engine's version, the program with its target and the address it was
+loaded at (on Linux; Windows and macOS say it is unknown, for now), the
+system, the GPU, and the log's last 200 records. The load address lets
+a tool find each frame in the program's symbols, as
+`cargo xtask symbolicate`, in Nadir's repository, does for the stripped
+programs of Nadir's Linux releases. A panic that ends `App::run` is
 shown to the player once the window has closed, with where its report
 is, and the next launch tells the player of the reports written since the
 last. A panic in the game's setup, before `App::run`, gets no report.

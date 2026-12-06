@@ -36,6 +36,7 @@ mod layers;
 mod metadata;
 mod release_no_dev;
 mod site;
+mod symbolicate;
 mod unsafe_audit;
 mod watch;
 mod workflows;
@@ -88,6 +89,7 @@ fn run(mut args: Args, root: &Path, out: &mut dyn Write) -> Result<bool, Error> 
         "golden" => return golden::command(args, root, out),
         "site" => return site::command(args, root, out),
         "dist" => return dist::command(args, root, out),
+        "symbolicate" => return symbolicate::command(args, root, out),
         "bench" => {
             let filter = args.finish().map_err(usage)?;
             cargo::run(root, &bench_command(&filter))?;
@@ -233,6 +235,10 @@ fn usage() -> String {
         (
             "dist",
             "Build this machine's release files into target/dist, or [--out DIR]: archive, .debs",
+        ),
+        (
+            "symbolicate",
+            "Print a crash report with its frames' functions, files and lines: REPORT, [--symbols DIR]",
         ),
     ]);
     for (name, about) in commands {

@@ -26,6 +26,7 @@
 
 use std::backtrace::Backtrace;
 use std::cell::RefCell;
+use std::env::{self, consts};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -37,7 +38,10 @@ use std::time::SystemTime;
 
 use nadir_core::civil::DateTime;
 use nadir_core::log::{self, error, warn};
-use nadir_platform::{os_description, show_error_dialog, show_error_dialog_with_folder, user_dirs};
+use nadir_platform::{
+    os_description, program_load_address, show_error_dialog, show_error_dialog_with_folder,
+    user_dirs,
+};
 
 use crate::Config;
 
@@ -87,6 +91,9 @@ struct Context {
     game: String,
     /// The system ([`os_description`]).
     os: String,
+    /// The program: its file's name, its target and its load address
+    /// ([`describe_program`]).
+    program: String,
     /// The GPU, once the device is made ([`set_gpu`]).
     gpu: String,
 }
@@ -103,8 +110,34 @@ pub(crate) fn install(config: &Config) {
         folder,
         game: format!("{}, by {}", config.game, config.studio),
         os: os_description(),
+        program: this_program(),
         gpu: "not known: there was no GPU device yet".to_string(),
     });
+}
+
+/// What a report says of this program ([`describe_program`]).
+fn this_program() -> String {
+    let exe = env::current_exe().ok();
+    let name = exe
+        .as_deref()
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy());
+    describe_program(name.as_deref(), program_load_address())
+}
+
+/// What a report says of the program named `name`, loaded at
+/// `load_address`: its file's name, without the folder, which can hold the
+/// player's user name; its target, as the processor's architecture and the
+/// system (`x86_64-linux`); and the load address, for `cargo xtask
+/// symbolicate` to make each frame's address an offset into the file
+/// (`docs/05-release.md`, "Symbolication").
+fn describe_program(name: Option<&str>, load_address: Option<usize>) -> String {
+    let name = name.unwrap_or("an unknown program");
+    let target = format!("{}-{}", consts::ARCH, consts::OS);
+    match load_address {
+        Some(address) => format!("{name}, {target}, loaded at {address:#x}"),
+        None => format!("{name}, {target}, loaded at an unknown address"),
+    }
 }
 
 fn install_context(context: Context) {
@@ -265,7 +298,9 @@ impl Report {
                 .payload_as_str()
                 .unwrap_or("(a payload that is not text)")
                 .to_string(),
-            backtrace: Backtrace::force_capture().to_string(),
+            // In full, as `RUST_BACKTRACE=full` prints it: every frame, each
+            // with its address, which `cargo xtask symbolicate` looks up.
+            backtrace: format!("{:#}", Backtrace::force_capture()),
             log: log::tail(LOG_RECORDS),
         }
     }
@@ -322,6 +357,7 @@ impl Report {
         writeln!(f, "System:  {}", self.context.os)?;
         writeln!(f, "GPU:     {}", self.context.gpu)?;
         writeln!(f, "Thread:  {}", self.thread)?;
+        writeln!(f, "Program: {}", self.context.program)?;
         writeln!(f)?;
         writeln!(f, "The panic, at {}:", self.location)?;
         writeln!(f, "{}", self.message)?;
@@ -473,8 +509,26 @@ mod tests {
             folder: Ok(folder.to_path_buf()),
             game: "Test, by Nadir".to_string(),
             os: os_description(),
+            program: this_program(),
             gpu: "not known: there was no GPU device yet".to_string(),
         }
+    }
+
+    #[test]
+    fn the_program_is_its_name_its_target_and_its_load_address() {
+        let target = format!("{}-{}", consts::ARCH, consts::OS);
+        assert_eq!(
+            describe_program(Some("sandbox"), Some(0x5e48_d247_c000)),
+            format!("sandbox, {target}, loaded at 0x5e48d247c000")
+        );
+        assert_eq!(
+            describe_program(Some("sandbox.exe"), None),
+            format!("sandbox.exe, {target}, loaded at an unknown address")
+        );
+        assert_eq!(
+            describe_program(None, Some(0x1000)),
+            format!("an unknown program, {target}, loaded at 0x1000")
+        );
     }
 
     #[test]
@@ -484,6 +538,7 @@ mod tests {
                 folder: Err("no folder".to_string()),
                 game: "Sandbox, by Nadir".to_string(),
                 os: "Pop!_OS 24.04 LTS (Linux 7.2.15-generic, x86_64)".to_string(),
+                program: "sandbox, x86_64-linux, loaded at 0x5e48d247c000".to_string(),
                 gpu: "llvmpipe, by Mesa; OpenGL 4.5".to_string(),
             },
             time: DateTime::from_system_time(time()),
@@ -511,6 +566,7 @@ mod tests {
                  System:  Pop!_OS 24.04 LTS (Linux 7.2.15-generic, x86_64)\n\
                  GPU:     llvmpipe, by Mesa; OpenGL 4.5\n\
                  Thread:  main\n\
+                 Program: sandbox, x86_64-linux, loaded at 0x5e48d247c000\n\
                  \n\
                  The panic, at src/main.rs:12:5:\n\
                  it broke\n\
@@ -736,6 +792,23 @@ mod tests {
         let names: Vec<&str> = unseen.lines().collect();
         assert_eq!(names.len(), 3, "{unseen}");
         let reports: Vec<String> = names.iter().map(|name| read(&folder.join(name))).collect();
+        // The test program, by its file's name, where the platform told the
+        // child it was loaded: each process is loaded at an address of its
+        // own.
+        let exe = env::current_exe().expect("the test binary");
+        let name = exe
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a name");
+        let loaded = read(&folder.join("loaded.txt"));
+        if consts::OS == "linux" {
+            assert!(loaded.starts_with("0x"), "{loaded}");
+        }
+        let program = format!(
+            "\nProgram: {name}, {}-{}, loaded at {loaded}\n\n",
+            consts::ARCH,
+            consts::OS
+        );
         for (report, thread, message) in [
             (
                 &reports[0],
@@ -752,6 +825,7 @@ mod tests {
                 &format!("System:  {}\n", os_description()),
                 "GPU:     a test GPU\n",
                 thread,
+                &program,
                 &format!("The panic, at {}:", file!()),
                 &format!(":\n{message}\n\nBacktrace:\n"),
                 // The backtrace names the function that panicked.
@@ -761,6 +835,13 @@ mod tests {
             ] {
                 assert!(report.contains(expected), "{expected:?} in:\n{report}");
             }
+            // The backtrace is in full: the function that panicked is a frame
+            // with its address.
+            let frame = report
+                .lines()
+                .find(|line| line.contains("panic_in_child") && line.contains(" - "))
+                .unwrap_or_else(|| panic!("no frame of `panic_in_child` in:\n{report}"));
+            assert!(frame_address(frame).is_some(), "{frame}");
         }
         // The second's log has the first panic in it.
         assert!(
@@ -801,6 +882,31 @@ mod tests {
         fs::remove_dir_all(&folder).expect("remove the test folder");
     }
 
+    /// The address of a frame of a full backtrace, as `   7:     0x5e48d24930cf
+    /// - name` gives it, or `None` if `line` is not such a frame.
+    fn frame_address(line: &str) -> Option<u64> {
+        let (number, rest) = line.trim_start().split_once(':')?;
+        number.parse::<u32>().ok()?;
+        let (address, _name) = rest.trim_start().split_once(" - ")?;
+        u64::from_str_radix(address.strip_prefix("0x")?, 16).ok()
+    }
+
+    #[test]
+    fn a_frame_of_a_full_backtrace_has_an_address() {
+        assert_eq!(
+            frame_address("   7:     0x5e48d24930cf - main[9709fde24f18f7b2]::inner"),
+            Some(0x5e48_d249_30cf)
+        );
+        for line in [
+            "   7: main::inner",
+            "   x:     0x5e48 - a",
+            "   7:     5e48 - a",
+            "",
+        ] {
+            assert_eq!(frame_address(line), None, "{line}");
+        }
+    }
+
     /// What the child process does (see [`a_panic_writes_a_complete_report`]).
     fn panic_in_child(folder: &Path) {
         log::set_stderr(false);
@@ -824,6 +930,11 @@ mod tests {
         });
         install_context(context(folder));
         set_gpu("a test GPU".to_string());
+        let loaded = program_load_address().map_or_else(
+            || "an unknown address".to_string(),
+            |address| format!("{address:#x}"),
+        );
+        fs::write(folder.join("loaded.txt"), loaded).expect("write the load address");
         nadir_core::log::info!("before the panics");
         // Nothing was told of on this thread yet.
         assert_eq!(panic_notice(), "The game crashed.");

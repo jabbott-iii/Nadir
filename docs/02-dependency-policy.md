@@ -18,7 +18,7 @@ from outside the workspace" below, ADR-0084); none is there yet.
 | :- | :- |
 | Any crate from crates.io or git in any `[dependencies]`, `[dev-dependencies]` or `[build-dependencies]` table | The Rust toolchain and `std` |
 | Vendored or copied third-party source code, including "just one file" | OS system libraries and frameworks we call through FFI (listed below) |
-| A build script that downloads anything or runs third-party code | OS and SDK tools invoked by `xtask` packaging (`signtool`, `rc`, `codesign`, `notarytool`, `lipo`, `iconutil`, `hdiutil`, `appimagetool`, `tar`, `dpkg-deb`, `dpkg-shlibdeps`) |
+| A build script that downloads anything or runs third-party code | OS and SDK tools invoked by `xtask` packaging (`signtool`, `rc`, `codesign`, `notarytool`, `lipo`, `iconutil`, `hdiutil`, `appimagetool`, `tar`, `dpkg-deb`, `dpkg-shlibdeps`; binutils' `objcopy` and `addr2line` for the symbols and `cargo xtask symbolicate`, ADR-0096) |
 | A git submodule containing code | Content tools whose output files we parse (LDtk, Aseprite) |
 | A `cargo install`-ed tool that CI depends on | GitHub Actions used by CI. Pin by commit SHA; see `docs/04-quality.md` |
 

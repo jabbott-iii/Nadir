@@ -5,7 +5,9 @@
 The root `Cargo.toml` sets only `[profile.xtask]` so far. The rest of this
 block is the plan, which nothing sets yet. Until it is set, `cargo xtask
 dist` and the release workflow build in cargo's default `release` profile,
-and the `dist` profile is for `xtask package` (M11.1).
+and the `dist` profile is for `xtask package` (M11.1). On Linux, `cargo
+xtask dist` adds `debug = "line-tables-only"` to its own build, with
+`--config`, for the symbols it keeps ("Symbolication" below, ADR-0096).
 
 ```toml
 [profile.dev]
@@ -21,7 +23,8 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"     # enough for symbolicated backtraces
-split-debuginfo = "packed"     # .pdb / .dSYM / .dwp beside the binary: archive, don't ship
+split-debuginfo = "packed"     # .pdb / .dSYM beside the binary: archive, don't ship
+                               # (Linux archives the program itself, ADR-0096)
 panic = "unwind"               # keep unwinding so the panic hook can write a report
 
 [profile.dist]
@@ -114,7 +117,9 @@ opt-level = 3                  # the fuzzer tries more inputs; overflow checks a
 3. Output `Game-<ver>-linux-x64.tar.gz`.
 4. Optional: build an AppImage with `appimagetool`.
 5. Steam: build against the Steam Linux Runtime and test inside it.
-6. Archive the `.dwp` / debug file.
+6. Archive the program as built, with its line tables, and ship it
+   stripped (`objcopy --strip-debug`), as `cargo xtask dist` does
+   (ADR-0096).
 
 The demo page's download (ADR-0029) is not this package. It is the
 sandbox in the `release` profile with its cooked assets in one pack,
@@ -238,7 +243,12 @@ for it, so push the next tag once the release before it has finished.
        libraries it loads at run time with `dlopen`, which
        `dpkg-shlibdeps` cannot see (`libx11-6`, `libegl1`, `libopengl0`,
        `libasound2`; Ubuntu 24.04's `libasound2t64` provides
-       `libasound2`).
+       `libasound2`);
+     - on Linux, builds the two programs with line tables, lays them out
+       stripped of them with `objcopy --strip-debug`, and packs them as
+       built into `nadir-<version>-<target>-symbols.tar.gz`, which the
+       release publishes beside the archive ("Symbolication" below,
+       ADR-0096).
    - On Linux, the sandbox from its archive draws 10 seconds of the field
      offscreen (`--capture`) on llvmpipe. A capture opens no audio output,
      so this runner, like the demo page's, installs no libasound.
@@ -366,9 +376,15 @@ M11.2. Until then the workflow publishes the engine's releases above.
     (`2026-11-19_12-34-56.txt`, then `-2` and on within the same second):
     the game, the engine's version and the build's hash, debug or release
     and `dev`, the time, the OS (`nadir_platform::os_description`), the
-    GPU's renderer, vendor and version, the thread, the panic's place and
-    message, `std::backtrace::Backtrace::force_capture()`, and the last 200
-    log lines from the in-memory ring buffer. The hash is
+    GPU's renderer, vendor and version, the thread, the program, the
+    panic's place and message, `std::backtrace::Backtrace::force_capture()`
+    in full, and the last 200 log lines from the in-memory ring buffer.
+    The program is its file's name, without its folder, which can hold the
+    player's user name; its target, as `<arch>-<os>`; and its load address
+    (`nadir_platform::program_load_address`), or `an unknown address`:
+    `Program: sandbox, x86_64-linux, loaded at 0x5e48d247c000`. The
+    backtrace in full, as `RUST_BACKTRACE=full` prints it, gives every
+    frame with its address (ADR-0096). The hash is
     `NADIR_BUILD_HASH` at build time, which packaging will set (M11.1):
     `unknown` until then. The hook logs where the report went; where the
     data folder is unknown or the write fails, the log gets the report,
@@ -401,11 +417,31 @@ M11.2. Until then the workflow publishes the engine's releases above.
     offers to open the folder is M1.6's (ADR-0071).
   - An opt-in uploader is backlog, and would require a privacy review: no
     personal data, no file paths containing user names.
-- **Symbolication:** we archive `.pdb`/`.dSYM`/`.dwp` per build hash.
-  `xtask symbolicate <report>` maps addresses using the archived files and
-  external tools: `llvm-symbolizer` on Linux, `atos` on macOS, WinDbg/`cdb`
-  for Windows minidumps. Verify each tool's availability when the task is
-  implemented.
+- **Symbolication** (ADR-0096): turning a report's addresses back into
+  functions, files and lines, with symbols kept from the release's build.
+  - **The symbols:** on Linux, `cargo xtask dist` builds the programs with
+    line tables (`debug = "line-tables-only"`), the debug information that
+    maps code to source lines, ships them stripped of it with binutils'
+    `objcopy --strip-debug`, which moves none of their code, and packs
+    them as built into `nadir-<version>-<target>-symbols.tar.gz`, which
+    each release publishes. The version and the target are its key until
+    M11.1 sets the build hash. Windows's `.pdb`s join it with M11.3, and
+    macOS's `.dSYM`s with M1.6.
+  - **`cargo xtask symbolicate REPORT [--symbols DIR]`** reads the report's
+    version, `Program:` line and backtrace, finds the archive in `DIR`
+    (`target/dist` if not given), and unpacks it into
+    `target/symbolicate`. It checks that the program is
+    position-independent (ELF type `ET_DYN`), runs binutils' `addr2line`
+    once over every frame's address less the load address, less one (a
+    frame's address is where its call returns to), and prints the report
+    with each frame's function, file and line, and the calls inlined
+    there, below it. A frame of another library, libc's say, resolves to
+    nothing and stays as it is. It exits 1 if no frame was found, which
+    happens when the archive is not the build's that wrote the report.
+  - Linux reports only, so far: Windows reports and minidumps are read
+    with `cdb` (Debugging Tools for Windows) from M11.3, and macOS reports
+    with `atos` from M1.6. On those systems the load address is unknown
+    until then, and `symbolicate` refuses their reports, saying so.
 
 ## Release checklist (manual items)
 

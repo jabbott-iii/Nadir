@@ -66,6 +66,13 @@ pub(crate) enum Error {
         /// What the OS reported.
         source: io::Error,
     },
+    /// A crash report cannot be symbolicated (`cargo xtask symbolicate`).
+    Symbolicate {
+        /// The report.
+        path: PathBuf,
+        /// Why not.
+        detail: String,
+    },
     /// A fuzz target has no seed files to start from.
     NoSeeds {
         /// The corpus directory of the target.
@@ -101,6 +108,9 @@ impl fmt::Display for Error {
             Self::Write { path, source } => {
                 write!(f, "cannot write `{}`: {source}", path.display())
             }
+            Self::Symbolicate { path, detail } => {
+                write!(f, "cannot symbolicate `{}`: {detail}", path.display())
+            }
             Self::NoSeeds { path } => write!(f, "no seed files in `{}`", path.display()),
             Self::Internal(message) => f.write_str(message),
         }
@@ -117,6 +127,7 @@ impl std::error::Error for Error {
             Self::Usage(_)
             | Self::CommandFailed { .. }
             | Self::UnexpectedOutput { .. }
+            | Self::Symbolicate { .. }
             | Self::NoSeeds { .. }
             | Self::Internal(_) => None,
         }

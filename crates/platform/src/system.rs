@@ -12,10 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What system the game runs on, for crash reports and logs.
+//! What system the game runs on, and where its program is in memory, for
+//! crash reports and logs.
 
 #[cfg(target_os = "linux")]
 use crate::linux::os_description as system_description;
+#[cfg(target_os = "linux")]
+use crate::linux::program_load_address as load_address;
 #[cfg(target_os = "windows")]
 use crate::windows::os_description as system_description;
 
@@ -35,6 +38,34 @@ use crate::windows::os_description as system_description;
 /// On Linux it reads two small files, so call it once, not every frame.
 pub fn os_description() -> String {
     system_description()
+}
+
+/// Returns the running program's load address: the address in memory where
+/// the first byte of its file is mapped.
+///
+/// A crash report gives it beside the backtrace's addresses. An address less
+/// the load address is an offset into the program's file, which a tool can
+/// look up in the program's symbols (`docs/05-release.md`,
+/// "Symbolication"). The load address changes at every launch, because the
+/// system loads programs at random addresses (address space layout
+/// randomization, ASLR).
+///
+/// - On Linux it reads the process's mappings, `/proc/self/maps`. The
+///   file is the one that holds the engine's code: the game's program, or
+///   the shared library the engine is linked into.
+/// - On Windows and macOS it returns `None` for now: roadmap task M11.3
+///   reads it on Windows, and M1.6 on macOS.
+///
+/// It also returns `None` where the mappings cannot be read, or do not
+/// say. On Linux it reads a file, so call it once, not every frame.
+pub fn program_load_address() -> Option<usize> {
+    load_address()
+}
+
+/// No load address: Windows and macOS do not read one yet.
+#[cfg(not(target_os = "linux"))]
+fn load_address() -> Option<usize> {
+    None
 }
 
 /// The system's name and the architecture: what every system can say.
@@ -77,5 +108,12 @@ mod tests {
         assert!(description.contains(system_name(OS)), "{description}");
         assert!(description.ends_with(&format!("{ARCH})")), "{description}");
         assert!(!description.contains('\n'), "{description}");
+    }
+
+    /// Linux reads the load address, and Windows and macOS do not yet
+    /// (roadmap M11.3, M1.6).
+    #[test]
+    fn only_linux_gives_a_load_address_so_far() {
+        assert_eq!(program_load_address().is_some(), OS == "linux");
     }
 }

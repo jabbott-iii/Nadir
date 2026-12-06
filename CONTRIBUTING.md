@@ -117,6 +117,8 @@ Optional:
 
 - **GStreamer** (`gstreamer1.0-tools`, `-plugins-base`, `-plugins-good` on
   Ubuntu), to build the site with `cargo xtask site`.
+- **binutils** (`objcopy` and `addr2line`; `dpkg-dev` brings it in), on
+  Linux, for `cargo xtask dist` and `cargo xtask symbolicate`.
 
 ### Build and run
 
@@ -165,7 +167,8 @@ Windows and macOS, and the same commands CI runs:
 | `cargo xtask soak --audio [--minutes N] [--silent]` | Plays 32 random voices and music through the audio device for `N` minutes (10), and reports underruns, the mix's time and the memory; `--silent` mixes but plays nothing |
 | `cargo xtask cook [--force] [--watch]` | Cooks `assets/` into `target/cooked/`; `--watch` again whenever they change, until stopped |
 | `cargo xtask site [--out DIR]` | Builds the site into `target/site`: its home page, Features, Demos and Plans, Instructions, Architecture with every diagram, the sitemap (needs EGL and GStreamer) |
-| `cargo xtask dist [--out DIR]` | Builds this machine's release files into `target/dist`: the archive and, on Linux, the `.deb`s (needs `dpkg-dev`) |
+| `cargo xtask dist [--out DIR]` | Builds this machine's release files into `target/dist`: the archive and, on Linux, the `.deb`s (needs `dpkg-dev`) and the programs' symbols, in an archive of their own (needs binutils) |
+| `cargo xtask symbolicate REPORT [--symbols DIR]` | Prints a Linux crash report with each frame's function, file and line, from its release's symbols archive in `DIR` (`target/dist`; needs binutils) |
 
 ### The Makefile
 
