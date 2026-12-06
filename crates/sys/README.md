@@ -16,7 +16,7 @@ write OS code of your own on top of the same declarations.
 
 ## Status
 
-Version 0.4: the API will change before 1.0. Only what the engine calls is
+Version 0.5: the API will change before 1.0. Only what the engine calls is
 declared, so each module is far from a full binding of its API.
 
 Declared today:
@@ -46,7 +46,7 @@ Not declared yet: NSOpenGL (roadmap task M2.7), CoreAudio
 
 ```toml
 [dependencies]
-nadir-sys = "0.4"
+nadir-sys = "0.5"
 ```
 
 GL functions are never linked. A program looks each one up through the

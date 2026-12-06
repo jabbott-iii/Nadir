@@ -14,7 +14,7 @@ nothing else.
 
 ## Status
 
-Version 0.4: the API will change before 1.0.
+Version 0.5: the API will change before 1.0.
 
 Built:
 
@@ -111,7 +111,7 @@ Not built yet:
 
 ```toml
 [dependencies]
-nadir_engine = "0.4"
+nadir_engine = "0.5"
 ```
 
 The package is `nadir_engine`, since `nadir` was taken on crates.io, and its
@@ -822,7 +822,7 @@ out:
 
 ```toml
 [dependencies]
-nadir_engine = "0.4"
+nadir_engine = "0.5"
 
 [features]
 dev = ["nadir_engine/dev"]

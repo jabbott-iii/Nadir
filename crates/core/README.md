@@ -16,7 +16,7 @@ Depend on it directly for the rest, such as `FastHashMap`, `GenArena` or
 
 ## Status
 
-Version 0.4: the API will change before 1.0.
+Version 0.5: the API will change before 1.0.
 
 What is built:
 
@@ -49,7 +49,7 @@ Not yet:
 
 ```toml
 [dependencies]
-nadir-core = "0.4"
+nadir-core = "0.5"
 ```
 
 Math, color and random numbers. World space is +X right and +Y down, in
@@ -111,7 +111,7 @@ assert_eq!(frame.alpha, 0.0);
 
   ```toml
   [dependencies]
-  nadir-core = { version = "0.4", features = ["profile"] }
+  nadir-core = { version = "0.5", features = ["profile"] }
   ```
 
 ## Documentation

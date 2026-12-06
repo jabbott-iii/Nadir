@@ -14,7 +14,7 @@ tick after `App::add_actions`.
 
 ## Status
 
-Version 0.4: the API will change before 1.0.
+Version 0.5: the API will change before 1.0.
 
 Built today:
 
@@ -46,10 +46,10 @@ bindings, by each action's name, and the deadzones in its settings file
 
 ```toml
 [dependencies]
-nadir-input = "0.4"
+nadir-input = "0.5"
 # For `Key`, `MouseButton` and `Vec2`, and for the window's `Event`.
-nadir-core = "0.4"
-nadir-platform = "0.4"
+nadir-core = "0.5"
+nadir-platform = "0.5"
 ```
 
 The game names its actions with an enum, binds keys and buttons to them,

@@ -15,7 +15,7 @@ a `TypeRegistry` in its world, and a game adds its own components to it with
 
 ## Status
 
-Version 0.4: the API will change before 1.0.
+Version 0.5: the API will change before 1.0.
 
 Built today:
 
@@ -57,9 +57,9 @@ them.
 
 ```toml
 [dependencies]
-nadir-scene = "0.4"
+nadir-scene = "0.5"
 # For `Component` and `World`, to use the registry.
-nadir-ecs = "0.4"
+nadir-ecs = "0.5"
 ```
 
 A reflected struct is made from its `Default` with the data applied, so the
@@ -142,7 +142,7 @@ writes the binary form.
 
 A prefab's components apply over its base's. A game's prefabs come from the
 asset server (`PrefabLibrary::load`); these two are read from JSON, which
-needs `nadir-codec = "0.4"` too:
+needs `nadir-codec = "0.5"` too:
 
 ```rust
 use nadir_codec::{Limits, json, prefab};
@@ -188,7 +188,7 @@ assert_eq!(health, Some(Health { current: 5, max: 12 }));
 A transition waits for the end of the tick that queues it, and the exit
 systems of the state left run before the enter systems of the next. A game
 on the engine adds these with `App::add_fixed_system_in`, `App::on_exit`
-and `App::on_enter`; on its own, the tick needs `nadir-core = "0.4"` too:
+and `App::on_enter`; on its own, the tick needs `nadir-core = "0.5"` too:
 
 ```rust
 use nadir_core::time::Tick;

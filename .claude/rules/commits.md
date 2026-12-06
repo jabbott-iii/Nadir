@@ -40,7 +40,7 @@ so they can fill them in. Until **Git access** is filled in, treat it as "read-o
   `cargo xtask crates` lists), or in an on-disk format (`.klvl`, `.ksav`, `.kpak`, KBJ, KLZ, the
   settings file, the cook's cache), whose version it bumps. Name the decision record in
   `docs/decisions.md` that records it (`AGENTS.md`, rule 6). Before 1.0 (the workspace is at
-  0.4), a break is allowed with its record.
+  0.5), a break is allowed with its record.
 
 ## Handing off commit messages
 

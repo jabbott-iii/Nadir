@@ -36,7 +36,7 @@
 //! }
 //! ```
 //!
-//! This is version 0.4, and the API will change before 1.0. The engine
+//! This is version 0.5, and the API will change before 1.0. The engine
 //! draws on Linux (X11) and Windows, and plays sound on Linux (ALSA) and
 //! Windows (WASAPI). On macOS a game runs, but its window stays empty until
 //! roadmap task M2.7, and it plays no sound until M6.5. Text is

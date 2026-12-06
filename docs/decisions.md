@@ -6072,7 +6072,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0066 — The crates go to 0.4.0
 
-- **Status:** Accepted
+- **Status:** Accepted; its version, 0.4.0, is superseded by ADR-0095 (0.5.0)
 - **Date:** 2026-11-14
 - **Context:**
   - `v0.3.0` tags `33f37db`, the raise to 0.3.0 (ADR-0044). crates.io
@@ -9858,3 +9858,97 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   not, which would bring HID out of the backlog; a frame's profile shows
   the read of an empty slot as a hitch; or Microsoft documents a way to
   read the Guide button.
+
+## ADR-0095 — The crates go to 0.5.0
+
+- **Status:** Accepted
+- **Date:** 2026-12-05
+- **Context:**
+  - `v0.4.0` tags `af17ec2`, the raise to 0.4.0 (ADR-0066), and all 15
+    crates are on crates.io at 0.4.0 (checked 2026-12-05). crates.io
+    takes a version only once, and the tag ruleset keeps a pushed tag
+    from being moved or deleted (ADR-0036).
+  - 53 commits have landed on `main` since: game states, saves and the
+    settings file (M9.1, M9.3, M9.4, M9.8), the menu kit (M9.2), paths
+    and enemy AI (M9.5), crash reports (M9.6), pad bindings and button
+    prompts (M8.4, M8.5), drawing, sound and gamepads on Windows (M2.6,
+    M6.4, M8.2), the field's level (M9.7, not ticked yet), fixes to the
+    OS bindings, the site's rebuild (ADR-0088), and the toolchain's move
+    to Rust 1.100.0.
+  - Some of them break code built against 0.4.0, among them:
+    - the facade's `Error` becomes `#[non_exhaustive]` and is no longer
+      `Eq` (ADR-0067);
+    - nadir-input's `Binding`, `BindErrorKind` and `InputError` gain
+      variants, and none of them is `#[non_exhaustive]`, so a `match` on
+      one stops compiling (ADR-0073);
+    - the level file goes to version 2, and version 1 is refused
+      (ADR-0078);
+    - nadir-sys's Objective-C senders become `extern "C-unwind"`, and
+      nadir-gfx refuses a vertex buffer offset that is not a multiple of
+      4 (ADR-0089);
+    - seven Xlib functions take `&Display`, `PeekMessageW` takes
+      `&mut MSG`, and `GetClientRect` is gone (ADR-0090);
+    - and nadir-platform's `ModalFrame` gains `surface` and a lifetime,
+      and can no longer be compared with `==` (ADR-0092).
+  - Cargo takes any 0.4.x as compatible with 0.4.0, and would give it to
+    code that asks for `0.4` at its next `cargo update`. ADR-0089 asks
+    that its breaks be released as 0.5.0, for this reason, and ADR-0090
+    and ADR-0092 add theirs to that release.
+  - `make release` refuses a `VERSION` other than `v` and HEAD's
+    `[workspace.package]` version, and one that `origin` already has; the
+    workflow's gate refuses a tag other than that version. With the
+    workspace at 0.4.0, whose tag `origin` has, no tag gets through
+    either.
+  - The user asked on 2026-12-05 for the update for the 0.5.0 release.
+- **Decision:**
+  - **Every crate goes to 0.5.0**, `[workspace.package]`'s version and
+    each of the 14 in `[workspace.dependencies]`, with the workspace's
+    packages in `Cargo.lock`, as `cargo xtask crates` checks. The next
+    release is `make release VERSION=v0.5.0`.
+  - The 15 crates' READMEs, the repository's README, `AGENTS.md`'s
+    status, the facade's crate docs, `docs/05-release.md`, the
+    `Makefile`'s examples and the project details of
+    `.claude/rules/commits.md` name 0.5 (`nadir_engine = "0.5"`,
+    `v0.5.0`), and the cook's cache examples name nadir-cook 0.5.0.
+  - As in ADR-0066, these keep the versions they name, as history: the
+    roadmap's notes, the earlier records, the diagrams' "as of" lines,
+    and `docs/05-release.md`'s "from 0.4.0" and "new in 0.4.0" for
+    nadir-audio and nadir-debug. Test data that names 0.4.0, such as the
+    save fixture's game version and the site's sample build, keeps it:
+    it stands for any version, not the workspace's. The example
+    "Version 0.4" in `.claude/rules/rust.md` stays, as Doctrina's rules
+    are kept unchanged outside their project details.
+  - This supersedes only ADR-0066's version.
+- **Consequences:**
+  - Good:
+    - `v0.5.0` is a tag neither `origin` nor crates.io has, so
+      `make release` and the gate take it once CI passes on its commit.
+    - Code that asks for `0.4` takes none of the breaks above until it
+      asks for `0.5`.
+    - The follow-up of ADR-0089, ADR-0090 and ADR-0092, a release at
+      0.5.0, can be met.
+  - Bad:
+    - A game on 0.4 edits its `Cargo.toml` to move, even where nothing it
+      uses changed.
+    - Crates whose changes since 0.4.0 break nothing go to 0.5.0 too, as
+      the workspace keeps one version (ADR-0036).
+    - The 0.4 line ends at 0.4.0.
+  - Follow-up, for a maintainer:
+    - Merge the raise to `main`, wait for CI to pass on that commit, then
+      run `make release VERSION=v0.5.0` (`docs/05-release.md`, "Making a
+      release"), and work through its release checklist.
+    - This release makes no new crate, as all 15 exist on crates.io, so
+      the token no longer needs `publish-new`, and crates.io's trusted
+      publishing can replace it (`docs/05-release.md`, "Setting it up,
+      once", step 4). Whether to switch is the maintainer's choice.
+- **Alternatives considered:**
+  - 0.4.1: Cargo takes it as compatible with 0.4 and gives it to code
+    that asks for `0.4`, breaks and all, which ADR-0089 rules out; and the
+    user asked for 0.5.0.
+  - Leaving the version at 0.4.0: `make release` and the gate refuse
+    every tag until it changes.
+  - Only the crates that changed: the workspace's one version (ADR-0036)
+    and `cargo xtask crates` require all of them to agree.
+- **Revisit when:**
+  - the crates reach 1.0, when a break needs a major version;
+  - or the crates stop sharing one version.

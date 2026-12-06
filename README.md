@@ -18,7 +18,7 @@ and draws [every diagram of its architecture](https://jabbott.dev/Nadir/architec
 
 ## Status
 
-Nadir is early (version 0.4), and its APIs will change. It is built one task
+Nadir is early (version 0.5), and its APIs will change. It is built one task
 of the [roadmap](https://github.com/jabbott-iii/Nadir/blob/main/docs/roadmap.md)
 at a time, alongside the game in `games/sandbox`, which pulls each feature in.
 
@@ -40,8 +40,10 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   - game states: a loading screen while a level loads, a main menu, play,
     and a pause, with menus that work with keys, a mouse, or a gamepad,
     and settings for the display, the volumes, and the controls;
-  - saves in nadir-scene, written atomically with a backup, and read back
-    strictly (a game calls them itself: `App` does not save yet);
+  - saves: slots in the game's data folder, which the engine writes
+    between ticks, atomically with a backup, and reads back strictly,
+    through the save's level, finding the level's entities again by the
+    ids the cook gives them;
   - crash reports: every panic writes a report into the game's data
     folder, and the next launch tells the player;
   - assets loaded on worker threads;
@@ -224,7 +226,7 @@ releases"; ADR-0036). Each one has:
 
   ```toml
   [dependencies]
-  nadir_engine = "0.4"
+  nadir_engine = "0.5"
   ```
 
   ```rust
