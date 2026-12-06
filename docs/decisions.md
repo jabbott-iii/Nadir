@@ -8894,22 +8894,22 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   release; Lunaferra's M4 is done; or M9.7 is ticked with no Lunaferra
   release on crates.io that meets ADR-0079's requirements.
 
-## ADR-0087 — Tidepool, the user's own IDE, is the IDE integrated with Nadir for a game's scripts and for mods; it stays a program of its own, and the integration's design and mods each wait for a record of their own
+## ADR-0087 — Cargobay, the user's own IDE, is the IDE integrated with Nadir for a game's scripts and for mods; it stays a program of its own, and the integration's design and mods each wait for a record of their own
 
-- **Status:** Accepted: the user chose Tidepool as the IDE on 2026-11-25,
+- **Status:** Accepted: the user chose Cargobay as the IDE on 2026-11-25,
   asked for a record the same day, and accepted the agent's draft of
   the rest as written: what the integration goes through, and what it
   leaves to later records.
 - **Date:** 2026-11-25
 - **Context:**
   - As in ADR-0085, a bare `ADR-NNNN` or `M<n>` is Nadir's. Lunaferra's
-    and Tidepool's are always called theirs.
-  - On 2026-11-25 the user asked that Nadir's docs say Tidepool will be
+    and Cargobay's are always called theirs.
+  - On 2026-11-25 the user asked that Nadir's docs say Cargobay will be
     the IDE integrated with the engine, for scripting and for modding
     games. A dated note at the top of M13 in `docs/roadmap.md` records
     it. A mod is a player's own change or addition to a game that has
     shipped: new levels, sprites, sounds, or scripts.
-  - Tidepool (<https://github.com/jabbott-iii/Tidepool>) is the user's
+  - Cargobay (<https://github.com/jabbott-iii/Cargobay>) is the user's
     own integrated development environment (IDE) in Rust, with no
     third-party crates, at version 0.1. Its roadmap plans the clients
     an editor needs to work with outside tools:
@@ -8919,7 +8919,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       rust-analyzer);
     - a client for the Debug Adapter Protocol (DAP), the same idea for
       breakpoints, stepping, and variables (its M13.1);
-    - and plugins written in Lunaferra, run inside Tidepool (its M15
+    - and plugins written in Lunaferra, run inside Cargobay (its M15
       and ADR-0073).
 
     Its roadmap does not mention Nadir.
@@ -8953,21 +8953,21 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     it. ADR-0075 (Lua scripting, sandboxed) already treats a mod's
     scripts as untrusted code: they reach no files, OS, or clock, and
     run under memory and time caps.
-- **Decision** (the user chose Tidepool on 2026-11-25, and accepted the
+- **Decision** (the user chose Cargobay on 2026-11-25, and accepted the
   agent's proposal for the rest as drafted the same day):
-  - **Tidepool is the IDE.** Nadir's docs name Tidepool as the IDE for
+  - **Cargobay is the IDE.** Nadir's docs name Cargobay as the IDE for
     writing a game's scripts and for making mods, and Nadir plans its
-    editor integration for Tidepool. Scripts stay text files that any
+    editor integration for Cargobay. Scripts stay text files that any
     editor opens.
-  - **A program of its own.** Tidepool stays outside Nadir's workspace
-    and outside a shipped game. No Nadir crate depends on a Tidepool
-    crate, and a game ships nothing of Tidepool's, so the dependency
+  - **A program of its own.** Cargobay stays outside Nadir's workspace
+    and outside a shipped game. No Nadir crate depends on a Cargobay
+    crate, and a game ships nothing of Cargobay's, so the dependency
     policy and `cargo xtask deps` do not change. The non-goal of a
     general-purpose editor stands, and the studio gains no script
     editor.
   - **Through Lunaferra's tools and the standard protocols.** Editing
     goes through Lunaferra's language server and debugging through its
-    debug adapter, each over the protocol Tidepool's clients speak, not
+    debug adapter, each over the protocol Cargobay's clients speak, not
     over a protocol of Nadir's own. Nadir's part is what only the
     engine knows, starting with a declaration file of its script API
     for the language server.
@@ -8977,9 +8977,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       writes the declaration file, and when (the cook, or
       `nadir-script` from the API the engine installs); whether a
       development build lets a debug adapter attach to its scripts, over
-      what channel, and who may connect; whether a Tidepool plugin runs
+      what channel, and who may connect; whether a Cargobay plugin runs
       Nadir's commands, such as the cook, the game, and the console; and
-      what Tidepool and the studio each do.
+      what Cargobay and the studio each do.
     - The mods' record: whether a release build reads files from
       outside its pack, and which; where mods live and in what order
       they load; what a mod may add or replace; whether a mod's scripts
@@ -8995,13 +8995,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       whatever a debug channel needs.
     - The protocols are standard, so another editor with an LSP or DAP
       client can use Lunaferra's tools on Nadir's scripts too, though
-      Nadir tests only Tidepool.
+      Nadir tests only Cargobay.
   - Bad:
     - The plan rests on two other repositories, and nothing in it is
-      built: Tidepool's clients (its M6.1 and M13.1) and Lunaferra's
+      built: Cargobay's clients (its M6.1 and M13.1) and Lunaferra's
       tools (its M6.12, M9 and M10). Until they exist, Nadir's scripts
       have no editor support beyond plain text.
-    - Tidepool's roadmap does not mention Nadir. Its side of the plan is
+    - Cargobay's roadmap does not mention Nadir. Its side of the plan is
       still to be written.
     - Debugging a script inside a running game needs a channel into a
       development build. That channel is new input to defend, and it
@@ -9012,30 +9012,30 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Follow-up:
     - Nadir, done in the change that accepted this record: M13's note in
       `docs/roadmap.md` cites it; the editor non-goal in
-      `docs/00-overview.md` names Tidepool; and the backlog in
+      `docs/00-overview.md` names Cargobay; and the backlog in
       `docs/roadmap.md` has a row for each of the two later records,
       with its trigger.
-    - Tidepool, the user's: a note or a task in Tidepool's roadmap for
+    - Cargobay, the user's: a note or a task in Cargobay's roadmap for
       its side, if the user wants one.
 - **Alternatives considered:**
   - An editor of Nadir's own, in the studio or on its own: the scope
-    trap ADR-0012 names, against the non-goal, and Tidepool already
+    trap ADR-0012 names, against the non-goal, and Cargobay already
     plans the editor.
   - No IDE named: any editor with an LSP client, once Lunaferra's
     language server exists. Nadir would integrate and test nothing, but
     no editor would be checked against Nadir's scripts, and the user
-    asked for Tidepool.
-  - A protocol of Nadir's own between the game and Tidepool, like the
+    asked for Cargobay.
+  - A protocol of Nadir's own between the game and Cargobay, like the
     studio's channel (M12.4): it could reach engine features sooner, but
     Nadir would keep a second protocol for what LSP and DAP already
     cover, and Lunaferra's tools would not speak it.
-  - Tidepool inside Nadir, its crates shared or its editor in the
-    studio: Nadir's crates and releases would follow Tidepool's, and the
+  - Cargobay inside Nadir, its crates shared or its editor in the
+    studio: Nadir's crates and releases would follow Cargobay's, and the
     studio would become the general-purpose editor the non-goal rules
     out.
 - **Revisit when:** M13.6 (the script API) is ticked, so the declaration
   file can be written; Lunaferra releases `lunaferra lsp` or
-  `lunaferra dap`; Tidepool or Lunaferra drops or postpones a client or
+  `lunaferra dap`; Cargobay or Lunaferra drops or postpones a client or
   a tool this plan rests on; or a game needs mods before the mods'
   record exists.
 
