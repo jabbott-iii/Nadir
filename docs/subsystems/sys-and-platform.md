@@ -24,7 +24,7 @@ crates/sys/src/
 │   ├── opengl32.rs       # WGL functions, the WGL_ARB/WGL_EXT constants and function types (M2.6)
 │   ├── wasapi.rs         # IUnknown, IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudioRenderClient vtables, their GUIDs, WAVEFORMATEXTENSIBLE (M6.4)
 │   ├── xinput.rs         # XINPUT_STATE, the button bits, the XInput dynlib! table (M8.2)
-│   ├── dbghelp.rs        # planned (M11.3): a dynlib! table
+│   ├── dbghelp.rs        # the DbgHelp dynlib! table: MiniDumpWriteDump, its structs packed to 4 (M11.3)
 ├── macos/
 │   ├── objc.rs           # objc_* runtime fns, Class/Sel/Id/BOOL types, msg_send! macro
 │   ├── foundation.rs appkit.rs   # NSRect/NSPoint/NSSize, enum constants
@@ -234,7 +234,9 @@ impl AudioStream {
 pub fn user_dirs(studio: &str, game: &str) -> Result<UserDirs, PlatformError>;  // config, data, logs
 pub fn show_error_dialog(title: &str, message: &str);
 pub fn os_description() -> String;  // one line, for crash reports: system, its version where known, architecture
-pub fn program_load_address() -> Option<usize>;  // where the program's file starts in memory, for crash reports; Linux only so far
+pub fn program_load_address() -> Option<usize>;  // where the program's file starts in memory, for crash reports; Linux and Windows so far
+pub fn set_crash_dump_handler(handler: impl Fn(&CrashDump<'_>) + Send + Sync + 'static)
+    -> Result<(), PlatformError>;  // Windows: writes a native crash's minidump; elsewhere does nothing (ADR-0098)
 pub fn precise_sleep(until: std::time::Instant);
 pub fn create_headless_gl() -> Result<HeadlessGl, PlatformError>;               // tests/goldens; HeadlessGl: GlContext, !Send, !Sync
 impl HeadlessGl {
@@ -507,8 +509,28 @@ it requires `unsafe impl GlobalAlloc`.
   load address is the start of that file's last mapping of offset 0 at or
   below the code. "Last", because std maps the program's file again,
   read-only, to read its symbols for a backtrace, and that mapping is
-  never between the program's start and its code. On Windows it returns `None` until M11.3, and on macOS
-  until M1.6.
+  never between the program's start and its code. On Windows it is
+  `GetModuleHandleW(NULL)`, the program's own module (ADR-0098). On macOS
+  it returns `None` until M1.6.
+- `set_crash_dump_handler` (ADR-0098: Windows writes a minidump of each
+  native crash) does nothing on Linux and macOS, where core dumps and the
+  system's crash reports keep such crashes. On Windows:
+  - DbgHelp is loaded from the system's folder alone, once, and never
+    freed. If it cannot be loaded, or the thread cannot start, no filter
+    is set.
+  - The thread `crash-dumps`, started at the first call, is the only one
+    that calls the handler, and the engine's only caller of DbgHelp. The
+    thread that crashed allocates nothing: it takes a lock, wakes the
+    writer, and waits, so that a stack overflow leaves it enough stack.
+  - One crash is dumped in a process. A thread that crashes while it is
+    written waits for it too. If the writer crashes, the process ends at
+    once.
+  - The thread that crashed waits 30 seconds at most, then the process
+    ends with the exception's code, whether the dump was written or not,
+    and without Windows Error Reporting.
+  - The dump holds every thread's stack and registers, the exception, and
+    the modules by their files' names alone
+    (`MiniDumpNormal | MiniDumpFilterModulePaths`).
 
 ## Tests
 
@@ -527,6 +549,11 @@ it requires `unsafe impl GlobalAlloc`.
     on Linux, an input method's copies; on Linux, an ignored test (run with
     `--ignored --test-threads=1` in an X session) that sends key presses to
     its own window through the server and its input method
+  - crash dumps (M11.3): `set_crash_dump_handler` succeeds twice on every
+    system. The facade's `a_native_crash_writes_a_dump_on_windows`
+    overflows a child process's stack on Windows, and checks its exit
+    code, the dump's signature, its comment, the program named without
+    its folder, `unseen.txt`, and the next launch's notice.
 - **Headless GL** creation is tested in Linux CI: the tests behind the
   `headless-test` feature, which `cargo xtask ci` turns on, fail without a
   working driver. `NADIR_EXPECT_GL_RENDERER` (such as `llvmpipe`) makes

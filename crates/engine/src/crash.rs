@@ -14,13 +14,16 @@
 
 //! Crash reports: what the game was and did when it panicked, written into
 //! the `crashes` folder of the game's data folder, and told of on the next
-//! launch (`docs/05-release.md`, "Crash reporting").
+//! launch (`docs/05-release.md`, "Crash reporting"). On Windows, a crash
+//! that no panic reports, such as an access violation, writes a crash dump
+//! there too.
 //!
-//! [`install`] sets the panic hook, once in a process, and [`App::run`]
-//! calls it first. The hook writes a report for every panic, on any thread,
-//! and names it in `unseen.txt` beside it; [`tell_of_unseen`] tells the
-//! player of those on the next launch. A panic that ends `App::run` is told
-//! of by [`run_reporting`] once the window has closed.
+//! [`install`] sets the panic hook and the crash dump handler, once in a
+//! process, and [`App::run`] calls it first. The hook writes a report for
+//! every panic, on any thread, and the handler a dump, and each names its
+//! file in `unseen.txt` beside it; [`tell_of_unseen`] tells the player of
+//! those on the next launch. A panic that ends `App::run` is told of by
+//! [`run_reporting`] once the window has closed.
 //!
 //! [`App::run`]: crate::App::run
 
@@ -32,15 +35,15 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError, TryLockError};
 use std::thread;
 use std::time::SystemTime;
 
 use nadir_core::civil::DateTime;
 use nadir_core::log::{self, error, warn};
 use nadir_platform::{
-    os_description, program_load_address, show_error_dialog, show_error_dialog_with_folder,
-    user_dirs,
+    CrashDump, os_description, program_load_address, set_crash_dump_handler, show_error_dialog,
+    show_error_dialog_with_folder, user_dirs,
 };
 
 use crate::Config;
@@ -48,9 +51,15 @@ use crate::Config;
 /// The folder of the crash reports, in the game's data folder.
 pub(crate) const FOLDER: &str = "crashes";
 
-/// The file in [`FOLDER`] that names the reports the player has not been
-/// told of, one file name a line, oldest first.
+/// The file in [`FOLDER`] that names the reports and dumps the player has
+/// not been told of, one file name a line, oldest first.
 const UNSEEN: &str = "unseen.txt";
+
+/// The extension of a crash report's file.
+const REPORT: &str = "txt";
+
+/// The extension of a crash dump's file.
+const DUMP: &str = "dmp";
 
 /// How many of the log's last records a report holds.
 const LOG_RECORDS: usize = 200;
@@ -73,7 +82,7 @@ const BUILD_HASH: Option<&str> = option_env!("NADIR_BUILD_HASH");
 /// What a report says of the game and the system, set by [`install`].
 static CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
 
-/// Sets the panic hook once in the process.
+/// Sets the panic hook and the crash dump handler once in the process.
 static HOOK: Once = Once::new();
 
 thread_local! {
@@ -100,8 +109,9 @@ struct Context {
 
 /// Starts writing a crash report for each panic, into the `crashes` folder
 /// of the data folder of `config`'s game, and keeps the panic hook that was
-/// set before, which runs first. A second call keeps the hook and changes
-/// the game it reports.
+/// set before, which runs first; and, on Windows, a crash dump for a crash
+/// that no panic reports. A second call keeps the hook and the handler, and
+/// changes the game they report.
 pub(crate) fn install(config: &Config) {
     let folder = user_dirs(&config.studio, &config.game)
         .map(|dirs| dirs.data.join(FOLDER))
@@ -148,6 +158,9 @@ fn install_context(context: Context) {
             previous(info);
             report(info);
         }));
+        if let Err(error) = set_crash_dump_handler(write_dump) {
+            warn!("crashes that no panic reports will write no crash dump: {error}");
+        }
     });
 }
 
@@ -159,7 +172,7 @@ pub(crate) fn set_gpu(description: String) {
     }
 }
 
-/// Tells the player of the reports that the hook wrote since they were last
+/// Tells the player of the reports and dumps written since they were last
 /// told, if any, in the log and with [`show_error_dialog_with_folder`],
 /// which offers to open the folder on Windows; and forgets them.
 pub(crate) fn tell_of_unseen(title: &str) {
@@ -175,8 +188,9 @@ pub(crate) fn tell_of_unseen(title: &str) {
     }
 }
 
-/// What the player is told of the reports named in [`UNSEEN`] in `folder`,
-/// if any; and forgets them, removing the file. What fails is logged.
+/// What the player is told of the reports and dumps named in [`UNSEEN`] in
+/// `folder`, if any; and forgets them, removing the file. What fails is
+/// logged.
 fn take_unseen(folder: &Path) -> Option<String> {
     let list = folder.join(UNSEEN);
     let reports = match read_unseen(folder) {
@@ -336,23 +350,10 @@ impl Report {
     /// Writes everything but the log's records: the header, the panic and
     /// the backtrace, each followed by a blank line.
     fn write_head(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let build = match BUILD_HASH {
-            Some(hash) => format!("build {hash}"),
-            None => "build unknown".to_string(),
-        };
-        let profile = if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        };
-        let dev = if cfg!(feature = "dev") { ", dev" } else { "" };
         writeln!(f, "Nadir crash report")?;
         writeln!(f)?;
         writeln!(f, "Game:    {}", self.context.game)?;
-        writeln!(
-            f,
-            "Engine:  nadir_engine {VERSION}, {build}, {profile}{dev}"
-        )?;
+        writeln!(f, "Engine:  {}", engine())?;
         writeln!(f, "Time:    {}", self.time)?;
         writeln!(f, "System:  {}", self.context.os)?;
         writeln!(f, "GPU:     {}", self.context.gpu)?;
@@ -368,16 +369,97 @@ impl Report {
     }
 }
 
-/// Writes `text` into a new file in `folder`, which it makes if need be,
-/// named after the time `now` (`2026-11-19_12-34-56.txt`, then `-2` and on
-/// within the same second), names it in [`UNSEEN`], and returns its path.
-/// A report written but not named there is still written: a warning says
-/// that the next launch will not tell of it.
+/// What the reports say of the engine: its version, the build's hash, and
+/// how it was built.
+fn engine() -> String {
+    let build = match BUILD_HASH {
+        Some(hash) => format!("build {hash}"),
+        None => "build unknown".to_string(),
+    };
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    let dev = if cfg!(feature = "dev") { ", dev" } else { "" };
+    format!("nadir_engine {VERSION}, {build}, {profile}{dev}")
+}
+
+/// The crash dump handler's work, on the platform's thread for dumps while
+/// the thread that crashed waits (Windows): writes `dump` into a new file of
+/// the reports' folder, named as a report is but `.dmp`, with
+/// [`dump_comment`] in it, names it in [`UNSEEN`], and logs where it is.
+fn write_dump(dump: &CrashDump<'_>) {
+    let now = SystemTime::now();
+    // The thread that crashed may hold the context's lock, as the panic
+    // hook does for a moment: then there is no dump, rather than a wait that
+    // only the platform's time limit would end.
+    let context = match CONTEXT.try_lock() {
+        Ok(context) => context.clone(),
+        Err(TryLockError::Poisoned(context)) => context.into_inner().clone(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    let Some(context) = context else {
+        return;
+    };
+    let comment = dump_comment(&context, now);
+    let written = context.folder.and_then(|folder| {
+        write_named(&folder, DUMP, now, |file| {
+            dump.write(file, &comment).map_err(io::Error::other)
+        })
+        .map_err(|error| error.to_string())
+    });
+    match written {
+        Ok(path) => error!("the game crashed; its crash dump is {}", path.display()),
+        Err(why) => error!("the game crashed, and its crash dump was not written: {why}"),
+    }
+}
+
+/// What a crash dump says of the game and the system, as its comment, at the
+/// time `now`: a report's head without the thread, the panic and the
+/// backtrace, which the dump holds in its own way. `cargo xtask symbolicate`
+/// reads its `Engine:` and `Program:` lines.
+fn dump_comment(context: &Context, now: SystemTime) -> String {
+    format!(
+        "Nadir crash dump\n\n\
+         Game:    {}\n\
+         Engine:  {}\n\
+         Time:    {}\n\
+         System:  {}\n\
+         GPU:     {}\n\
+         Program: {}\n",
+        context.game,
+        engine(),
+        DateTime::from_system_time(now),
+        context.os,
+        context.gpu,
+        context.program
+    )
+}
+
+/// Writes `text` into a new report in `folder`, as [`write_named`] does.
 fn write_report(folder: &Path, text: &str, now: SystemTime) -> io::Result<PathBuf> {
+    write_named(folder, REPORT, now, |mut file| {
+        file.write_all(text.as_bytes())
+    })
+}
+
+/// Has `write` write into a new file in `folder`, which it makes if need be,
+/// named after the time `now` with the extension `extension`
+/// (`2026-11-19_12-34-56.txt`, then `-2` and on within the same second);
+/// names it in [`UNSEEN`]; and returns its path. A file written but not
+/// named there is still written: a warning says that the next launch will
+/// not tell of it.
+fn write_named(
+    folder: &Path,
+    extension: &str,
+    now: SystemTime,
+    write: impl FnOnce(&File) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let stamp = DateTime::from_system_time(now).file_stamp();
-    let (mut file, name) = create_named(folder, &stamp)?;
-    file.write_all(text.as_bytes())?;
+    let (file, name) = create_named(folder, &stamp, extension)?;
+    write(&file)?;
     let path = folder.join(&name);
     // One write of a whole line, appended: two threads' lines do not mix.
     let listed = OpenOptions::new()
@@ -387,7 +469,7 @@ fn write_report(folder: &Path, text: &str, now: SystemTime) -> io::Result<PathBu
         .and_then(|mut unseen| unseen.write_all(format!("{name}\n").as_bytes()));
     if let Err(error) = listed {
         warn!(
-            "the crash report {} is not named in {UNSEEN}, so the next launch does not tell of \
+            "the crash file {} is not named in {UNSEEN}, so the next launch does not tell of \
              it: {error}",
             path.display()
         );
@@ -395,16 +477,18 @@ fn write_report(folder: &Path, text: &str, now: SystemTime) -> io::Result<PathBu
     Ok(path)
 }
 
-/// Creates a file in `folder` named `<stamp>.txt`, or the first of
-/// `<stamp>-2.txt` and on that no file has. Returns it and its name.
-fn create_named(folder: &Path, stamp: &str) -> io::Result<(File, String)> {
+/// Creates a file in `folder` named `<stamp>.<extension>`, or the first of
+/// `<stamp>-2.<extension>` and on that no file has, open for reading and
+/// writing, as a crash dump's must be. Returns it and its name.
+fn create_named(folder: &Path, stamp: &str, extension: &str) -> io::Result<(File, String)> {
     for n in 1..=MAX_SAME_SECOND {
         let name = if n == 1 {
-            format!("{stamp}.txt")
+            format!("{stamp}.{extension}")
         } else {
-            format!("{stamp}-{n}.txt")
+            format!("{stamp}-{n}.{extension}")
         };
         match OpenOptions::new()
+            .read(true)
             .write(true)
             .create_new(true)
             .open(folder.join(&name))
@@ -416,14 +500,14 @@ fn create_named(folder: &Path, stamp: &str) -> io::Result<(File, String)> {
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        format!("{MAX_SAME_SECOND} reports already have the time {stamp}"),
+        format!("{MAX_SAME_SECOND} files already have the time {stamp}"),
     ))
 }
 
-/// The reports named in [`UNSEEN`] in `folder` that are still there,
-/// oldest first, or `None` if the file is not there. A line that is not a
-/// report's name in the folder is skipped, and so are the oldest names of a
-/// list longer than [`MAX_UNSEEN_BYTES`].
+/// The reports and dumps named in [`UNSEEN`] in `folder` that are still
+/// there, oldest first, or `None` if the file is not there. A line that is
+/// not a report's or a dump's name in the folder is skipped, and so are the
+/// oldest names of a list longer than [`MAX_UNSEEN_BYTES`].
 fn read_unseen(folder: &Path) -> io::Result<Option<Vec<PathBuf>>> {
     let mut file = match File::open(folder.join(UNSEEN)) {
         Ok(file) => file,
@@ -451,23 +535,42 @@ fn read_unseen(folder: &Path) -> io::Result<Option<Vec<PathBuf>>> {
     ))
 }
 
-/// Whether `name` can be a report's file name in the folder, and nothing
-/// that reaches out of it.
+/// Whether `name` can be a report's or a dump's file name in the folder,
+/// and nothing that reaches out of it.
 fn is_report_name(name: &str) -> bool {
-    name.ends_with(".txt")
+    let named = Path::new(name);
+    named
+        .extension()
+        .is_some_and(|extension| extension == REPORT || extension == DUMP)
         && name != UNSEEN
-        && Path::new(name).file_name().and_then(|file| file.to_str()) == Some(name)
+        && named.file_name().and_then(|file| file.to_str()) == Some(name)
 }
 
-/// What the player is told of `reports`, the oldest first: `None` if there
-/// are none.
-fn unseen_notice(reports: &[PathBuf]) -> Option<String> {
-    let latest = reports.last()?.display();
-    Some(match reports.len() {
-        1 => format!("The game crashed the last time it ran. Its crash report is {latest}."),
-        n => format!(
+/// Whether `file` is a crash dump, by its extension.
+fn is_dump(file: &Path) -> bool {
+    file.extension().is_some_and(|extension| extension == DUMP)
+}
+
+/// What the player is told of `files`, reports and dumps, the oldest first:
+/// `None` if there are none.
+fn unseen_notice(files: &[PathBuf]) -> Option<String> {
+    let latest = files.last()?;
+    let shown = latest.display();
+    let dumps = files.iter().filter(|file| is_dump(file)).count();
+    Some(match (files.len(), dumps) {
+        (1, 0) => format!("The game crashed the last time it ran. Its crash report is {shown}."),
+        (1, _) => format!("The game crashed the last time it ran. Its crash dump is {shown}."),
+        (n, 0) => format!(
             "The game crashed the last time it ran, and wrote {n} crash reports. The latest \
-             is {latest}."
+             is {shown}."
+        ),
+        (n, dumps) if dumps == n => format!(
+            "The game crashed the last time it ran, and wrote {n} crash dumps. The latest is \
+             {shown}."
+        ),
+        (n, _) => format!(
+            "The game crashed the last time it ran, and wrote {n} crash reports and dumps. The \
+             latest is {shown}."
         ),
     })
 }
@@ -475,6 +578,7 @@ fn unseen_notice(reports: &[PathBuf]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::env;
+    use std::hint;
     use std::process::{self, Command};
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -487,6 +591,18 @@ mod tests {
     /// The full name of [`a_panic_writes_a_complete_report`], for the child
     /// to run alone.
     const CHILD_TEST: &str = "crash::tests::a_panic_writes_a_complete_report";
+
+    /// Set in the child process of [`a_native_crash_writes_a_dump_on_windows`]:
+    /// the folder its dump goes to.
+    const DUMP_CHILD: &str = "NADIR_CRASH_DUMP_TEST_FOLDER";
+
+    /// The full name of [`a_native_crash_writes_a_dump_on_windows`], for the
+    /// child to run alone.
+    const DUMP_CHILD_TEST: &str = "crash::tests::a_native_crash_writes_a_dump_on_windows";
+
+    /// Windows's `STATUS_STACK_OVERFLOW`, the exit code of a process that a
+    /// stack overflow ended (`ntstatus.h`).
+    const STACK_OVERFLOW: u32 = 0xC000_00FD;
 
     /// 2009-02-13 23:31:30 UTC.
     fn time() -> SystemTime {
@@ -628,7 +744,7 @@ mod tests {
         let full = root.join("full");
         fs::create_dir_all(&full).expect("make the folder");
         for n in 1..=MAX_SAME_SECOND {
-            let (_, name) = create_named(&full, "stamp").expect("a free name");
+            let (_, name) = create_named(&full, "stamp", REPORT).expect("a free name");
             let expected = if n == 1 {
                 "stamp.txt".to_string()
             } else {
@@ -637,7 +753,7 @@ mod tests {
             assert_eq!(name, expected);
             assert!(full.join(&name).is_file());
         }
-        let error = create_named(&full, "stamp").expect_err("no name left");
+        let error = create_named(&full, "stamp", REPORT).expect_err("no name left");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
 
         // A report that cannot be listed is written all the same.
@@ -754,9 +870,131 @@ mod tests {
             )
         );
         assert!(is_report_name("2026-11-19_12-34-56-2.txt"));
-        for name in ["", ".txt/..", "../a.txt", "a/b.txt", "unseen.txt", "a.log"] {
+        assert!(is_report_name("2026-11-19_12-34-56.dmp"));
+        for name in [
+            "",
+            ".txt",
+            ".txt/..",
+            "../a.txt",
+            "a/b.txt",
+            "../a.dmp",
+            "unseen.txt",
+            "a.log",
+            "a.dmp.log",
+        ] {
             assert!(!is_report_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn the_notice_says_which_are_dumps() {
+        let path = |name: &str| PathBuf::from(format!("/data/crashes/{name}"));
+        assert_eq!(
+            unseen_notice(&[path("a.dmp")]).as_deref(),
+            Some("The game crashed the last time it ran. Its crash dump is /data/crashes/a.dmp.")
+        );
+        assert_eq!(
+            unseen_notice(&[path("a.dmp"), path("b.dmp")]).as_deref(),
+            Some(
+                "The game crashed the last time it ran, and wrote 2 crash dumps. The latest is \
+                 /data/crashes/b.dmp."
+            )
+        );
+        for files in [
+            [path("a.txt"), path("b.dmp")],
+            [path("a.dmp"), path("b.txt")],
+        ] {
+            let latest = files[1].display();
+            assert_eq!(
+                unseen_notice(&files),
+                Some(format!(
+                    "The game crashed the last time it ran, and wrote 2 crash reports and dumps. \
+                     The latest is {latest}."
+                ))
+            );
+        }
+    }
+
+    /// A dump is named as a report is, but `.dmp`, and listed with the
+    /// reports; one that is not written is not listed.
+    #[test]
+    fn dumps_are_named_and_listed_as_reports_are() {
+        let root = test_folder("dumps");
+        let folder = root.join("crashes");
+        let report = write_report(&folder, "report", time()).expect("write a report");
+        let dump = write_named(&folder, DUMP, time(), |mut file| {
+            file.write_all(b"MDMP")?;
+            // Open for reading too, as `MiniDumpWriteDump` needs.
+            let mut written = Vec::new();
+            file.seek(SeekFrom::Start(0))?;
+            file.read_to_end(&mut written)?;
+            assert_eq!(written, b"MDMP");
+            Ok(())
+        })
+        .expect("write a dump");
+        assert_eq!(dump, folder.join("2009-02-13_23-31-30.dmp"));
+        assert_eq!(fs::read(&dump).expect("read the dump"), b"MDMP");
+        // The same second's stamp, once for each extension.
+        assert_eq!(report, folder.join("2009-02-13_23-31-30.txt"));
+
+        let failed = write_named(&folder, DUMP, time(), |_| {
+            Err(io::Error::other("the system did not write it"))
+        })
+        .expect_err("not written");
+        assert_eq!(failed.to_string(), "the system did not write it");
+
+        assert_eq!(
+            read_unseen(&folder).expect("read the list"),
+            Some(vec![report.clone(), dump.clone()])
+        );
+        assert_eq!(take_unseen(&folder), unseen_notice(&[report, dump.clone()]));
+        assert_eq!(
+            unseen_notice(&[dump]).as_deref(),
+            Some(
+                format!(
+                    "The game crashed the last time it ran. Its crash dump is {}.",
+                    folder.join("2009-02-13_23-31-30.dmp").display()
+                )
+                .as_str()
+            )
+        );
+        fs::remove_dir_all(&root).expect("remove the test folder");
+    }
+
+    #[test]
+    fn a_dump_s_comment_is_the_head_of_a_report() {
+        let context = Context {
+            folder: Err("no folder".to_string()),
+            game: "Sandbox, by Nadir".to_string(),
+            os: "Windows 11 (10.0.26100, x86_64)".to_string(),
+            program: "sandbox.exe, x86_64-windows, loaded at 0x7ff6a1b20000".to_string(),
+            gpu: "NVIDIA GeForce RTX 3070, by NVIDIA Corporation; OpenGL 4.6".to_string(),
+        };
+        assert_eq!(
+            dump_comment(&context, time()),
+            format!(
+                "Nadir crash dump\n\
+                 \n\
+                 Game:    Sandbox, by Nadir\n\
+                 Engine:  {}\n\
+                 Time:    2009-02-13T23:31:30.123Z\n\
+                 System:  Windows 11 (10.0.26100, x86_64)\n\
+                 GPU:     NVIDIA GeForce RTX 3070, by NVIDIA Corporation; OpenGL 4.6\n\
+                 Program: sandbox.exe, x86_64-windows, loaded at 0x7ff6a1b20000\n",
+                engine()
+            )
+        );
+        let build = BUILD_HASH.unwrap_or("unknown");
+        let profile = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        let dev = if cfg!(feature = "dev") { ", dev" } else { "" };
+        assert_eq!(
+            engine(),
+            format!("nadir_engine {VERSION}, build {build}, {profile}{dev}")
+        );
     }
 
     /// The hook is the whole process's, so it is set in a child process,
@@ -904,6 +1142,107 @@ mod tests {
             "",
         ] {
             assert_eq!(frame_address(line), None, "{line}");
+        }
+    }
+
+    /// A child process that overflows its stack, a crash that no panic
+    /// reports, writes a crash dump on Windows: a minidump named in
+    /// `unseen.txt`, which holds the dump's comment and names the program by
+    /// its file alone, and which the next launch tells of. Linux and macOS
+    /// keep such crashes themselves, and write nothing here to check.
+    #[test]
+    fn a_native_crash_writes_a_dump_on_windows() {
+        if let Some(folder) = env::var_os(DUMP_CHILD) {
+            crash_in_child(Path::new(&folder));
+            return;
+        }
+        if consts::OS != "windows" {
+            return;
+        }
+        let folder = test_folder("dump");
+        let exe = env::current_exe().expect("the test binary");
+        let output = Command::new(&exe)
+            .args([
+                DUMP_CHILD_TEST,
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(DUMP_CHILD, &folder)
+            .output()
+            .expect("run the child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // The filter ended the process, with the exception's code.
+        assert_eq!(
+            output.status.code(),
+            Some(STACK_OVERFLOW.cast_signed()),
+            "{stderr}"
+        );
+        let unseen = read(&folder.join(UNSEEN));
+        let names: Vec<&str> = unseen.lines().collect();
+        assert_eq!(names.len(), 1, "{unseen}");
+        assert!(names[0].ends_with(".dmp"), "{unseen}");
+        let path = folder.join(names[0]);
+        let dump = fs::read(&path).expect("read the dump");
+        assert_eq!(dump.get(..4), Some(&b"MDMP"[..]));
+        // The comment, and the modules' names, are in UTF-16.
+        let holds = |text: &str| {
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            dump.windows(bytes.len()).any(|window| window == bytes)
+        };
+        let name = exe
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a name");
+        let loaded = read(&folder.join("loaded.txt"));
+        for expected in [
+            "Nadir crash dump\n\nGame:    Test, by Nadir\n".to_string(),
+            "\nGPU:     a test GPU\n".to_string(),
+            format!(
+                "\nProgram: {name}, {}-{}, loaded at {loaded}\n",
+                consts::ARCH,
+                consts::OS
+            ),
+        ] {
+            assert!(holds(&expected), "{expected:?} is not in the dump");
+        }
+        // The program is named by its file alone: its folder stays out.
+        assert!(holds(name), "{name} is not in the dump");
+        let full = exe.to_string_lossy();
+        assert!(!holds(&full), "{full} is in the dump");
+        // The next launch tells of it.
+        assert_eq!(take_unseen(&folder), unseen_notice(&[path]));
+        fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
+
+    /// What the child process of [`a_native_crash_writes_a_dump_on_windows`]
+    /// does: sets the handler, says where the program was loaded, then
+    /// overflows its stack.
+    fn crash_in_child(folder: &Path) {
+        log::set_stderr(false);
+        fs::create_dir_all(folder).expect("make the folder");
+        install_context(context(folder));
+        set_gpu("a test GPU".to_string());
+        let loaded = program_load_address().map_or_else(
+            || "an unknown address".to_string(),
+            |address| format!("{address:#x}"),
+        );
+        fs::write(folder.join("loaded.txt"), loaded).expect("write the load address");
+        let depth = overflow(0);
+        // Not reached: the stack overflows first.
+        fs::write(folder.join("returned.txt"), depth.to_string()).expect("write the depth");
+    }
+
+    /// Calls itself until the stack overflows: a crash that no panic
+    /// reports, from safe code. Each call keeps 4 KiB on the stack, and adds
+    /// to what the next returns, so the calls cannot become a loop.
+    fn overflow(depth: u64) -> u64 {
+        let frame = hint::black_box([depth; 512]);
+        if hint::black_box(depth < u64::MAX) {
+            overflow(depth + 1).wrapping_add(frame[511])
+        } else {
+            frame[0]
         }
     }
 

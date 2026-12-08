@@ -34,8 +34,10 @@ Declared today:
   folders, a message box and the system's version need; WGL, the OpenGL
   interface of `opengl32`, with the extensions that make an OpenGL 3.3
   core context; WASAPI, the Windows Audio Session API, with the
-  Multimedia Class Scheduler Service of `avrt`, for audio output; and
-  XInput's table, for gamepads, which is looked up while the program runs.
+  Multimedia Class Scheduler Service of `avrt`, for audio output; the
+  filter of unhandled exceptions, for crash dumps; and the tables of
+  XInput, for gamepads, and DbgHelp, which writes crash dumps, which are
+  looked up while the program runs.
 - macOS: the Objective-C runtime with a `msg_send!` macro, and the numbers
   of Foundation, AppKit and HIToolbox's key codes.
 

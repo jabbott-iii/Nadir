@@ -381,7 +381,8 @@ M11.2. Until then the workflow publishes the engine's releases above.
     in full, and the last 200 log lines from the in-memory ring buffer.
     The program is its file's name, without its folder, which can hold the
     player's user name; its target, as `<arch>-<os>`; and its load address
-    (`nadir_platform::program_load_address`), or `an unknown address`:
+    (`nadir_platform::program_load_address`), or `an unknown address`
+    where the system does not say, on macOS until M1.6:
     `Program: sandbox, x86_64-linux, loaded at 0x5e48d247c000`. The
     backtrace in full, as `RUST_BACKTRACE=full` prints it, gives every
     frame with its address (ADR-0096). The hash is
@@ -397,16 +398,33 @@ M11.2. Until then the workflow publishes the engine's releases above.
   - A panic before `App::run`, in a game's setup, gets no report. With
     `panic = "abort"` the report is written, and no box shows until the
     next launch.
-- **Native crashes:**
-  - Windows: `SetUnhandledExceptionFilter` → `MiniDumpWriteDump` (from
-    `dbghelp.dll`) into `crashes/<ts>.dmp`.
+- **Native crashes** (crashes that no panic reports, such as an access
+  violation or a stack overflow; ADR-0098):
+  - Windows (M11.3): `App::run` sets
+    `nadir_platform::set_crash_dump_handler` with the panic hook. Its
+    filter of unhandled exceptions (`SetUnhandledExceptionFilter`) has a
+    thread started beforehand, `crash-dumps`, write a minidump through
+    `MiniDumpWriteDump`, from `dbghelp.dll` loaded out of the system's
+    folder, into `crashes/<utc-timestamp>.dmp`, named in `unseen.txt` as a
+    report is. The thread that crashed waits for it, up to 30 seconds,
+    since a thread whose stack overflowed has too little stack left to
+    write one. The dump holds every thread's stack and registers, the
+    exception, and the modules by their files' names alone
+    (`MiniDumpNormal | MiniDumpFilterModulePaths`), and as its comment a
+    report's head: `Nadir crash dump`, then the `Game:`, `Engine:`,
+    `Time:`, `System:`, `GPU:` and `Program:` lines. Then the process
+    exits with the exception's code, without Windows Error Reporting. A
+    crash under a debugger, or through `process::abort`, writes no dump.
+    The sandbox's `--debug-crash`, with `dev`, overflows its stack on
+    purpose.
   - macOS: rely on the system crash reporter (`~/Library/Logs/DiagnosticReports/*.ips`).
   - Linux: rely on core dumps or `systemd-coredump`.
   - Document for players where to find these files.
 - **Upload:**
   - There is no automatic upload.
-  - The hook names each report in `crashes/unseen.txt`. On the next
-    launch, `App::run` tells the player of them, in the log and with
+  - The hook names each report, and each dump on Windows, in
+    `crashes/unseen.txt`. On the next launch, `App::run` tells the player
+    of them, in the log and with
     `show_error_dialog_with_folder`, naming the latest, and removes the
     list (of a list over 64 KiB, about 2,600 names, the newest only). On
     Linux that is stderr, as the game starts no other program, so it
@@ -425,8 +443,11 @@ M11.2. Until then the workflow publishes the engine's releases above.
     `objcopy --strip-debug`, which moves none of their code, and packs
     them as built into `nadir-<version>-<target>-symbols.tar.gz`, which
     each release publishes. The version and the target are its key until
-    M11.1 sets the build hash. Windows's `.pdb`s join it with M11.3, and
-    macOS's `.dSYM`s with M1.6.
+    M11.1 sets the build hash. On Windows (ADR-0098), `dist` builds with
+    line tables too, which the linker writes into a PDB (a program
+    database) beside each program, ships the programs as built, and packs
+    them with their PDBs into `nadir-<version>-<target>-symbols.zip`.
+    macOS's `.dSYM`s join with M1.6.
   - **`cargo xtask symbolicate REPORT [--symbols DIR]`** reads the report's
     version, `Program:` line and backtrace, finds the archive in `DIR`
     (`target/dist` if not given), and unpacks it into
@@ -438,10 +459,21 @@ M11.2. Until then the workflow publishes the engine's releases above.
     there, below it. A frame of another library, libc's say, resolves to
     nothing and stays as it is. It exits 1 if no frame was found, which
     happens when the archive is not the build's that wrote the report.
-  - Linux reports only, so far: Windows reports and minidumps are read
-    with `cdb` (Debugging Tools for Windows) from M11.3, and macOS reports
-    with `atos` from M1.6. On those systems the load address is unknown
-    until then, and `symbolicate` refuses their reports, saying so.
+  - **Windows reports and dumps** (ADR-0098) are read on Windows, with
+    cdb, the console debugger of Debugging Tools for Windows (a feature of
+    the Windows SDK), whose symbol and image paths are the unpacked folder
+    alone, so that it downloads nothing. `symbolicate` tells a dump from a
+    report by its first bytes, `MDMP`, and finds a dump's symbols by its
+    comment's `Engine:` and `Program:` lines, as a report's by its own.
+    For a report, cdb opens the
+    program as a dump, at the base its PE headers ask for, and `ln` names
+    each frame inside the program, at that base plus the frame's offset.
+    For a dump, `symbolicate` prints its comment, then cdb's `.lastevent`,
+    `.ecxr` and `kn 0x100`: the exception, the registers of the thread
+    that raised it, and its stack, with files and lines. Elsewhere it
+    refuses a report or dump from Windows, saying why.
+  - macOS reports are read with `atos` from M1.6. Until then their load
+    address is unknown, and `symbolicate` refuses them, saying so.
 
 ## Release checklist (manual items)
 

@@ -149,7 +149,11 @@
 //!   kernel's version too.
 //! - [`program_load_address`] says where the program's file starts in
 //!   memory, so that a crash report's addresses can be looked up in the
-//!   program's symbols later: on Linux only, so far.
+//!   program's symbols later: on Linux and Windows, so far.
+//! - [`set_crash_dump_handler`] has a handler write a [`CrashDump`] when
+//!   the process crashes in a way that no panic reports, such as an access
+//!   violation or a stack overflow: a minidump, on Windows. Elsewhere it does
+//!   nothing, and the system's own crash reporting keeps such crashes.
 //! - [`precise_sleep`] blocks until an [`Instant`](std::time::Instant), for
 //!   a frame limiter. It sleeps, then spins through the last millisecond,
 //!   and never returns early.
@@ -345,6 +349,7 @@ struct ReadmeDoctests;
 #[cfg(feature = "dev")]
 mod alloc_counter;
 mod audio;
+mod crash_dump;
 mod dialog;
 mod error;
 mod event;
@@ -378,6 +383,7 @@ use nadir_core::UVec2;
 #[cfg(feature = "dev")]
 pub use alloc_counter::{AllocCounts, process_alloc_counts, thread_alloc_counts};
 pub use audio::{AudioOutputConfig, AudioRender, AudioStream, open_audio};
+pub use crash_dump::{CrashDump, set_crash_dump_handler};
 pub use dialog::{show_error_dialog, show_error_dialog_with_folder};
 pub use error::PlatformError;
 pub use event::Event;

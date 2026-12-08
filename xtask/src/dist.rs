@@ -18,12 +18,15 @@
 //!
 //! 1. Cooks `assets/` into `target/cooked`, as `cargo xtask cook` does,
 //!    and builds `nadir-cook` and the sandbox in release, `--locked`. On
-//!    Linux every crate is built with line tables (`debug =
+//!    Linux and Windows every crate is built with line tables (`debug =
 //!    "line-tables-only"`), the debug information that maps the code to its
-//!    source's files and lines, for the symbols (step 6).
+//!    source's files and lines, for the symbols (step 6). On Windows the
+//!    linker writes it into a PDB (a program database, `<crate>.pdb`) beside
+//!    each executable, which names it by its file's name alone.
 //! 2. Lays out `nadir-<version>-<target>/`: the two executables (on Linux
 //!    copies stripped of their debug information with binutils'
-//!    `objcopy --strip-debug`, which moves none of their code), the
+//!    `objcopy --strip-debug`, which moves none of their code; on Windows
+//!    the executables as built, without their PDBs), the
 //!    sandbox's cooked assets, the pack `game.kpak`, in `assets/` beside it,
 //!    where it reads them (ADR-0033, ADR-0041), a `README.txt`, and the
 //!    `LICENSE` and `NOTICE`. On macOS the sandbox shows an empty window
@@ -46,8 +49,10 @@
 //!    line tables, and a `README.txt`, into
 //!    `nadir-<version>-<target>-symbols.tar.gz`: the symbols that
 //!    `cargo xtask symbolicate` reads a crash report's frames with
-//!    (ADR-0096). Windows keeps its programs' symbols from roadmap M11.3,
-//!    and macOS from M1.6 ([`Target::symbols_task`]).
+//!    (ADR-0096). On Windows, packs the two executables and their PDBs,
+//!    which `symbolicate` reads crash reports and crash dumps with, into
+//!    `nadir-<version>-<target>-symbols.zip` (ADR-0098). macOS keeps its
+//!    programs' symbols from roadmap M1.6 ([`Target::symbols_task`]).
 //!
 //! On Windows the executables link the C runtime statically
 //! (`.cargo/config.toml`), so that they need no Visual C++
@@ -59,6 +64,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nadir_codec::{Limits, json};
 use nadir_core::cli::Args;
 
 use crate::cargo;
@@ -87,11 +93,11 @@ const BUILD: &[&str] = &[
     "json-render-diagnostics",
 ];
 
-/// What the sandbox says when asked for the scene `none`.
 /// What [`BUILD`] adds where the release keeps the programs' symbols: the
 /// line tables, for this build alone.
 const LINE_TABLES: &[&str] = &["--config", "profile.release.debug=\"line-tables-only\""];
 
+/// What the sandbox says when asked for the scene `none`.
 const NO_SCENE: &str = "there is no scene `none`";
 
 /// The libraries the sandbox loads when it runs, by their Debian
@@ -186,13 +192,27 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
         .then(|| work.join(release.symbols_stem()));
     for (program, name) in [(&cook, "nadir-cook"), (&sandbox, "sandbox")] {
         let file = target.executable(name);
-        match &symbols {
-            Some(folder) => {
+        match (&symbols, target.os) {
+            (Some(folder), Os::Linux) => {
                 site::make_dir(folder)?;
                 site::copy(program, &folder.join(&file))?;
                 strip(program, &dir.join(&file))?;
             }
-            None => site::copy(program, &dir.join(&file))?,
+            (Some(folder), Os::Windows) => {
+                // The PDB keeps its name, which the executable gives.
+                let pdb = pdb(&messages, name).ok_or_else(|| Error::UnexpectedOutput {
+                    command: cargo::display(&build),
+                    detail: format!("no PDB of `{name}` among the artifacts"),
+                })?;
+                let pdb_name = pdb.file_name().ok_or_else(|| {
+                    Error::Internal(format!("the PDB `{}` has no file name", pdb.display()))
+                })?;
+                site::make_dir(folder)?;
+                site::copy(program, &folder.join(&file))?;
+                site::copy(&pdb, &folder.join(pdb_name))?;
+                site::copy(program, &dir.join(&file))?;
+            }
+            (None, _) | (Some(_), Os::Mac) => site::copy(program, &dir.join(&file))?,
         }
     }
     site::copy_pack(&root.join(COOKED), &dir.join("assets"))?;
@@ -257,6 +277,32 @@ fn build_command(target: &Target) -> Vec<&'static str> {
         command.extend(LINE_TABLES);
     }
     command
+}
+
+/// The PDB of the binary target `name`, from cargo's JSON messages, one a
+/// line: the file among its artifact's `filenames` whose name ends in
+/// `.pdb`, which cargo lists on Windows when the build keeps debug
+/// information.
+fn pdb(messages: &str, name: &str) -> Option<PathBuf> {
+    messages.lines().rev().find_map(|line| {
+        let message = json::parse(line, Limits::default()).ok()?;
+        if message.get("reason")?.as_str()? != "compiler-artifact"
+            || message.get("target")?.get("name")?.as_str()? != name
+        {
+            return None;
+        }
+        message
+            .get("filenames")?
+            .as_array()?
+            .iter()
+            .filter_map(json::Value::as_str)
+            .find(|file| {
+                Path::new(file)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("pdb"))
+            })
+            .map(PathBuf::from)
+    })
 }
 
 /// Copies the program `from` to `to` without its debug information, with
@@ -400,12 +446,10 @@ impl Target {
 
     /// The roadmap task that keeps this target's symbols, if the release
     /// does not yet: Linux keeps its programs as built (ADR-0096), Windows
-    /// will keep their `.pdb`s with M11.3, and macOS their `.dSYM`s with
-    /// M1.6.
+    /// their PDBs (ADR-0098), and macOS will keep their `.dSYM`s with M1.6.
     fn symbols_task(&self) -> Option<&'static str> {
         match self.os {
-            Os::Linux => None,
-            Os::Windows => Some("M11.3"),
+            Os::Linux | Os::Windows => None,
             Os::Mac => Some("M1.6"),
         }
     }
@@ -525,11 +569,33 @@ Licensed under the Apache License 2.0: see LICENSE and NOTICE.
 /// The `README.txt` of the symbols archive of `release`.
 fn symbols_readme(release: &Release) -> String {
     let title = format!("Nadir {}: symbols", release.version);
-    format!(
-        "\
-{title}
-{underline}
+    let stem = release.stem();
+    let repository = release.about.repository.as_deref().unwrap_or_default();
+    let holds = match release.target.os {
+        Os::Windows => format!(
+            "\
+This archive holds the programs of {stem}
+and their PDBs (program databases), with their line tables: the debug
+information that maps their code to the files and lines of their
+source. The release ships the same programs, without their PDBs.
 
+A crash report of the sandbox gives the address of each frame of its
+backtrace, and where its program was loaded; a crash dump (a .dmp file)
+holds the stacks of its threads. With Debugging Tools for Windows
+installed (a feature of the Windows SDK, whose cdb reads them), in a
+clone of the engine's repository at {repository},
+put this archive in a folder and run:
+
+    cargo xtask symbolicate REPORT --symbols FOLDER
+
+It prints the report with the function, file and line of each frame
+of the program, or the dump's comment and the stack of the thread that
+crashed. WinDbg opens a dump too, with the folder as its symbol path
+and its image path.
+"
+        ),
+        Os::Linux | Os::Mac => format!(
+            "\
 This archive holds the programs of {stem}
 as they were built, with their line tables: the debug information that
 maps their code to the files and lines of their source. The programs
@@ -544,13 +610,19 @@ put this archive in a folder and run:
 
 It prints the report with the function, file and line of each frame
 of the program.
+"
+        ),
+    };
+    format!(
+        "\
+{title}
+{underline}
 
+{holds}
 Licensed under the Apache License 2.0: see LICENSE and NOTICE in
 {stem}.
 ",
         underline = "=".repeat(title.len()),
-        stem = release.stem(),
-        repository = release.about.repository.as_deref().unwrap_or_default(),
     )
 }
 
@@ -966,17 +1038,17 @@ mod tests {
         );
     }
 
-    /// Linux builds with line tables and keeps its symbols; Windows and macOS
-    /// build as before, until their tasks.
+    /// Linux and Windows build with line tables and keep their symbols;
+    /// macOS builds as before, until its task.
     #[test]
-    fn only_linux_keeps_its_symbols_so_far() {
+    fn linux_and_windows_keep_their_symbols_so_far() {
         let mut with_line_tables = BUILD.to_vec();
         with_line_tables.extend(["--config", "profile.release.debug=\"line-tables-only\""]);
         for (triple, task, command) in [
             ("x86_64-unknown-linux-gnu", None, with_line_tables.clone()),
-            ("aarch64-unknown-linux-gnu", None, with_line_tables),
-            ("x86_64-pc-windows-msvc", Some("M11.3"), BUILD.to_vec()),
-            ("aarch64-pc-windows-msvc", Some("M11.3"), BUILD.to_vec()),
+            ("aarch64-unknown-linux-gnu", None, with_line_tables.clone()),
+            ("x86_64-pc-windows-msvc", None, with_line_tables.clone()),
+            ("aarch64-pc-windows-msvc", None, with_line_tables),
             ("x86_64-apple-darwin", Some("M1.6"), BUILD.to_vec()),
             ("aarch64-apple-darwin", Some("M1.6"), BUILD.to_vec()),
         ] {
@@ -1002,6 +1074,66 @@ mod tests {
         ] {
             assert!(text.contains(line), "{line:?} in:\n{text}");
         }
+        assert!(!text.contains("PDB"), "{text}");
+
+        let windows = symbols_readme(&release("aarch64-pc-windows-msvc", "0.5.0"));
+        assert!(
+            windows.starts_with("Nadir 0.5.0: symbols\n====================\n\n"),
+            "{windows}"
+        );
+        for line in [
+            "This archive holds the programs of nadir-0.5.0-aarch64-pc-windows-msvc\nand their \
+             PDBs (program databases), with their line tables:",
+            "The release ships the same programs, without their PDBs.",
+            "a crash dump (a .dmp file)\nholds the stacks of its threads.",
+            "With Debugging Tools for Windows\ninstalled (a feature of the Windows SDK, whose cdb \
+             reads them)",
+            "clone of the engine's repository at https://github.com/jabbott-iii/Nadir,\n",
+            "\n    cargo xtask symbolicate REPORT --symbols FOLDER\n\n",
+            "see LICENSE and NOTICE in\nnadir-0.5.0-aarch64-pc-windows-msvc.\n",
+        ] {
+            assert!(windows.contains(line), "{line:?} in:\n{windows}");
+        }
+        assert!(!windows.contains("binutils"), "{windows}");
+    }
+
+    /// The PDB is found among the files of the artifact of the binary asked
+    /// for, the latest one, whatever the case of its extension; not among
+    /// another's, and not where cargo lists none.
+    #[test]
+    fn a_program_s_pdb_is_found_among_its_artifact_s_files() {
+        let artifact = |name: &str, files: &[&str]| {
+            let files: Vec<String> = files.iter().map(|file| format!("\"{file}\"")).collect();
+            format!(
+                "{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"{name}\"}},\
+                 \"filenames\":[{}]}}",
+                files.join(",")
+            )
+        };
+        let messages = [
+            artifact("sandbox", &["C:/t/old/sandbox.exe", "C:/t/old/sandbox.pdb"]),
+            "{\"reason\":\"build-finished\",\"success\":true}".to_string(),
+            "not JSON".to_string(),
+            artifact(
+                "nadir-cook",
+                &["C:/t/nadir-cook.exe", "C:/t/nadir_cook.PDB"],
+            ),
+            artifact("sandbox", &["C:/t/sandbox.exe", "C:/t/sandbox.pdb"]),
+            artifact("nadir-codec", &["C:/t/libnadir_codec.rlib"]),
+        ]
+        .join("\n");
+        assert_eq!(
+            pdb(&messages, "sandbox"),
+            Some(PathBuf::from("C:/t/sandbox.pdb"))
+        );
+        assert_eq!(
+            pdb(&messages, "nadir-cook"),
+            Some(PathBuf::from("C:/t/nadir_cook.PDB"))
+        );
+        assert_eq!(pdb(&messages, "nadir-codec"), None);
+        assert_eq!(pdb(&messages, "game"), None);
+        let linux = artifact("sandbox", &["/t/sandbox"]);
+        assert_eq!(pdb(&linux, "sandbox"), None);
     }
 
     #[test]

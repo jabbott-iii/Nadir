@@ -61,6 +61,9 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   draws, through OpenGL 3.3, plays sound, through WASAPI, and reads Xbox
   pads and pads that act as one, through XInput (roadmap task M8.2); on
   macOS the window stays empty until its OpenGL context lands (M2.7).
+  Windows's crash dumps, of crashes that no panic reports, and reading
+  Windows's reports and dumps with `cargo xtask symbolicate`, are written
+  but not yet run on Windows (M11.3).
 - **Audio:** on Linux the game plays its sound through ALSA: a mixer of
   voices on four buses, with QOA music streamed as it plays; sounds that
   play at entities, panned and faded by where they are from the listener;

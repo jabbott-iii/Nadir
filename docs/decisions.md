@@ -10209,3 +10209,164 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     crates.io as ADR-0084 requires;
   - or the widgets the studio needs make M12.1 touch more than three
     crates.
+
+## ADR-0098 — Windows writes a minidump of each native crash, from a filter of unhandled exceptions whose dump a thread started beforehand writes, with a report's head as its comment, then ends the process without Windows Error Reporting; `cargo xtask dist` keeps Windows's PDBs, and `cargo xtask symbolicate` reads Windows reports and dumps with cdb
+
+- **Status:** Accepted: the user chose its four open points on
+  2026-12-07 (marked "the user's choice" below), and accepted the rest
+  on 2026-12-07
+- **Date:** 2026-12-07
+- **Context:**
+  - M11.3, as ADR-0096 split it, asks for `SetUnhandledExceptionFilter` →
+    `MiniDumpWriteDump`, from `dbghelp.dll` loaded out of the system's
+    folder, into `crashes/<ts>.dmp`, named in `unseen.txt`;
+    `program_load_address` on Windows from `GetModuleHandleW(NULL)`; the
+    `.pdb`s in the symbols archive; and `cdb` in `symbolicate`, for
+    reports and `.dmp` files.
+  - A native crash, such as an access violation or a stack overflow, is
+    no panic, so the panic hook (ADR-0071) never sees it. On Windows it
+    ended in Windows Error Reporting (WER), whose report the game can
+    neither find nor tell the player of.
+  - A thread whose stack overflowed has a few KiB left, the guard page's,
+    while `MiniDumpWriteDump` needs far more. Microsoft advises writing a
+    dump from another process, or else from another thread.
+  - DbgHelp is not thread-safe. Std's backtraces
+    (`Backtrace::force_capture`, which the panic hook uses) call DbgHelp's
+    symbol functions under a lock of std's own, which the engine cannot
+    take.
+  - `std::process::abort` ends a process on Windows through
+    `__fastfail`, which calls no filter; and Windows does not call the
+    filter while a debugger is attached.
+  - Cargo builds a release program with `/DEBUG:NONE` when its profile
+    keeps no debug information. With `debug = "line-tables-only"`, the
+    MSVC linker writes a PDB (a program database) beside the program,
+    which the program names by its file's name alone
+    (`/PDBALTPATH:%_PDB%`), and cargo lists it among the artifact's files.
+  - The session that built this runs Linux: the Windows code is
+    type-checked with `cargo clippy --target x86_64-pc-windows-msvc`, but
+    not run.
+- **Decision** (the user chose the dump's comment, what it holds, how the
+  process ends, and `--debug-crash` on 2026-12-07):
+  - **The comment** (the user's choice): each dump holds a report's head
+    as its comment, the stream `CommentStreamW`, which debuggers show and
+    `symbolicate` reads: `Nadir crash dump`, then a report's `Game:`,
+    `Engine:`, `Time:`, `System:`, `GPU:` and `Program:` lines.
+  - **What a dump holds** (the user's choice): `MiniDumpNormal |
+    MiniDumpFilterModulePaths`: every thread's stack and registers, the
+    exception and the thread that raised it, and the modules, each by its
+    file's name alone, without its folder, which can hold the player's
+    user name. No heap.
+  - **How the process ends** (the user's choice): once the dump is
+    written, the filter returns `EXCEPTION_EXECUTE_HANDLER`. The process
+    exits with the exception's code (`0xC00000FD` for a stack overflow),
+    with no other handler and no WER.
+  - **`--debug-crash`** (the user's choice): the sandbox, with `dev`,
+    overflows its stack two seconds in, by recursing in safe code, as
+    `--debug-panic` panics. The facade's test forces a stack overflow in
+    a child process on Windows, and checks its exit code, its dump and
+    `unseen.txt`.
+  - **`nadir_platform::set_crash_dump_handler(handler)`**, on every
+    system. On Windows it loads DbgHelp from the system's folder
+    (`LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32`), starts a
+    thread of its own, `crash-dumps`, and sets the filter. On a crash, the
+    thread that crashed only takes a lock, wakes the writer, and waits, up
+    to 30 seconds; the writer calls the handler with a `CrashDump`, whose
+    `write(file, comment)` calls `MiniDumpWriteDump`. A thread that crashes
+    meanwhile waits too; a crash of the writer ends the process at once. A
+    second call replaces the handler and sets the filter again. On Linux
+    and macOS it does nothing and returns `Ok`: core dumps and macOS's
+    crash reports keep those crashes.
+  - **The facade:** `App::run` sets the handler with the panic hook, once
+    in a process; if that fails, it logs a warning and the game runs
+    without dumps. The handler takes the crash context with `try_lock`,
+    so that it writes no dump rather than wait on a lock the crashed
+    thread holds, and writes `crashes/<stamp>.dmp`, a new file, named in
+    `unseen.txt` as a report is. The next launch's notice speaks of a
+    crash dump, or of reports and dumps.
+  - **`program_load_address` on Windows:** `GetModuleHandleW(NULL)`, the
+    address of the program's own module.
+  - **`cargo xtask dist` on Windows** builds with line tables, as on
+    Linux. It ships the programs as built, since their debug information
+    is in the PDBs, not in them, and packs the programs with their PDBs
+    (`nadir_cook.pdb` and `sandbox.pdb`, as the programs name them) and a
+    `README.txt` into `nadir-<version>-<target>-symbols.zip`.
+  - **`cargo xtask symbolicate`** tells a dump from a report by its first
+    bytes, `MDMP`, and reads a dump's comment for its version and program.
+    For a report or a dump from Windows, it finds the `.zip`, unpacks it,
+    and runs cdb, the console debugger of Debugging Tools for Windows,
+    from `%ProgramFiles(x86)%\Windows Kits\10\Debuggers\<x64|arm64>`. Its
+    symbol path and image path are the unpacked folder alone: no symbol
+    server, and none of the `_NT_` variables, so it downloads nothing.
+    - A report: cdb opens the program as a dump (`cdb -z`), at the base
+      its PE headers ask for. Each frame inside the program, by the size
+      the headers give, is asked with `ln` at that base plus its offset,
+      its address less the load address, less one; its function, file and
+      line are printed below the frame.
+    - A dump: its comment is printed, then what cdb gives for
+      `.lastevent`, `.ecxr` and `kn 0x100`: the exception, the registers
+      of the thread that raised it, and up to 256 frames of its stack,
+      with their files and lines.
+    - It refuses a report or a dump from Windows on another system, as
+      cdb runs on Windows alone.
+  - **The tools:** cdb joins the OS and SDK tools that `xtask` runs
+    (`docs/02-dependency-policy.md`). DbgHelp is a system DLL, loaded as
+    XInput is (ADR-0094).
+- **Consequences:**
+  - Good:
+    - A native crash on Windows leaves a file, which the next launch tells
+      the player of, which says which build wrote it, and which the
+      release's symbols read.
+    - The dump holds no folder of the player's and no heap: what the game
+      held in memory beyond its stacks and registers stays out.
+    - Windows reports symbolicate as Linux's do.
+    - The new `unsafe` is three blocks in `nadir-platform`: loading
+      DbgHelp's table, calling `MiniDumpWriteDump`, and calling
+      `GetModuleHandleW`.
+  - Bad:
+    - The filter replaces any filter set before it, and never calls it,
+      and WER no longer sees the game's native crashes.
+    - A crash at the moment another thread captures a std backtrace, as a
+      panic's report on another thread does, can call DbgHelp from two
+      threads at once.
+    - A crash under a debugger, or through `process::abort`, writes no
+      dump.
+    - The `crash-dumps` thread waits, idle, for the process's life.
+    - Each Windows release gains a symbols archive, whose size is not
+      measured yet, and its `dist` builds take longer.
+    - cdb must be installed: Debugging Tools for Windows is an optional
+      feature of the Windows SDK. Whether CI's Windows runners have it was
+      not checked, and xtask's test that runs cdb fails without it.
+    - The cdb output that `symbolicate` reads (`ln`'s lines, `kn`'s
+      frames) was written from Microsoft's documentation, not from a run.
+    - The DbgHelp structs' layouts were worked out from
+      `minidumpapiset.h`'s declarations and its packing to 4 bytes, not
+      checked against the SDK.
+  - Follow-up: the Windows checks in M11.3's `⏳` line; M11.1, whose hash
+    would key the archive better than the version.
+- **Alternatives considered:**
+  - Writing the dump on the thread that crashed: after a stack overflow
+    it has a few KiB of stack.
+  - Starting the writer's thread at the crash: a new thread in a crashed
+    process allocates, and takes the loader's lock.
+  - A watchdog process that writes the dump from outside, as Microsoft
+    advises: a second program to ship and start, for crashes this filter
+    handles.
+  - `SetThreadStackGuarantee`, to leave the crashed thread more stack:
+    every thread would need it, those std starts included.
+  - Returning `EXCEPTION_CONTINUE_SEARCH`, so that WER runs after the
+    dump: the user chose to end quietly.
+  - `MiniDumpWithDataSegs`, or a full dump: more of the player's data, and
+    larger files.
+  - The report's head in a text file beside the dump: two files to keep
+    together.
+  - A minidump and PDB reader in xtask: far more code than cdb.
+  - `llvm-symbolizer`, which reads PDBs: ADR-0096 set it aside, as it
+    needs LLVM installed.
+- **Revisit when:**
+  - a dump from a release does not open in cdb or WinDbg with its
+    symbols;
+  - a crash writes no dump, or waits the 30 seconds;
+  - `symbolicate` finds no frame of a Windows report with the build's
+    own symbols;
+  - or a library the game uses needs its own filter of unhandled
+    exceptions called.

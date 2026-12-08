@@ -14,8 +14,10 @@
 
 //! The Windows backend: a Win32 window and its OpenGL context, audio output
 //! through WASAPI, gamepads through XInput, the user's folders, message
-//! boxes, and the system's version.
+//! boxes, the system's version, where the program is in memory, and crash
+//! dumps.
 
+mod dumps;
 mod input;
 mod keymap;
 mod paths;
@@ -31,6 +33,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use nadir_core::log::warn;
+use nadir_sys::windows::kernel32::GetModuleHandleW;
 use nadir_sys::windows::ntdll::{OSVERSIONINFOW, RtlGetVersion, STATUS_SUCCESS};
 use nadir_sys::windows::ole32::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
@@ -41,6 +44,7 @@ use nadir_sys::windows::user32::{
     IDYES, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_YESNO, MessageBoxW, SW_SHOWNORMAL,
 };
 
+pub(crate) use dumps::{Dump, set_crash_dump_handler};
 pub(crate) use paths::user_dirs;
 pub(crate) use wgl::Headless;
 pub(crate) use window::Backend;
@@ -160,6 +164,15 @@ impl Drop for Apartment {
 /// will not give it.
 pub(crate) fn os_description() -> String {
     describe(version(), ARCH)
+}
+
+/// Where the program's file starts in memory: its module's handle, which is
+/// that address ([`crate::program_load_address`]).
+pub(crate) fn program_load_address() -> Option<usize> {
+    // SAFETY: a null name asks for the program's own module, and is no
+    // string to read.
+    let module = unsafe { GetModuleHandleW(ptr::null()) };
+    (!module.is_null()).then(|| module.addr())
 }
 
 /// The system's version, as major, minor and build, or `None` if the kernel

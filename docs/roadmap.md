@@ -6783,6 +6783,36 @@ by the batched sprite renderer.
     `cargo xtask symbolicate` on its report (manual)
 
 - [ ] **M11.3 — Windows minidumps, symbol archiving, `xtask symbolicate`**
+  - ⏳ needs Windows: `cargo xtask ci` there, with Debugging Tools for
+    Windows installed (the Windows SDK's cdb), which runs the facade's
+    forced stack overflow in a child process, the DbgHelp table test, and
+    `symbolicate`'s test that has cdb name its own frames; `cargo xtask
+    dist`; the sandbox built in release with `dev` and line tables, as
+    `dist` builds it, run with `--debug-crash` (expect a `.dmp` in
+    `%LOCALAPPDATA%\Nadir\Sandbox\crashes`, told of at the next launch)
+    and with `--debug-panic`; then `cargo xtask symbolicate` on that dump
+    and that report with the symbols `.zip` (manual). Also compare the
+    sizes and offsets that `crates/sys/src/windows/dbghelp.rs` asserts
+    with the SDK's `minidumpapiset.h`.
+  - Note (2026-12-07): written as ADR-0098 describes, the user's choices
+    of 2026-12-07 among them: the dump's comment is a report's head, it
+    holds `MiniDumpNormal | MiniDumpFilterModulePaths`, the process ends
+    with `EXCEPTION_EXECUTE_HANDLER` and no WER, and the sandbox has
+    `--debug-crash`. The dump is written by a thread that
+    `set_crash_dump_handler` starts, since the thread whose stack
+    overflowed has too little stack left. Built and tested on Linux only:
+    the Windows code is type-checked by `cargo clippy --target
+    x86_64-pc-windows-msvc`, and `symbolicate`'s reading of dumps, PE
+    headers and cdb's output is tested on Linux against bytes and text
+    written from Microsoft's documentation, not from a run.
+  - Note (2026-12-07): checked on x86_64 Linux. `symbolicate`, reworked
+    for Windows, still reads Linux reports end to end: the sandbox, built
+    in release with `dev` and line tables, stripped, run with
+    `--debug-panic`, gave a report of which it found 21 of 24 frames,
+    `sandbox::debug_panic` at `games/sandbox/src/main.rs:998` among them.
+    `--debug-crash` overflowed the stack (SIGABRT, exit 134). Of 14 bugs
+    planted by hand in the new code of `symbolicate` and `dist`, each
+    applied and compiled, the tests caught 14.
   - Note (2026-12-06, ADR-0096, the user's choice): split. M11.9 takes the
     symbols and `symbolicate` for Linux: the report's `Program:` line and
     full backtrace, `nadir_platform::program_load_address`, the symbols

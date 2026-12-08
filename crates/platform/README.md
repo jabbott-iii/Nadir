@@ -50,8 +50,12 @@ Built today:
 - `user_dirs`, the folders for settings, saves and logs; `show_error_dialog`;
   `os_description`, the system on one line (on Linux with the distribution
   and the kernel's version); `program_load_address`, where the program is
-  in memory, for crash reports (Linux only so far); `precise_sleep`, for a
-  frame limiter.
+  in memory, for crash reports (Linux and Windows so far); `precise_sleep`,
+  for a frame limiter.
+- On Windows, a minidump of each crash that no panic reports, such as a
+  stack overflow (`set_crash_dump_handler`), which a thread of its own
+  hands the game's handler to write. On Linux and macOS it does nothing:
+  the system keeps such crashes.
 - With the `dev` feature, an allocation counter.
 
 Not yet: OpenGL on macOS (roadmap task M2.7), audio

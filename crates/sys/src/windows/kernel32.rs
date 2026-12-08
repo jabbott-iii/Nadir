@@ -13,20 +13,56 @@
 // limitations under the License.
 
 //! The core of the system: modules and the functions they export, events,
-//! waits and handles (`kernel32.dll`).
+//! waits and handles, the running process and thread, and the filter of
+//! exceptions that nothing handles (`kernel32.dll`).
 //!
-//! Sources: `libloaderapi.h`, `synchapi.h`, `handleapi.h`, `winbase.h` and
-//! `winerror.h` of the Windows SDK. Errors are read with
+//! Sources: `libloaderapi.h`, `synchapi.h`, `handleapi.h`,
+//! `processthreadsapi.h`, `errhandlingapi.h`, `winnt.h`, `winbase.h`,
+//! `excpt.h` and `winerror.h` of the Windows SDK. Errors are read with
 //! `std::io::Error::last_os_error`, which calls `GetLastError`, so that is
 //! not declared here.
 
 // The functions and parameters keep the names their headers give them, so
 // that each one can be compared with its header.
-#![allow(non_snake_case)]
+#![allow(non_snake_case, non_camel_case_types)]
 
 use core::ffi::c_void;
+use core::marker::{PhantomData, PhantomPinned};
 
 use super::types::{BOOL, FARPROC, HANDLE, HMODULE, LPCSTR, LPCWSTR};
+
+/// What an exception filter returns to end the process: Windows runs no
+/// other handler and no error reporting, and the process exits with the
+/// exception's code.
+/// `excpt.h`: `#define EXCEPTION_EXECUTE_HANDLER 1`
+pub const EXCEPTION_EXECUTE_HANDLER: i32 = 1;
+
+/// What an exception filter returns to pass the exception on, to Windows
+/// Error Reporting for the filter that [`SetUnhandledExceptionFilter`] sets.
+/// `excpt.h`: `#define EXCEPTION_CONTINUE_SEARCH 0`
+pub const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+
+/// An exception's record and the registers of the thread it happened on, as
+/// an exception filter is given them. The header defines its fields, but we
+/// only pass pointers to it, so it is opaque here.
+/// `winnt.h`: `typedef struct _EXCEPTION_POINTERS { PEXCEPTION_RECORD
+/// ExceptionRecord; PCONTEXT ContextRecord; } EXCEPTION_POINTERS,
+/// *PEXCEPTION_POINTERS;`
+#[repr(C)]
+pub struct EXCEPTION_POINTERS {
+    _opaque: [u8; 0],
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// A filter of the exceptions that nothing handles, as
+/// [`SetUnhandledExceptionFilter`] returns the one it replaces: any
+/// function, so an `unsafe` pointer. It returns
+/// [`EXCEPTION_EXECUTE_HANDLER`], [`EXCEPTION_CONTINUE_SEARCH`], or
+/// `EXCEPTION_CONTINUE_EXECUTION` (-1), which is not declared here.
+/// `errhandlingapi.h`: `typedef LONG (WINAPI *PTOP_LEVEL_EXCEPTION_FILTER)(
+/// _In_ struct _EXCEPTION_POINTERS *ExceptionInfo);`
+pub type PTOP_LEVEL_EXCEPTION_FILTER =
+    unsafe extern "system" fn(ExceptionInfo: *mut EXCEPTION_POINTERS) -> i32;
 
 /// [`WaitForSingleObject`]'s result when the object was signaled.
 /// `winbase.h`: `#define WAIT_OBJECT_0 ((STATUS_WAIT_0 ) + 0 )`, where
@@ -115,4 +151,36 @@ unsafe extern "system" {
     /// `lpLibFileName` ends with a NUL, `hFile` is null, and the DLL is
     /// sound to load into this process, as its initialization runs in it.
     pub fn LoadLibraryExW(lpLibFileName: LPCWSTR, hFile: HANDLE, dwFlags: u32) -> HMODULE;
+
+    /// Returns a handle that stands for this process, which needs no
+    /// closing.
+    /// `processthreadsapi.h`: `HANDLE GetCurrentProcess(VOID)`
+    pub safe fn GetCurrentProcess() -> HANDLE;
+
+    /// Returns this process's id.
+    /// `processthreadsapi.h`: `DWORD GetCurrentProcessId(VOID)`
+    pub safe fn GetCurrentProcessId() -> u32;
+
+    /// Returns the calling thread's id.
+    /// `processthreadsapi.h`: `DWORD GetCurrentThreadId(VOID)`
+    pub safe fn GetCurrentThreadId() -> u32;
+
+    /// Sets the function that Windows calls, on the thread that raised it,
+    /// when an exception that nothing handles is about to end the process,
+    /// such as an access violation or a stack overflow, or none for `None`.
+    /// Returns the filter set before, or `None`. Windows does not call it
+    /// while a debugger is attached, which gets the exception instead.
+    ///
+    /// Safe: the filter is a safe function, sound to call with any pointer,
+    /// and Windows calls it with the exception's. The filter that comes back
+    /// is any function, so it is an `unsafe` pointer
+    /// ([`PTOP_LEVEL_EXCEPTION_FILTER`]).
+    /// `errhandlingapi.h`: `LPTOP_LEVEL_EXCEPTION_FILTER WINAPI
+    /// SetUnhandledExceptionFilter(_In_opt_ LPTOP_LEVEL_EXCEPTION_FILTER
+    /// lpTopLevelExceptionFilter)`
+    pub safe fn SetUnhandledExceptionFilter(
+        lpTopLevelExceptionFilter: Option<
+            extern "system" fn(ExceptionInfo: *mut EXCEPTION_POINTERS) -> i32,
+        >,
+    ) -> Option<PTOP_LEVEL_EXCEPTION_FILTER>;
 }

@@ -74,6 +74,11 @@
 //!   so that the engine writes a crash report, into `crashes` in the
 //!   game's data folder (on Linux `~/.local/share/Sandbox/crashes`), and
 //!   says where; the next launch says so again
+//! - `--debug-crash`, with `dev` only: overflows its stack two seconds in,
+//!   on purpose, a crash that no panic reports. On Windows the engine
+//!   writes a crash dump into `crashes` in the game's data folder
+//!   (`%LOCALAPPDATA%\Nadir\Sandbox\crashes`), which the next launch tells
+//!   of; Linux and macOS keep such a crash themselves
 //!
 //! The menus' pixel font and the white image their boxes are drawn of are
 //! `assets/fonts/`, which `make_font.py`, beside `src/`, made.
@@ -184,6 +189,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if options.debug_panic {
         app = app.add_fixed_system(FixedStage::Gameplay, "debug_panic", debug_panic);
     }
+    if options.debug_crash {
+        app = app.add_fixed_system(FixedStage::Gameplay, "debug_crash", debug_crash);
+    }
     let mut recording = None;
     if let Some(path) = &options.record {
         let (recorded, session) = replay::record(app, path)?;
@@ -234,6 +242,7 @@ struct Options {
     headless: bool,
     capture: Option<PathBuf>,
     debug_panic: bool,
+    debug_crash: bool,
 }
 
 impl Options {
@@ -260,6 +269,7 @@ impl Options {
         let capture = args.value("--capture")?.map(PathBuf::from);
         // Left to `finish` to refuse without `dev`.
         let debug_panic = cfg!(feature = "dev") && args.flag("--debug-panic");
+        let debug_crash = cfg!(feature = "dev") && args.flag("--debug-crash");
         // `cargo dev` ends in `--` already, so `cargo dev -- --fps 144` would
         // pass the options as positionals: refuse them rather than ignore them.
         if let Some(extra) = args.finish()?.first() {
@@ -291,6 +301,16 @@ impl Options {
                     .into(),
             );
         }
+        if debug_crash && (headless || capture.is_some()) {
+            return Err(
+                "`--debug-crash` checks the crash dump, which the game writes only in its \
+                 window: leave out `--headless` and `--capture`"
+                    .into(),
+            );
+        }
+        if debug_panic && debug_crash {
+            return Err("`--debug-panic` and `--debug-crash` do not go together".into());
+        }
         Ok(Self {
             fps,
             vsync,
@@ -300,6 +320,7 @@ impl Options {
             headless,
             capture,
             debug_panic,
+            debug_crash,
         })
     }
 }
@@ -965,8 +986,9 @@ fn move_player(world: &World, _tick: &Tick) {
     }
 }
 
-/// The tick that `--debug-panic` panics at: two seconds in, after the
-/// first of the reports that the log has once a second.
+/// The tick that `--debug-panic` panics at, and `--debug-crash` crashes at:
+/// two seconds in, after the first of the reports that the log has once a
+/// second.
 const DEBUG_PANIC_TICK: u64 = 2 * nadir::TICK_HZ as u64;
 
 /// Panics at [`DEBUG_PANIC_TICK`], for `--debug-panic`: the engine then
@@ -976,6 +998,29 @@ fn debug_panic(_world: &World, tick: &Tick) {
         panic!(
             "--debug-panic: a panic on purpose, at tick {DEBUG_PANIC_TICK}, to check the crash report"
         );
+    }
+}
+
+/// Overflows the stack at [`DEBUG_PANIC_TICK`], for `--debug-crash`: a
+/// crash that no panic reports, which the engine writes a crash dump of on
+/// Windows.
+fn debug_crash(_world: &World, tick: &Tick) {
+    if tick.index == DEBUG_PANIC_TICK {
+        let depth = overflow(0);
+        // Not reached: the stack overflows first.
+        warn!("--debug-crash: the stack did not overflow, {depth}");
+    }
+}
+
+/// Calls itself until the stack overflows, for `--debug-crash`. Each call
+/// keeps 4 KiB on the stack, and adds to what the next returns, so the
+/// calls cannot become a loop.
+fn overflow(depth: u64) -> u64 {
+    let frame = std::hint::black_box([depth; 512]);
+    if std::hint::black_box(depth < u64::MAX) {
+        overflow(depth + 1).wrapping_add(frame[511])
+    } else {
+        frame[0]
     }
 }
 
@@ -1477,6 +1522,7 @@ mod tests {
             headless: false,
             capture: None,
             debug_panic: false,
+            debug_crash: false,
         };
         assert_eq!(options(&[]), Ok(Options { ..plain }));
         let recording = options(&["--record", "a.nrpl", "--scene", "stress-sprites"]);
@@ -1491,6 +1537,7 @@ mod tests {
                 headless: false,
                 capture: None,
                 debug_panic: false,
+                debug_crash: false,
             })
         );
         let headless = options(&["--replay", "a.nrpl", "--headless"]).expect("valid");
@@ -1548,6 +1595,53 @@ mod tests {
             assert!(error.contains("--debug-panic"), "{error}");
         }
         assert_eq!(options(&[]).map(|options| options.debug_panic), Ok(false));
+    }
+
+    #[test]
+    fn debug_crash_is_a_development_option_for_the_game_in_its_window() {
+        let asked = options(&["--debug-crash"]);
+        if cfg!(feature = "dev") {
+            assert_eq!(
+                asked.map(|options| (options.debug_crash, options.debug_panic)),
+                Ok((true, false))
+            );
+            for (args, why) in [
+                (
+                    &["--debug-crash", "--replay", "a", "--headless"][..],
+                    "`--debug-crash` checks the crash dump, which the game writes only in its \
+                     window: leave out `--headless` and `--capture`",
+                ),
+                (
+                    &["--debug-crash", "--capture", "out"],
+                    "`--debug-crash` checks the crash dump, which the game writes only in its \
+                     window: leave out `--headless` and `--capture`",
+                ),
+                (
+                    &["--debug-crash", "--debug-panic"],
+                    "`--debug-panic` and `--debug-crash` do not go together",
+                ),
+            ] {
+                assert_eq!(options(args).map(|_| ()), Err(why.to_string()), "{args:?}");
+            }
+        } else {
+            let error = asked.expect_err("refused without dev");
+            assert!(error.contains("--debug-crash"), "{error}");
+        }
+        assert_eq!(options(&[]).map(|options| options.debug_crash), Ok(false));
+    }
+
+    /// Before its tick, `--debug-crash` does nothing; at it, the stack
+    /// overflows, which the engine's crash tests check in a child process.
+    #[test]
+    fn debug_crash_waits_two_seconds() {
+        let world = World::new();
+        let tick = |index| Tick {
+            index,
+            dt: 1.0 / nadir::TICK_HZ as f32,
+        };
+        debug_crash(&world, &tick(0));
+        debug_crash(&world, &tick(DEBUG_PANIC_TICK - 1));
+        debug_crash(&world, &tick(DEBUG_PANIC_TICK + 1));
     }
 
     #[test]

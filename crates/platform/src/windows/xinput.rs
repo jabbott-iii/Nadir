@@ -280,17 +280,18 @@ fn trigger(value: u8) -> f32 {
     f32::from(value) / 255.0
 }
 
-/// A DLL from the system's folder, which is never freed.
-struct Module(NonNull<c_void>);
+/// A DLL from the system's folder, which is never freed: XInput's here, and
+/// DbgHelp for crash dumps.
+pub(super) struct Module(NonNull<c_void>);
 
 impl Module {
     /// Loads the DLL `name` from the system's folder alone, so that a DLL of
     /// that name beside the program is never loaded in its place.
-    fn system(name: &str) -> io::Result<Self> {
+    pub(super) fn system(name: &str) -> io::Result<Self> {
         let name = wide(name);
         // SAFETY: the name ends with a NUL, the file handle is null, and the
-        // only DLLs loaded through this are XInput's, system DLLs that are
-        // sound to load into any process.
+        // only DLLs loaded through this are XInput's and DbgHelp, system DLLs
+        // that are sound to load into any process.
         let module =
             unsafe { LoadLibraryExW(name.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
         NonNull::new(module)

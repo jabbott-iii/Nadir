@@ -21,6 +21,8 @@ use crate::linux::os_description as system_description;
 use crate::linux::program_load_address as load_address;
 #[cfg(target_os = "windows")]
 use crate::windows::os_description as system_description;
+#[cfg(target_os = "windows")]
+use crate::windows::program_load_address as load_address;
 
 /// Describes the operating system the game runs on and the processor's
 /// architecture, in one line, for crash reports and logs.
@@ -53,17 +55,19 @@ pub fn os_description() -> String {
 /// - On Linux it reads the process's mappings, `/proc/self/maps`. The
 ///   file is the one that holds the engine's code: the game's program, or
 ///   the shared library the engine is linked into.
-/// - On Windows and macOS it returns `None` for now: roadmap task M11.3
-///   reads it on Windows, and M1.6 on macOS.
+/// - On Windows it is the program's module handle (`GetModuleHandleW` of
+///   no name), which is the address where Windows loaded the program's
+///   `.exe`.
+/// - On macOS it returns `None` for now: roadmap task M1.6 reads it there.
 ///
-/// It also returns `None` where the mappings cannot be read, or do not
-/// say. On Linux it reads a file, so call it once, not every frame.
+/// It also returns `None` where the system does not say. On Linux it reads
+/// a file, so call it once, not every frame.
 pub fn program_load_address() -> Option<usize> {
     load_address()
 }
 
-/// No load address: Windows and macOS do not read one yet.
-#[cfg(not(target_os = "linux"))]
+/// No load address: macOS does not read one yet.
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn load_address() -> Option<usize> {
     None
 }
@@ -110,10 +114,15 @@ mod tests {
         assert!(!description.contains('\n'), "{description}");
     }
 
-    /// Linux reads the load address, and Windows and macOS do not yet
-    /// (roadmap M11.3, M1.6).
+    /// Linux and Windows read the load address, and macOS does not yet
+    /// (roadmap M1.6). The program's code is above it.
     #[test]
-    fn only_linux_gives_a_load_address_so_far() {
-        assert_eq!(program_load_address().is_some(), OS == "linux");
+    fn linux_and_windows_give_a_load_address_so_far() {
+        let loaded = program_load_address();
+        assert_eq!(loaded.is_some(), OS == "linux" || OS == "windows");
+        if let Some(start) = loaded {
+            let code = (program_load_address as fn() -> Option<usize>) as usize;
+            assert!(start <= code, "{start:#x} is above the code at {code:#x}");
+        }
     }
 }

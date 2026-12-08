@@ -573,7 +573,9 @@
 //!   game's logs folder, named by [`Config::studio`] and [`Config::game`].
 //!   From [`App::run`] on, every panic writes a crash report into `crashes`
 //!   in the game's data folder, which the player is told of when it ends
-//!   the game and again at the next launch ([`App::run`]).
+//!   the game and again at the next launch ([`App::run`]). On Windows, a
+//!   crash that no panic reports, such as a stack overflow, writes a crash
+//!   dump there, which the next launch tells of too.
 //! - **Platforms.** On Linux the engine needs X11, or XWayland, and OpenGL
 //!   3.3, which it loads at run time, and plays sound through ALSA's
 //!   `libasound.so.2`, loaded at run time too: without it the game is

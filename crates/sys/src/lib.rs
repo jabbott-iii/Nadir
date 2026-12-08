@@ -86,10 +86,11 @@
 //! Multimedia Class Scheduler Service that raises an audio thread's
 //! priority, and the events and waits of `kernel32` and the object making
 //! of `ole32` that it needs. They are linked through the Windows SDK's
-//! import libraries, and are all in Windows 10. So is XInput, for gamepads,
-//! but `windows::xinput`'s table is looked up while the program runs, in
-//! the DLL that `kernel32`'s `LoadLibraryExW` loads from the system's
-//! folder.
+//! import libraries, and are all in Windows 10. So are XInput, for gamepads,
+//! and DbgHelp, which writes crash dumps, but the tables of
+//! `windows::xinput` and `windows::dbghelp` are looked up while the program
+//! runs, in the DLLs that `kernel32`'s `LoadLibraryExW` loads from the
+//! system's folder.
 //!
 //! On macOS, the module `macos`: `macos::objc`, the Objective-C runtime
 //! and its `MessageArguments`, through which the `msg_send!` macro sends a

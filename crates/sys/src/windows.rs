@@ -15,11 +15,13 @@
 //! Declarations for Windows: Win32, linked from the system's DLLs.
 //!
 //! Every function here is in a DLL that Windows 10 has, and is linked at
-//! build time through the Windows SDK's import libraries, but XInput's,
-//! which [`xinput`]'s table looks up while the program runs. The DPI
-//! functions need Windows 10 1703, below the engine's floor of 1809.
+//! build time through the Windows SDK's import libraries, but XInput's and
+//! DbgHelp's, which [`xinput`]'s and [`dbghelp`]'s tables look up while the
+//! program runs. The DPI functions need Windows 10 1703, below the engine's
+//! floor of 1809.
 
 pub mod avrt;
+pub mod dbghelp;
 pub mod gdi32;
 pub mod kernel32;
 pub mod ntdll;
@@ -35,9 +37,11 @@ pub mod xinput;
 mod tests {
     use core::ptr;
 
+    use super::dbghelp::{DBGHELP_DLL, DbgHelp};
     use super::gdi32::{BLACK_BRUSH, GetStockObject};
     use super::kernel32::{
-        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        GetCurrentProcessId, GetCurrentThreadId, GetModuleHandleW, GetProcAddress,
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
     use super::ntdll::{OSVERSIONINFOW, RtlGetVersion, STATUS_SUCCESS};
     use super::ole32::CoTaskMemFree;
@@ -165,6 +169,27 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn dbghelp_has_its_table() {
+        let library = Loaded::system(DBGHELP_DLL).expect("DbgHelp loads");
+        // SAFETY: the library is DbgHelp, which the table was written for,
+        // and it is never freed.
+        if let Err(missing) = unsafe { DbgHelp::load(&library) } {
+            panic!("DbgHelp lacks its function: {missing}");
+        }
+    }
+
+    #[test]
+    fn the_process_and_the_thread_have_ids() {
+        assert_eq!(GetCurrentProcessId(), std::process::id());
+        let here = GetCurrentThreadId();
+        let there = std::thread::spawn(|| GetCurrentThreadId())
+            .join()
+            .expect("the thread ran");
+        assert_ne!(here, 0);
+        assert_ne!(here, there);
     }
 
     #[test]

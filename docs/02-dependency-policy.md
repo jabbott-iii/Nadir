@@ -18,7 +18,7 @@ from outside the workspace" below, ADR-0084); none is there yet.
 | :- | :- |
 | Any crate from crates.io or git in any `[dependencies]`, `[dev-dependencies]` or `[build-dependencies]` table | The Rust toolchain and `std` |
 | Vendored or copied third-party source code, including "just one file" | OS system libraries and frameworks we call through FFI (listed below) |
-| A build script that downloads anything or runs third-party code | OS and SDK tools invoked by `xtask` packaging (`signtool`, `rc`, `codesign`, `notarytool`, `lipo`, `iconutil`, `hdiutil`, `appimagetool`, `tar`, `dpkg-deb`, `dpkg-shlibdeps`; binutils' `objcopy` and `addr2line` for the symbols and `cargo xtask symbolicate`, ADR-0096) |
+| A build script that downloads anything or runs third-party code | OS and SDK tools invoked by `xtask` packaging (`signtool`, `rc`, `codesign`, `notarytool`, `lipo`, `iconutil`, `hdiutil`, `appimagetool`, `tar`, `dpkg-deb`, `dpkg-shlibdeps`; binutils' `objcopy` and `addr2line` for the symbols and `cargo xtask symbolicate`, ADR-0096; cdb, from the Windows SDK's Debugging Tools for Windows, for `symbolicate` on Windows, ADR-0098) |
 | A git submodule containing code | Content tools whose output files we parse (LDtk, Aseprite) |
 | A `cargo install`-ed tool that CI depends on | GitHub Actions used by CI. Pin by commit SHA; see `docs/04-quality.md` |
 
@@ -34,7 +34,7 @@ intended path.
 
 | OS | Libraries / frameworks | How |
 | :- | :- | :- |
-| Windows | `kernel32`, `user32`, `gdi32`, `opengl32`, `winmm`, `ole32`, `shell32`, `dbghelp`, `avrt`, `xinput1_4` (fallback `xinput9_1_0`) | Linked import libraries from the MSVC toolchain, `avrt` among them (ADR-0093); XInput loaded while the program runs with `LoadLibraryExW`, from the system's folder alone (ADR-0094), and dbghelp the same way, from M11.3 |
+| Windows | `kernel32`, `user32`, `gdi32`, `opengl32`, `winmm`, `ole32`, `shell32`, `dbghelp`, `avrt`, `xinput1_4` (fallback `xinput9_1_0`) | Linked import libraries from the MSVC toolchain, `avrt` among them (ADR-0093); XInput loaded while the program runs with `LoadLibraryExW`, from the system's folder alone (ADR-0094), and dbghelp the same way, for crash dumps (ADR-0098) |
 | macOS | `libobjc`, `Foundation`, `AppKit`, `QuartzCore`, `OpenGL`, `Metal`, `AudioToolbox`, `CoreAudio`, `CoreFoundation`, `GameController` | `#[link(name = "objc")]`, and `#[link(name = "...", kind = "framework")]` for the frameworks, in `nadir-sys` |
 | Linux | `libc` (glibc), `libX11.so.6`, `libEGL.so.1`, `libOpenGL.so.0` (fallback for GL symbols), `libasound.so.2`; later `libXi.so.6` | glibc linked; everything else loaded with `dlopen`, so a missing library produces a clear error message instead of a loader failure |
 

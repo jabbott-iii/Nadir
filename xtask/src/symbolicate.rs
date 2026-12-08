@@ -13,33 +13,46 @@
 // limitations under the License.
 
 //! `cargo xtask symbolicate REPORT [--symbols DIR]`: prints a crash report
-//! with the function, file and line of each frame of its program, from the
+//! with the function, file and line of each frame of its program, or a
+//! crash dump's comment and the stack of the thread that crashed, from the
 //! symbols that `cargo xtask dist` keeps (`docs/05-release.md`,
-//! "Symbolication"; ADR-0096).
+//! "Symbolication"; ADR-0096, ADR-0098).
 //!
-//! 1. Reads the report: the engine's version (`Engine:`), the program's file
-//!    name, target and load address (`Program:`), and the backtrace's
-//!    frames, each with its address.
-//! 2. Finds the release's symbols, `nadir-<version>-<target>-symbols.tar.gz`,
-//!    in `DIR` or `target/dist`, and unpacks it with `tar` into
-//!    `target/symbolicate`.
-//! 3. Checks that the program there is position-independent (ELF type
-//!    `ET_DYN`): only then is an address less the load address the
-//!    address in the file.
-//! 4. Runs binutils' `addr2line` once over all the frames' offsets: each
-//!    frame's address, less the load address, less one. A frame's address
-//!    is where its call returns to, the instruction after the call, so one
-//!    byte back is the call itself, as std looks it up too.
-//! 5. Prints the report, each frame that `addr2line` found followed by its
-//!    function, file and line, and the calls inlined into it. A frame of
+//! 1. Reads the report, or the comment of the crash dump, a minidump that
+//!    the engine writes on Windows, which starts with `MDMP`: the engine's
+//!    version (`Engine:`), the program's file name, target and load address
+//!    (`Program:`), and the report's backtrace's frames, each with its
+//!    address.
+//! 2. Finds the release's symbols, `nadir-<version>-<target>-symbols`,
+//!    `.tar.gz` for Linux and `.zip` for Windows, in `DIR` or `target/dist`,
+//!    and unpacks it with `tar` into `target/symbolicate`.
+//! 3. For a report from Linux, checks that the program there is
+//!    position-independent (ELF type `ET_DYN`): only then is an address
+//!    less the load address the address in the file. Then it runs binutils'
+//!    `addr2line` once over all the frames' offsets: each frame's address,
+//!    less the load address, less one. A frame's address is where its call
+//!    returns to, the instruction after the call, so one byte back is the
+//!    call itself, as std looks it up too.
+//! 4. For a report from Windows, reads where the program asks to be loaded
+//!    and how much memory it takes, from its PE headers. Then it runs cdb,
+//!    the console debugger of Debugging Tools for Windows, once, over the
+//!    program opened as a dump, and asks it with `ln` for the symbol nearest
+//!    each frame's offset in the program, from the program's PDB.
+//! 5. Prints the report, each frame found followed by its function, file
+//!    and line (and on Linux, the calls inlined into it). A frame of
 //!    another library is found nowhere, and stays as it is.
+//! 6. For a dump, prints its comment, then what cdb says of it with the
+//!    PDBs: the exception, the registers of the thread that raised it, and
+//!    its stack, each frame with its file and line where the symbols have
+//!    them.
 //!
-//! It reads reports from Linux only, so far: Windows's come with roadmap
-//! M11.3, and macOS's with M1.6.
+//! cdb runs on Windows alone, so reports and dumps from Windows are read on
+//! Windows. macOS's reports are read from roadmap task M1.6 on.
 
 use std::env::consts;
+use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -59,8 +72,8 @@ const WORK: &str = "target/symbolicate";
 /// The most read of a report: they are some kilobytes.
 const MAX_REPORT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// How far the lines that `addr2line` gives are indented below their
-/// frame's: past the frame's number, as std indents a frame's file.
+/// How far the lines that `addr2line` and cdb give are indented below
+/// their frame's: past the frame's number, as std indents a frame's file.
 const INDENT: &str = "             ";
 
 /// What the engine writes for a program whose file name it could not read.
@@ -68,6 +81,51 @@ const UNKNOWN_PROGRAM: &str = "an unknown program";
 
 /// What `addr2line -p` prints for an address it found nothing at.
 const NOT_FOUND: &str = "?? ??:0";
+
+/// What a minidump starts with: its signature, the `u32` `0x504d444d` in
+/// little-endian order (`minidumpapiset.h`, `MINIDUMP_SIGNATURE`).
+const MINIDUMP_SIGNATURE: &[u8; 4] = b"MDMP";
+
+/// The low 16 bits of a minidump's version (`minidumpapiset.h`,
+/// `MINIDUMP_VERSION`).
+const MINIDUMP_VERSION: u32 = 0xa793;
+
+/// The type of a minidump's stream of text in UTF-16, which the engine
+/// writes a report's head into (`minidumpapiset.h`, `CommentStreamW`).
+const COMMENT_STREAM_W: u32 = 11;
+
+/// The most streams read of a minidump's directory: the system writes
+/// some 20.
+const MAX_STREAMS: u32 = 4096;
+
+/// The most bytes read of a minidump's comment: the engine's are some
+/// hundreds.
+const MAX_COMMENT_BYTES: u32 = 64 * 1024;
+
+/// How many bytes of a Windows program are read for its PE headers, which
+/// the linker puts in its first 1,024.
+const PE_HEADER_BYTES: u64 = 4096;
+
+/// What the cdb script echoes before what it asks of each frame.
+const FRAME_MARK: &str = "NADIR-SYMBOLICATE-FRAME";
+
+/// What the cdb script echoes before what it asks of a dump.
+const BEGIN_MARK: &str = "NADIR-SYMBOLICATE-BEGIN";
+
+/// What the cdb script echoes once it has asked everything.
+const END_MARK: &str = "NADIR-SYMBOLICATE-END";
+
+/// What cdb is asked of a dump: the exception (`.lastevent`), the registers
+/// of the thread that raised it (`.ecxr`, which also makes its stack the
+/// one that `kn` prints), and that stack, up to 256 frames, numbered.
+const DUMP_SCRIPT: &str = "\
+.echo NADIR-SYMBOLICATE-BEGIN
+.lastevent
+.ecxr
+kn 0x100
+.echo NADIR-SYMBOLICATE-END
+q
+";
 
 /// Runs `cargo xtask symbolicate` with the arguments after `symbolicate`.
 /// Returns whether any frame was found in the symbols.
@@ -90,85 +148,245 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
         path: path.clone(),
         detail,
     };
-    let text = read_report(&path)?;
-    let report = Report::parse(&text).map_err(refused)?;
-    let archive = symbols.join(format!("{}.tar.gz", report.symbols_stem()));
-    if !archive.is_file() {
-        return Err(refused(format!(
-            "there are no symbols for nadir {} on {}: `{}` is not there. Download it from \
-             the release, or build it with `cargo xtask dist`",
-            report.version,
-            report.triple,
-            archive.display()
-        )));
-    }
-    let program = unpack(&archive, &report, &root.join(WORK)).map_err(refused)?;
-    let header = read_header(&program)?;
-    position_independent(&header).map_err(|why| {
-        refused(format!(
-            "its program in the symbols, `{}`, {why}",
-            program.display()
-        ))
-    })?;
-    let found = symbolicate(&text, &report, &program, out)?;
+    let work = root.join(WORK);
+    let (head, found, total) = match read_input(&path)? {
+        Input::Report(text) => {
+            let report = Report::parse(&text).map_err(refused)?;
+            readable_here(report.head.system, consts::OS).map_err(refused)?;
+            let (archive, folder) = find_symbols(&symbols, &report.head, &work).map_err(refused)?;
+            let program = folder.join(&report.head.program);
+            let found = match report.head.system {
+                System::Linux => {
+                    let header = read_header(&program, 64)?;
+                    position_independent(&header).map_err(|why| {
+                        refused(format!(
+                            "its program in the symbols, `{}`, {why}",
+                            program.display()
+                        ))
+                    })?;
+                    symbolicate(&text, &report, &program, out)?
+                }
+                System::Windows => {
+                    let cdb = cdb().map_err(refused)?;
+                    let header = read_header(&program, PE_HEADER_BYTES)?;
+                    let image = Image::read(&header).map_err(|why| {
+                        refused(format!(
+                            "its program in the symbols, `{}`, {why}",
+                            program.display()
+                        ))
+                    })?;
+                    let run = Cdb {
+                        cdb: &cdb,
+                        symbols: &folder,
+                        work: &work,
+                    };
+                    run.frames(&text, &report, &program, image, out)?
+                }
+            };
+            (report.head, (archive, found), Some(report.frames.len()))
+        }
+        Input::Dump(comment) => {
+            let head = Head::parse(&comment).map_err(refused)?.0;
+            if head.system != System::Windows {
+                return Err(refused(format!(
+                    "it is a minidump, which only Windows writes, but its `Program:` line names \
+                     {}",
+                    head.triple
+                )));
+            }
+            readable_here(head.system, consts::OS).map_err(refused)?;
+            let (archive, folder) = find_symbols(&symbols, &head, &work).map_err(refused)?;
+            let cdb = cdb().map_err(refused)?;
+            let run = Cdb {
+                cdb: &cdb,
+                symbols: &folder,
+                work: &work,
+            };
+            let found = run.dump(&path, &comment, out)?;
+            (head, (archive, found), None)
+        }
+    };
+    let (archive, found) = found;
     let archive_name = archive
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let total = report.frames.len();
-    let summary = if found == 0 {
-        format!(
+    let summary = match (found, total) {
+        (0, Some(total)) => format!(
             "symbolicate: no frame of {total} was found in {archive_name}: are these the symbols \
              of the build that wrote the report?"
-        )
-    } else {
-        format!(
+        ),
+        (0, None) => format!(
+            "symbolicate: no frame of the crashed thread has a file and line from \
+             {archive_name}: are these the symbols of the build that wrote the dump?"
+        ),
+        (found, Some(total)) => format!(
             "symbolicate: {found} of {total} frames found in the symbols of {}, in {archive_name}",
-            report.program
-        )
+            head.program
+        ),
+        (found, None) => format!(
+            "symbolicate: {found} frames of the crashed thread have a file and line, from the \
+             symbols of {}, in {archive_name}",
+            head.program
+        ),
     };
     writeln!(out, "{summary}").map_err(Error::Output)?;
     Ok(found > 0)
 }
 
-/// The text of the report at `path`, its first [`MAX_REPORT_BYTES`], with
-/// what is not UTF-8 replaced.
-fn read_report(path: &Path) -> Result<String, Error> {
+/// What `symbolicate` is given: a crash report's text, or a crash dump's
+/// comment.
+#[derive(Debug, PartialEq, Eq)]
+enum Input {
+    /// A report's text.
+    Report(String),
+    /// A minidump's comment.
+    Dump(String),
+}
+
+/// Reads the file at `path`: a minidump's comment if it starts with
+/// [`MINIDUMP_SIGNATURE`], or else a report's text, its first
+/// [`MAX_REPORT_BYTES`], with what is not UTF-8 replaced.
+fn read_input(path: &Path) -> Result<Input, Error> {
     let read = |source| Error::Read {
         path: path.to_path_buf(),
         source,
     };
+    let mut file = File::open(path).map_err(read)?;
+    let mut signature = Vec::new();
+    Read::by_ref(&mut file)
+        .take(4)
+        .read_to_end(&mut signature)
+        .map_err(read)?;
+    if signature == MINIDUMP_SIGNATURE {
+        let comment = dump_comment(&mut file).map_err(|detail| Error::Symbolicate {
+            path: path.to_path_buf(),
+            detail,
+        })?;
+        return Ok(Input::Dump(comment));
+    }
+    file.seek(SeekFrom::Start(0)).map_err(read)?;
     let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(read)?
-        .take(MAX_REPORT_BYTES)
+    file.take(MAX_REPORT_BYTES)
         .read_to_end(&mut bytes)
         .map_err(read)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(Input::Report(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// What a crash report says that `symbolicate` needs.
+/// The comment of the minidump `dump`, or why it has none: the head of a
+/// report, which the engine writes into its dumps (ADR-0098).
+///
+/// A minidump starts with a header whose first four fields are
+/// little-endian `u32`s: its signature, its version, how many streams it
+/// holds, and where their directory starts. Each entry of the directory is
+/// three more: the stream's type, its size in bytes, and where it starts
+/// (`minidumpapiset.h`, `MINIDUMP_HEADER` and `MINIDUMP_DIRECTORY`). The
+/// comment is the stream of type [`COMMENT_STREAM_W`], in UTF-16 ending
+/// with a NUL.
+fn dump_comment(dump: &mut (impl Read + Seek)) -> Result<String, String> {
+    let header = read_at(dump, 0, 16)?;
+    let field = |at: usize| u32_at(&header, at);
+    if header.get(..4) != Some(MINIDUMP_SIGNATURE.as_slice()) {
+        return Err("it is not a minidump".to_string());
+    }
+    let version = field(4);
+    if version & 0xffff != MINIDUMP_VERSION {
+        return Err(format!(
+            "it is a minidump of an unknown version ({version:#x})"
+        ));
+    }
+    let count = field(8);
+    if count > MAX_STREAMS {
+        return Err(format!(
+            "its directory claims {count} streams, more than the {MAX_STREAMS} read"
+        ));
+    }
+    // At most 4,096 entries of 12 bytes: no overflow.
+    let directory = read_at(dump, field(12), count * 12)?;
+    let (size, start) = directory
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .find(|entry| u32_at(*entry, 0) == COMMENT_STREAM_W)
+        .map(|entry| (u32_at(entry, 4), u32_at(entry, 8)))
+        .ok_or("it has no comment, so the engine did not write it")?;
+    if size > MAX_COMMENT_BYTES {
+        return Err(format!(
+            "its comment is {size} bytes, more than the {MAX_COMMENT_BYTES} read"
+        ));
+    }
+    if size % 2 != 0 {
+        return Err(format!(
+            "its comment is {size} bytes, an odd number, so it is not UTF-16"
+        ));
+    }
+    let bytes = read_at(dump, start, size)?;
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .collect();
+    Ok(String::from_utf16_lossy(&units)
+        .trim_end_matches('\0')
+        .to_string())
+}
+
+/// The `length` bytes of `dump` from `start`, or why they cannot be read.
+fn read_at(dump: &mut (impl Read + Seek), start: u32, length: u32) -> Result<Vec<u8>, String> {
+    let cannot = |error: io::Error| format!("it cannot be read: {error}");
+    dump.seek(SeekFrom::Start(start.into())).map_err(cannot)?;
+    let mut bytes = Vec::new();
+    dump.take(length.into())
+        .read_to_end(&mut bytes)
+        .map_err(cannot)?;
+    if u32::try_from(bytes.len()) == Ok(length) {
+        Ok(bytes)
+    } else {
+        Err(format!(
+            "it is cut short: {length} bytes from byte {start} are not all there"
+        ))
+    }
+}
+
+/// The little-endian `u32` at byte `at` of `bytes`, or 0 past their end,
+/// which callers rule out by the length they read.
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    bytes
+        .get(at..)
+        .and_then(|rest| rest.first_chunk::<4>())
+        .map_or(0, |&chunk| u32::from_le_bytes(chunk))
+}
+
+/// The systems whose reports `symbolicate` reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum System {
+    /// Linux, whose frames `addr2line` finds.
+    Linux,
+    /// Windows, whose frames cdb finds.
+    Windows,
+}
+
+/// What a crash report's head, or a crash dump's comment, says of the build
+/// that wrote it.
 #[derive(Debug, PartialEq, Eq)]
-struct Report {
+struct Head {
     /// The engine's version, as `nadir_engine` gave it.
     version: String,
+    /// The system the program ran on.
+    system: System,
     /// The release target the program was built for.
     triple: String,
     /// The program's file name.
     program: String,
-    /// Where the program's file started in memory.
-    load_address: u64,
-    /// The backtrace's frames, in order: each one's line in the report,
-    /// counted from 0, and its address.
-    frames: Vec<(usize, u64)>,
 }
 
-impl Report {
-    /// Reads `text`, or says why it cannot be symbolicated.
-    fn parse(text: &str) -> Result<Self, String> {
-        let lines: Vec<&str> = text.lines().collect();
+impl Head {
+    /// Reads the `Engine:` and `Program:` lines of `text`, or says why it
+    /// cannot be symbolicated. Returns the head, and the end of the
+    /// `Program:` line, which says where the program was loaded.
+    fn parse(text: &str) -> Result<(Self, &str), String> {
         let field = |name: &str| {
-            lines
-                .iter()
+            text.lines()
                 .find_map(|line| line.strip_prefix(name))
                 .map(str::trim)
         };
@@ -189,12 +407,54 @@ impl Report {
                 "its `Program:` line, `{program}`, is not a name, a target and a load address"
             ));
         };
-        let triple = triple(target)?;
+        let (system, triple) = triple(target)?;
         if name == UNKNOWN_PROGRAM || !is_file_name(name) {
             return Err(format!(
                 "its `Program:` line does not name a program's file: `{name}`"
             ));
         }
+        let head = Self {
+            version: version.to_string(),
+            system,
+            triple,
+            program: name.to_string(),
+        };
+        Ok((head, loaded))
+    }
+
+    /// The name of the symbols' archive, without its extension, as `cargo
+    /// xtask dist` names it.
+    fn symbols_stem(&self) -> String {
+        format!("nadir-{}-{}-symbols", self.version, self.triple)
+    }
+
+    /// The name of the symbols' archive, as `cargo xtask dist` names it:
+    /// a `.zip` on Windows, a `.tar.gz` elsewhere.
+    fn symbols_archive(&self) -> String {
+        let extension = match self.system {
+            System::Linux => "tar.gz",
+            System::Windows => "zip",
+        };
+        format!("{}.{extension}", self.symbols_stem())
+    }
+}
+
+/// What a crash report says that `symbolicate` needs.
+#[derive(Debug, PartialEq, Eq)]
+struct Report {
+    /// The build that wrote it.
+    head: Head,
+    /// Where the program's file started in memory.
+    load_address: u64,
+    /// The backtrace's frames, in order: each one's line in the report,
+    /// counted from 0, and its address.
+    frames: Vec<(usize, u64)>,
+}
+
+impl Report {
+    /// Reads `text`, or says why it cannot be symbolicated.
+    fn parse(text: &str) -> Result<Self, String> {
+        let (head, loaded) = Head::parse(text)?;
         let load_address = loaded
             .strip_prefix("loaded at ")
             .and_then(|address| {
@@ -215,6 +475,7 @@ impl Report {
                     "its `Program:` line ends in `{loaded}`, not a load address"
                 ))
             })?;
+        let lines: Vec<&str> = text.lines().collect();
         let start = lines
             .iter()
             .position(|line| *line == "Backtrace:")
@@ -234,18 +495,10 @@ impl Report {
             );
         }
         Ok(Self {
-            version: version.to_string(),
-            triple,
-            program: name.to_string(),
+            head,
             load_address,
             frames,
         })
-    }
-
-    /// The name of the symbols' archive, without its extension, as `cargo
-    /// xtask dist` names it.
-    fn symbols_stem(&self) -> String {
-        format!("nadir-{}-{}-symbols", self.version, self.triple)
     }
 
     /// The offset in the program of each frame's call, with the frame's
@@ -262,19 +515,34 @@ impl Report {
     }
 }
 
-/// The release target of `target`, a report's `<arch>-<os>`, or why it
-/// cannot be read yet.
-fn triple(target: &str) -> Result<String, String> {
+/// The system and release target of `target`, a report's `<arch>-<os>`, or
+/// why it cannot be read yet.
+fn triple(target: &str) -> Result<(System, String), String> {
     match target.split_once('-') {
-        Some((arch @ ("x86_64" | "aarch64"), "linux")) => Ok(format!("{arch}-unknown-linux-gnu")),
-        Some((_, "windows")) => Err(format!(
-            "it is from Windows ({target}): reports from Windows are read from roadmap task \
-             M11.3 on"
-        )),
+        Some((arch @ ("x86_64" | "aarch64"), "linux")) => {
+            Ok((System::Linux, format!("{arch}-unknown-linux-gnu")))
+        }
+        Some((arch @ ("x86_64" | "aarch64"), "windows")) => {
+            Ok((System::Windows, format!("{arch}-pc-windows-msvc")))
+        }
         Some((_, "macos")) => Err(format!(
             "it is from macOS ({target}): reports from macOS are read from roadmap task M1.6 on"
         )),
         _ => Err(format!("no release is built for its target, `{target}`")),
+    }
+}
+
+/// Whether a report from `system` can be read on the system `host`, as
+/// `std::env::consts::OS` names it, or why not: one from Windows needs cdb,
+/// which runs on Windows alone.
+fn readable_here(system: System, host: &str) -> Result<(), String> {
+    match system {
+        System::Windows if host != "windows" => Err(
+            "it is from Windows, whose frames are found with cdb, the console debugger of \
+             Debugging Tools for Windows, which runs on Windows alone: run `symbolicate` there"
+                .to_string(),
+        ),
+        System::Linux | System::Windows => Ok(()),
     }
 }
 
@@ -292,25 +560,44 @@ fn frame_address(line: &str) -> Option<u64> {
     u64::from_str_radix(address.strip_prefix("0x")?, 16).ok()
 }
 
-/// Unpacks `archive` into `work`, and returns the path of `report`'s
-/// program in it, or says why it is not there.
-fn unpack(archive: &Path, report: &Report, work: &Path) -> Result<PathBuf, String> {
-    let folder = work.join(report.symbols_stem());
+/// Finds the symbols of the build `head` names in `symbols`, unpacks them
+/// into `work`, and returns the archive's path and the folder it unpacked,
+/// or says why it cannot.
+fn find_symbols(symbols: &Path, head: &Head, work: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let archive = symbols.join(head.symbols_archive());
+    if !archive.is_file() {
+        return Err(format!(
+            "there are no symbols for nadir {} on {}: `{}` is not there. Download it from \
+             the release, or build it with `cargo xtask dist`",
+            head.version,
+            head.triple,
+            archive.display()
+        ));
+    }
+    let folder = unpack(&archive, head, work)?;
+    Ok((archive, folder))
+}
+
+/// Unpacks `archive` into `work`, and returns the folder it unpacked, which
+/// holds `head`'s program, or says why that is not there.
+fn unpack(archive: &Path, head: &Head, work: &Path) -> Result<PathBuf, String> {
+    let folder = work.join(head.symbols_stem());
     match fs::remove_dir_all(&folder) {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("`{}` cannot be emptied: {error}", folder.display())),
     }
     site::make_dir(work).map_err(|error| error.to_string())?;
-    site::run(tar().arg("-xzf").arg(archive).arg("-C").arg(work))
+    // `-x` finds the archive's format itself: GNU tar reads gzip, and
+    // Windows' bsdtar zip too.
+    site::run(tar().arg("-xf").arg(archive).arg("-C").arg(work))
         .map_err(|error| error.to_string())?;
-    let program = folder.join(&report.program);
-    if program.is_file() {
-        Ok(program)
+    if folder.join(&head.program).is_file() {
+        Ok(folder)
     } else {
         Err(format!(
             "its program, `{}`, is not in `{}`",
-            report.program,
+            head.program,
             archive.display()
         ))
     }
@@ -328,19 +615,20 @@ fn tar() -> Command {
     }
 }
 
-/// The first bytes of the file at `path`: enough for an ELF header's type.
-fn read_header(path: &Path) -> Result<Vec<u8>, Error> {
+/// The first `bytes` bytes of the file at `path`, or fewer if it is
+/// shorter: enough for its headers.
+fn read_header(path: &Path, bytes: u64) -> Result<Vec<u8>, Error> {
     let read = |source| Error::Read {
         path: path.to_path_buf(),
         source,
     };
-    let mut bytes = Vec::new();
+    let mut header = Vec::new();
     File::open(path)
         .map_err(read)?
-        .take(64)
-        .read_to_end(&mut bytes)
+        .take(bytes)
+        .read_to_end(&mut header)
         .map_err(read)?;
-    Ok(bytes)
+    Ok(header)
 }
 
 /// Whether `header`, a file's first bytes, is a position-independent ELF
@@ -403,12 +691,27 @@ fn symbolicate(
             offsets.len()
         )));
     }
+    let found = entries
+        .into_iter()
+        .zip(&offsets)
+        .filter_map(|((_, lines), &(line, _))| Some((line, lines?)));
+    annotate(text, found, out)
+}
+
+/// Prints `text`, a report, line for line, and below the lines that
+/// `found` names, counted from 0, what was found of their frames, each
+/// indented by [`INDENT`]. Returns how many of `found`'s lines are in it.
+fn annotate(
+    text: &str,
+    found: impl IntoIterator<Item = (usize, Vec<String>)>,
+    out: &mut dyn Write,
+) -> Result<usize, Error> {
     let mut found_at = vec![None; text.lines().count()];
-    let mut found = 0;
-    for ((_, lines), (line, _)) in entries.into_iter().zip(&offsets) {
-        if let (Some(lines), Some(slot)) = (lines, found_at.get_mut(*line)) {
+    let mut count = 0;
+    for (line, lines) in found {
+        if let Some(slot) = found_at.get_mut(line) {
             *slot = Some(lines);
-            found += 1;
+            count += 1;
         }
     }
     for (line, found) in text.lines().zip(found_at) {
@@ -417,7 +720,7 @@ fn symbolicate(
             writeln!(out, "{INDENT}{found}").map_err(Error::Output)?;
         }
     }
-    Ok(found)
+    Ok(count)
 }
 
 /// One address of what `addr2line -a -p` printed, and what it found there:
@@ -451,6 +754,271 @@ fn read_addr2line(text: &str) -> Result<Vec<Entry>, String> {
         entries.push((address, found));
     }
     Ok(entries)
+}
+
+/// Where a Windows program asks to be loaded, and how many bytes it takes
+/// in memory, from its PE headers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Image {
+    /// The address it asks to be loaded at, where cdb puts it when it opens
+    /// the program as a dump.
+    base: u64,
+    /// How many bytes it takes from there: a frame's offset past this is
+    /// not in the program.
+    size: u64,
+}
+
+impl Image {
+    /// Reads `header`, the first bytes of a Windows program, or says why
+    /// they are not a 64-bit program's (Microsoft's "PE Format"). The DOS
+    /// header's `u32` at byte 60 says where the signature `PE\0\0` is. The
+    /// COFF header's 20 bytes follow it, then the optional header, whose
+    /// `u16` magic is `0x20b` for a 64-bit program (PE32+), with the address
+    /// it asks for, a `u64` at its byte 24, and its size in memory, a `u32`
+    /// at its byte 56. Every field is little-endian.
+    fn read(header: &[u8]) -> Result<Self, String> {
+        if header.get(..2) != Some(b"MZ".as_slice()) {
+            return Err("is not a Windows program: it does not start with `MZ`".to_string());
+        }
+        let past = || "has its PE headers past where they are read".to_string();
+        let pe = usize::try_from(u32_at(header, 60)).map_err(|_| past())?;
+        let optional = pe.checked_add(24).ok_or_else(past)?;
+        let fields = header
+            .get(pe..)
+            .and_then(|rest| rest.get(..24 + 60))
+            .ok_or_else(past)?;
+        if fields.get(..4) != Some(b"PE\0\0".as_slice()) {
+            return Err("is not a Windows program: it has no `PE` signature".to_string());
+        }
+        let magic = header
+            .get(optional..)
+            .and_then(|rest| rest.first_chunk::<2>())
+            .map_or(0, |&magic| u16::from_le_bytes(magic));
+        if magic != 0x20b {
+            return Err(format!(
+                "is not a 64-bit Windows program (PE32+): its optional header's magic is \
+                 {magic:#x}"
+            ));
+        }
+        let base = fields
+            .get(24 + 24..)
+            .and_then(|rest| rest.first_chunk::<8>())
+            .map_or(0, |&base| u64::from_le_bytes(base));
+        let size = u32_at(fields, 24 + 56);
+        Ok(Self {
+            base,
+            size: size.into(),
+        })
+    }
+}
+
+/// Where cdb is, for this machine's processor, as the Windows SDK installs
+/// it with Debugging Tools for Windows, or why it is not there.
+fn cdb() -> Result<PathBuf, String> {
+    let arch = match consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => return Err(format!("cdb is not built for this processor, {other}")),
+    };
+    let programs =
+        std::env::var_os("ProgramFiles(x86)").unwrap_or_else(|| "C:\\Program Files (x86)".into());
+    let cdb = Path::new(&programs)
+        .join("Windows Kits")
+        .join("10")
+        .join("Debuggers")
+        .join(arch)
+        .join("cdb.exe");
+    if cdb.is_file() {
+        Ok(cdb)
+    } else {
+        Err(format!(
+            "cdb, the console debugger of Debugging Tools for Windows, is not at `{}`: install \
+             Debugging Tools for Windows, a feature of the Windows SDK",
+            cdb.display()
+        ))
+    }
+}
+
+/// A run of cdb over the symbols unpacked into `symbols`, with its script
+/// written into `work`.
+struct Cdb<'a> {
+    /// Where cdb is.
+    cdb: &'a Path,
+    /// The unpacked symbols: the programs and their PDBs.
+    symbols: &'a Path,
+    /// Where its script is written.
+    work: &'a Path,
+}
+
+impl Cdb<'_> {
+    /// Runs cdb over `file`, a dump or a program opened as one, with
+    /// `script`, and returns what it printed. Its symbol path and its image
+    /// path are the symbols' folder alone: not Microsoft's symbol server,
+    /// and not the paths the environment sets, so that it downloads
+    /// nothing. `-lines` has it read files and lines.
+    fn run(&self, file: &Path, script: &str) -> Result<String, Error> {
+        site::make_dir(self.work)?;
+        let path = self.work.join("script.cdb");
+        site::write(&path, script.as_bytes())?;
+        let mut command = Command::new(self.cdb);
+        for variable in [
+            "_NT_SYMBOL_PATH",
+            "_NT_ALT_SYMBOL_PATH",
+            "_NT_EXECUTABLE_IMAGE_PATH",
+            "_NT_SOURCE_PATH",
+        ] {
+            command.env_remove(variable);
+        }
+        command
+            .arg("-lines")
+            .arg("-y")
+            .arg(self.symbols)
+            .arg("-i")
+            .arg(self.symbols)
+            .arg("-z")
+            .arg(file)
+            .arg("-cf")
+            .arg(&path);
+        site::output(&mut command)
+    }
+
+    /// Prints `text`, a report from Windows, with what cdb finds in
+    /// `program`, opened as a dump at `image`'s base, of each of `report`'s
+    /// frames below the frame's line. Returns how many frames it found.
+    fn frames(
+        &self,
+        text: &str,
+        report: &Report,
+        program: &Path,
+        image: Image,
+        out: &mut dyn Write,
+    ) -> Result<usize, Error> {
+        let asked: Vec<(usize, u64)> = report
+            .offsets()
+            .into_iter()
+            .filter(|&(_, offset)| offset < image.size)
+            .filter_map(|(line, offset)| Some((line, image.base.checked_add(offset)?)))
+            .collect();
+        let printed = self.run(program, &frames_script(&asked))?;
+        let found =
+            read_cdb_frames(&printed, asked.len()).map_err(|detail| Error::UnexpectedOutput {
+                command: format!("cdb -z {} -cf …", program.display()),
+                detail,
+            })?;
+        let found = asked
+            .iter()
+            .zip(found)
+            .filter_map(|(&(line, _), found)| Some((line, vec![found?])));
+        annotate(text, found, out)
+    }
+
+    /// Prints `comment`, the dump's, then what cdb says of the crash in
+    /// `dump` ([`DUMP_SCRIPT`]). Returns how many frames of the stack have
+    /// a file and line.
+    fn dump(&self, dump: &Path, comment: &str, out: &mut dyn Write) -> Result<usize, Error> {
+        let printed = self.run(dump, DUMP_SCRIPT)?;
+        let said = read_cdb_section(&printed).map_err(|detail| Error::UnexpectedOutput {
+            command: format!("cdb -z {} -cf …", dump.display()),
+            detail,
+        })?;
+        writeln!(out, "{}\n", comment.trim_end()).map_err(Error::Output)?;
+        for line in &said {
+            writeln!(out, "{line}").map_err(Error::Output)?;
+        }
+        Ok(said.iter().filter(|line| has_source_line(line)).count())
+    }
+}
+
+/// The cdb script that asks for the symbol nearest each of `asked`'s
+/// addresses, each after a [`FRAME_MARK`].
+fn frames_script(asked: &[(usize, u64)]) -> String {
+    let mut script = String::new();
+    for (_, address) in asked {
+        // Writing into a `String` cannot fail.
+        let _ = writeln!(script, ".echo {FRAME_MARK}\nln {address:#x}");
+    }
+    let _ = writeln!(script, ".echo {END_MARK}\nq");
+    script
+}
+
+/// Reads what cdb printed for [`frames_script`] of `asked` frames: for each,
+/// the symbol nearest its address that `ln` printed after the frame's mark,
+/// or `None` where it found none.
+fn read_cdb_frames(text: &str, asked: usize) -> Result<Vec<Option<String>>, String> {
+    let mut frames: Vec<Option<String>> = Vec::new();
+    for line in text.lines().map(str::trim_end) {
+        if line == FRAME_MARK {
+            frames.push(None);
+        } else if line == END_MARK {
+            if frames.len() != asked {
+                return Err(format!(
+                    "it gave {} frames for the {asked} asked",
+                    frames.len()
+                ));
+            }
+            return Ok(frames);
+        } else if let Some(slot @ None) = frames.last_mut() {
+            *slot = nearest(line);
+        }
+    }
+    Err(format!(
+        "it did not reach the end of its script, `{END_MARK}`"
+    ))
+}
+
+/// What a line of `ln` says of the symbol nearest an address, as `symbol at
+/// file:line`, or `symbol` where it has no line: `[C:\src\main.rs @ 120]
+/// (00007ff6`1a2b1200)   sandbox!sandbox::main+0x34   |
+/// (00007ff6`1a2b1300)   sandbox!next`, where the file and line come first
+/// when cdb has them. `None` for any other line.
+fn nearest(line: &str) -> Option<String> {
+    let line = line.trim_start();
+    let (source, rest) = match line.strip_prefix('[') {
+        Some(rest) => {
+            let (source, rest) = rest.split_once("] ")?;
+            (Some(source), rest)
+        }
+        None => (None, line),
+    };
+    let (_address, rest) = rest.trim_start().strip_prefix('(')?.split_once(')')?;
+    let symbol = rest.split('|').next()?.trim();
+    if !symbol.contains('!') {
+        return None;
+    }
+    Some(match source.and_then(|source| source.rsplit_once(" @ ")) {
+        Some((file, line)) => format!("{symbol} at {file}:{line}"),
+        None => symbol.to_string(),
+    })
+}
+
+/// The lines cdb printed for [`DUMP_SCRIPT`], between its marks, without
+/// the line that echoes the command of the last mark.
+fn read_cdb_section(text: &str) -> Result<Vec<&str>, String> {
+    let mut lines = text.lines().map(str::trim_end);
+    if !lines.any(|line| line == BEGIN_MARK) {
+        return Err(format!("it did not run its script: no `{BEGIN_MARK}`"));
+    }
+    let mut said = Vec::new();
+    for line in lines {
+        if line == END_MARK {
+            return Ok(said);
+        }
+        if !line.ends_with(&format!(".echo {END_MARK}")) {
+            said.push(line);
+        }
+    }
+    Err(format!(
+        "it did not reach the end of its script, `{END_MARK}`"
+    ))
+}
+
+/// Whether `line`, of `kn`, ends with its frame's file and line, as
+/// `sandbox!sandbox::main+0x12 [C:\src\main.rs @ 1000]`.
+fn has_source_line(line: &str) -> bool {
+    line.trim_end()
+        .strip_suffix(']')
+        .and_then(|rest| rest.rsplit_once(" ["))
+        .is_some_and(|(_, source)| source.contains(" @ "))
 }
 
 #[cfg(test)]
@@ -499,9 +1067,12 @@ The log's last record:
         assert_eq!(
             report,
             Report {
-                version: "0.5.0".to_string(),
-                triple: "x86_64-unknown-linux-gnu".to_string(),
-                program: "sandbox".to_string(),
+                head: Head {
+                    version: "0.5.0".to_string(),
+                    system: System::Linux,
+                    triple: "x86_64-unknown-linux-gnu".to_string(),
+                    program: "sandbox".to_string(),
+                },
                 load_address: 0x5e48_d247_c000,
                 frames: vec![
                     (14, 0x5e48_d249_30cf),
@@ -512,8 +1083,12 @@ The log's last record:
             }
         );
         assert_eq!(
-            report.symbols_stem(),
+            report.head.symbols_stem(),
             "nadir-0.5.0-x86_64-unknown-linux-gnu-symbols"
+        );
+        assert_eq!(
+            report.head.symbols_archive(),
+            "nadir-0.5.0-x86_64-unknown-linux-gnu-symbols.tar.gz"
         );
         // The program's frame, one byte back, and the library's, far past
         // the program's end; none below the program's start.
@@ -526,9 +1101,54 @@ The log's last record:
             "game, aarch64-linux, loaded at 0xaaaad0000000",
         ))
         .expect("a report");
-        assert_eq!(report.triple, "aarch64-unknown-linux-gnu");
-        assert_eq!(report.program, "game");
+        assert_eq!(report.head.triple, "aarch64-unknown-linux-gnu");
+        assert_eq!(report.head.program, "game");
         assert_eq!(report.load_address, 0xaaaa_d000_0000);
+    }
+
+    /// A report from Windows reads as one, whose symbols are in a `.zip`.
+    #[test]
+    fn windows_reports_are_read_too() {
+        for (target, triple) in [
+            ("x86_64-windows", "x86_64-pc-windows-msvc"),
+            ("aarch64-windows", "aarch64-pc-windows-msvc"),
+        ] {
+            let report = Report::parse(&with_program(&format!(
+                "sandbox.exe, {target}, loaded at 0x7ff61a2b0000"
+            )))
+            .expect("a report");
+            assert_eq!(
+                report.head,
+                Head {
+                    version: "0.5.0".to_string(),
+                    system: System::Windows,
+                    triple: triple.to_string(),
+                    program: "sandbox.exe".to_string(),
+                }
+            );
+            assert_eq!(report.load_address, 0x7ff6_1a2b_0000);
+            assert_eq!(
+                report.head.symbols_archive(),
+                format!("nadir-0.5.0-{triple}-symbols.zip")
+            );
+        }
+    }
+
+    /// Reports from Windows need cdb, so they are read on Windows alone;
+    /// Linux's anywhere `addr2line` is.
+    #[test]
+    fn reports_from_windows_are_read_on_windows_alone() {
+        let elsewhere = Err(
+            "it is from Windows, whose frames are found with cdb, the console debugger of \
+             Debugging Tools for Windows, which runs on Windows alone: run `symbolicate` there"
+                .to_string(),
+        );
+        assert_eq!(readable_here(System::Windows, "windows"), Ok(()));
+        assert_eq!(readable_here(System::Windows, "linux"), elsewhere);
+        assert_eq!(readable_here(System::Windows, "macos"), elsewhere);
+        for host in ["linux", "windows", "macos"] {
+            assert_eq!(readable_here(System::Linux, host), Ok(()), "{host}");
+        }
     }
 
     #[test]
@@ -550,9 +1170,13 @@ The log's last record:
                     .to_string(),
             ),
             (
+                program("sandbox.exe, riscv64-windows, loaded at 0x1000"),
+                "no release is built for its target, `riscv64-windows`".to_string(),
+            ),
+            (
                 program("sandbox.exe, x86_64-windows, loaded at an unknown address"),
-                "it is from Windows (x86_64-windows): reports from Windows are read from \
-                 roadmap task M11.3 on"
+                "its program's load address is unknown, so its frames cannot be found in the \
+                 program"
                     .to_string(),
             ),
             (
@@ -738,7 +1362,7 @@ The log's last record:
     fn the_program_is_unpacked_from_its_symbols_archive() {
         let dir = scratch("unpack");
         let report = Report::parse(REPORT).expect("a report");
-        let stem = report.symbols_stem();
+        let stem = report.head.symbols_stem();
         fs::create_dir_all(dir.join("pack").join(&stem)).expect("make the archive's folder");
         fs::write(dir.join("pack").join(&stem).join("sandbox"), "the program")
             .expect("write the program");
@@ -757,15 +1381,18 @@ The log's last record:
         fs::create_dir_all(work.join(&stem)).expect("make an earlier folder");
         fs::write(work.join(&stem).join("old"), "").expect("write an earlier file");
 
-        let program = unpack(&archive, &report, &work).expect("the program");
-        assert_eq!(program, work.join(&stem).join("sandbox"));
-        assert_eq!(fs::read_to_string(&program).expect("read"), "the program");
+        let folder = unpack(&archive, &report.head, &work).expect("the program");
+        assert_eq!(folder, work.join(&stem));
+        assert_eq!(
+            fs::read_to_string(folder.join("sandbox")).expect("read"),
+            "the program"
+        );
         assert!(!work.join(&stem).join("old").exists());
 
         let game =
             Report::parse(&with_program("game, x86_64-linux, loaded at 0x1000")).expect("a report");
         assert_eq!(
-            unpack(&archive, &game, &work),
+            unpack(&archive, &game.head, &work),
             Err(format!(
                 "its program, `game`, is not in `{}`",
                 archive.display()
@@ -823,7 +1450,453 @@ The log's last record:
             }
             other => panic!("{other:?}"),
         }
+        // A report and a dump from Windows: refused away from Windows, and
+        // looked for in a `.zip` there.
+        let windows = root.join("windows.txt");
+        fs::write(
+            &windows,
+            with_program("sandbox.exe, x86_64-windows, loaded at 0x7ff61a2b0000"),
+        )
+        .expect("write the report");
+        let dump = root.join("crash.dmp");
+        fs::write(&dump, minidump(&[(COMMENT_STREAM_W, &utf16(DUMP_COMMENT))]))
+            .expect("write the dump");
+        for path in [&windows, &dump] {
+            match run(&[
+                &path.to_string_lossy(),
+                "--symbols",
+                &symbols.to_string_lossy(),
+            ]) {
+                Err(Error::Symbolicate {
+                    path: refused,
+                    detail,
+                }) => {
+                    assert_eq!(&refused, path);
+                    let wanted = if consts::OS == "windows" {
+                        format!(
+                            "there are no symbols for nadir 0.5.0 on x86_64-pc-windows-msvc: `{}` \
+                             is not there. Download it from the release, or build it with `cargo \
+                             xtask dist`",
+                            symbols
+                                .join("nadir-0.5.0-x86_64-pc-windows-msvc-symbols.zip")
+                                .display()
+                        )
+                    } else {
+                        readable_here(System::Windows, consts::OS).expect_err("refused")
+                    };
+                    assert_eq!(detail, wanted);
+                }
+                other => panic!("{}: {other:?}", path.display()),
+            }
+        }
+        // A dump whose comment names Linux, which writes none.
+        fs::write(
+            &dump,
+            minidump(&[(
+                COMMENT_STREAM_W,
+                &utf16(&DUMP_COMMENT.replace("x86_64-windows", "x86_64-linux")),
+            )]),
+        )
+        .expect("write the dump");
+        match run(&[&dump.to_string_lossy()]) {
+            Err(Error::Symbolicate { detail, .. }) => assert_eq!(
+                detail,
+                "it is a minidump, which only Windows writes, but its `Program:` line names \
+                 x86_64-unknown-linux-gnu"
+            ),
+            other => panic!("{other:?}"),
+        }
         fs::remove_dir_all(&root).expect("remove the test folder");
+    }
+
+    /// A comment as the engine writes it into a dump.
+    const DUMP_COMMENT: &str = "\
+Nadir crash dump
+
+Game:    Sandbox, by Nadir
+Engine:  nadir_engine 0.5.0, build unknown, release
+Time:    2026-12-07T19:13:43.913Z
+System:  Windows 11 (10.0.26100, x86_64)
+GPU:     an unknown GPU
+Program: sandbox.exe, x86_64-windows, loaded at 0x7ff61a2b0000
+";
+
+    /// `text` in UTF-16, little-endian, ending with a NUL, as the engine
+    /// writes a dump's comment.
+    fn utf16(text: &str) -> Vec<u8> {
+        text.encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    /// A minidump of `streams`, each a type and its bytes: the header, the
+    /// directory, then each stream's bytes, in order.
+    fn minidump(streams: &[(u32, &[u8])]) -> Vec<u8> {
+        let count = u32::try_from(streams.len()).expect("few streams");
+        let mut dump = Vec::new();
+        dump.extend(MINIDUMP_SIGNATURE);
+        dump.extend((0x0005_0000 | MINIDUMP_VERSION).to_le_bytes());
+        dump.extend(count.to_le_bytes());
+        // The directory starts past the header's 32 bytes.
+        dump.extend(32_u32.to_le_bytes());
+        dump.extend([0; 16]);
+        let mut start = 32 + 12 * count;
+        for (kind, bytes) in streams {
+            let size = u32::try_from(bytes.len()).expect("a small stream");
+            dump.extend(kind.to_le_bytes());
+            dump.extend(size.to_le_bytes());
+            dump.extend(start.to_le_bytes());
+            start += size;
+        }
+        for (_, bytes) in streams {
+            dump.extend(*bytes);
+        }
+        dump
+    }
+
+    /// The comment of `dump`, read as `symbolicate` reads it.
+    fn comment(dump: &[u8]) -> Result<String, String> {
+        dump_comment(&mut io::Cursor::new(dump))
+    }
+
+    #[test]
+    fn a_dump_s_comment_is_read_from_its_stream() {
+        let thread_list: &[u8] = &[1, 2, 3, 4];
+        let dump = minidump(&[(3, thread_list), (COMMENT_STREAM_W, &utf16(DUMP_COMMENT))]);
+        assert_eq!(comment(&dump), Ok(DUMP_COMMENT.to_string()));
+        let head = Head::parse(DUMP_COMMENT).expect("a head").0;
+        assert_eq!(
+            head,
+            Head {
+                version: "0.5.0".to_string(),
+                system: System::Windows,
+                triple: "x86_64-pc-windows-msvc".to_string(),
+                program: "sandbox.exe".to_string(),
+            }
+        );
+        // Text that is not UTF-16 is replaced, and every NUL at the end goes.
+        let damaged = [0x41, 0, 0x00, 0xd8, 0x42, 0, 0, 0, 0, 0];
+        assert_eq!(
+            comment(&minidump(&[(COMMENT_STREAM_W, &damaged)])),
+            Ok("A\u{fffd}B".to_string())
+        );
+        assert_eq!(
+            comment(&minidump(&[(COMMENT_STREAM_W, &[])])),
+            Ok(String::new())
+        );
+    }
+
+    #[test]
+    fn a_dump_that_cannot_be_read_says_why() {
+        let good = minidump(&[(COMMENT_STREAM_W, &utf16("a"))]);
+        let with = |at: usize, bytes: &[u8]| {
+            let mut dump = good.clone();
+            dump[at..at + bytes.len()].copy_from_slice(bytes);
+            dump
+        };
+        for (dump, why) in [
+            (
+                b"MDM".to_vec(),
+                "it is cut short: 16 bytes from byte 0 are not all there".to_string(),
+            ),
+            (with(0, b"MDMX"), "it is not a minidump".to_string()),
+            (
+                with(4, &0x0005_a792_u32.to_le_bytes()),
+                "it is a minidump of an unknown version (0x5a792)".to_string(),
+            ),
+            (
+                with(8, &4097_u32.to_le_bytes()),
+                "its directory claims 4097 streams, more than the 4096 read".to_string(),
+            ),
+            (
+                with(8, &2_u32.to_le_bytes()),
+                "it is cut short: 24 bytes from byte 32 are not all there".to_string(),
+            ),
+            (
+                with(12, &u32::MAX.to_le_bytes()),
+                "it is cut short: 12 bytes from byte 4294967295 are not all there".to_string(),
+            ),
+            (
+                with(32, &3_u32.to_le_bytes()),
+                "it has no comment, so the engine did not write it".to_string(),
+            ),
+            (
+                with(36, &65_538_u32.to_le_bytes()),
+                "its comment is 65538 bytes, more than the 65536 read".to_string(),
+            ),
+            (
+                with(36, &3_u32.to_le_bytes()),
+                "its comment is 3 bytes, an odd number, so it is not UTF-16".to_string(),
+            ),
+            (
+                with(40, &1000_u32.to_le_bytes()),
+                "it is cut short: 4 bytes from byte 1000 are not all there".to_string(),
+            ),
+            (
+                good[..good.len() - 1].to_vec(),
+                "it is cut short: 4 bytes from byte 44 are not all there".to_string(),
+            ),
+        ] {
+            assert_eq!(comment(&dump), Err(why));
+        }
+        // No streams at all.
+        assert_eq!(
+            comment(&minidump(&[])),
+            Err("it has no comment, so the engine did not write it".to_string())
+        );
+    }
+
+    /// A file that starts as a minidump is read as one; any other, as a
+    /// report's text, whatever its name.
+    #[test]
+    fn a_dump_is_told_from_a_report_by_its_signature() {
+        let dir = scratch("input");
+        let dump = dir.join("report.txt");
+        fs::write(&dump, minidump(&[(COMMENT_STREAM_W, &utf16("the head"))]))
+            .expect("write the dump");
+        assert_eq!(
+            read_input(&dump).expect("read"),
+            Input::Dump("the head".to_string())
+        );
+        let report = dir.join("crash.dmp");
+        fs::write(&report, b"MDM\xffnot quite").expect("write the report");
+        assert_eq!(
+            read_input(&report).expect("read"),
+            Input::Report("MDM\u{fffd}not quite".to_string())
+        );
+        let damaged = dir.join("damaged.dmp");
+        fs::write(&damaged, b"MDMP").expect("write the dump");
+        match read_input(&damaged) {
+            Err(Error::Symbolicate { path, detail }) => {
+                assert_eq!(path, damaged);
+                assert_eq!(
+                    detail,
+                    "it is cut short: 16 bytes from byte 0 are not all there"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        fs::write(&report, "").expect("write the report");
+        assert_eq!(
+            read_input(&report).expect("read"),
+            Input::Report(String::new())
+        );
+        fs::remove_dir_all(&dir).expect("remove the test folder");
+    }
+
+    /// The first bytes of a 64-bit Windows program that asks for `base` and
+    /// takes `size` bytes, with its PE signature at byte `pe`.
+    fn pe_header(pe: usize, magic: u16, base: u64, size: u32) -> Vec<u8> {
+        let mut header = vec![0; 1024];
+        header[..2].copy_from_slice(b"MZ");
+        header[60..64].copy_from_slice(&u32::try_from(pe).expect("small").to_le_bytes());
+        header[pe..pe + 4].copy_from_slice(b"PE\0\0");
+        let optional = pe + 24;
+        header[optional..optional + 2].copy_from_slice(&magic.to_le_bytes());
+        header[optional + 24..optional + 32].copy_from_slice(&base.to_le_bytes());
+        header[optional + 56..optional + 60].copy_from_slice(&size.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn a_windows_program_s_base_and_size_are_read_from_its_headers() {
+        assert_eq!(
+            Image::read(&pe_header(0x80, 0x20b, 0x1_4000_0000, 0x2_3000)),
+            Ok(Image {
+                base: 0x1_4000_0000,
+                size: 0x2_3000,
+            })
+        );
+        // Its headers end on the last byte read.
+        let last = pe_header(1024 - 84, 0x20b, 0x1000, 1);
+        assert_eq!(
+            Image::read(&last),
+            Ok(Image {
+                base: 0x1000,
+                size: 1
+            })
+        );
+        for (header, why) in [
+            (
+                b"\x7fELF".to_vec(),
+                "is not a Windows program: it does not start with `MZ`",
+            ),
+            (
+                b"M".to_vec(),
+                "is not a Windows program: it does not start with `MZ`",
+            ),
+            (
+                b"MZ".to_vec(),
+                "has its PE headers past where they are read",
+            ),
+            (
+                last[..last.len() - 1].to_vec(),
+                "has its PE headers past where they are read",
+            ),
+            (
+                pe_header(0x80, 0x20b, 0, 0)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, byte)| if at == 0x80 { b'X' } else { byte })
+                    .collect(),
+                "is not a Windows program: it has no `PE` signature",
+            ),
+        ] {
+            assert_eq!(Image::read(&header), Err(why.to_string()));
+        }
+        let mut far = pe_header(0x80, 0x20b, 0, 0);
+        far[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(
+            Image::read(&far),
+            Err("has its PE headers past where they are read".to_string())
+        );
+        assert_eq!(
+            Image::read(&pe_header(0x80, 0x10b, 0x40_0000, 0x1000)),
+            Err(
+                "is not a 64-bit Windows program (PE32+): its optional header's magic is 0x10b"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn the_frames_script_asks_ln_of_each_address_between_marks() {
+        assert_eq!(
+            frames_script(&[(14, 0x1_4000_10cf), (15, 0x1_4000_2000)]),
+            "\
+.echo NADIR-SYMBOLICATE-FRAME
+ln 0x1400010cf
+.echo NADIR-SYMBOLICATE-FRAME
+ln 0x140002000
+.echo NADIR-SYMBOLICATE-END
+q
+"
+        );
+        assert_eq!(frames_script(&[]), ".echo NADIR-SYMBOLICATE-END\nq\n");
+    }
+
+    #[test]
+    fn ln_s_line_reads_as_the_symbol_and_its_file_and_line() {
+        assert_eq!(
+            nearest(
+                "[C:\\src\\main.rs @ 120] (00000001`40001200)   sandbox!sandbox::debug_panic+0x34   \
+                 |  (00000001`40001300)   sandbox!sandbox::count_ticks"
+            ),
+            Some("sandbox!sandbox::debug_panic+0x34 at C:\\src\\main.rs:120".to_string())
+        );
+        assert_eq!(
+            nearest("(00000001`40001200)   sandbox!main+0x34   |  (00000001`40001300)   sandbox!b"),
+            Some("sandbox!main+0x34".to_string())
+        );
+        assert_eq!(
+            nearest("  (00000001`40001200)   sandbox!main"),
+            Some("sandbox!main".to_string())
+        );
+        for line in [
+            "0:000> ln 0x140001233",
+            "Exact matches:",
+            "    sandbox!main (void)",
+            "(00000001`40001200)   no symbol here",
+            "[C:\\src\\main.rs @ 120]",
+            "",
+        ] {
+            assert_eq!(nearest(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn cdb_s_frames_are_read_between_the_marks() {
+        let printed = "\
+Microsoft (R) Windows Debugger Version 10.0.26100.1 AMD64
+Loading Dump File [C:\\symbols\\sandbox.exe]
+0:000> .echo NADIR-SYMBOLICATE-FRAME
+NADIR-SYMBOLICATE-FRAME
+0:000> ln 0x1400010cf
+[C:\\src\\main.rs @ 120] (00000001`400010a0)   sandbox!sandbox::debug_panic+0x2f   |  (00000001`40001100)   sandbox!b
+Exact matches:
+0:000> .echo NADIR-SYMBOLICATE-FRAME
+NADIR-SYMBOLICATE-FRAME  
+0:000> ln 0x140fff000
+0:000> .echo NADIR-SYMBOLICATE-END
+NADIR-SYMBOLICATE-END
+0:000> q
+quit:
+";
+        assert_eq!(
+            read_cdb_frames(printed, 2),
+            Ok(vec![
+                Some("sandbox!sandbox::debug_panic+0x2f at C:\\src\\main.rs:120".to_string()),
+                None,
+            ])
+        );
+        assert_eq!(
+            read_cdb_frames(printed, 3),
+            Err("it gave 2 frames for the 3 asked".to_string())
+        );
+        let cut = printed
+            .split("0:000> .echo NADIR-SYMBOLICATE-END")
+            .next()
+            .expect("a part");
+        assert_eq!(
+            read_cdb_frames(cut, 2),
+            Err("it did not reach the end of its script, `NADIR-SYMBOLICATE-END`".to_string())
+        );
+        assert_eq!(read_cdb_frames("NADIR-SYMBOLICATE-END\n", 0), Ok(vec![]));
+    }
+
+    #[test]
+    fn what_cdb_says_of_a_dump_is_read_between_the_marks() {
+        let printed = "\
+Loading Dump File [C:\\crashes\\a.dmp]
+User Mini Dump File: Only registers, stack and portions of memory are available
+0:000> .echo NADIR-SYMBOLICATE-BEGIN
+NADIR-SYMBOLICATE-BEGIN
+0:000> .lastevent
+Last event: 1a2c.1b30: Stack overflow - code c00000fd (first/second chance not available)
+0:000> kn 0x100
+ # Child-SP          RetAddr               Call Site
+00 000000a1`2b403000 00007ff6`1a2b1080     sandbox!sandbox::overflow+0x12 [C:\\src\\main.rs @ 1000] 
+01 000000a1`2b404000 00007ff6`1a2b1080     sandbox!sandbox::overflow+0x40 [C:\\src\\main.rs @ 1001]
+02 000000a1`2b405000 00007ffb`00001234     kernel32!BaseThreadInitThunk+0x1d
+0:000> .echo NADIR-SYMBOLICATE-END
+NADIR-SYMBOLICATE-END
+0:000> q
+";
+        // The script echoes the marks the reader looks for.
+        let script: Vec<&str> = DUMP_SCRIPT.lines().collect();
+        assert_eq!(
+            script.first(),
+            Some(&format!(".echo {BEGIN_MARK}").as_str())
+        );
+        assert_eq!(
+            script.get(script.len() - 2),
+            Some(&format!(".echo {END_MARK}").as_str())
+        );
+        let said = read_cdb_section(printed).expect("read");
+        assert_eq!(said.first(), Some(&"0:000> .lastevent"));
+        assert_eq!(
+            said.last(),
+            Some(&"02 000000a1`2b405000 00007ffb`00001234     kernel32!BaseThreadInitThunk+0x1d")
+        );
+        assert_eq!(said.len(), 7);
+        assert_eq!(said.iter().filter(|line| has_source_line(line)).count(), 2);
+        assert_eq!(
+            read_cdb_section("NADIR-SYMBOLICATE-END\n"),
+            Err("it did not run its script: no `NADIR-SYMBOLICATE-BEGIN`".to_string())
+        );
+        assert_eq!(
+            read_cdb_section("NADIR-SYMBOLICATE-BEGIN\nhalf\n"),
+            Err("it did not reach the end of its script, `NADIR-SYMBOLICATE-END`".to_string())
+        );
+        for line in [
+            "sandbox!main+0x12 [C:\\src\\main.rs @ 7]:",
+            "sandbox!main+0x12 [no line]",
+            "sandbox!main+0x12",
+            "[C:\\src\\main.rs @ 7]",
+        ] {
+            assert!(!has_source_line(line), "{line}");
+        }
     }
 
     /// A report of this test, its backtrace in full, as the engine writes
@@ -837,7 +1910,21 @@ The log's last record:
             .file_name()
             .and_then(|name| name.to_str())
             .expect("a name");
-        let loaded = if consts::OS == "linux" {
+        let loaded = if consts::OS == "windows" {
+            // Windows's PowerShell knows where the program was loaded.
+            let printed = site::output(Command::new("powershell").args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!(
+                    "(Get-Process -Id {}).MainModule.BaseAddress.ToInt64()",
+                    process::id()
+                ),
+            ]))
+            .expect("ask PowerShell");
+            let base: u64 = printed.trim().parse().expect("a number");
+            format!("{base:#x}")
+        } else if consts::OS == "linux" {
             let maps = fs::read_to_string("/proc/self/maps").expect("read the mappings");
             let line = maps
                 .lines()
@@ -863,20 +1950,70 @@ The log's last record:
         )
     }
 
-    /// The test program is read as a crash report's program, with
-    /// `addr2line`: this test's frame comes out with its function and this
-    /// file. Away from Linux, the report is refused until its task.
+    /// The lines of `out`, the report `text` symbolicated, are the report's
+    /// with what was found added; and the frame of the function that
+    /// captured the backtrace is followed by `function`, as the tool names
+    /// it, and this file.
+    fn assert_found_this_test(text: &str, found: usize, out: &[u8], function: &str) {
+        let out = String::from_utf8(out.to_vec()).expect("UTF-8");
+        assert!(found > 0, "{out}");
+        // Lines indented by `INDENT` alone were added, where std indents its
+        // frames' files further.
+        let added = |line: &str| {
+            line.strip_prefix(INDENT)
+                .is_some_and(|rest| !rest.starts_with(' '))
+        };
+        let kept: Vec<&str> = out.lines().filter(|line| !added(line)).collect();
+        assert_eq!(kept, text.lines().collect::<Vec<_>>());
+        let lines: Vec<&str> = out.lines().collect();
+        let frame = lines
+            .iter()
+            .position(|line| frame_address(line).is_some() && line.contains("report_of_this_test"))
+            .unwrap_or_else(|| panic!("no frame of the test in:\n{out}"));
+        // Right below it, what was found; std's own line of its file comes
+        // after, as the test program keeps its debug information.
+        let found = lines.get(frame + 1).expect("a line below the frame");
+        assert!(
+            added(found) && found.contains(function) && found.contains("symbolicate.rs:"),
+            "{found}"
+        );
+    }
+
+    /// The test program is read as a crash report's program: on Linux with
+    /// `addr2line`, on Windows with cdb, from its PDB beside it. This test's
+    /// frame comes out with its function and this file. On macOS, the report
+    /// is refused until its task.
     #[test]
     fn a_report_s_frames_are_found_in_its_program() {
         let text = report_of_this_test();
         let report = Report::parse(&text);
         match consts::OS {
-            "windows" => assert!(
-                report
-                    .as_ref()
-                    .is_err_and(|why| why.contains("roadmap task M11.3")),
-                "{report:?}"
-            ),
+            "windows" => {
+                let report = report.expect("a report");
+                let exe = env::current_exe().expect("the test program");
+                let folder = exe.parent().expect("the program's folder");
+                let header = read_header(&exe, PE_HEADER_BYTES).expect("read the test program");
+                let image = Image::read(&header).expect("a 64-bit program");
+                let cdb = cdb().unwrap_or_else(|why| panic!("{why}"));
+                let work = scratch("cdb");
+                let run = Cdb {
+                    cdb: &cdb,
+                    symbols: folder,
+                    work: &work,
+                };
+                let mut out = Vec::new();
+                let found = run
+                    .frames(&text, &report, &exe, image, &mut out)
+                    .expect("symbolicated");
+                // cdb names the module, and the offset in the function.
+                assert_found_this_test(
+                    &text,
+                    found,
+                    &out,
+                    "symbolicate::tests::report_of_this_test+0x",
+                );
+                fs::remove_dir_all(&work).expect("remove the test folder");
+            }
             "macos" => assert!(
                 report
                     .as_ref()
@@ -886,39 +2023,15 @@ The log's last record:
             _ => {
                 let report = report.expect("a report");
                 let exe = env::current_exe().expect("the test program");
-                let header = read_header(&exe).expect("read the test program");
+                let header = read_header(&exe, 64).expect("read the test program");
                 assert_eq!(position_independent(&header), Ok(()));
                 let mut out = Vec::new();
                 let found = symbolicate(&text, &report, &exe, &mut out).expect("symbolicated");
-                let out = String::from_utf8(out).expect("UTF-8");
-                assert!(found > 0, "{out}");
-                // The report, line for line, with what was found added: lines
-                // indented by `INDENT` alone, where std's own indent its
-                // frames' files further.
-                let added = |line: &str| {
-                    line.strip_prefix(INDENT)
-                        .is_some_and(|rest| !rest.starts_with(' '))
-                };
-                let kept: Vec<&str> = out.lines().filter(|line| !added(line)).collect();
-                assert_eq!(kept, text.lines().collect::<Vec<_>>());
-                // The frame of the function that captured the backtrace,
-                // then its function and file below it.
-                let lines: Vec<&str> = out.lines().collect();
-                let frame = lines
-                    .iter()
-                    .position(|line| {
-                        frame_address(line).is_some() && line.contains("report_of_this_test")
-                    })
-                    .unwrap_or_else(|| panic!("no frame of the test in:\n{out}"));
-                // Right below it, what was found; std's own line of its file
-                // comes after, as the test program keeps its debug
-                // information.
-                let found = lines.get(frame + 1).expect("a line below the frame");
-                assert!(
-                    added(found)
-                        && found.contains("symbolicate::tests::report_of_this_test at ")
-                        && found.contains("symbolicate.rs:"),
-                    "{found}"
+                assert_found_this_test(
+                    &text,
+                    found,
+                    &out,
+                    "symbolicate::tests::report_of_this_test at ",
                 );
             }
         }

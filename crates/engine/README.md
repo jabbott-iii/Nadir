@@ -73,8 +73,9 @@ Built:
   F6 to step a tick, F7 to scale the game's time;
 - a world hash, to check that a replay gives the same simulation;
 - crash reports: from the start of `App::run`, every panic, on any
-  thread, writes a report into the game's data folder, and the next
-  launch tells the player;
+  thread, writes a report into the game's data folder, and on Windows a
+  crash that no panic reports writes a crash dump there (roadmap task
+  M11.3, not yet run on Windows); the next launch tells the player;
 - saves: slots in the game's data folder, written between ticks through a
   temporary file beside a backup of the save before, and loaded through
   the save's level, a level's entities found again by the ids the cook
@@ -725,11 +726,15 @@ writes a crash report into `crashes` in the game's data folder, on Linux
 `~/.local/share/<game>/crashes`, named after the time: the panic's
 message and place, the backtrace in full, with each frame's address, the
 engine's version, the program with its target and the address it was
-loaded at (on Linux; Windows and macOS say it is unknown, for now), the
+loaded at (on Linux and Windows; macOS says it is unknown, for now), the
 system, the GPU, and the log's last 200 records. The load address lets
 a tool find each frame in the program's symbols, as
-`cargo xtask symbolicate`, in Nadir's repository, does for the stripped
-programs of Nadir's Linux releases. A panic that ends `App::run` is
+`cargo xtask symbolicate`, in Nadir's repository, does for the programs
+of Nadir's Linux and Windows releases. On Windows, a crash that no panic
+reports, such as an access violation or a stack overflow, writes a crash
+dump (a minidump, `crashes/<time>.dmp`) of every thread's stack, with the
+report's head as its comment, then ends the game without Windows Error
+Reporting; the next launch tells of it as of a report. A panic that ends `App::run` is
 shown to the player once the window has closed, with where its report
 is, and the next launch tells the player of the reports written since the
 last. A panic in the game's setup, before `App::run`, gets no report.
