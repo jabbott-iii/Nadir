@@ -190,7 +190,9 @@
 //!
 //! [`Limits::default`] gives the game's limits: nesting 64 deep, strings of
 //! 1 MiB, 1,000,000 entries in an array or object, images of 8192 pixels a
-//! side, and 256 MiB decoded from one file. Tools may raise them: the cook
+//! side, and 256 MiB decoded from one file by the decoders of images, sounds
+//! and compressed streams (not by JSON and KBJ, whose values only the other
+//! limits bound). Tools may raise them: the cook
 //! reads source images wider than a texture. Past a limit is an error:
 //!
 //! ```

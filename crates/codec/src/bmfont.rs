@@ -1229,6 +1229,97 @@ mod tests {
     }
 
     #[test]
+    fn glyphs_and_kerning_pairs_of_max_entries_are_read_and_one_more_refused() {
+        let limits = Limits {
+            max_entries: 2,
+            ..Limits::default()
+        };
+        let b = CHAR.replace("id=65", "id=66");
+        let c = CHAR.replace("id=65", "id=67");
+        let two = parse(&font(&format!("{CHAR}\n{b}\n")), limits).unwrap();
+        let ids: Vec<u32> = two.glyphs.iter().map(|glyph| glyph.id).collect();
+        assert_eq!(ids, [65, 66]);
+        assert_eq!(
+            err_with(&font(&format!("{CHAR}\n{b}\n{c}\n")), limits),
+            (6, 1, ErrorKind::TooManyEntries { limit: 2 })
+        );
+        let pairs = "kerning first=65 second=86 amount=-1\nkerning first=65 second=87 amount=-2\n";
+        assert_eq!(
+            parse(&font(pairs), limits).unwrap().kernings,
+            [
+                Kerning {
+                    first: 65,
+                    second: 86,
+                    amount: -1
+                },
+                Kerning {
+                    first: 65,
+                    second: 87,
+                    amount: -2
+                }
+            ]
+        );
+        assert_eq!(
+            err_with(
+                &font(&format!("{pairs}kerning first=66 second=86 amount=1\n")),
+                limits
+            ),
+            (6, 1, ErrorKind::TooManyEntries { limit: 2 })
+        );
+    }
+
+    #[test]
+    fn pages_of_max_entries_are_read_and_one_more_refused() {
+        let limits = Limits {
+            max_entries: 2,
+            ..Limits::default()
+        };
+        let two = format!(
+            "{}page id=1 file=\"g.png\"\n",
+            HEAD.replace("pages=1", "pages=2")
+        );
+        assert_eq!(parse(&two, limits).unwrap().pages, ["f.png", "g.png"]);
+        // Refused at `common`'s count, before the page lines are read.
+        let three = format!(
+            "{}page id=1 file=\"g.png\"\npage id=2 file=\"h.png\"\n",
+            HEAD.replace("pages=1", "pages=3")
+        );
+        assert_eq!(
+            err_with(&three, limits),
+            (2, 1, ErrorKind::TooManyEntries { limit: 2 })
+        );
+    }
+
+    #[test]
+    fn a_face_or_page_file_of_max_string_bytes_is_read_and_one_byte_more_refused() {
+        let limits = Limits {
+            max_string_bytes: 5,
+            ..Limits::default()
+        };
+        // "Fives" and "f.png" are 5 bytes each.
+        let text = font("").replace("face=\"F\"", "face=\"Fives\"");
+        let parsed = parse(&text, limits).unwrap();
+        assert_eq!(
+            (parsed.face.as_str(), parsed.pages.as_slice()),
+            ("Fives", &["f.png".to_string()][..])
+        );
+        // Bytes, not characters: "Fivé" is 5 bytes, and "Fivés" 6 in 5
+        // characters.
+        assert_eq!(
+            parse(&text.replace("Fives", "Fivé"), limits).unwrap().face,
+            "Fivé"
+        );
+        assert_eq!(
+            err_with(&text.replace("Fives", "Fivés"), limits),
+            (1, 6, ErrorKind::StringTooLong { limit: 5 })
+        );
+        assert_eq!(
+            err_with(&text.replace("f.png", "ff.png"), limits),
+            (3, 11, ErrorKind::StringTooLong { limit: 5 })
+        );
+    }
+
+    #[test]
     fn a_quote_inside_a_string_ends_it_only_before_a_space() {
         let text = font(&format!("{CHAR} letter=\"\"\" more=\"a\"b\"\n"));
         let parsed = parse(&text, Limits::default()).unwrap();

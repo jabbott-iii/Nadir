@@ -278,7 +278,7 @@ pub struct Bounds {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// The version is not 1.
+    /// The version is not [`VERSION`], 2.
     Version {
         /// The version the file gives.
         found: i64,
@@ -1356,6 +1356,75 @@ mod tests {
                 r#""version": 2, "music": "","#
             )),
             ("music".to_string(), ErrorKind::EmptyString)
+        );
+    }
+
+    #[test]
+    fn a_level_of_max_side_pixels_a_side_is_read_and_one_more_refused() {
+        let largest = level_with(r#""size": [48, 32]"#, r#""size": [16777216, 16777216]"#);
+        assert_eq!(
+            parsed(&largest).expect("a level").size,
+            [MAX_SIDE, MAX_SIDE]
+        );
+        let past = ErrorKind::OutOfRange {
+            min: 1,
+            max: i64::from(MAX_SIDE),
+        };
+        assert_eq!(
+            error(&level_with(
+                r#""size": [48, 32]"#,
+                r#""size": [16777217, 32]"#
+            )),
+            ("size[0]".to_string(), past.clone())
+        );
+        assert_eq!(
+            error(&level_with(
+                r#""size": [48, 32]"#,
+                r#""size": [48, 16777217]"#
+            )),
+            ("size[1]".to_string(), past)
+        );
+    }
+
+    #[test]
+    fn a_cell_of_4096_pixels_is_read_and_4097_refused() {
+        let layer = level_with(
+            r#""cell": 16, "origin": [0, 0], "layer": 0"#,
+            r#""cell": 4096, "origin": [0, 0], "layer": 0"#,
+        );
+        assert_eq!(parsed(&layer).expect("a level").layers[0].cell, MAX_CELL);
+        let grid = |cell: u32| {
+            level_with(
+                r#""cell": 16, "origin": [0, 0], "layer": "World""#,
+                &format!(r#""cell": {cell}, "origin": [0, 0], "layer": "World""#),
+            )
+        };
+        let level = parsed(&grid(4096)).expect("a level");
+        assert_eq!(level.grid.expect("a grid").cell, MAX_CELL);
+        assert_eq!(
+            error(&grid(4097)),
+            (
+                "grid.cell".to_string(),
+                ErrorKind::OutOfRange {
+                    min: 1,
+                    max: i64::from(MAX_CELL),
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn a_tile_set_of_65535_tiles_is_read() {
+        // 255 × 257; 256 × 256 is refused in `each_rule_is_checked_and_names_where`.
+        let largest = level_with(
+            r#""columns": 8, "rows": 4"#,
+            r#""columns": 255, "rows": 257"#,
+        );
+        let level = parsed(&largest).expect("a level");
+        let tiles = &level.tilesets[0];
+        assert_eq!(
+            (tiles.columns, tiles.rows, tiles.tile_count()),
+            (255, 257, MAX_TILES)
         );
     }
 

@@ -1045,6 +1045,48 @@ mod tests {
         }
     }
 
+    /// A file of one tile set, the whole of its page of `w` × `h`, in
+    /// tiles of `tiles`.
+    fn tile_set(w: u32, h: u32, [tile_w, tile_h]: [u32; 2]) -> String {
+        let pages = format!(
+            r#"[ {{ "path": "atlas/sprites_0.qoi", "w": 128, "h": 128 }},
+                 {{ "path": "atlas/sprites/tiles.tiles.qoi", "w": {w}, "h": {h} }} ]"#
+        );
+        let sprite = format!(
+            r#"{{ "name": "sprites/tiles",
+                 "frames": [ {{ "page": 1, "x": 0, "y": 0, "w": {w}, "h": {h}, "ox": 0, "oy": 0, "sw": {w}, "sh": {h} }} ],
+                 "tiles": [{tile_w}, {tile_h}] }}"#
+        );
+        format!(r#"{{ "version": 2, "pages": {pages}, "sprites": [{sprite}] }}"#)
+    }
+
+    #[test]
+    fn a_page_or_a_tile_of_4096_a_side_is_read_and_4097_refused() {
+        let atlas = parsed(&tile_set(4096, 4096, [4096, 4096])).expect("an atlas");
+        assert_eq!(
+            atlas.pages[1],
+            Page {
+                path: "atlas/sprites/tiles.tiles.qoi".to_string(),
+                width: MAX_PAGE_SIDE,
+                height: MAX_PAGE_SIDE,
+            }
+        );
+        assert_eq!(atlas.sprites[0].kind, SpriteKind::Tiles([4096, 4096]));
+        let too_large = ErrorKind::OutOfRange {
+            min: 1,
+            max: MAX_PAGE_SIDE,
+        };
+        let cases = [
+            (tile_set(4097, 4096, [16, 16]), "pages[1].w"),
+            (tile_set(4096, 4097, [16, 16]), "pages[1].h"),
+            (tile_set(4096, 4096, [4097, 16]), "sprites[0].tiles[0]"),
+            (tile_set(4096, 4096, [16, 4097]), "sprites[0].tiles[1]"),
+        ];
+        for (text, at) in cases {
+            assert_eq!(error(&text), (at.to_string(), too_large.clone()), "{at}");
+        }
+    }
+
     #[test]
     fn a_sprite_has_a_pivot_or_tiles_and_a_tile_set_is_a_whole_page() {
         let both = person_with(

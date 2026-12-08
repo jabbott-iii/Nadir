@@ -10370,3 +10370,137 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     own symbols;
   - or a library the game uses needs its own filter of unhandled
     exceptions called.
+
+## ADR-0099 — A nightly workflow fuzzes each parser for 30 minutes with the smoke fuzzer, under a 4 GiB cap on its address space; coverage-guided fuzzing with `cargo fuzz` (policy item 29) is rejected; the fuzzer stays without the allocation counter
+
+- **Status:** Accepted: the user made the three choices in the decision
+  on 2026-12-07
+- **Date:** 2026-12-07
+- **Context:**
+  - M11.6, the security pass, asks for a nightly fuzz smoke of 30 minutes
+    for each parser, a review of the limits in every loader, and the
+    user's decision on item 29 of the build-or-buy register in
+    `docs/02-dependency-policy.md`. M5.2's note on M11.6 (ADR-0028) asked
+    for one matrix job per target, a `timeout-minutes` past 30,
+    `NADIR_SEED` from the run's id so that each night tries new inputs,
+    and `fuzz/crashes/` uploaded when a job fails. `cargo xtask
+    fuzz-smoke` has 19 targets: 19 × 30 minutes is 9.5 hours, past the 6
+    hours a job may run on GitHub's hosted runners.
+  - Item 29 proposed coverage-guided fuzzing (a fuzzer that measures
+    which code each input reaches, and keeps the inputs that reach new
+    code): `cargo fuzz` with `libfuzzer-sys`, in a `fuzz/` workspace kept
+    out of the main one, dev-only, never linked into the game. Both are
+    third party: the user's accounts publish neither. `cargo fuzz`'s
+    default build passes flags of nightly Rust (`-Z`), where Nadir pins a
+    stable toolchain; `libfuzzer-sys` compiles LLVM's libFuzzer from its
+    C++ sources; and a workspace of its own has its own `Cargo.lock`,
+    which `cargo xtask deps` does not read. The policy's criterion 3
+    ("dev-only tooling with no reasonable equivalent") could allow it.
+    `.claude/rules/dependencies.md` allows a third-party dependency only
+    when it is impossible to avoid, and coverage guidance can be written
+    in-house, as a large piece of work.
+  - The fuzzer does not count allocations (M3.5's note on M11.6). The
+    counter lives in nadir-platform, under its `dev` feature, and the
+    dependency matrix (`docs/01-architecture.md`) lets xtask depend on
+    nadir-core and nadir-codec only. A normal dependency of xtask's on
+    nadir-platform with `dev` would break the rule that `dev` is turned on
+    only from a `[features]` table or a dev-dependency (`docs/04-quality.md`,
+    "Allocation counter"): Cargo merges the features that the packages of
+    one build ask for, so any `--workspace` build that includes xtask
+    would carry the counter. Running the targets in a test binary that
+    links nadir-platform, as the goldens draw in GL test binaries
+    (ADR-0017), means moving the fuzzer, about 4,600 lines with its
+    tests, out of xtask.
+  - Without the counter, an allocation sized from a length the input
+    claims goes unseen unless it fails, and on Linux it seldom fails:
+    the kernel overcommits memory, so a `Vec::with_capacity` of several
+    gigabytes that is never written to succeeds.
+- **Decision** (the user chose to reject item 29, to cap the memory in CI
+  rather than wire the counter, and to run each target for 120 s locally
+  in this task, on 2026-12-07):
+  - **Item 29 is rejected.** The smoke fuzzer of ADR-0028 stays Nadir's
+    only fuzzer. Coverage guidance written in-house goes to the
+    roadmap's backlog, with a trigger.
+  - **The nightly workflow,** `.github/workflows/nightly.yml`:
+    - It runs each day at 03:17 UTC, and by hand (`workflow_dispatch`).
+      GitHub's docs say scheduled runs at the start of an hour are the
+      most likely to be delayed or dropped.
+    - Its job `fuzz` has one matrix job per target, on `ubuntu-latest`,
+      which do not cancel each other (`fail-fast: false`), each limited
+      to 45 minutes.
+    - Each job checks out with `persist-credentials: false`, installs
+      the pinned toolchain with `rustup`, builds xtask, then runs `cargo
+      xtask fuzz-smoke --target <target> --secs 1800` with
+      `NADIR_SEED` set to the run's id: a new seed each night, and the
+      same one when a run is run again, which then tries the same
+      inputs.
+    - The fuzz step runs under `ulimit -v 4194304`, a cap of 4 GiB on
+      the process's address space. The build runs before it, outside the
+      cap, since the compiler needs more.
+    - When a job fails, it uploads `fuzz/crashes/` as the artifact
+      `fuzz-crashes-<target>`.
+    - The token may only read the repository (`contents: read`), and the
+      workflow uses `actions/checkout` and `actions/upload-artifact`
+      alone, both pinned by commit SHA (ADR-0032). It keeps no cache:
+      each job builds xtask afresh, since 19 jobs saving one cache key
+      would race.
+    - A test in xtask checks that the workflow's list of targets is the
+      fuzzer's, so that a new target is fuzzed each night too.
+  - **The allocation counter stays out of the fuzzer.** The cap stands in
+    for it: an allocation the cap refuses aborts the run with Rust's
+    `memory allocation of <n> bytes failed`, and the job fails. The input
+    is not saved, but the run's seed, which the fuzzer prints, makes the
+    same inputs again.
+  - The rest of the nightly list in `docs/04-quality.md` (the benchmarks,
+    property tests with random seeds, a full cook) is not part of this
+    decision, and has no task yet.
+- **Consequences:**
+  - Good:
+    - Each night fuzzes every parser for 30 minutes, 9.5 hours in all,
+      on GitHub's runners, which cost a public repository nothing.
+    - No new dependency, no new edge in the dependency matrix, no
+      `unsafe`, and a stable toolchain.
+    - A finding's input is kept as an artifact, and the seed makes the
+      run again.
+  - Bad:
+    - The fuzzer has no coverage feedback: it reaches deep code only
+      through its seeds, the checksums its targets repair, and chance.
+    - An allocation below the cap, such as 256 MiB taken from a length a
+      few bytes of input claim, still goes unseen; the limits review of
+      M11.6 and each parser's tests are what check those.
+    - A run the cap aborts saves no input; finding it means running the
+      seed again by hand.
+    - The targets are listed twice, in `TARGETS` (`xtask/src/fuzz.rs`)
+      and in the workflow, which the test ties together.
+    - GitHub turns off a public repository's scheduled workflows after 60
+      days without activity in it.
+    - A stalled runner can hold an input past the 2 s hang limit and
+      report a hang that is not one: in M11.6's local runs, on a machine
+      that was swapping, one `qoi` input took 1.8 s, and the same inputs
+      took 0.4 ms at most when run again alone.
+  - Follow-up:
+    - M11.6 is ticked once the nightly runs have run clean and their
+      logs are recorded (its `⏳` line).
+    - What M11.6's review of the limits found is fixed in M11.10, the
+      game's loaders, and M11.11, the development tools' inputs, split
+      from M11.6 on 2026-12-07 (the user's choice).
+- **Alternatives considered:**
+  - Approving item 29: refused by `.claude/rules/dependencies.md`, and
+    it would bring a nightly toolchain, a C++ build, and a `Cargo.lock`
+    that `cargo xtask deps` does not read.
+  - Evaluating `cargo fuzz` first (`/evaluate-dependency`): it would leave
+    item 29 open, and M11.6 with it.
+  - Writing coverage guidance now: on stable Rust, the counters of
+    `-C instrument-coverage`, or the callbacks of LLVM's SanitizerCoverage,
+    are reached only through linker symbols and `unsafe`, which the user
+    avoids where they can; about 2 to 4 weeks of work.
+  - The fuzz targets in a test binary with the counter, or a new edge from
+    xtask to nadir-platform: see the context.
+  - One job that fuzzes every target in turn: 9.5 hours, past the 6-hour
+    limit of a job.
+- **Revisit when:**
+  - a bug in a parser reaches a player, or is found by hand or by review,
+    of a kind the nightly runs could have found;
+  - a nightly run hits the cap on an input that the parser accepts within
+    its limits;
+  - or GitHub turns the schedule off for inactivity.

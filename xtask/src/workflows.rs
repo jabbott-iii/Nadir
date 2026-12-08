@@ -79,6 +79,12 @@ const WORKFLOWS: &[Workflow] = &[
         ],
         writes: &[("analyze", &["security-events"])],
     },
+    // ADR-0099: the nightly fuzzing, which keeps no cache.
+    Workflow {
+        file: "nightly.yml",
+        actions: &[CHECKOUT, "actions/upload-artifact"],
+        writes: &[],
+    },
     // ADR-0029.
     Workflow {
         file: "pages.yml",
@@ -539,6 +545,30 @@ mod tests {
         assert_eq!(
             violations("release.yml", &ci(&(checkout() + &cache))).len(),
             1
+        );
+    }
+
+    #[test]
+    fn the_nightly_workflow_writes_nothing_and_keeps_no_cache() {
+        let upload = format!("      - uses: actions/upload-artifact@{SHA} # v7.0.2\n");
+        assert_eq!(
+            violations("nightly.yml", &ci(&(checkout() + &upload))),
+            Vec::<String>::new()
+        );
+        let cache = format!("      - uses: actions/cache@{SHA} # v6.1.0\n");
+        assert_eq!(
+            violations("nightly.yml", &ci(&(checkout() + &cache))),
+            [
+                ".github/workflows/nightly.yml:14: `actions/cache` is not an action this workflow \
+              may use (docs/04-quality.md)"
+            ]
+        );
+        let writes = ci(&checkout())
+            + "  fuzz:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    \
+               steps:\n      - run: true\n";
+        assert_eq!(
+            violations("nightly.yml", &writes),
+            [".github/workflows/nightly.yml:17: the job `fuzz` may not grant `contents: write`"]
         );
     }
 

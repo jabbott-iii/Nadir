@@ -1519,6 +1519,23 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_max_bytes_is_read_and_one_byte_more_refused() {
+        // The version, then spaces to the limit.
+        let version = file("");
+        let text = format!("{version}{}", " ".repeat(MAX_BYTES - version.len()));
+        assert_eq!(text.len(), MAX_BYTES);
+        let loaded = read_text(&text);
+        assert_eq!(loaded.settings, defaults());
+        assert_eq!(loaded.warnings, []);
+        assert_eq!(
+            refused(&format!("{text} ")),
+            CodecError::Settings {
+                kind: ErrorKind::TooLarge { limit: MAX_BYTES }
+            }
+        );
+    }
+
+    #[test]
     fn jsonc_comments_and_trailing_commas_are_read() {
         let loaded = read_text(
             "// mine\n{\n  \"version\": 1, /* the window */\n  \"display\": {\"vsync\": false,},\n}\n",

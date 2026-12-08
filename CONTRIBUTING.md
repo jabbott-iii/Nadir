@@ -231,8 +231,10 @@ Then, as the change needs:
   new folder>`, and look at the pages you changed.
 
 CI runs `cargo xtask ci` on Linux, Windows and macOS, and the golden
-images and fuzzing on Linux. If your change touches Windows or macOS code
-and you cannot run that system, say so in the pull request.
+images and fuzzing on Linux. Each night, `.github/workflows/nightly.yml`
+also fuzzes each parser for 30 minutes on `main` (ADR-0099). If your
+change touches Windows or macOS code and you cannot run that system, say
+so in the pull request.
 
 ## Coding conventions
 

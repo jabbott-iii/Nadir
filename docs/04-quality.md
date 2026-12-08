@@ -14,9 +14,9 @@ below is our own code (dependency policy items 26–28).
 | Integration tests | `crates/*/tests/` | `cargo test` | Cross-module behavior (asset load → GPU upload with the headless device) |
 | Golden-image tests | `xtask golden`; scenes in the GL test binaries and the facade's unit tests, references in `tests/golden/` | Linux CI (llvmpipe); Windows and macOS locally before release | Rendering regressions, backend divergence |
 | Determinism tests | `crates/engine/tests/determinism.rs` | `cargo test` | Replays producing different world state |
-| Fuzz smoke | `xtask fuzz-smoke` | CI (time-boxed) | Panics, hangs, huge allocations in parsers |
+| Fuzz smoke | `xtask fuzz-smoke` | CI (30 s a target); the nightly workflow (30 minutes a target, ADR-0099) | Panics, hangs, huge allocations in parsers |
 | Soak tests | `xtask soak --audio` (M6.7; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
-| Benchmarks | `nadir-bench` | Manual; nightly once there is a nightly job | Performance regressions versus the stored baseline |
+| Benchmarks | `nadir-bench` | Manual; not yet in the nightly workflow, which only fuzzes (ADR-0099) | Performance regressions versus the stored baseline |
 
 ## Own harnesses
 
@@ -63,8 +63,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   - The facade's tests are behind its `dev` feature, not `headless-test`,
     so `cargo test -p nadir_engine --features dev` on Linux needs EGL and an
     OpenGL 3.3 driver.
-- A nightly job, once there is one, runs the property tests with random
-  seeds and prints the seeds it used.
+- Running the property tests with random seeds each night, printing the
+  seeds used, has no task yet: the nightly workflow only fuzzes
+  (ADR-0099).
 - Shrinking is deliberately minimal, and only `check_sized` does it: the
   harness retries a failing case at every smaller size and reports the
   smallest size that still fails.
@@ -247,12 +248,19 @@ pub fn check_sized<T: std::fmt::Debug>(
   - Each target's report gives its slowest input, its time and its length,
     so that an input heading for a hang shows before it is one.
   - The allocation counter is not wired in. It lives in `nadir-platform`
-    (M3.5), which `xtask` may not depend on (the dependency matrix).
-    Wiring it needs a decision: run the targets in a test binary that links
-    `nadir-platform`, as the goldens run in GL test binaries (ADR-0017), or
-    a new matrix edge.
+    (M3.5), which `xtask` may not depend on (the dependency matrix), and
+    the user chose on 2026-12-07 to leave it out (ADR-0099). Instead, the
+    nightly workflow runs each target under a 4 GiB cap on the fuzzer's
+    address space (`ulimit -v 4194304`): an allocation past it aborts the
+    run with `memory allocation of <n> bytes failed`. Without the cap, an
+    allocation of several gigabytes that is never written to succeeds on
+    Linux, which overcommits memory. An allocation below the cap goes
+    unseen; the limits review of M11.6 and each parser's tests check
+    those.
   - A stack overflow or an aborted allocation kills the fuzzer, and the
-    input is then not saved.
+    input is then not saved. The seed, which the fuzzer prints, makes the
+    same inputs again: run the target with that `NADIR_SEED` under the
+    same cap.
 - Crashes are saved to `fuzz/crashes/`, which Git ignores, as
   `<target>/panic-<hash>.bin` or `<target>/hang-<hash>.bin`. Only the first
   input of each finding is saved.
@@ -273,8 +281,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     `aseprite`, `ldtk`, `level`, `prefab`, `kpak`, `ksav`, `settings`). See
     `docs/subsystems/assets-and-codecs.md`. The save loader's is `ksav`
     (M9.4), nadir-codec's reader of the save file.
-- The optional coverage-guided fuzzing (`cargo fuzz`) is a separate,
-  **unapproved** proposal (policy item 29).
+- Coverage-guided fuzzing with `cargo fuzz` (policy item 29) was rejected
+  on 2026-12-07 (ADR-0099): it is third party, and the smoke fuzzer stays
+  Nadir's only fuzzer. Coverage guidance written in-house is in the
+  roadmap's backlog.
 
 ### Allocation counter (dev)
 
@@ -513,11 +523,21 @@ understood.
   `security-extended` queries, on pushes to `main`, on pull requests,
   weekly and by hand, and reports to the repository's Security tab. Its
   analysis job has `contents: read` and `security-events: write`.
-- **Nightly** (no such workflow yet; M11.6 adds the nightly fuzz job):
-  - `xtask bench` (report only)
-  - fuzz smoke for 30 minutes per parser
-  - property tests with random seeds
-  - a full asset cook of `assets/`
+- **Nightly** (`.github/workflows/nightly.yml`, ADR-0099): each day at
+  03:17 UTC, and by hand. GitHub turns a public repository's schedule off
+  after 60 days without activity in it.
+  - Its job `fuzz` fuzzes each target of `cargo xtask fuzz-smoke` for 30
+    minutes, one matrix job a target on `ubuntu-latest`, each limited to
+    45 minutes. A test in `xtask/src/fuzz.rs` checks that the matrix lists
+    every target.
+  - Each job builds xtask, then runs `cargo xtask fuzz-smoke --target
+    <target> --secs 1800` under a 4 GiB cap on its address space, with
+    `NADIR_SEED` set to the run's id: new inputs each night, and the same
+    ones when the run is run again.
+  - A job that fails uploads `fuzz/crashes/` as the artifact
+    `fuzz-crashes-<target>`.
+  - Not in it yet, with no task: `xtask bench` (report only), the property
+    tests with random seeds, and a full cook of `assets/`.
 - **Release (tag `v*`)** (`.github/workflows/release.yml`, ADR-0036): a
   gate checks the tag against the workspace's version, `main` and CI's
   verdict on the commit; six runners, one per target
@@ -673,7 +693,9 @@ understood.
     `actions/cache` and `actions/upload-artifact`/`download-artifact`, and,
     in the demo page's workflow only, `actions/upload-pages-artifact` and
     `actions/deploy-pages` (ADR-0029), and in the code scanning workflow
-    only, `github/codeql-action/init` and `analyze` (ADR-0032). The release
+    only, `github/codeql-action/init` and `analyze` (ADR-0032). The nightly
+    workflow uses `actions/checkout` and `actions/upload-artifact` alone,
+    and keeps no cache (ADR-0099). The release
     workflow uses `actions/checkout` and the artifact actions alone, and
     `docker`, `gh`, `gpg` and `cargo` commands for the rest (ADR-0036).
     Install the toolchain with `rustup` commands directly.

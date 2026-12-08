@@ -174,8 +174,8 @@ The **fallback** column is a pre-evaluated crate we would consider if the
 | 25 | File watching (dev) | Build | mtime polling thread | `notify` | Polling cost becomes noticeable on very large asset trees |
 | 26 | Property testing | Build | Seeded generator harness in `nadir-core::testing` | `proptest` | Not expected |
 | 27 | Benchmarking | Build | `nadir-bench` harness: warm-up, N samples, median/p95, JSON baseline | `criterion` | Not expected |
-| 28 | Fuzzing (stable, CI) | Build | Mutation "smoke" fuzzer in `xtask` | — | — |
-| 29 | Coverage-guided fuzzing (optional, nightly) | **Proposed** | `cargo fuzz` with `libfuzzer-sys` in an excluded `fuzz/` workspace, dev-only, never linked into the game | — | User decision in M11 (criterion 3) |
+| 28 | Fuzzing (stable, CI) | Build | Mutation "smoke" fuzzer in `xtask`: 30 s a target in CI, 30 minutes a target each night (ADR-0099) | — | — |
+| 29 | Coverage-guided fuzzing (optional, nightly) | **Rejected** (ADR-0099, 2026-12-07) | None: the smoke fuzzer of item 28 runs each night instead; coverage guidance written in-house is in the roadmap's backlog | `cargo fuzz` with `libfuzzer-sys`, third party | A parser bug that the nightly runs could have found reaches a player, or is found by hand or by review (ADR-0099) |
 | 30 | Native crash dumps | Build | `SetUnhandledExceptionFilter` + `MiniDumpWriteDump` (Windows); OS crash reporters on macOS and Linux | `sentry` / `minidumper` | Not expected |
 | 31 | CLI argument parsing | Build | Tiny parser in `nadir-core::cli` | `clap` | Not expected |
 | 32 | Timestamps | Build | UTC civil date from `SystemTime` (days-to-civil algorithm) | `chrono`, `time` | Not expected |

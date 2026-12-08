@@ -6858,6 +6858,52 @@ by the batched sprite renderer.
   - Verify: measurement notes with numbers, per OS
 
 - [ ] **M11.6 — security pass**
+  - ⏳ needs GitHub: the nightly workflow's runs on `main` (it runs at
+    03:17 UTC, or by hand): every target fuzzed for 30 minutes without a
+    finding, recorded here with the run's date and its seed, the run's
+    id.
+  - Note (2026-12-07, ADR-0099, the user's choices): item 29, `cargo
+    fuzz`, is rejected, and coverage guidance written in-house is in the
+    backlog. `.github/workflows/nightly.yml` fuzzes each target for 30
+    minutes, one job a target, under a 4 GiB cap on the fuzzer's address
+    space (`ulimit -v 4194304`), with `NADIR_SEED` from the run's id. The
+    allocation counter stays out of the fuzzer: the cap stands in for it.
+    On this machine, a `Vec::with_capacity` of 5 GiB that is never written
+    to succeeds without the cap, and aborts under it with `memory
+    allocation of 5368709120 bytes failed`. A test in
+    `xtask/src/fuzz.rs` checks that the workflow lists every target, and
+    `cargo xtask workflows` allows the workflow `actions/checkout` and
+    `actions/upload-artifact` alone, with no write.
+  - Note (2026-12-07): the limits review read every loader: nadir-codec's
+    readers, nadir-scene's prefabs, levels and saves, nadir-assets'
+    sources, the facade's file reads, the cook's inputs, `cargo xtask
+    symbolicate`, and nadir-platform's readers of `/proc` and `/sys`. It
+    found no panic that input can reach. What it found is split into
+    M11.10 (the shipped game) and M11.11 (the development tools), the
+    user's choice on 2026-12-07, since fixing it here would touch six
+    crates. Fixed here:
+    - `symbolicate` took the report's version unchecked into the name of
+      the folder it empties and unpacks into, and into cdb's paths: a
+      version such as `a/../../victim` could delete a folder outside
+      `target/symbolicate`. A version now has only letters, digits, `.`,
+      `+` and `-`; the test fails without the check.
+    - Tests at each limit and one past it, where one side was missing, in
+      nadir-codec; and the docs of `Limits` and the spec's "Limits", which
+      claimed that `max_decoded_bytes` bounds JSON and KBJ.
+  - Note (2026-12-07): each of the 19 targets fuzzed for 120 s on x86_64
+    Linux, four at a time, under the nightly workflow's 4 GiB cap, with
+    `NADIR_SEED=20261207`: no finding, from 420,496 inputs (`ldtk`) to
+    125,594,135 (`wav`), at most 14.6 MiB of memory (`png`). `qoi`'s
+    slowest input took 1,798.8 ms, near the 2 s hang limit, on a machine
+    that was swapping; alone, with the same seed, its 125,540,016 inputs
+    in 160 s, past the first run's 97,702,506, took 0.4 ms at most. A
+    nightly runner busier than that could report a hang that is not one.
+    Of the 40 bugs planted by hand at the limits that tests were added
+    for (KLZ, PNG, BMFont, atlas, Aseprite, LDtk, level, pack and
+    settings), each applied and compiled, the tests caught 40; the PNG
+    test that was there missed its bug. The tests of the nightly
+    workflow's targets and of `symbolicate`'s version each failed with
+    their check undone.
   - Note (from M3.5): the fuzzer does not count allocations. The counter
     is in `nadir-platform`, which `xtask` may not link. Decide where the
     targets run, or the matrix edge, with the user (`docs/04-quality.md`).
@@ -6875,6 +6921,103 @@ by the batched sprite renderer.
   - Verify: `cargo xtask fuzz-smoke --secs 1800` per target (nightly CI
     logs)
 
+- [ ] **M11.10 — codec, scene, assets and facade: the limits of the game's loaders**
+  - Split from M11.6 on 2026-12-07, the user's choice: what M11.6's review
+    of the limits found in the code the game ships. It touches four
+    crates, which the user accepted with the split.
+  - Note (from M11.6, measured on 2026-12-07 on x86_64 Linux): a `Value`
+    of nadir-codec's JSON is 32 bytes, and a KBJ list of 524,289 `null`s,
+    524,297 bytes, decodes to a list whose buffer is 33,554,432 bytes, 64
+    times the file. A save's payload may be 256 MiB, which could decode
+    to about 16 GiB. In a `FastHashMap<u64, _>`, keys built to collide
+    under `FxLikeHasher` (bits 31–63 of `key × 0x517cc1b727220a95` the
+    same) took 0.08 s for 10,000, 0.31 s for 20,000 and 1.27 s for
+    40,000, against 0.001 s for 40,000 others.
+  - Depends: M9.8
+  - Decide first: a budget for the trees of JSON and KBJ. Count the bytes
+    of the values made (32 a `Value`, and each string's and list's own)
+    against `max_decoded_bytes` in `json::parse` and `kbj::decode`, or
+    lower the payload a save may claim, or both.
+  - Do:
+    - The budget decided above, in nadir-codec, with
+      `docs/subsystems/assets-and-codecs.md` ("Limits").
+    - `LooseSource::read` (nadir-assets) and the save reader
+      (`read_one` in `crates/scene/src/save.rs`) open regular files only,
+      and refuse a file larger than the most it may hold before reading
+      it: a FIFO in their place hangs the game today, and `/dev/zero` or a
+      file of 10 GB fills its memory.
+    - The level reader's check of duplicate ids and nadir-scene's
+      `SaveIdMap` keep ids from files in sorted order or a `BTreeMap`, not
+      a `FastHashMap`: `FxLikeHasher` has no seed, so ids made to collide
+      make a load, and every save after it, take time quadratic in the
+      entities.
+    - Errors that quote a value from a file quote a short prefix of it:
+      the facade's `saved_level` copies the whole value, so a save can
+      make one log record of about 1.5 GiB; level and component names
+      quote up to 1 MiB.
+    - Reflection's warnings of unknown members (`reflect.rs`) kept and
+      logged up to a cap, with a count of the rest.
+    - A save's `next_id` checked against its entities' ids and the range
+      of a level's ids: today a save can make every later save fail with
+      `DuplicateId`.
+    - `Saves` refuses the device names of Windows (`con`, `nul`, `aux`,
+      `prn`, `com1`–`com9`, `lpt1`–`lpt9`) as slot names, as `AssetPath`
+      does.
+    - The readers of levels, atlases, LDtk projects, Aseprite exports and
+      saves reserve a bounded number of items ahead, as KBJ does
+      (`MOST_RESERVED`), not a whole list before its first item is
+      checked (up to about 88 MB today).
+    - The crash report's log tail without the player's user name: lines
+      in it name the data folder (`log_file.rs`, the previous crash's
+      notice, the save slot's path), which the `Program:` line takes care
+      to leave out.
+    - Tests that prove their limits in the facade: `debug_ui/places.rs`'s
+      file of `MAX_BYTES + 1` spaces fails as JSON whatever the cap, and
+      no test reaches the settings reader's "larger than" branch.
+    - Decided in the task, each a smaller risk: a cap on the reports in
+      the crash folder; the settings writer's fallback, which can outgrow
+      the 1 MiB its reader takes; the prefab chain's work for each
+      entity; the decoded assets waiting on the workers, which no total
+      bounds.
+  - Accept: each item above has a test that fails without its fix, and
+    each new limit refuses the first value past it and takes the limit.
+  - Verify: `cargo test -p nadir-codec -p nadir-scene -p nadir-assets
+    -p nadir_engine --all-features`; `cargo xtask fuzz-smoke --secs 120`
+    for `json`, `kbj`, `level`, `ksav` and `settings`
+
+- [ ] **M11.11 — cook, codec and xtask: the limits of the development tools' inputs**
+  - Split from M11.6 on 2026-12-07, the user's choice: what M11.6's review
+    of the limits found in the cook and `cargo xtask symbolicate`, whose
+    inputs are a developer's assets and the crash reports players send.
+  - Depends: M11.9
+  - Do:
+    - The cook reads regular files only (`scan.rs` takes a FIFO, a socket
+      or a device for a file, and a FIFO hangs the cook), each up to a
+      size cap; the spec's figure for the memory of a sound's job made
+      true, since chunks a WAV's reader skips can make its file 4 GiB.
+    - The resampler, or the cook, refuses a rate that rises past a bound:
+      `pcm::resample` takes any rate from 1 Hz, and music skips the
+      game's size check, so a WAV of 1 Hz under `audio/music/` resamples
+      to 512 MiB, about 110 s of work by the module's own speed
+      (estimated, not run).
+    - The LDtk reader builds its index of a project's definitions once,
+      not once for each external level (`parse_level`, quadratic in the
+      levels).
+    - BMFont: the pairs of one line bounded, and the glyph limit not
+      depending on where the `id=-1` line is.
+    - The packer's time on 1,000,000 frames measured, and bounded if it is
+      quadratic, as the review suspects.
+    - `symbolicate`: a report's control characters replaced before it is
+      printed; a cap near 1 MiB on a report (16 MiB today, untested) and
+      on its frames; a panic message that cannot fake the `Backtrace:`
+      line; and, on Windows, cdb told to ignore the PDB paths in a dump's
+      modules (`SYMOPT_IGNORE_CVREC`), or shown not to need it, so that a
+      hostile dump cannot send it to a network share.
+  - Accept: each item above has a test that fails without its fix.
+  - Verify: `cargo test -p nadir-cook -p nadir-codec -p xtask
+    --all-features`; `cargo xtask cook`; on Windows, `cargo xtask
+    symbolicate` on a dump whose module names a share (manual)
+
 - [ ] **M11.7 — documentation**
   - Note (from M9.6): the crash reports are in `crashes` in the data
     folder: on Linux `~/.local/share/<game>/crashes`, on Windows
@@ -6887,7 +7030,9 @@ by the batched sprite renderer.
   - Verify: `cargo doc --workspace --no-deps`
 
 - [ ] **M11.8 — release-candidate dry run**
-  - Depends: M11.2–M11.7, M11.9
+  - Note (2026-12-07): waits for M11.10 and M11.11 too, which were split
+    from M11.6 that day, the user's choice.
+  - Depends: M11.2–M11.7, M11.9, M11.10, M11.11
   - Do: work through the full release checklist in `docs/05-release.md`.
   - Accept: every checklist item is checked, with evidence linked.
   - Verify: the completed checklist (human sign-off)
@@ -7488,3 +7633,4 @@ development builds.
 | `CollisionWorld::candidates` widens a query only by the drift, so a query can miss a collider by a rounding step. A moved collider whose center rounds a step further than its move is missed by a step anywhere: `nearest((9, 576.00006103515625), 0.0, ALL, None)` misses a box of half (4, 64 - 2^-13 - 2^-14), offset (0, 2^-15), rebuilt at (9, 512 + 2^-13) and moved to (9, 512 + 3 × 2^-14), and finds it after a rebuild. Past about 2^17 px the miss exceeds `EPSILON`, which `move_and_slide`'s sweeps add: `nearest((9, 268553.40625), 0.0, ALL, None)` misses a box of half (2, 2.03125), offset (0, 0.015625), rebuilt at (9, 268541.9375) and moved to (9, 268551.34375). Unmoved, a hashed solid whose half extent is 2^18 px or more is missed in cells over 512 px. `move_and_slide`'s gather finds the last two (ADR-0026) | A query at an exact edge that must not miss, such as picking; a level past 2^17 px from the origin; or solids that wide. The fix widens queries by a few f32 steps of the moved collider's coordinates and of the widest collider in the hash |
 | `inflate_10mb` times stored and fixed-Huffman blocks only: the workspace has no DEFLATE encoder, so the bench writes its own stream. The dynamic blocks that zlib writes for most PNG image data are not timed: their headers, and their codes longer than 9 bits, which the decoder reads a bit at a time. A stream of them needs a Huffman code builder in the bench, or an encoder | When cook times matter (M5.4), or inflate shows in a profile |
 | A determinism lint (clippy `disallowed-methods` or `xtask`): std `HashMap::new`/`HashSet::new`, `Instant::now`, `sin`/`cos`/`atan2` in tick systems; and `FxLikeHasher`'s rustdoc saying its order holds on one target only (ADR-0025) | A determinism regression that slipped past review, or CI disagreeing with the stored hashes |
+| Coverage guidance for the fuzzer, written in-house: the smoke fuzzer keeps no inputs for the code they reach, so it gets deep into a format only through its seeds, the checksums its targets repair, and chance. On stable Rust, the counters of `-C instrument-coverage`, or the callbacks of LLVM's SanitizerCoverage, are reached only through linker symbols and `unsafe`, whose home is the user's decision; about 2 to 4 weeks. `cargo fuzz`, policy item 29, was rejected on 2026-12-07 (ADR-0099) | A parser bug that the nightly runs could have found reaches a player, or is found by hand or by review |

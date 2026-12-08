@@ -860,6 +860,41 @@ mod tests {
     }
 
     #[test]
+    fn the_clips_may_have_max_entries_frames_in_all_and_not_one_more() {
+        let limits = Limits {
+            max_entries: 10,
+            ..Limits::default()
+        };
+        // Clips of 6 and 4 frames: 10 in all.
+        let ten = r#"{ "name": "a", "from": 0, "to": 5, "direction": "forward" },
+                     { "name": "b", "from": 0, "to": 3, "direction": "forward" }"#;
+        let export_ten = parse(&export(6, &format!("[{ten}]")), limits).expect("an export");
+        let lengths: Vec<usize> = export_ten.tags.iter().map(|tag| tag.frames.len()).collect();
+        assert_eq!(lengths, [6, 4]);
+        // Then a clip of one frame more.
+        let eleven = export(
+            6,
+            &format!(r#"[{ten}, {{ "name": "c", "from": 2, "to": 2, "direction": "forward" }}]"#),
+        );
+        match parse(&eleven, limits) {
+            Err(CodecError::Aseprite { at, kind }) => assert_eq!(
+                (at.as_str(), kind),
+                ("meta.frameTags[2]", ErrorKind::TooManyFrames { most: 10 })
+            ),
+            other => panic!("expected too many frames, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_frame_of_65535_ms_is_read() {
+        let text = export(2, "[]").replacen(r#""duration": 100"#, r#""duration": 65535"#, 1);
+        assert_eq!(
+            parsed(&text).expect("an export").frames[0].duration,
+            MAX_DURATION
+        );
+    }
+
+    #[test]
     fn each_rule_is_checked_and_names_where() {
         let tags = |tag: &str| export(5, &format!("[{tag}]"));
         let frame0 = r#""frame": { "x": 0, "y": 0, "w": 12, "h": 20 }"#;

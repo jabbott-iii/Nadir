@@ -2563,6 +2563,24 @@ mod tests {
     }
 
     #[test]
+    fn the_nightly_workflow_fuzzes_every_target() {
+        // The matrix of `.github/workflows/nightly.yml` (ADR-0099): the
+        // items of its `target:` list, one a line.
+        let workflow =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/nightly.yml");
+        let text = fs::read_to_string(workflow).unwrap();
+        let mut lines = text.lines().skip_while(|line| line.trim() != "target:");
+        let key = lines.next().expect("the workflow has a `target:` list");
+        let column = key.len() - key.trim_start().len();
+        let listed: Vec<&str> = lines
+            .take_while(|line| line.len() - line.trim_start().len() > column)
+            .map(|line| line.trim().strip_prefix("- ").unwrap())
+            .collect();
+        let targets: Vec<&str> = TARGETS.iter().map(|target| target.name).collect();
+        assert_eq!(listed, targets);
+    }
+
+    #[test]
     fn the_json_seeds_are_documents_the_parser_accepts() {
         // A seed that is rejected right away makes a poor starting point.
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))

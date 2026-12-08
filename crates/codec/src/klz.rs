@@ -454,6 +454,15 @@ mod tests {
     }
 
     #[test]
+    fn a_length_at_the_limit_is_accepted() {
+        let limits = Limits {
+            max_decoded_bytes: 3,
+            ..Limits::default()
+        };
+        assert_eq!(decompress(b"\x30abc", 3, limits), Ok(b"abc".to_vec()));
+    }
+
+    #[test]
     fn a_length_past_the_limits_is_rejected_before_allocating() {
         let limits = Limits {
             max_decoded_bytes: 10,

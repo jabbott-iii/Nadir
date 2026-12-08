@@ -599,3 +599,64 @@ fn each_rule_is_checked_and_names_where() {
     assert_eq!(read.tilesets[0].rel_path, None);
     assert!(!read.tilesets[0].embedded);
 }
+
+/// The error a project gives within `limits`: where, and what.
+fn error_within(text: &str, limits: Limits) -> (String, ErrorKind) {
+    match ldtk::parse_project(text, limits) {
+        Err(CodecError::Ldtk { at, kind }) => (at, kind),
+        other => panic!("expected an LDtk error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_tile_set_of_max_entries_tiles_is_read_and_one_more_refused() {
+    let limits = Limits {
+        max_entries: 1024,
+        ..Limits::default()
+    };
+    // LDtk's icons are 32 × 32 tiles: 1,024.
+    let read = ldtk::parse_project(&text("project.ldtk"), limits).expect("a project");
+    let icons = read.tileset(2).expect("LDtk's icons");
+    assert_eq!(
+        (icons.columns, icons.rows, icons.tile_count()),
+        (32, 32, 1024)
+    );
+    // 41 × 25 tiles: 1,025.
+    let more = edited("project.ldtk", |p| {
+        *at(p, "defs.tilesets.1.__cWid") = Value::Int(41);
+        *at(p, "defs.tilesets.1.__cHei") = Value::Int(25);
+    });
+    assert_eq!(
+        error_within(&more, limits),
+        ("defs.tilesets[1]".to_string(), ErrorKind::TooManyCells)
+    );
+}
+
+#[test]
+fn a_layer_of_max_entries_cells_is_read_and_one_more_refused() {
+    // More than the icons' 1,024 tiles, so that only the layer meets it.
+    let limits = Limits {
+        max_entries: 2048,
+        ..Limits::default()
+    };
+    // The layer of tiles, 64 × 32 cells: 2,048.
+    let exact = edited("project.ldtk", |p| {
+        *at(p, "levels.0.layerInstances.3.__cWid") = Value::Int(64);
+        *at(p, "levels.0.layerInstances.3.__cHei") = Value::Int(32);
+    });
+    let read = ldtk::parse_project(&exact, limits).expect("a project");
+    let ground = layer(&read.levels[0], "Ground");
+    assert_eq!((ground.columns, ground.rows), (64, 32));
+    // 683 × 3 cells: 2,049.
+    let more = edited("project.ldtk", |p| {
+        *at(p, "levels.0.layerInstances.3.__cWid") = Value::Int(683);
+        *at(p, "levels.0.layerInstances.3.__cHei") = Value::Int(3);
+    });
+    assert_eq!(
+        error_within(&more, limits),
+        (
+            "levels[0].layerInstances[3]".to_string(),
+            ErrorKind::TooManyCells
+        )
+    );
+}

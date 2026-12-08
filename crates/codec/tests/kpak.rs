@@ -214,6 +214,13 @@ fn the_limits_bound_the_entries_the_toc_and_each_entry() {
         pack_error(kpak::parse(&pack, fewer), "fewer entries"),
         ("TooManyEntries".to_string(), 8)
     );
+    // Each limit exactly met is read: here, two entries.
+    let whole = parse(&pack).unwrap();
+    let two = Limits {
+        max_entries: 2,
+        ..Limits::default()
+    };
+    assert_eq!(kpak::parse(&pack, two), Ok(whole.clone()));
     // The TOC is 99 bytes.
     let smaller = Limits {
         max_decoded_bytes: 98,
@@ -222,6 +229,19 @@ fn the_limits_bound_the_entries_the_toc_and_each_entry() {
     assert_eq!(
         pack_error(kpak::parse(&pack, smaller), "a smaller TOC"),
         ("TocTooLarge".to_string(), 20)
+    );
+    // Its second entry is KLZ, stored in 11 bytes, 19 raw: the raw size is
+    // checked as the TOC is read, at its field, byte 20 of its TOC entry.
+    let header = kpak::header(&pack, pack.len() as u64, Limits::default()).unwrap();
+    let toc_bytes = &pack[header.toc_offset as usize..];
+    let raw = |max_decoded_bytes| Limits {
+        max_decoded_bytes,
+        ..Limits::default()
+    };
+    assert_eq!(kpak::toc(&header, toc_bytes, raw(19)), Ok(whole));
+    assert_eq!(
+        pack_error(kpak::toc(&header, toc_bytes, raw(18)), "a larger raw size"),
+        ("EntryTooLarge".to_string(), header.toc_offset + 32 + 20)
     );
     // `many` holds an entry of 326 bytes, beside 41 of 18 at most, in a TOC
     // of 2,420 bytes.
@@ -241,6 +261,14 @@ fn the_limits_bound_the_entries_the_toc_and_each_entry() {
         ("EntryTooLarge".to_string(), toc.entries()[index].offset)
     );
     assert_eq!(toc.read(&pack, index, limits).unwrap().len(), 326);
+    let exact = Limits {
+        max_decoded_bytes: 326,
+        ..Limits::default()
+    };
+    assert_eq!(
+        toc.read(&pack, index, exact),
+        toc.read(&pack, index, limits)
+    );
 
     // A KLZ entry stored in 293 bytes, 290 raw: its stored size is checked
     // too, at its field, byte 16 of its TOC entry.
@@ -260,6 +288,11 @@ fn the_limits_bound_the_entries_the_toc_and_each_entry() {
         pack_error(kpak::parse(&pack, between), "a larger stream"),
         ("EntryTooLarge".to_string(), header.toc_offset + 16)
     );
+    let stored = Limits {
+        max_decoded_bytes: 293,
+        ..Limits::default()
+    };
+    assert_eq!(kpak::parse(&pack, stored), Ok(toc));
     // And a TOC read with fewer entries allowed than its header was read
     // with is refused at the header's count, byte 8.
     let at = header.toc_offset as usize;

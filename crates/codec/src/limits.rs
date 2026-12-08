@@ -24,25 +24,38 @@ pub struct Limits {
     /// How deeply arrays and objects may nest in JSON and KBJ. A document
     /// that is only scalars has depth 0; `[[1]]` has depth 2.
     ///
-    /// Parsing uses one stack frame per level, so keep this modest.
+    /// Parsing uses two stack frames per level, so keep this modest.
     pub max_depth: u32,
     /// The longest string, in bytes of UTF-8 after escapes are decoded.
     /// Applies to object keys as well.
     pub max_string_bytes: usize,
-    /// The most elements one array, or members one object, may have; and
-    /// the most pages, glyphs or kerning pairs of a bitmap font.
+    /// The most elements one array, or members one object, may have; the
+    /// most pages, glyphs or kerning pairs of a bitmap font; the most
+    /// entries of a pack file; the most frames of all an Aseprite export's
+    /// clips together; and the most tiles of an LDtk tile set, or cells of
+    /// an LDtk layer.
     pub max_entries: usize,
     /// The widest, or tallest, image a decoder accepts, in pixels.
     pub max_texture_dimension: u32,
     /// The most bytes a decoder may produce for one file. An image takes 4
     /// bytes a pixel, a WAV sound 4 bytes a sample (as `f32`), a QOA or KPCM
-    /// sound 2 (as `i16`), and a KLZ stream the size it is decoded to; the
-    /// resampler's output takes 4 bytes a sample.
+    /// sound 2 (as `i16`), and a zlib or DEFLATE stream and a KLZ stream the
+    /// size they are decoded to; the resampler's output takes 4 bytes a
+    /// sample.
     ///
     /// It bounds the output. A decoder may hold more while it works: the
     /// PNG decoder keeps the inflated image data beside the pixels, up to
     /// 2.25 times their size, and a copy of the compressed image data when
     /// it is split over several chunks.
+    ///
+    /// JSON and KBJ do not count the values they make against it: their
+    /// trees are bounded only by `max_depth`, `max_string_bytes` and
+    /// `max_entries`, and a value can take 32 or more times the bytes it
+    /// was read from.
+    ///
+    /// It also bounds sizes that some readers are given: a pack file's table
+    /// of contents and the stored size of each entry, and the payload of a
+    /// save file.
     pub max_decoded_bytes: usize,
 }
 

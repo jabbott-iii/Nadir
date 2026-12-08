@@ -1,0 +1,116 @@
+# Copyright 2026 Joseph Anthony Abbott III
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The nightly fuzzing: each parser for 30 minutes (ADR-0099). It is
+# specified in docs/04-quality.md, under "CI (GitHub Actions)".
+#
+# Rules for this file:
+# - Pin every action by its full commit SHA, with the tag in a comment.
+# - Use no actions other than actions/checkout and actions/upload-artifact.
+# - Install the toolchain with rustup, not with an action.
+# - The token may only read the repository.
+# `cargo xtask workflows`, part of `cargo xtask ci`, checks the first two
+# and the last, in every workflow (ADR-0032).
+
+name: Nightly
+
+on:
+  # 03:17 UTC each day. GitHub's docs say scheduled runs at the start of an
+  # hour are the most likely to be delayed or dropped. GitHub turns the
+  # schedule off after 60 days without activity in a public repository.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    # The build, then 30 minutes of fuzzing. A hang ends the run early.
+    timeout-minutes: 45
+    strategy:
+      # Let every target finish: a finding in one says nothing of the others.
+      fail-fast: false
+      matrix:
+        # Every target of `cargo xtask fuzz-smoke`, as `TARGETS` in
+        # xtask/src/fuzz.rs lists them. A test there checks this list.
+        target:
+          - json
+          - qoi
+          - inflate
+          - png
+          - klz
+          - kbj
+          - bmfont
+          - wav
+          - atlas
+          - aseprite
+          - ldtk
+          - level
+          - prefab
+          - kpak
+          - qoa
+          - kpcm
+          - font
+          - ksav
+          - settings
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # With no toolchain named, rustup installs the one that
+      # rust-toolchain.toml pins, with the components listed there.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --profile minimal --no-self-update
+
+      - name: Show the toolchain
+        run: cargo --version --verbose
+
+      # Built here, outside the cap of the next step, since the compiler
+      # needs more address space than the fuzzer. No cache: 19 jobs saving
+      # one key would race.
+      - name: Build xtask
+        run: cargo build --profile xtask --package xtask
+
+      # The fuzzer does not count allocations (ADR-0099). The cap on its
+      # address space, 4 GiB, makes an allocation past it abort the run,
+      # with the size in the message; the seed, the run's id, makes the
+      # same inputs again, and is the same when the run is run again.
+      - name: Fuzz ${{ matrix.target }} for 30 minutes
+        run: |
+          ulimit -v 4194304
+          cargo xtask fuzz-smoke --target "$TARGET" --secs 1800
+        env:
+          TARGET: ${{ matrix.target }}
+          NADIR_SEED: ${{ github.run_id }}
+
+      # The first input of each finding, as fuzz/crashes/<target>/.
+      # docs/04-quality.md says how to keep one as a seed.
+      - name: Upload the findings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes-${{ matrix.target }}
+          path: fuzz/crashes/
+          if-no-files-found: ignore

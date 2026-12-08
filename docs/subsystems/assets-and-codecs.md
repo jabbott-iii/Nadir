@@ -2065,6 +2065,15 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
 | Max string length | 1 MiB |
 | Max array or object entries | 1,000,000 |
 | Max pack entries (`max_entries`, as for an array) | 1,000,000 |
+| Max frames of an Aseprite export's clips together, tiles of an LDtk tile set, or cells of an LDtk layer (`max_entries`) | 1,000,000 |
+
+`max_decoded_bytes` bounds what the decoders of images, sounds and
+compressed streams produce, and the sizes a pack's table of contents, a
+pack entry's stored bytes and a save's payload claim. JSON and KBJ do not
+count the values they make against it: each `Value` takes 32 bytes or
+more, so a tree can take 32 or more times the bytes it was read from, and
+only the depth, string and entry limits bound it. A budget for their trees
+is M11.10's decision.
 
 The cook raises `max_texture_dimension` for its source PNGs, and
 `max_decoded_bytes` to 512 MiB for its WAVs and their resampled samples; a

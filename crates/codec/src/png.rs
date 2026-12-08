@@ -1538,6 +1538,33 @@ mod tests {
     }
 
     #[test]
+    fn little_data_is_rejected_before_its_image_data_is_reserved() {
+        // With the limits lifted, 0x7fff_ffff × 0x7fff_ffff RGB needs about
+        // 1.4 × 10^19 bytes of image data: past what a `Vec` may reserve,
+        // so reserving it before the check that 27 bytes cannot inflate
+        // to it would panic here.
+        let limits = Limits {
+            max_texture_dimension: u32::MAX,
+            max_decoded_bytes: usize::MAX,
+            ..Limits::default()
+        };
+        let chunks = [
+            ihdr(0x7fff_ffff, 0x7fff_ffff, 8, 2, 0),
+            chunk(b"IDAT", &zlib_stored(&[0; 8])),
+            chunk(b"IEND", &[]),
+        ];
+        let needed = 0x7fff_ffff * (1 + 0x7fff_ffff * 3);
+        assert!(needed > isize::MAX as usize);
+        assert!(matches!(
+            decode(&file(&chunks), limits),
+            Err(CodecError::Png {
+                kind: ErrorKind::TooLittleImageData { needed: found },
+                ..
+            }) if found == needed
+        ));
+    }
+
+    #[test]
     fn a_huge_image_with_little_data_is_rejected_before_allocating() {
         // 8192 × 8192 RGBA needs 268 MB of image data, which 27 bytes
         // cannot inflate to.
