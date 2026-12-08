@@ -397,6 +397,15 @@ impl Head {
             .and_then(|rest| rest.split(',').next())
             .filter(|version| !version.is_empty())
             .ok_or_else(|| format!("its `Engine:` line, `{engine}`, gives no version"))?;
+        // The version names the symbols' archive and the folder it is
+        // unpacked to, which is emptied first, and goes into cdb's paths:
+        // `/`, `\`, `..` or `;` from a report must not reach them.
+        if !is_version(version) {
+            return Err(format!(
+                "its `Engine:` line gives the version {version:?}, which is not a release's: \
+                 a version has only letters, digits, `.`, `+` and `-`"
+            ));
+        }
         let program = field("Program:").ok_or(
             "it has no `Program:` line: crash reports have one from roadmap task M11.9 on",
         )?;
@@ -549,6 +558,16 @@ fn readable_here(system: System, host: &str) -> Result<(), String> {
 /// Whether `name` is a file's name alone, with no folder.
 fn is_file_name(name: &str) -> bool {
     Path::new(name).file_name().and_then(|file| file.to_str()) == Some(name)
+}
+
+/// Whether `version` has only the characters of a semantic version, such
+/// as `0.5.0` or `1.0.0-rc.1+abc`: letters, digits, `.`, `+` and `-`. The
+/// archive's name built from it is then one part of a path.
+fn is_version(version: &str) -> bool {
+    !version.is_empty()
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-'))
 }
 
 /// The address of a frame of a full backtrace, as `   7:     0x5e48d24930cf
@@ -1148,6 +1167,42 @@ The log's last record:
         assert_eq!(readable_here(System::Windows, "macos"), elsewhere);
         for host in ["linux", "windows", "macos"] {
             assert_eq!(readable_here(System::Linux, host), Ok(()), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_version_that_could_leave_the_work_folder_is_refused() {
+        for version in [
+            "a/../../victim",
+            "0.5.0/..",
+            "..\\..\\victim",
+            "x;\\\\evil.example\\s",
+            "0.5.0 \u{1b}[2K",
+        ] {
+            let report = REPORT.replace("nadir_engine 0.5.0,", &format!("nadir_engine {version},"));
+            assert_eq!(
+                Report::parse(&report).map(|_| ()),
+                Err(format!(
+                    "its `Engine:` line gives the version {version:?}, which is not a release's: \
+                     a version has only letters, digits, `.`, `+` and `-`"
+                )),
+                "{version}"
+            );
+        }
+        // Every version a release can have.
+        for version in [
+            "0.5.0",
+            "1.0.0-rc.1",
+            "1.0.0+build.7",
+            "1.2.3-alpha-2+abc.def",
+        ] {
+            let report = REPORT.replace("nadir_engine 0.5.0,", &format!("nadir_engine {version},"));
+            let head = Report::parse(&report).expect("a release's version").head;
+            assert_eq!(head.version, version);
+            assert_eq!(
+                head.symbols_stem(),
+                format!("nadir-{version}-x86_64-unknown-linux-gnu-symbols")
+            );
         }
     }
 

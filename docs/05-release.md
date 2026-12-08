@@ -451,7 +451,10 @@ M11.2. Until then the workflow publishes the engine's releases above.
   - **`cargo xtask symbolicate REPORT [--symbols DIR]`** reads the report's
     version, `Program:` line and backtrace, finds the archive in `DIR`
     (`target/dist` if not given), and unpacks it into
-    `target/symbolicate`. It checks that the program is
+    `target/symbolicate`. Reports come from players, so it refuses a
+    version with anything but letters, digits, `.`, `+` and `-`, which
+    could otherwise lead outside that folder (M11.6), and a program's name
+    that is not a bare file name. It checks that the program is
     position-independent (ELF type `ET_DYN`), runs binutils' `addr2line`
     once over every frame's address less the load address, less one (a
     frame's address is where its call returns to), and prints the report
