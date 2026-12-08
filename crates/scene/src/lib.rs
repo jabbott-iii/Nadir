@@ -203,8 +203,13 @@
 //!   ``slime.jsonc: at `max`: expected an integer, found a string``. When
 //!   [`Reflect::apply_value`] fails, what it applied before the error stays
 //!   applied; [`Registration::insert`] queues nothing.
-//! - **Unknown fields** are warnings, never ignored in silence: each is
-//!   logged with `nadir_core::log::warn!` and kept in the context.
+//! - **Unknown fields** are warnings, never ignored in silence: the first
+//!   [`MAX_WARNINGS`] are logged with `nadir_core::log::warn!` and kept in
+//!   the context, and the rest are counted
+//!   ([`ReflectContext::warnings_left_out`]), so that a file cannot fill
+//!   the log.
+//! - **Messages** quote at most 64 characters of a text the data gave, such
+//!   as a name, then `…`: a name in a file can be a mebibyte long.
 //! - **Missing fields** keep their value. [`FromValue`] for a struct starts
 //!   from its `Default`, so the macros' structs need one. `Color` has none,
 //!   so a struct with a `Color` field needs a `Default` written by hand.
@@ -249,8 +254,8 @@ pub use nadir_codec::json::Value;
 pub use nadir_codec::ksav::{SaveData, SavedEntity};
 pub use prefab::{MAX_EXTENDS, Prefab, PrefabAsset, PrefabError, PrefabLibrary};
 pub use reflect::{
-    FieldInfo, FromValue, Reflect, ReflectContext, ReflectError, ReflectErrorKind, ReflectKind,
-    ReflectWarning,
+    FieldInfo, FromValue, MAX_WARNINGS, Reflect, ReflectContext, ReflectError, ReflectErrorKind,
+    ReflectKind, ReflectWarning,
 };
 pub use registry::{Layer, Registration, ResourceRegistration, TypeRegistry};
 pub use save::{

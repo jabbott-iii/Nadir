@@ -17,7 +17,7 @@
 //! The parser only ever stops at ASCII bytes, so every position it slices
 //! the text at is a character boundary.
 
-use super::{ErrorKind, Value};
+use super::{Budget, ErrorKind, MEMBER_BYTES, VALUE_BYTES, Value};
 use crate::{CodecError, Limits};
 
 /// Objects up to this many members are checked for duplicate keys as each
@@ -33,19 +33,22 @@ const SMALL_OBJECT: usize = 16;
 /// # Errors
 ///
 /// Returns [`CodecError::Json`] with the line and column of the problem if
-/// the text is malformed or exceeds one of `limits`. It never panics,
-/// whatever the text.
+/// the text is malformed or exceeds one of `limits`, including the bytes
+/// its values take, as [`Limits::max_decoded_bytes`] counts them. It never
+/// panics, whatever the text.
 pub fn parse(text: &str, limits: Limits) -> Result<Value, CodecError> {
     let mut parser = Parser {
         text,
         bytes: text.as_bytes(),
         pos: 0,
         limits,
+        budget: Budget::new(limits.max_decoded_bytes),
         key_offsets: Vec::new(),
     };
     if text.starts_with(BYTE_ORDER_MARK) {
         parser.pos = BYTE_ORDER_MARK.len_utf8();
     }
+    parser.take(parser.pos, 1, VALUE_BYTES)?;
     let value = parser.value(0)?;
     parser.skip_trivia()?;
     match parser.peek() {
@@ -62,6 +65,8 @@ struct Parser<'a> {
     /// Byte offset of the next unread byte.
     pos: usize,
     limits: Limits,
+    /// The bytes of the values made so far.
+    budget: Budget,
     /// Where each key of every object currently being parsed starts. Used
     /// to report the position of a duplicate key in a large object.
     key_offsets: Vec<usize>,
@@ -193,6 +198,16 @@ impl Parser<'_> {
         Ok(())
     }
 
+    /// Counts `count` things of `size` bytes each that start at `at`
+    /// against the budget, or fails if they would pass it.
+    fn take(&mut self, at: usize, count: usize, size: usize) -> Result<(), CodecError> {
+        if !self.budget.take(count, size) {
+            let limit = self.budget.limit();
+            return Err(self.error(at, ErrorKind::TooLarge { limit }));
+        }
+        Ok(())
+    }
+
     fn array(&mut self, depth: u32) -> Result<Value, CodecError> {
         self.check_depth(depth)?;
         self.pos += 1; // `[`
@@ -214,6 +229,7 @@ impl Parser<'_> {
                 return Err(self.unexpected(self.pos, "a value or `]`"));
             }
             self.check_room(items.len())?;
+            self.take(self.pos, 1, VALUE_BYTES)?;
             items.push(self.value(depth + 1)?);
         }
         self.pos += 1; // `]`
@@ -242,6 +258,7 @@ impl Parser<'_> {
                 return Err(self.unexpected(self.pos, "a string key or `}`"));
             }
             self.check_room(members.len())?;
+            self.take(self.pos, 1, MEMBER_BYTES)?;
             let key_at = self.pos;
             let key = self.string()?;
             if members.len() < SMALL_OBJECT && members.iter().any(|(existing, _)| *existing == key)
@@ -309,6 +326,7 @@ impl Parser<'_> {
             }
             let run = self.text.get(run_start..self.pos).unwrap_or_default();
             self.check_string_len(start, out.len(), run.len())?;
+            self.take(start, run.len(), 1)?;
             out.push_str(run);
 
             match self.peek() {
@@ -319,6 +337,7 @@ impl Parser<'_> {
                 Some(b'\\') => {
                     let escaped = self.escape()?;
                     self.check_string_len(start, out.len(), escaped.len_utf8())?;
+                    self.take(start, escaped.len_utf8(), 1)?;
                     out.push(escaped);
                 }
                 Some(_) => return Err(self.error(self.pos, ErrorKind::ControlCharacter)),
@@ -488,7 +507,7 @@ mod tests {
     use super::*;
     use ErrorKind::{
         ControlCharacter, DuplicateKey, InvalidEscape, InvalidLiteral, LeadingZero, LoneSurrogate,
-        NumberOutOfRange, StringTooLong, TooDeep, TooManyEntries, UnexpectedCharacter,
+        NumberOutOfRange, StringTooLong, TooDeep, TooLarge, TooManyEntries, UnexpectedCharacter,
         UnexpectedEnd,
     };
 
@@ -1187,6 +1206,59 @@ mod tests {
         };
         assert!(parse("[]", none).is_ok());
         assert_eq!(err_with("[1]", none), (1, 2, TooManyEntries { limit: 0 }));
+    }
+
+    fn budget(max_decoded_bytes: usize) -> Limits {
+        Limits {
+            max_decoded_bytes,
+            ..Limits::default()
+        }
+    }
+
+    #[test]
+    fn the_values_may_take_up_to_the_budget_and_not_a_byte_more() {
+        // 32 for the top value, 2 × 32 for the items, 2 for "ab", 56 for the
+        // member and 1 for its key: 155, as KBJ counts the same tree.
+        let text = r#"["ab", {"k": null}]"#;
+        assert!(parse(text, budget(155)).is_ok());
+        // Each error is at the value that does not fit: the key's byte,
+        // the member, the second item, the string's bytes.
+        assert_eq!(err_with(text, budget(154)), (1, 9, TooLarge { limit: 154 }));
+        assert_eq!(err_with(text, budget(153)), (1, 9, TooLarge { limit: 153 }));
+        assert_eq!(err_with(text, budget(97)), (1, 8, TooLarge { limit: 97 }));
+        assert_eq!(err_with(text, budget(65)), (1, 2, TooLarge { limit: 65 }));
+    }
+
+    #[test]
+    fn the_top_value_is_counted() {
+        assert_eq!(parse("null", budget(32)), Ok(Value::Null));
+        assert_eq!(err_with("null", budget(31)), (1, 1, TooLarge { limit: 31 }));
+    }
+
+    #[test]
+    fn an_escape_is_counted_by_the_bytes_it_decodes_to() {
+        // 32 for the value, 1 for `a` and 1 for the line break.
+        assert_eq!(
+            parse(r#""a\n""#, budget(34)),
+            Ok(Value::String("a\n".into()))
+        );
+        assert_eq!(
+            err_with(r#""a\n""#, budget(33)),
+            (1, 1, TooLarge { limit: 33 })
+        );
+        // `é` is 2 bytes.
+        assert_eq!(
+            parse(r#""\u00e9""#, budget(34)),
+            Ok(Value::String("é".into()))
+        );
+        assert_eq!(
+            err_with(r#""\u00e9""#, budget(33)),
+            (1, 1, TooLarge { limit: 33 })
+        );
+        assert_eq!(
+            TooLarge { limit: 33 }.to_string(),
+            "the values take more than the limit of 33 bytes"
+        );
     }
 
     // ------------------------------------------------------ error positions

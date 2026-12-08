@@ -477,7 +477,9 @@ rule yet: `release-no-dev` looks only for `nadir-debug`.
   logged warning, never a crash. Members the engine does not know, and the
   bindings of actions the game does not have, are kept as they were when
   the file is written; comments are not.
-  - A file that cannot be read is the defaults, and is kept as
+  - A file that cannot be read, or anything there that is not a regular
+    file, such as a folder or a FIFO, refused before it is opened
+    (M11.10), is the defaults, and is kept as
     `settings.jsonc.bad` the next time the settings are written, so that a
     hand edit gone wrong is not lost.
   - A file of a newer version, which a newer game wrote, is the defaults

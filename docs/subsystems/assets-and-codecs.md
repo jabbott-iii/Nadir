@@ -301,8 +301,10 @@ pub enum Value {
   - leading zeros, a leading `+`, hex numbers, `NaN`, `Infinity`
   - single quotes and unquoted keys
 - **Limits** (see the table below): nesting depth, string length in decoded
-  bytes (keys included), and entries per array or object. A document of
-  only scalars has depth 0. Exceeding a limit is an error.
+  bytes (keys included), entries per array or object, and the bytes of the
+  values built, counted against `max_decoded_bytes` as each value starts
+  (ADR-0100). A document of only scalars has depth 0. Exceeding a limit is
+  an error.
 - **Errors:** `CodecError::Json { line, column, kind }`. Lines and columns
   start at 1, and columns count characters, not bytes.
 - **Not preserved:** comments and layout are lost when a document is parsed
@@ -379,14 +381,18 @@ file  := "KBJ1" value
   UTF-8, unknown tags, and bytes after the value. A magic other than `KBJ`
   is `NotKbj`; a version other than `1` is `UnsupportedVersion`.
 - **Limits**, as for JSON: nesting depth (a file of one scalar has depth 0;
-  64 levels pass, 65 do not), string length in bytes (keys included), and
-  entries per array or object. Before it reserves room for a container,
-  the decoder checks the count against the bytes left (an item takes at
-  least 1, a member 2), and reserves at most 1,024 entries ahead: up to 64
-  containers are open at once, each claiming the same bytes, so reserving
-  every claim in full could reserve 64 times the input's worth of values.
+  64 levels pass, 65 do not), string length in bytes (keys included),
+  entries per array or object, and the bytes of the values built, counted
+  against `max_decoded_bytes` ("Limits" below; ADR-0100). Before it
+  reserves room for a container, the decoder checks the count against the
+  bytes left (an item takes at least 1, a member 2), then counts the
+  entries against the budget, and reserves at most 1,024 entries ahead: up
+  to 64 containers are open at once, each claiming the same bytes, so
+  reserving every claim in full could reserve 64 times the input's worth
+  of values.
 - **The encoder refuses** what the decoder would, with the same limits:
-  the same key twice, nesting, entries or a string past a limit. So every
+  the same key twice, nesting, entries, a string or the values' bytes past
+  a limit. So every
   file written can be read back, a value survives the round trip (NaN
   payloads aside), and a file decoded and encoded again gives the same
   bytes.
@@ -913,9 +919,14 @@ their `TileInstance`s and `EntityInstance`s, and fields as
   grid's, each cell's tile of its set and its flips 0 to 3, tall blocks
   inside their set, prefab and component names, no `null` override, and
   each entity's `id` from `level::MIN_ID`, 2^62, to 2^63 − 1, which no
-  entity before it in the level has (`DuplicateId`).
+  entity before it in the level has (`DuplicateId`), checked with an
+  ordered set, not a hash map: `FxLikeHasher` has no seed, and ids made
+  to collide in a hash map would make the check quadratic (M11.10).
 - **Errors** name where: `CodecError::Level { at, kind }`, such as
-  `layers[0].cells[130]` or `entities[2].overrides.Health`.
+  `layers[0].cells[130]` or `entities[2].overrides.Health`. An
+  override's name in `at`, and a name in the error's text, are cut to
+  their first 64 characters, then `…`; the error's fields keep the whole
+  name (M11.10).
 - **Tests:** a rule a test, from hand-written JSON text encoded to KBJ, in
   `crates/codec/src/level.rs`. **Fuzz target:** `level`, with seeds in
   `fuzz/corpus/level/`, cooked from JSONC by the cook's data pipeline: a
@@ -1133,7 +1144,7 @@ What each setting takes:
 | `input.deadzones.stick_inner`, `stick_outer`, `trigger`, `press`, `release` | a number from 0 to 1, each alone; their rules together (`stick_inner < stick_outer`, `release <= press`) are nadir-input's |
 | `input.bindings.<action>` | an array of at most 4 slots, each `null` (empty) or a binding; slots past its end are empty |
 | `log.level` | the level of every log target without one of its own: `"error"`, `"warn"`, `"info"`, `"debug"` or `"trace"` |
-| `log.targets.<module path>` | that target's level, for a module path such as `nadir_render::batch`: parts of ASCII letters, digits and `_` joined by `::`, at most 256 bytes |
+| `log.targets.<module path>` | that target's level, for a module path such as `nadir_render::batch`: parts of ASCII letters, digits and `_` joined by `::`, at most 256 bytes; at most 1,024 targets (`MAX_TARGETS`) |
 
 A binding is an object whose member says what it is: `{"key": "W"}`,
 `{"mouse": "Left"}`,
@@ -1164,10 +1175,16 @@ another version of the game may have written it:
   `deadzones`, is a warning (`Unknown`), and is kept; so are the bindings
   of an action the defaults do not have (`UnknownAction`).
 - **A log target** that is not a module path, or whose level is not a
-  level's name, is left out (`LeftOut`).
+  level's name, is left out (`LeftOut`). The reader reads the first 1,024
+  members of `log.targets` (`MAX_TARGETS`) and leaves out the rest, with
+  one warning for all of them that gives their count (`TooManyTargets`):
+  written back one to a line, a file of 1 MiB of short targets, about
+  81,000, took about 1.7 MB, more than the reader takes, while 1,024
+  targets of 256 bytes take 281,604 bytes (M11.10).
 
 Warnings name the member, as in `input.bindings.move[1]`, with control
-characters escaped, so that a name from the file cannot forge a log line.
+characters escaped, so that a name from the file cannot forge a log line,
+and a name past 64 characters cut, then `…`.
 
 The writer writes the settings over the source's tree: each setting
 replaces its member where it is, a missing one goes at the end of its
@@ -1176,8 +1193,10 @@ a known setting that held something wrong is written over. Comments are
 not in the tree, so the file's own are lost; the writer starts the file
 with its header comment. Written one member to a line, a file grows: one
 that keeping the source's members would take over 1 MiB, which the reader
-refuses, is written from the settings alone. A file read and written over
-itself is the same text.
+refuses, is written from the settings alone. The settings alone stay
+under 1 MiB, since the reader takes at most 1,024 log targets, unless the
+bindings of the game's own actions take more than about 767 KB. A file
+read and written over itself is the same text.
 
 - **Test vectors:** `crates/codec/tests/settings/`, written by hand and
   read by `crates/codec/tests/settings.rs`: every setting away from its
@@ -1353,7 +1372,14 @@ pub trait Source: Send + Sync {
 ```
 
 - **`LooseSource`** reads files under a root directory: in development,
-  `target/cooked/`. It stays in every build (ADR-0041).
+  `target/cooked/`. It stays in every build (ADR-0041). It reads regular
+  files alone: a folder is refused as `Read(IsADirectory)`, and a FIFO, a
+  socket or a device as `Read(InvalidInput)`, before it is opened, since
+  opening a FIFO waits for a writer. A file larger than
+  `Limits::default().max_decoded_bytes` (256 MiB, the most a pack's entry
+  stores) is refused as `Read(FileTooLarge)` before it is read, and the
+  read takes at most one byte past that, so a file that grows after the
+  check is refused too (M11.10).
 - **Which the engine reads** (M5.7, ADR-0041): `App::new` reads
   `<Config::assets>/game.kpak` through a `PackSource` in builds without
   `dev`, and the loose files when there is no pack there
@@ -1366,8 +1392,11 @@ pub trait Source: Send + Sync {
 - **`PackSource`** reads the cook's pack, `game.kpak`
   (`PackSource::FILE_NAME`), through `nadir_codec::kpak`. As built in
   M5.14 (ADR-0041):
-  - `PackSource::open(path)` reads the header and the TOC, within the
-    game's `Limits`, and keeps the file open: `NotFound` with no file,
+  - `PackSource::open(path)` opens a regular file alone, as
+    `LooseSource` does: a folder is refused as `Read(IsADirectory)`, and a
+    FIFO, a socket or a device as `Read(InvalidInput)`, before it is
+    opened (M11.10). It reads the header and the TOC, within the game's
+    `Limits`, and keeps the file open: `NotFound` with nothing there,
     `Read` for one that cannot be read, `Decode` with the codec's
     `CodecError::Kpak` for one the reader refuses.
   - `read` finds the entry by a binary search of the TOC, then, holding
@@ -2069,11 +2098,28 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
 
 `max_decoded_bytes` bounds what the decoders of images, sounds and
 compressed streams produce, and the sizes a pack's table of contents, a
-pack entry's stored bytes and a save's payload claim. JSON and KBJ do not
-count the values they make against it: each `Value` takes 32 bytes or
-more, so a tree can take 32 or more times the bytes it was read from, and
-only the depth, string and entry limits bound it. A budget for their trees
-is M11.10's decision.
+pack entry's stored bytes and a save's payload claim. JSON and KBJ count
+the tree of values they build against it too (ADR-0100, the user's choice
+in M11.10): 32 bytes, a `Value`'s size, for the top value and each item of
+an array, 56, a `(String, Value)`'s, for each member of an object, and the
+bytes of each string, keys included. The first value past the limit is
+refused with `TooLarge`; KBJ counts an array's or object's entries when it
+reads their count, before reading them, and its encoder refuses what its
+decoder would. A value takes 32 or more times the bytes it is read from in
+KBJ, so the tree is the tighter bound on a save: one whose payload is the
+whole limit can no longer be read, and the save writer checks the payload's
+size and then its values, in the order the reader does. Lists grow by
+doubling as they are read, so a tree's buffers may hold as much again in
+spare room.
+
+The readers of levels, atlases, saves, LDtk projects and Aseprite exports
+reserve room for at most 1,024 items of a list before they check them,
+and grow the list as items pass, as KBJ's decoder does (M11.10): reserving
+a list of `max_entries` items whole took up to 88 MB for an atlas's
+sprites (176 MB for an LDtk level's layers, in the cook) before its first
+item was checked. The codec's errors and the settings file's warnings
+quote a name or string from a file to its first 64 characters, then `…`,
+since one may be 1 MiB long.
 
 The cook raises `max_texture_dimension` for its source PNGs, and
 `max_decoded_bytes` to 512 MiB for its WAVs and their resampled samples; a

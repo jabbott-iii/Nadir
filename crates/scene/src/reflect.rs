@@ -26,6 +26,26 @@ use nadir_core::log::warn;
 
 use crate::SaveIdMap;
 
+/// The most warnings a [`ReflectContext`] keeps and logs: past them, it
+/// counts the rest ([`ReflectContext::warnings_left_out`]). A file can give
+/// a million fields that its types have not got, which would otherwise
+/// keep and log a warning each; 32 show what is wrong with a file.
+pub const MAX_WARNINGS: usize = 32;
+
+/// The most characters of a value from a file that a message quotes.
+const QUOTED_CHARS: usize = 64;
+
+/// `text`, a value from a file, as a message quotes it: whole if it has at
+/// most 64 characters (Unicode scalar values, not bytes); otherwise its
+/// first 64, then `…`. A name in a file can be a mebibyte long, which a
+/// message must not copy into the log whole.
+pub(crate) fn quote(text: &str) -> Cow<'_, str> {
+    match text.char_indices().nth(QUOTED_CHARS) {
+        None => Cow::Borrowed(text),
+        Some((end, _)) => Cow::Owned(format!("{}…", &text[..end])),
+    }
+}
+
 /// A value whose fields can be walked by name, and that turns into a
 /// [`Value`] and back: what saves, prefabs, the inspector and settings
 /// need. The macros [`reflect_struct!`](crate::reflect_struct),
@@ -164,6 +184,8 @@ pub struct ReflectContext<'a> {
     source: Cow<'a, str>,
     path: Vec<Segment>,
     warnings: Vec<ReflectWarning>,
+    /// The warnings past [`MAX_WARNINGS`], counted but not kept.
+    left_out: usize,
     assets: Assets<'a>,
     resources: Vec<&'a dyn Any>,
     hashing: bool,
@@ -179,6 +201,7 @@ impl<'a> ReflectContext<'a> {
             source: Cow::Borrowed(source),
             path: Vec::new(),
             warnings: Vec::new(),
+            left_out: 0,
             assets: Assets::None,
             resources: Vec::new(),
             hashing: false,
@@ -308,9 +331,15 @@ impl<'a> ReflectContext<'a> {
         self.path()
     }
 
-    /// The warnings so far, in order.
+    /// The warnings so far, in order: the first [`MAX_WARNINGS`] of them.
     pub fn warnings(&self) -> &[ReflectWarning] {
         &self.warnings
+    }
+
+    /// How many warnings came after the first [`MAX_WARNINGS`]: counted, but
+    /// neither kept in [`ReflectContext::warnings`] nor logged.
+    pub fn warnings_left_out(&self) -> usize {
+        self.left_out
     }
 
     /// Runs `f` with field `name` added to the path, and takes it off
@@ -323,9 +352,10 @@ impl<'a> ReflectContext<'a> {
     }
 
     /// Runs `f` with member `key`, whose name the data gives, added to the
-    /// path, as [`ReflectContext::field`]: a prefab's component, say.
+    /// path, as [`ReflectContext::field`]: a prefab's component, say. The
+    /// path quotes at most its first 64 characters, then `…`.
     pub fn key<R>(&mut self, key: &str, f: impl FnOnce(&mut Self) -> R) -> R {
-        self.path.push(Segment::Key(key.to_string()));
+        self.path.push(Segment::Key(quote(key).into_owned()));
         let result = f(self);
         self.path.pop();
         result
@@ -370,12 +400,25 @@ impl<'a> ReflectContext<'a> {
     }
 
     /// Notes, and logs, that the data gave `field`, which `type_name` has
-    /// not got.
+    /// not got. The first [`MAX_WARNINGS`] are kept and logged, each
+    /// quoting at most 64 characters of `field`, then `…`. The rest are
+    /// counted ([`ReflectContext::warnings_left_out`]), and the first of
+    /// them logs that they are not listed.
     pub fn unknown_field(&mut self, type_name: &'static str, field: &str) {
+        if self.warnings.len() >= MAX_WARNINGS {
+            if self.left_out == 0 {
+                warn!(
+                    "{}: more than {MAX_WARNINGS} fields that their types have not got: the rest are counted, not listed",
+                    self.source
+                );
+            }
+            self.left_out = self.left_out.saturating_add(1);
+            return;
+        }
         let warning = ReflectWarning {
             source: self.source.to_string(),
             type_name,
-            field: field.to_string(),
+            field: quote(field).into_owned(),
             path: self.path(),
         };
         warn!("{warning}");
@@ -424,14 +467,16 @@ fn describe(value: &Value) -> &'static str {
 }
 
 /// A field that data gave and its type has not got: kept out of the value,
-/// and never silently.
+/// and never silently. Its message quotes at most 64 characters of the
+/// field, then `…`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReflectWarning {
     /// Where the data came from.
     pub source: String,
     /// The type that has no such field.
     pub type_name: &'static str,
-    /// The field the data gave.
+    /// The field the data gave: its first 64 characters, then `…`, if it
+    /// has more.
     pub field: String,
     /// The path to the value of that type.
     pub path: String,
@@ -442,7 +487,9 @@ impl fmt::Display for ReflectWarning {
         write!(
             f,
             "{}: `{}` has no field `{}`, so it was left out",
-            self.source, self.type_name, self.field
+            self.source,
+            self.type_name,
+            quote(&self.field)
         )?;
         if !self.path.is_empty() {
             write!(f, " (at `{}`)", self.path)?;
@@ -452,12 +499,17 @@ impl fmt::Display for ReflectWarning {
 }
 
 /// A value that does not fit its type.
+///
+/// Its message quotes at most 64 characters of each text the data gave,
+/// then `…`: a name, a color, a number or a path. Its
+/// [`kind`](ReflectError::kind) keeps the whole text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReflectError {
     /// Where the data came from.
     pub source: String,
     /// The path to the value: `Health.max`, `layers[2]`; empty for the
-    /// value itself.
+    /// value itself. A member's name that the data gives is cut to 64
+    /// characters, then `…` ([`ReflectContext::key`]).
     pub path: String,
     /// What is wrong.
     pub kind: ReflectErrorKind,
@@ -546,7 +598,7 @@ impl fmt::Display for ReflectError {
                 write!(f, "expected {expected}, found {found}")
             }
             ReflectErrorKind::OutOfRange { type_name, value } => {
-                write!(f, "{value} does not fit in a `{type_name}`")
+                write!(f, "{} does not fit in a `{type_name}`", quote(value))
             }
             ReflectErrorKind::UnknownVariant {
                 type_name,
@@ -554,12 +606,15 @@ impl fmt::Display for ReflectError {
                 variants,
             } => write!(
                 f,
-                "`{found}` is not a `{type_name}`: it is one of {}",
+                "`{}` is not a `{type_name}`: it is one of {}",
+                quote(found),
                 variants.join(", ")
             ),
-            ReflectErrorKind::BadColor(text) => {
-                write!(f, "`{text}` is not a color: write `#rrggbb` or `#rrggbbaa`")
-            }
+            ReflectErrorKind::BadColor(text) => write!(
+                f,
+                "`{}` is not a color: write `#rrggbb` or `#rrggbbaa`",
+                quote(text)
+            ),
             ReflectErrorKind::WrongLength { expected, found } => {
                 write!(f, "expected {expected} elements, found {found}")
             }
@@ -570,11 +625,13 @@ impl fmt::Display for ReflectError {
                     "reading this needs {needs}, which the reader was not given"
                 )
             }
-            ReflectErrorKind::BadAssetPath { path, reason } => {
-                write!(f, "`{path}` is not an asset path for this: {reason}")
-            }
+            ReflectErrorKind::BadAssetPath { path, reason } => write!(
+                f,
+                "`{}` is not an asset path for this: {reason}",
+                quote(path)
+            ),
             ReflectErrorKind::UnknownName { what, name } => {
-                write!(f, "there is no {what} named `{name}`")
+                write!(f, "there is no {what} named `{}`", quote(name))
             }
             ReflectErrorKind::UnknownEntity { id } => {
                 write!(f, "no entity of the save has the save id {id}")

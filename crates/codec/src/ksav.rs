@@ -49,8 +49,9 @@
 //!   the file; a payload of at most [`Limits::max_decoded_bytes`], which
 //!   ends where the file does; the CRC-32; the game version UTF-8.
 //! - **[`parse`]:** those, then the payload's KBJ, decoded within the
-//!   limits. A KBJ error is [`ErrorKind::BadPayload`], at its byte in the
-//!   file.
+//!   limits, its values' bytes among them, which take more than the
+//!   payload's (ADR-0100). A KBJ error is [`ErrorKind::BadPayload`], at its
+//!   byte in the file.
 //! - **[`read`]**, of version 1's payload: an object of `next_id`,
 //!   `globals` and `entities`, and no other member; `next_id` a save id;
 //!   `globals` an object of type names ([`prefab::is_component_name`]);
@@ -89,6 +90,7 @@ use std::fmt;
 use nadir_core::hash::crc32;
 
 use crate::json::Value;
+use crate::reading::{list_for, quoted};
 use crate::{CodecError, Limits, kbj, prefab};
 
 /// The first four bytes of a save file.
@@ -250,7 +252,8 @@ pub enum DataErrorKind {
     },
     /// An object has a member the format does not have.
     UnknownMember {
-        /// The member.
+        /// The member, whole; the error's text quotes its first 64
+        /// characters.
         name: String,
     },
     /// A save id is not a `u64` as reflection writes one: an integer of 0
@@ -266,7 +269,8 @@ pub enum DataErrorKind {
     /// A component's or a resource's type name is not a letter then
     /// letters, digits and `_`.
     BadTypeName {
-        /// The name.
+        /// The name, whole; the error's text quotes its first 64
+        /// characters.
         name: String,
     },
 }
@@ -276,7 +280,9 @@ impl fmt::Display for DataErrorKind {
         match self {
             Self::WrongType { expected } => write!(f, "expected {expected}"),
             Self::MissingMember { name } => write!(f, "`{name}` is missing"),
-            Self::UnknownMember { name } => write!(f, "`{name}` is not a member it has"),
+            Self::UnknownMember { name } => {
+                write!(f, "`{}` is not a member it has", quoted(name))
+            }
             Self::BadId => write!(
                 f,
                 "a save id is an integer of 0 or more, or a string of its digits past an i64"
@@ -288,7 +294,8 @@ impl fmt::Display for DataErrorKind {
             ),
             Self::BadTypeName { name } => write!(
                 f,
-                "`{name}` is not a type's name: a letter, then letters, digits and `_`"
+                "`{}` is not a type's name: a letter, then letters, digits and `_`",
+                quoted(name)
             ),
         }
     }
@@ -400,10 +407,11 @@ pub fn read_id(value: &Value) -> Option<u64> {
 ///
 /// # Errors
 ///
-/// [`CodecError::KbjEncode`] if `payload` cannot be KBJ within `limits`,
-/// and [`CodecError::KsavEncode`] if the game version is longer than
-/// 65,535 bytes or the payload larger than
-/// [`Limits::max_decoded_bytes`].
+/// [`CodecError::KsavEncode`] if the game version is longer than 65,535
+/// bytes or the payload's KBJ larger than [`Limits::max_decoded_bytes`],
+/// and [`CodecError::KbjEncode`] if `payload` cannot be KBJ within
+/// `limits`. The payload's size is checked before the bytes its values
+/// take, the order [`parse`] checks them in.
 pub fn encode(
     game_version: &str,
     saved_at: i64,
@@ -416,7 +424,7 @@ pub fn encode(
             len: game_version.len(),
         }));
     };
-    let kbj = kbj::encode(payload, limits)?;
+    let (kbj, values) = kbj::encode_counted(payload, limits)?;
     let too_large = || {
         encode_error(EncodeErrorKind::PayloadTooLarge {
             size: kbj.len(),
@@ -426,6 +434,13 @@ pub fn encode(
     let payload_size = u32::try_from(kbj.len()).map_err(|_| too_large())?;
     if kbj.len() > limits.max_decoded_bytes {
         return Err(too_large());
+    }
+    if values > limits.max_decoded_bytes {
+        return Err(CodecError::KbjEncode {
+            kind: kbj::EncodeErrorKind::TooLarge {
+                limit: limits.max_decoded_bytes,
+            },
+        });
     }
     let mut bytes = Vec::with_capacity(HEADER_SIZE + game_version.len() + kbj.len());
     bytes.extend_from_slice(&MAGIC);
@@ -580,7 +595,7 @@ pub fn read(payload: &Value) -> Result<SaveData, CodecError> {
         )
     })?;
     let mut ids = std::collections::BTreeSet::new();
-    let mut saved = Vec::with_capacity(entities.len());
+    let mut saved = list_for(entities.len());
     for (index, entity) in entities.iter().enumerate() {
         let at = format!("entities[{index}]");
         let fields = object(entity, &at, &["id", "prefab", "components"])?;
@@ -774,5 +789,107 @@ mod tests {
             })
         );
         assert!(encode("", 0, &Value::Null, Limits::default()).is_ok());
+    }
+
+    #[test]
+    fn the_payload_is_checked_before_its_values() {
+        // `null` is 5 bytes of KBJ, and 32 of values (ADR-0100).
+        let limits = |max_decoded_bytes| Limits {
+            max_decoded_bytes,
+            ..Limits::default()
+        };
+        assert_eq!(
+            encode("", 0, &Value::Null, limits(4)),
+            Err(CodecError::KsavEncode {
+                kind: EncodeErrorKind::PayloadTooLarge { size: 5, limit: 4 }
+            })
+        );
+        for limit in [5, 31] {
+            assert_eq!(
+                encode("", 0, &Value::Null, limits(limit)),
+                Err(CodecError::KbjEncode {
+                    kind: kbj::EncodeErrorKind::TooLarge { limit }
+                })
+            );
+        }
+        let file = encode("", 0, &Value::Null, limits(32)).unwrap();
+        assert_eq!(
+            parse(&file, limits(32)).map(|(_, value)| value),
+            Ok(Value::Null)
+        );
+        assert_eq!(
+            parse(&file, limits(31)),
+            Err(CodecError::Ksav {
+                offset: HEADER_SIZE + 4,
+                kind: ErrorKind::BadPayload {
+                    kind: kbj::ErrorKind::TooLarge { limit: 31 }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn a_long_list_of_entities_reserves_room_for_1024_before_they_are_checked() {
+        use crate::reading::{MOST_RESERVED, reservations};
+
+        let mut payload = data().to_value();
+        let len = reservations::lengthen(&mut payload, "entities");
+        reservations::take_longest();
+        let result = read(&payload);
+        assert_eq!(
+            (result, reservations::take_longest()),
+            (
+                Err(CodecError::KsavData {
+                    at: "entities[0]".to_string(),
+                    kind: DataErrorKind::WrongType {
+                        expected: "an object"
+                    }
+                }),
+                (len, MOST_RESERVED)
+            )
+        );
+    }
+
+    #[test]
+    fn names_from_the_payload_are_quoted_cut_short() {
+        use crate::reading::reservations::at_path;
+
+        // Names of 100,000 characters: the errors keep them whole, and their
+        // text quotes the first 64.
+        let long = format!("{}{}", "a".repeat(63), "é".repeat(100_000));
+        let short = format!("{}é…", "a".repeat(63));
+        let mut unknown = data().to_value();
+        let Value::Object(members) = &mut unknown else {
+            panic!("a payload is an object");
+        };
+        members.push((long.clone(), Value::Null));
+        let mut bad_type = data().to_value();
+        *at_path(&mut bad_type, "globals") = Value::Object(vec![(long.clone(), Value::Null)]);
+        let cases = [
+            (
+                unknown,
+                CodecError::KsavData {
+                    at: String::new(),
+                    kind: DataErrorKind::UnknownMember { name: long.clone() },
+                },
+                format!("save data error in the payload: `{short}` is not a member it has"),
+            ),
+            (
+                bad_type,
+                CodecError::KsavData {
+                    at: "globals".to_string(),
+                    kind: DataErrorKind::BadTypeName { name: long.clone() },
+                },
+                format!(
+                    "save data error at `globals`: `{short}` is not a type's name: a letter, \
+                     then letters, digits and `_`"
+                ),
+            ),
+        ];
+        for (payload, expected, text) in cases {
+            let error = read(&payload).expect_err("a payload refused");
+            assert_eq!(error, expected);
+            assert_eq!(error.to_string(), text);
+        }
     }
 }

@@ -20,6 +20,7 @@ use nadir_platform::PlatformError;
 use nadir_render::RenderError;
 
 use crate::LevelError;
+use crate::quote::quoted;
 
 /// Errors that end [`App::run`](crate::App::run).
 ///
@@ -34,7 +35,9 @@ pub enum Error {
     /// shown.
     Render(RenderError),
     /// The level of the game state `Loading` could not be loaded, or,
-    /// without the `dev` feature, a texture of it failed to load.
+    /// without the `dev` feature, a texture of it failed to load. Its text
+    /// quotes the name by its first 64 characters, as [`LevelError`] quotes
+    /// its own.
     Level {
         /// The level's name.
         name: String,
@@ -48,7 +51,9 @@ impl fmt::Display for Error {
         match self {
             Self::Platform(error) => write!(f, "could not open the window: {error}"),
             Self::Render(error) => write!(f, "could not draw: {error}"),
-            Self::Level { name, error } => write!(f, "could not load the level `{name}`: {error}"),
+            Self::Level { name, error } => {
+                write!(f, "could not load the level `{}`: {error}", quoted(name))
+            }
         }
     }
 }
@@ -115,6 +120,24 @@ mod tests {
             "could not load the level `cave`: `levels/cave.klvl` could not be loaded: no such file"
         );
         assert!(error.source().is_some());
+    }
+
+    #[test]
+    fn a_level_error_quotes_the_level_s_name_by_its_first_64_characters() {
+        let error = Error::Level {
+            name: "x".repeat(100),
+            error: Box::new(LevelError::BadName {
+                name: "x".repeat(100),
+            }),
+        };
+        let cut = format!("{}…", "x".repeat(64));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "could not load the level `{cut}`: `{cut}` is not a level's name: lowercase \
+                 letters, digits and `_`"
+            )
+        );
     }
 
     #[test]

@@ -23,6 +23,8 @@ use nadir_core::{GamepadAxis, GamepadButton};
 use nadir_input::Stick;
 use nadir_platform::{Event, GamepadFamily, GamepadId};
 
+use crate::quote::quoted;
+
 /// The gamepads connected now, each with its [`GamepadFamily`] (whose
 /// labels its buttons carry): a world resource that [`App::run`] keeps as
 /// the platform reports pads plugged in and unplugged.
@@ -264,7 +266,8 @@ fn known(
         .find(|(key, _)| !names.contains(&key.as_str()))
     {
         Some((key, _)) => Err(format!(
-            "{place} has `{key}`, which is no {what}: the names are {}",
+            "{place} has `{}`, which is no {what}: the names are {}",
+            quoted(key),
             names.join(", ")
         )),
         None => Ok(()),
@@ -403,6 +406,27 @@ mod tests {
         );
         assert_eq!(prompts.trigger(Xbox, GamepadAxis::LeftX), None);
         assert_eq!(prompts.stick(Xbox, Stick::Right), "Right stick");
+    }
+
+    #[test]
+    fn a_name_the_table_does_not_know_is_quoted_by_its_first_64_characters() {
+        let mut table = json::parse(&sandbox_table(), Limits::default()).expect("the table");
+        let Value::Object(members) = &mut table else {
+            panic!("not an object");
+        };
+        members.push(("z".repeat(100), Value::Null));
+        let bytes = kbj::encode(&table, Limits::default()).expect("encodable");
+        let Err(AssetError::Invalid(reason)) = decode(&bytes) else {
+            panic!("not refused as invalid");
+        };
+        assert_eq!(
+            reason,
+            format!(
+                "not a prompt table: the table has `{}…`, which is no family: the names are \
+                 Xbox, PlayStation, Nintendo, Other",
+                "z".repeat(64)
+            )
+        );
     }
 
     #[test]

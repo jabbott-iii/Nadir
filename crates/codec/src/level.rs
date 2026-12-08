@@ -72,13 +72,15 @@
 //! Positions are whole pixels that fit an `i32`.
 //!
 //! A problem is a [`CodecError::Level`], which names where it is, such as
-//! `layers[0].cells[130]` or `entities[2].overrides.Health`.
+//! `layers[0].cells[130]` or `entities[2].overrides.Health`. A name from
+//! the file in it, or in the error's text, is cut to its first 64
+//! characters, then `…`.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
-use nadir_core::FastHashMap;
-
 use crate::json::Value;
+use crate::reading::{list_for, quoted};
 use crate::{CodecError, Limits, kbj, prefab};
 
 /// The version of the level file that [`parse`] reads.
@@ -295,7 +297,8 @@ pub enum ErrorKind {
     },
     /// An object has a member the format does not have.
     UnknownMember {
-        /// The member.
+        /// The member, whole; the error's text quotes its first 64
+        /// characters.
         name: String,
     },
     /// A whole number is outside its member's range.
@@ -359,7 +362,9 @@ impl fmt::Display for ErrorKind {
             ),
             Self::WrongType { expected } => write!(f, "expected {expected}"),
             Self::MissingMember { name } => write!(f, "`{name}` is missing"),
-            Self::UnknownMember { name } => write!(f, "`{name}` is not a member it has"),
+            Self::UnknownMember { name } => {
+                write!(f, "`{}` is not a member it has", quoted(name))
+            }
             Self::OutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::WrongLength { expected } => write!(f, "must have {expected} items"),
             Self::EmptyString => write!(f, "must not be an empty string"),
@@ -423,9 +428,9 @@ impl fmt::Display for At<'_> {
         match self {
             Self::Root => Ok(()),
             Self::Member(At::Root, name) => write!(f, "{name}"),
-            Self::Key(At::Root, name) => write!(f, "{name}"),
+            Self::Key(At::Root, name) => write!(f, "{}", quoted(name)),
             Self::Member(parent, name) => write!(f, "{parent}.{name}"),
-            Self::Key(parent, name) => write!(f, "{parent}.{name}"),
+            Self::Key(parent, name) => write!(f, "{parent}.{}", quoted(name)),
             Self::Item(parent, index) => write!(f, "{parent}[{index}]"),
         }
     }
@@ -645,7 +650,7 @@ fn read(value: &Value) -> Result<LevelFile, CodecError> {
 
     let assets_at = At::Member(&root, "assets");
     let items = top.array("assets")?;
-    let mut assets: Vec<String> = Vec::with_capacity(items.len());
+    let mut assets: Vec<String> = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&assets_at, index);
         let asset = string(item, &at)?;
@@ -660,14 +665,14 @@ fn read(value: &Value) -> Result<LevelFile, CodecError> {
 
     let tilesets_at = At::Member(&root, "tilesets");
     let items = top.array("tilesets")?;
-    let mut tilesets = Vec::with_capacity(items.len());
+    let mut tilesets = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         tilesets.push(tileset(item, &At::Item(&tilesets_at, index), &assets)?);
     }
 
     let layers_at = At::Member(&root, "layers");
     let items = top.array("layers")?;
-    let mut layers = Vec::with_capacity(items.len());
+    let mut layers = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         layers.push(layer(item, &At::Item(&layers_at, index), &tilesets)?);
     }
@@ -679,20 +684,22 @@ fn read(value: &Value) -> Result<LevelFile, CodecError> {
 
     let tall_at = At::Member(&root, "tall");
     let items = top.array("tall")?;
-    let mut tall = Vec::with_capacity(items.len());
+    let mut tall = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         tall.push(tall_tile(item, &At::Item(&tall_at, index), &tilesets)?);
     }
 
     let entities_at = At::Member(&root, "entities");
     let items = top.array("entities")?;
-    let mut entities: Vec<EntityEntry> = Vec::with_capacity(items.len());
-    let mut ids: FastHashMap<u64, ()> = FastHashMap::default();
-    ids.reserve(items.len());
+    let mut entities: Vec<EntityEntry> = list_for(items.len());
+    // Ordered, not hashed: the ids come from the file, and `FxLikeHasher`
+    // has no seed, so ids made to collide in a hash map would make this
+    // check take time quadratic in the entities.
+    let mut ids = BTreeSet::new();
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&entities_at, index);
         let entry = entity(item, &at)?;
-        if ids.insert(entry.id, ()).is_some() {
+        if !ids.insert(entry.id) {
             return Err(At::Member(&at, "id").error(ErrorKind::DuplicateId { id: entry.id }));
         }
         entities.push(entry);
@@ -759,7 +766,7 @@ fn tileset(value: &Value, at: &At<'_>, assets: &[String]) -> Result<TilesetEntry
 
     let list_at = At::Member(at, "animations");
     let items = members.array("animations")?;
-    let mut animations: Vec<Animation> = Vec::with_capacity(items.len());
+    let mut animations: Vec<Animation> = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&list_at, index);
         let entry = Members::of(item, &at, &["tile", "frames", "ms"])?;
@@ -825,7 +832,7 @@ fn layer(value: &Value, at: &At<'_>, tilesets: &[TilesetEntry]) -> Result<LayerE
     let items = members.array("cells")?;
     cell_count(items, size, &cells_at)?;
     let count = tileset.tile_count();
-    let mut cells = Vec::with_capacity(items.len());
+    let mut cells = list_for(items.len());
     for (position, item) in items.iter().enumerate() {
         let at = At::Item(&cells_at, position);
         let value = whole(item, &at, 0, i64::from(u32::MAX))?;
@@ -865,7 +872,7 @@ fn grid(value: &Value, at: &At<'_>) -> Result<GridEntry, CodecError> {
     let solid_at = At::Member(at, "solid");
     let items = members.array("solid")?;
     cell_count(items, size, &solid_at)?;
-    let mut solid = Vec::with_capacity(items.len());
+    let mut solid = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         match item {
             Value::Int(0) => solid.push(false),
@@ -931,6 +938,7 @@ fn entity(value: &Value, at: &At<'_>) -> Result<EntityEntry, CodecError> {
 mod tests {
     use super::*;
     use crate::json;
+    use crate::reading::{MOST_QUOTED, MOST_RESERVED, reservations};
 
     /// The bytes of the level file `text` describes, in JSON.
     fn kbj(text: &str) -> Vec<u8> {
@@ -1471,6 +1479,264 @@ mod tests {
             error.to_string(),
             "level file error at `entities[3].id`: an entity before it in the level has the id \
              4611686018427387904"
+        );
+    }
+
+    #[test]
+    fn names_from_the_file_are_quoted_cut_short() {
+        // A member of 100,000 characters: the error keeps it whole, and its
+        // text quotes the first 64.
+        let long = format!("{}{}", "a".repeat(MOST_QUOTED - 1), "é".repeat(100_000));
+        let short = format!("{}é…", "a".repeat(MOST_QUOTED - 1));
+        let unknown = parsed(&level_with(
+            r#""version": 2"#,
+            &format!(r#""version": 2, "{long}": 0"#),
+        ))
+        .expect_err("an unknown member");
+        assert_eq!(
+            unknown,
+            CodecError::Level {
+                at: String::new(),
+                kind: ErrorKind::UnknownMember { name: long.clone() }
+            }
+        );
+        assert_eq!(
+            unknown.to_string(),
+            format!("level file error in the file: `{short}` is not a member it has")
+        );
+        // An override's name is in where the error is, cut short there.
+        let bad_name = parsed(&level_with(
+            r#"{ "Health": { "max": 3 } }"#,
+            &format!(r#"{{ "{long}": {{}} }}"#),
+        ))
+        .expect_err("a bad component name");
+        assert_eq!(
+            bad_name,
+            CodecError::Level {
+                at: format!("entities[1].overrides.{short}"),
+                kind: ErrorKind::BadComponentName
+            }
+        );
+        assert_eq!(
+            bad_name.to_string(),
+            format!(
+                "level file error at `entities[1].overrides.{short}`: a component's name is a \
+                 letter, then letters, digits and `_`"
+            )
+        );
+    }
+
+    #[test]
+    fn a_long_list_reserves_room_for_1024_items_before_they_are_checked() {
+        type Edit = fn(&mut Value);
+        // A list of cells has one for each of its grid's 3 × 2, which is
+        // checked first: the grid grows with the list.
+        let none: Edit = |_| {};
+        let wider_layer: Edit = |level| {
+            *reservations::at_path(level, "layers.0.size") = Value::Array(vec![
+                Value::Int(6 + reservations::ADDED as i64),
+                Value::Int(1),
+            ]);
+        };
+        let wider_grid: Edit = |level| {
+            *reservations::at_path(level, "grid.size") = Value::Array(vec![
+                Value::Int(6 + reservations::ADDED as i64),
+                Value::Int(1),
+            ]);
+        };
+        let object = ErrorKind::WrongType {
+            expected: "an object",
+        };
+        let cases: [(&str, Edit, &str, ErrorKind); 8] = [
+            (
+                "assets",
+                none,
+                "assets[0]",
+                ErrorKind::WrongType {
+                    expected: "a string",
+                },
+            ),
+            ("tilesets", none, "tilesets[0]", object.clone()),
+            (
+                "tilesets.0.animations",
+                none,
+                "tilesets[0].animations[0]",
+                object.clone(),
+            ),
+            ("layers", none, "layers[0]", object.clone()),
+            (
+                "layers.0.cells",
+                wider_layer,
+                "layers[0].cells[0]",
+                ErrorKind::WrongType {
+                    expected: "a whole number",
+                },
+            ),
+            (
+                "grid.solid",
+                wider_grid,
+                "grid.solid[0]",
+                ErrorKind::NotSolidOrEmpty,
+            ),
+            ("tall", none, "tall[0]", object.clone()),
+            ("entities", none, "entities[0]", object),
+        ];
+        for (path, edit, at, kind) in cases {
+            let mut level = json::parse(LEVEL, Limits::default()).expect("the test's JSON");
+            let len = reservations::lengthen(&mut level, path);
+            edit(&mut level);
+            reservations::take_longest();
+            let result = read(&level);
+            assert_eq!(
+                (result, reservations::take_longest()),
+                (
+                    Err(CodecError::Level {
+                        at: at.to_string(),
+                        kind
+                    }),
+                    (len, MOST_RESERVED)
+                ),
+                "{path}"
+            );
+        }
+    }
+
+    /// A level with no tiles whose entities have `ids`, each a `tree` at
+    /// (0, 0).
+    fn level_of(ids: &[u64]) -> Value {
+        let pair = |a: i64, b: i64| Value::Array(vec![Value::Int(a), Value::Int(b)]);
+        let entity = |id: &u64| {
+            Value::Object(vec![
+                (
+                    "id".to_string(),
+                    Value::Int(i64::try_from(*id).expect("an entity's id")),
+                ),
+                ("prefab".to_string(), Value::String("tree".to_string())),
+                ("position".to_string(), pair(0, 0)),
+                ("overrides".to_string(), Value::Object(Vec::new())),
+            ])
+        };
+        let mut members = vec![
+            ("version".to_string(), Value::Int(VERSION)),
+            ("size".to_string(), pair(16, 16)),
+            (
+                "background".to_string(),
+                Value::Array(vec![Value::Int(0); 3]),
+            ),
+        ];
+        for list in ["assets", "tilesets", "layers", "tall"] {
+            members.push((list.to_string(), Value::Array(Vec::new())));
+        }
+        members.push((
+            "entities".to_string(),
+            Value::Array(ids.iter().map(entity).collect()),
+        ));
+        Value::Object(members)
+    }
+
+    #[test]
+    fn the_first_problem_in_the_file_s_order_is_the_one_named() {
+        let id = |n: u64| MIN_ID + n;
+        let duplicate = |index: usize, n: u64| CodecError::Level {
+            at: format!("entities[{index}].id"),
+            kind: ErrorKind::DuplicateId { id: id(n) },
+        };
+        let bad_prefab = |index: usize| CodecError::Level {
+            at: format!("entities[{index}].prefab"),
+            kind: ErrorKind::BadPrefabName,
+        };
+        // The ids, and the entity whose prefab is not a name, if any.
+        let cases = [
+            (vec![1, 2, 2, 1], None, duplicate(2, 2)),
+            (vec![1, 2, 1, 2], None, duplicate(2, 1)),
+            (vec![1, 3, 1], Some(1), bad_prefab(1)),
+            (vec![1, 1, 3], Some(2), duplicate(1, 1)),
+        ];
+        for (ids, bad, expected) in cases {
+            let ids: Vec<u64> = ids.into_iter().map(id).collect();
+            let mut level = level_of(&ids);
+            if let Some(index) = bad {
+                *reservations::at_path(&mut level, &format!("entities.{index}.prefab")) =
+                    Value::String("Tree".to_string());
+            }
+            assert_eq!(read(&level), Err(expected), "{ids:?}");
+        }
+    }
+
+    #[test]
+    fn ids_made_to_collide_in_a_hash_map_take_no_longer_to_check_than_others() {
+        use std::time::{Duration, Instant};
+
+        // `FxLikeHasher` makes an id's hash of `id × K`, wrapping, and a
+        // hash map then picks its bucket and tag from bits 31 to 63 of that
+        // product: ids whose products agree there all land in one bucket,
+        // each compared with every one before it. `j × K⁻¹` has the product
+        // `j`, whose bits from 31 up are all 0 for `j` below 2^31.
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        // Measured on x86_64 Linux in the test profile (M11.10): checked in
+        // a hash map, 20,000 ids made to collide took 2.8 to 3.2 s, and
+        // others 17 to 26 ms, over 100 times less; checked in order, the
+        // colliding ones took 1.05 to 1.2 times as long as the others. The
+        // bound below is 10 times the others' time.
+        const COUNT: usize = 20_000;
+        // K × K = 1 (mod 8), so K is its own inverse in the low 3 bits, and
+        // each step of Newton's iteration doubles the bits that are right.
+        let mut inverse = K;
+        for _ in 0..5 {
+            inverse = inverse.wrapping_mul(2u64.wrapping_sub(K.wrapping_mul(inverse)));
+        }
+        assert_eq!(K.wrapping_mul(inverse), 1);
+        let an_entity_s = |id: &u64| (MIN_ID..=i64::MAX as u64).contains(id);
+        let colliding: Vec<u64> = (0u64..)
+            .map(|j| j.wrapping_mul(inverse))
+            .filter(an_entity_s)
+            .take(COUNT)
+            .collect();
+        assert!(
+            colliding
+                .iter()
+                .all(|id| id.wrapping_mul(K) >> 31 == 0 && an_entity_s(id))
+        );
+        // Others in no order either, all different: an odd multiplier is
+        // one to one modulo 2^62.
+        let others: Vec<u64> = (0..COUNT as u64)
+            .map(|j| MIN_ID | (j.wrapping_mul(K) & (MIN_ID - 1)))
+            .collect();
+        // Each list ends with its first id again, which the check finds
+        // last, after all the others.
+        let level = |ids: &[u64]| {
+            let mut all = ids.to_vec();
+            all.push(ids[0]);
+            level_of(&all)
+        };
+        let time = |ids: &[u64], level: &Value| {
+            let start = Instant::now();
+            let result = read(level);
+            let took = start.elapsed();
+            assert_eq!(
+                result,
+                Err(CodecError::Level {
+                    at: format!("entities[{COUNT}].id"),
+                    kind: ErrorKind::DuplicateId { id: ids[0] }
+                })
+            );
+            took
+        };
+        let (colliding_level, others_level) = (level(&colliding), level(&others));
+        // The fastest of three, and of up to three tries at the colliding
+        // ids, in case the machine is busy for one of them.
+        let others_took = (0..3)
+            .map(|_| time(&others, &others_level))
+            .min()
+            .expect("three");
+        let bound = others_took * 10;
+        let mut tries: Vec<Duration> = Vec::new();
+        while tries.len() < 3 && tries.iter().all(|took| *took >= bound) {
+            tries.push(time(&colliding, &colliding_level));
+        }
+        assert!(
+            tries.iter().any(|took| *took < bound),
+            "colliding ids took {tries:?}, others {others_took:?}"
         );
     }
 }

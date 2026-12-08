@@ -67,9 +67,9 @@
 //! - **Paths:** [`AssetPath`], a path below the source's root, such as
 //!   `sprites/hero.qoi`: lowercased, then checked, the same on every system.
 //! - **Sources:** the [`Source`] trait, which the workers read through;
-//!   [`LooseSource`], which reads files under a folder; and [`PackSource`],
-//!   which reads the cook's pack, each file checked against its CRC-32 as
-//!   it is read (ADR-0041). [`AssetServer::new`] reads through a
+//!   [`LooseSource`], which reads the regular files under a folder, each up
+//!   to 256 MiB; and [`PackSource`], which reads the cook's pack, each file
+//!   checked against its CRC-32 as it is read (ADR-0041). [`AssetServer::new`] reads through a
 //!   [`LooseSource`], and [`AssetServer::with_source`] through any
 //!   [`Source`].
 //! - **Freeing:** [`AssetServer::unload_scope`].

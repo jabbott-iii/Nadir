@@ -42,8 +42,8 @@ Built today:
 - saves: `capture` turns the entities with a `SaveId`, their components
   of the types registered as saved, and the saved resources into a save,
   which `write_file` writes atomically beside a backup, and `read_file`
-  reads back, from the backup if the file is damaged, migrating older
-  versions; `restore` puts it into a world, all or nothing, with an
+  reads back, a regular file alone, from the backup if the file is
+  damaged, migrating older versions; `restore` puts it into a world, all or nothing, with an
   `Entity` in a value written as its entity's `SaveId`.
 
 A whole level, its tile layers, grid and tall tiles with its entities, is
@@ -64,7 +64,8 @@ nadir-ecs = "0.5"
 
 A reflected struct is made from its `Default` with the data applied, so the
 fields that the data leaves out keep their defaults. A field the type has
-not got is a warning, never ignored in silence:
+not got is a warning, never ignored in silence; a context keeps the first
+32 (`MAX_WARNINGS`) and counts the rest:
 
 ```rust
 use nadir_scene::{FromValue, Reflect, ReflectContext, Value};

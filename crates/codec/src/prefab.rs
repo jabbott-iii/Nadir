@@ -44,6 +44,7 @@
 use std::fmt;
 
 use crate::json::Value;
+use crate::reading::quoted;
 use crate::{CodecError, Limits, kbj};
 
 /// A prefab file: a prefab's name, its base, and its components' values.
@@ -93,7 +94,9 @@ impl fmt::Display for ErrorKind {
         match self {
             Self::WrongType { expected } => write!(f, "expected {expected}"),
             Self::MissingMember { name } => write!(f, "`{name}` is missing"),
-            Self::UnknownMember { name } => write!(f, "`{name}` is not a member it has"),
+            Self::UnknownMember { name } => {
+                write!(f, "`{}` is not a member it has", quoted(name))
+            }
             Self::BadName => write!(
                 f,
                 "a prefab's name is lowercase letters, digits and `_`, one at least"
@@ -206,7 +209,7 @@ pub fn read(value: &Value) -> Result<PrefabFile, CodecError> {
         )
     })?;
     for (component, value) in components {
-        let at = format!("components.{component}");
+        let at = format!("components.{}", quoted(component));
         if !is_component_name(component) {
             return Err(error(&at, ErrorKind::BadComponentName));
         }
@@ -382,6 +385,32 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "prefab error in the file: `name` is missing"
+        );
+    }
+
+    #[test]
+    fn names_from_the_file_are_quoted_cut_short() {
+        let long = "x".repeat(100_000);
+        let short = format!("{}…", "x".repeat(64));
+        let (at, kind) = error(&format!(
+            r#"{{ "name": "a", "components": {{}}, "{long}": 1 }}"#
+        ));
+        assert_eq!(
+            (at.as_str(), &kind),
+            ("", &ErrorKind::UnknownMember { name: long.clone() })
+        );
+        assert_eq!(
+            kind.to_string(),
+            format!("`{short}` is not a member it has")
+        );
+        // A component's name is cut short where the error says it is: a
+        // `-` at its end makes it not a type's name.
+        let (at, kind) = error(&format!(
+            r#"{{ "name": "a", "components": {{ "{long}-": {{}} }} }}"#
+        ));
+        assert_eq!(
+            (at, kind),
+            (format!("components.{short}"), ErrorKind::BadComponentName)
         );
     }
 }

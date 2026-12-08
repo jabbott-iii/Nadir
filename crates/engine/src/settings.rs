@@ -39,7 +39,7 @@ use nadir_core::log::{self, debug, info, warn};
 use nadir_ecs::World;
 use nadir_input::{ActionMap, ActionSet, AxisSign, Binding, Deadzones, Input, Stick};
 
-use crate::{Config, DisplaySettings, Volumes};
+use crate::{Config, DisplaySettings, Volumes, regular_file};
 
 /// The file's name, in the game's config folder.
 pub(crate) const FILE_NAME: &str = "settings.jsonc";
@@ -546,9 +546,11 @@ fn decimal(value: f32) -> f64 {
     value.to_string().parse().unwrap_or(f64::from(value))
 }
 
-/// The file's text, or `None` if it is not there.
+/// The file's text, or `None` if it is not there. What is there but is not
+/// a regular file, such as a folder or a FIFO, is refused before it is
+/// opened ([`regular_file::open`]), as a file that cannot be read.
 fn read_text(path: &Path) -> Result<Option<String>, String> {
-    let file = match File::open(path) {
+    let file = match regular_file::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
@@ -590,6 +592,7 @@ mod tests {
 
     use super::*;
     use crate::App;
+    use crate::regular_file::tests::{make_fifo, within_a_while};
 
     /// A game's actions: one of each kind of binding the tests need.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -989,6 +992,102 @@ mod tests {
             assert_eq!(fs::read(&bad).expect("kept"), bytes, "{test}");
             assert_eq!(Run::start(&path).config.volumes.ui, 0, "{test}");
         }
+    }
+
+    /// A file of the most bytes the reader takes is read; one of a byte
+    /// more is refused for its size alone, before the codec sees it, and
+    /// the game starts with its defaults.
+    #[test]
+    fn a_file_of_the_most_bytes_is_read_and_one_byte_more_is_not() {
+        let most = file::MAX_BYTES;
+        assert_eq!(most, 1024 * 1024);
+        let text = r#"{"version": 1, "display": {"fullscreen": true}}"#;
+        let padded = |len: usize| format!("{text}{}", " ".repeat(len - text.len()));
+
+        let folder = Folder::new("most");
+        let path = folder.file();
+        fs::write(&path, padded(most)).expect("written");
+        assert_eq!(
+            read_text(&path).map(|text| text.map(|text| text.len())),
+            Ok(Some(most))
+        );
+        assert!(Run::start(&path).config.fullscreen);
+
+        let folder = Folder::new("larger");
+        let path = folder.file();
+        fs::write(&path, padded(most + 1)).expect("written");
+        assert_eq!(
+            read_text(&path),
+            Err("it is larger than 1048576 bytes".to_string())
+        );
+        let run = Run::start(&path);
+        assert_eq!(run.config, Config::default());
+        let shown = path.display().to_string();
+        assert_eq!(
+            logged(&[
+                &shown,
+                ": it is larger than 1048576 bytes; the game starts with its default settings"
+            ]),
+            1
+        );
+    }
+
+    /// A FIFO in the file's place is refused before it is opened, without
+    /// waiting for a writer, as a file that cannot be read: the game starts
+    /// with its defaults, with a warning, and keeps the FIFO aside when it
+    /// next writes them.
+    #[test]
+    fn a_fifo_in_the_file_s_place_is_the_defaults_without_waiting_for_a_writer() {
+        let folder = Folder::new("fifo");
+        let path = folder.file();
+        if !make_fifo(&path) {
+            return;
+        }
+        let read = path.clone();
+        assert_eq!(
+            within_a_while(&path, move || read_text(&read)),
+            Err("it is not a regular file".to_string())
+        );
+        let mut run = Run::start(&path);
+        assert_eq!(run.config, Config::default());
+        let shown = path.display().to_string();
+        assert_eq!(
+            logged(&[
+                &shown,
+                ": it is not a regular file; the game starts with its default settings"
+            ]),
+            1
+        );
+        run.world().resource_mut::<Volumes>().ui = 0;
+        run.end_frame();
+        let mut bad = path.clone();
+        bad.as_mut_os_string().push(".bad");
+        let kept = fs::symlink_metadata(&bad).expect("the FIFO, kept aside");
+        assert!(!kept.is_file() && !kept.is_dir(), "{kept:?}");
+        assert_eq!(Run::start(&path).config.volumes.ui, 0);
+    }
+
+    /// A folder in the file's place is refused before it is opened, as a
+    /// file that cannot be read.
+    #[test]
+    fn a_folder_in_the_file_s_place_is_the_defaults() {
+        let folder = Folder::new("folder");
+        let path = folder.file();
+        fs::create_dir_all(&path).expect("a folder where the file goes");
+        assert_eq!(
+            read_text(&path),
+            Err("it is a folder, not a file".to_string())
+        );
+        let run = Run::start(&path);
+        assert_eq!(run.config, Config::default());
+        let shown = path.display().to_string();
+        assert_eq!(
+            logged(&[
+                &shown,
+                ": it is a folder, not a file; the game starts with its default settings"
+            ]),
+            1
+        );
     }
 
     #[test]

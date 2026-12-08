@@ -25,6 +25,7 @@ use nadir_ecs::World;
 use nadir_scene::{GameState, LevelId, StateKind, StateMachine, StateSystems};
 
 use crate::level::failed_texture;
+use crate::quote::quoted;
 use crate::{Error, LevelError, load_level};
 
 /// Where the loading of [`GameState::Loading`] is.
@@ -160,7 +161,10 @@ impl States {
     /// The level of the loading state did not load: logged, kept for the
     /// loop, and the state stays.
     fn fail(&mut self, level: &LevelId, cause: LevelError) {
-        error!("the level `{level}` cannot be loaded, so the game stays in Loading: {cause}");
+        error!(
+            "the level `{}` cannot be loaded, so the game stays in Loading: {cause}",
+            quoted(level.as_str())
+        );
         self.loading = Some(Step::Failed);
         self.failure = Some(Error::Level {
             name: level.to_string(),
@@ -484,6 +488,40 @@ mod tests {
         assert_eq!(state(&app), GameState::Loading("nowhere".into()));
         assert_eq!(app.states().take_failure(), None, "once");
         assert!(log(&app).is_empty(), "and no tick ran: {:?}", log(&app));
+    }
+
+    #[test]
+    fn a_level_that_does_not_load_is_logged_with_its_name_quoted_short() {
+        let name = format!("quoted_in_the_log_{}", "q".repeat(100));
+        let mut app = level_app(true)
+            .insert_resource(StateMachine::new(GameState::Loading(name.as_str().into())));
+        app.update(TICK, &[]);
+        app.update(TICK, &[]);
+        let failure = app.states().take_failure().expect("the failure");
+        let cut = |text: &str| format!("{}…", text.chars().take(64).collect::<String>());
+        let (name, path) = (cut(&name), cut(&format!("levels/{name}.klvl")));
+        assert_eq!(
+            failure.to_string(),
+            format!(
+                "could not load the level `{name}`: `{path}` could not be loaded: no such file"
+            )
+        );
+        let logged: Vec<String> = nadir_core::log::tail(nadir_core::log::RING_CAPACITY)
+            .into_iter()
+            .filter(|record| {
+                record.contains("quoted_in_the_log_") && record.contains("stays in Loading")
+            })
+            .collect();
+        let [record] = &logged[..] else {
+            panic!("one record of the failure: {logged:?}");
+        };
+        assert!(
+            record.ends_with(&format!(
+                "the level `{name}` cannot be loaded, so the game stays in Loading: `{path}` \
+                 could not be loaded: no such file"
+            )),
+            "{record}"
+        );
     }
 
     /// `app` drawn offscreen, or `None` where there is no offscreen

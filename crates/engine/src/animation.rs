@@ -26,6 +26,8 @@ use nadir_core::{GenArena, Rect, Vec2};
 use nadir_ecs::{Component, Entity};
 use nadir_render::{Atlas, AtlasSprite, Texture};
 
+use crate::quote::quoted;
+
 /// One frame of a [`Clip`]: a region of a texture, shown for `duration`,
 /// and maybe the size and pivot of its quad.
 ///
@@ -126,7 +128,9 @@ impl fmt::Display for ClipError {
             Self::NoFrames => write!(f, "a clip needs a frame"),
             Self::FrameLastsZero { index } => write!(f, "frame {index} of a clip lasts zero"),
             Self::TooLong => write!(f, "a clip's frames last longer than a Duration holds"),
-            Self::NameTaken(name) => write!(f, "there is a clip named `{name}` already"),
+            Self::NameTaken(name) => {
+                write!(f, "there is a clip named `{}` already", quoted(name))
+            }
             Self::WrongPages { needed, given } => write!(
                 f,
                 "the atlas has {needed} pages, and {given} textures were given for them"

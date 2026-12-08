@@ -178,8 +178,10 @@ pub struct WindowSize(pub UVec2);   // a resource: the window's inside, physical
   directory before the loop, and writes it, through a temporary file,
   each time `places_revision` changes: version 1, a comment line, then
   `{ "version": 1, "windows": [ { "name", "x", "y", "w", "h",
-  "collapsed" } ] }`. A file that cannot be read is a warning; a window
-  not whole in it is left out; other members are ignored.
+  "collapsed" } ] }`. A file that cannot be read, or anything there that
+  is not a regular file, such as a folder or a FIFO, refused before it is
+  opened (M11.10), is a warning; a window not whole in it is left out;
+  other members are ignored.
 - **The golden:** `debug_window`, the facade's (`docs/04-quality.md`).
 
 ### As built (M7.3): the stats overlay and the profiler

@@ -92,8 +92,15 @@ pub trait FromValue: Reflect + Sized {
   - `Option<T>`: `null` or the value, so `Some(None)` reads back as `None`;
   - `Vec<T>`: an array, which replaces the list once every element is read.
 - **Unknown fields** in data produce a warning naming the file, the type and
-  the field. They are never silently ignored: each is logged and kept in
-  the context.
+  the field. They are never silently ignored: the first 32
+  (`MAX_WARNINGS`) are logged and kept in the context; past them, one
+  line is logged and the rest are only counted
+  (`ReflectContext::warnings_left_out`), so that a hostile file cannot fill
+  the log (M11.10).
+- **Quotes:** an error or warning quotes at most 64 characters of a text
+  from data, then `…`, since such a text may be 1 MiB long. The fields of
+  `ReflectErrorKind`, `PrefabError` and `SaveError` keep the whole text;
+  `ReflectError::path` and `ReflectWarning::field` hold the cut one.
 - **Supported shapes:**
   - named-field structs, and unit structs (written as `{}`: tags)
   - unit-only enums, written as the variant's name
@@ -189,8 +196,10 @@ As built in M5.11 (ADR-0038):
   returns), and checks their components against the registry, at most 16
   of them (`MAX_EXTENDS`): an unknown component, a cycle
   (`slime -> enemy_base -> slime`), a longer chain, a missing base and a
-  file whose prefab is named otherwise are errors (`PrefabError`). It
-  keeps each prefab it read; `remove` takes one out, so that the next
+  file whose prefab is named otherwise are errors (`PrefabError`).
+  Following a chain compares the prefabs' names where they are and copies
+  them only into an error, so spawning an entity of the longest chain
+  copies none of its names (M11.10). It keeps each prefab it read; `remove` takes one out, so that the next
   `load` reads its file again (M5.8).
 - `PrefabLibrary::spawn(name, overrides, registry, commands, cx)` makes
   each component's value from its layers: the furthest base's, then each
@@ -310,7 +319,9 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
 - **The types:** `SaveId(u64)` (moved from the facade, which re-exports it
   as `nadir::SaveId`); `SaveIds`, the world's counter, a resource
   (`assign`, `next_id`); `SaveIdMap`, which entity has which id
-  (`of_world`, `insert`, `id`, `entity`); and `SpawnedFrom(String)`, which
+  (`of_world`, `insert`, `id`, `entity`), its ids in a B-tree, since they
+  come from files and the engine's hasher has no seed, so ids made to
+  collide in a hash map would make a load quadratic (M11.10); and `SpawnedFrom(String)`, which
   `PrefabLibrary::spawn` and `spawn_level` give every entity they spawn.
   It is not in the registry, so prefabs, levels, the inspector and the
   world hash do not see it. `TypeRegistry::register_components` registers
@@ -323,7 +334,8 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
 - **`capture(world, registry, cx)`** gives the payload: each entity with a
   `SaveId`, by id, its `SpawnedFrom` as its `prefab`, its saved components
   in the registry's order; the saved resources the world has; the
-  world's `SaveIds`, or the largest id plus one. The same world gives the
+  world's `SaveIds`, or, without one, the largest id below 2^62 (where a
+  level's ids start, `level::MIN_ID`) plus one, or 1. The same world gives the
   same bytes. Two entities of one id are `SaveError::DuplicateId`.
 - **`restore(data, world, registry, library, cx)`** spawns each saved
   entity anew, through commands, and returns them in the save's order:
@@ -345,11 +357,18 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
     gives the saved entities new `Entity`s, and entities without a
     `SaveId`, such as a level's scenery, stay.
 - **The atomic write** is `write_file(path, data, game_version)`: it reads
-  its bytes back, as `read_file` would, before it writes any, so that a
-  save that would not read is never written; then the three steps above
-  (`temp_path`, `backup_path`). `read_file(path, limits)` falls back to the
-  backup on any failure of the file (damaged, cut short, missing, a
-  version it cannot migrate), with a warning, and `LoadedSave::from_backup`
+  its bytes back, as `read_file` would, and refuses a `next_id` as
+  `read_file` does, before it writes any, so that a save that would not
+  read is never written; then the three steps above (`temp_path`,
+  `backup_path`). `read_file(path, limits)` reads a file only if it is a
+  regular file, not a folder or a FIFO, which would make the game wait,
+  and no larger than a save can be: its header, 65,535 bytes of game
+  version and `max_decoded_bytes` together, checked before it reads, and
+  read no further than that. It falls back to the backup on any failure
+  of the file (damaged, cut short, missing, not a regular file, too large,
+  a version it cannot migrate, or a `next_id` that is not below 2^62 or
+  not above each of its entities' ids below 2^62, which would give out an
+  id again: `SaveError::BadNextId`), with a warning, and `LoadedSave::from_backup`
   says why; if neither reads, `SaveError::Unreadable`, and
   `SaveError::is_missing` is an empty slot.
 - **Migrations:** `Migration` is `fn(&mut Value)`; `MIGRATIONS` has none
@@ -373,7 +392,9 @@ nadir-scene's functions are unchanged:
   are rebuilt by the game or given by the prefab. A game marks its own
   with `App::register_saved_component` and `App::register_saved_resource`.
 - **Slots:** the resource `Saves` keeps each slot, named by 1 to 64
-  lowercase ASCII letters, digits, `_` and `-`, as `<slot>.ksav` in its
+  lowercase ASCII letters, digits, `_` and `-`, but not a name Windows
+  keeps for a device (`con`, `prn`, `aux`, `nul`, `com1`–`com9`,
+  `lpt1`–`lpt9`), which `AssetPath` refuses too, as `<slot>.ksav` in its
   folder, which `App::run` makes `saves` in the game's data folder (on
   Linux `~/.local/share/<game>/saves`) unless the game set one.
   `Saves::save(slot)` and `Saves::load(slot)` ask; the engine makes the
@@ -384,6 +405,9 @@ nadir-scene's functions are unchanged:
   then `capture`s the world and `write_file`s it, with `Config::version`
   as the game's version.
 - **A load** `read_file`s the slot, then goes to `Loading` of its level.
+  A level name whose file's path is not an asset path (over 1,012 bytes)
+  is refused at once, and an error quotes what is not a level's name by
+  its first 64 characters (M11.10).
   The level loads as any does, the game enters `InGame`, and its enter
   systems run (`Saves::loading` tells them a load is coming). Then the
   save is restored over the world: each saved entity of one of the

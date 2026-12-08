@@ -21,7 +21,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nadir_codec::json::{self, Value};
 use nadir_codec::ksav::{self, DataErrorKind, ErrorKind};
@@ -707,4 +707,307 @@ fn a_spawned_entity_knows_its_prefab() {
         world.read::<SpawnedFrom>().get(slime),
         Some(&SpawnedFrom("slime".into()))
     );
+}
+
+#[test]
+fn only_a_regular_file_is_read_as_a_save() {
+    // A folder stands for a FIFO or a device here: neither is a file, and
+    // the reader checks the kind before it opens anything. Opening a FIFO
+    // would wait for a writer, which is why it must not be opened at all.
+    let dir = scratch("not-a-file");
+    let path = dir.join("slot1.ksav");
+    fs::create_dir(&path).unwrap();
+    let limits = Limits::default();
+    let error = read_file(&path, limits).unwrap_err();
+    match &error {
+        SaveError::Io { path: at, error } => {
+            assert_eq!(at, &path);
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+            assert_eq!(error.to_string(), "not a regular file");
+        }
+        other => panic!("expected the folder refused, found {other:?}"),
+    }
+    assert!(!error.is_missing());
+    // Its backup is read instead, as for a damaged file.
+    write_file(&dir.join("other.ksav"), &SaveData::new(4), "1").unwrap();
+    fs::rename(dir.join("other.ksav"), backup_path(&path)).unwrap();
+    let loaded = read_file(&path, limits).unwrap();
+    assert_eq!(loaded.data, SaveData::new(4));
+    assert!(matches!(
+        loaded.from_backup,
+        Some(SaveError::Io { ref error, .. }) if error.kind() == std::io::ErrorKind::InvalidInput
+    ));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Makes `path` a file of `len` zeros, sparse where the file system can:
+/// its size is set, not written.
+fn file_of(path: &Path, len: u64) {
+    fs::File::create(path)
+        .and_then(|file| file.set_len(len))
+        .expect("a file of that size");
+}
+
+#[test]
+fn a_file_larger_than_a_save_can_be_is_refused_before_it_is_read() {
+    let dir = scratch("too-large");
+    let path = dir.join("slot1.ksav");
+    // The most a save may have: its header, a game version of 65,535
+    // bytes, and a payload of `max_decoded_bytes`.
+    let limits = Limits {
+        max_decoded_bytes: 100,
+        ..Limits::default()
+    };
+    let most = (ksav::HEADER_SIZE + 65_535 + 100) as u64;
+    file_of(&path, most + 1);
+    match read_file(&path, limits).unwrap_err() {
+        SaveError::Io { error, .. } => {
+            assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
+            assert_eq!(
+                error.to_string(),
+                format!("{} bytes, over the {most} a save file may have", most + 1)
+            );
+        }
+        other => panic!("expected the file refused for its size, found {other:?}"),
+    }
+    // At the most, it is read, and refused for what it holds.
+    file_of(&path, most);
+    assert!(matches!(
+        read_file(&path, limits).unwrap_err(),
+        SaveError::Codec {
+            error: CodecError::Ksav {
+                offset: 0,
+                kind: ErrorKind::NotKsav
+            },
+            ..
+        }
+    ));
+    // With the default limits, a payload of 256 MiB.
+    let most = 24 + 65_535 + 268_435_456_u64;
+    file_of(&path, most + 1);
+    match read_file(&path, Limits::default()).unwrap_err() {
+        SaveError::Io { error, .. } => {
+            assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
+            assert_eq!(
+                error.to_string(),
+                "268501016 bytes, over the 268501015 a save file may have"
+            );
+        }
+        other => panic!("expected the file refused for its size, found {other:?}"),
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The inverse of the odd number `odd` modulo 2^64, by Newton's iteration:
+/// an odd number is its own inverse in its lowest 3 bits, and each step
+/// doubles the bits that are right, to 96.
+fn inverse(odd: u64) -> u64 {
+    let mut inverse = odd;
+    for _ in 0..5 {
+        inverse = inverse.wrapping_mul(2_u64.wrapping_sub(odd.wrapping_mul(inverse)));
+    }
+    inverse
+}
+
+/// The fastest of three runs of a map of `ids`, each given to its entity
+/// of `entities`, made and then asked for each: the fastest leaves out a
+/// run that the system interrupted.
+fn time_to_map(ids: &[u64], entities: &[Entity]) -> Duration {
+    (0..3)
+        .map(|_| {
+            let started = Instant::now();
+            let mut map = SaveIdMap::new();
+            for (&id, &entity) in ids.iter().zip(entities) {
+                assert_eq!(map.insert(entity, id), None);
+            }
+            for (&id, &entity) in ids.iter().zip(entities) {
+                assert_eq!(map.entity(id), Some(entity));
+            }
+            started.elapsed()
+        })
+        .min()
+        .expect("three runs")
+}
+
+#[test]
+fn save_ids_made_to_collide_in_the_engines_hasher_map_as_fast_as_others() {
+    // nadir-core's `FxLikeHasher` hashes a `u64` to `id × K` (wrapping),
+    // and a hash map takes its bucket and its tag from bits 31–63 of that
+    // product. The ids `j × K⁻¹` make it `j`, those bits 0 for every small
+    // `j`: in a hash map, each would probe past all before it. In the test
+    // profile, on x86_64 Linux (2026-12-08), 20,000 took 5.7 s in a hash
+    // map and 10 ms with ids 1 to 20,000; in the B-tree, 20 ms each.
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    const COUNT: u64 = 20_000;
+    let k_inverse = inverse(K);
+    assert_eq!(K.wrapping_mul(k_inverse), 1);
+    let colliding: Vec<u64> = (1..=COUNT).map(|j| j.wrapping_mul(k_inverse)).collect();
+    assert!(colliding.iter().all(|id| id.wrapping_mul(K) >> 31 == 0));
+    let ordinary: Vec<u64> = (1..=COUNT).collect();
+    let mut world = World::new();
+    let entities: Vec<Entity> = (0..COUNT).map(|_| world.spawn().id()).collect();
+
+    let ordinary = time_to_map(&ordinary, &entities);
+    let colliding = time_to_map(&colliding, &entities);
+    // About 1 apart in the B-tree; about 570 apart in a hash map.
+    assert!(
+        colliding <= ordinary * 20,
+        "ids made to collide took {colliding:?}, against {ordinary:?} for others"
+    );
+}
+
+#[test]
+fn a_message_quotes_at_most_64_characters_of_a_saved_name() {
+    let registry = types();
+    let library = library();
+    let world = a_world(&registry);
+    let long = "A".repeat(1 << 20);
+    let cut = format!("{}…", "A".repeat(64));
+    let mut data = SaveData::new(2);
+    let mut hero = SavedEntity::new(1);
+    hero.components.push((long.clone(), Value::Null));
+    data.entities.push(hero);
+    let mut cx = ReflectContext::new("slot1.ksav");
+    let error = restore(&data, &world, &registry, &library, &mut cx).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("the saved entity 1 has a component `{cut}`, which is not registered")
+    );
+    assert!(
+        matches!(error, SaveError::UnknownComponent { ref component, .. } if *component == long),
+        "the error keeps the whole name"
+    );
+    let mut data = SaveData::new(2);
+    data.globals.push((long.clone(), Value::Null));
+    let error = restore(&data, &world, &registry, &library, &mut cx).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("the saved resource `{cut}` is not registered as saved")
+    );
+}
+
+/// Writes a save file of `data` at `path`, as `write_file` would but
+/// without its checks: what a hostile or damaged save can hold.
+fn write_unchecked(path: &Path, data: &SaveData) {
+    let bytes = ksav::encode("1", 0, &data.to_value(), Limits::default()).expect("a save file");
+    fs::write(path, bytes).expect("the file written");
+}
+
+/// A save of `next_id` and entities of `ids`.
+fn save_of(next_id: u64, ids: &[u64]) -> SaveData {
+    let mut data = SaveData::new(next_id);
+    data.entities
+        .extend(ids.iter().map(|&id| SavedEntity::new(id)));
+    data
+}
+
+#[test]
+fn a_save_whose_next_id_would_give_out_a_taken_id_is_refused() {
+    use nadir_codec::level::MIN_ID;
+    let dir = scratch("next-id");
+    let path = dir.join("slot1.ksav");
+    let limits = Limits::default();
+    let refused = |data: &SaveData| {
+        write_unchecked(&path, data);
+        match read_file(&path, limits).unwrap_err() {
+            SaveError::BadNextId {
+                path: at,
+                next_id,
+                entity,
+            } => {
+                assert_eq!((at.as_path(), next_id), (path.as_path(), data.next_id));
+                entity
+            }
+            other => panic!("expected `next_id` refused, found {other:?}"),
+        }
+    };
+    let read = |data: &SaveData| {
+        write_unchecked(&path, data);
+        assert_eq!(read_file(&path, limits).unwrap().data, *data);
+    };
+    // Above every id of its entities below a level's: the first past them.
+    read(&save_of(4, &[1, 3]));
+    assert_eq!(refused(&save_of(3, &[1, 3])), Some(3));
+    assert_eq!(refused(&save_of(1, &[3, 1, 2])), Some(3), "the largest");
+    // An id of a level's, or above, is never reached from below them.
+    read(&save_of(
+        2,
+        &[1, MIN_ID, MIN_ID + 7, i64::MAX as u64, u64::MAX],
+    ));
+    assert_eq!(refused(&save_of(2, &[1, 5, MIN_ID + 7, u64::MAX])), Some(5));
+    // A level's ids, from 2^62, are no counter's, nor those above them.
+    read(&save_of(MIN_ID - 1, &[]));
+    for next_id in [MIN_ID, MIN_ID + 1, i64::MAX as u64, 1 << 63, u64::MAX] {
+        assert_eq!(refused(&save_of(next_id, &[1])), None, "{next_id}");
+    }
+    let message = SaveError::BadNextId {
+        path: "slot1.ksav".into(),
+        next_id: 3,
+        entity: Some(7),
+    };
+    assert_eq!(
+        message.to_string(),
+        "slot1.ksav: the save's `next_id`, 3, is not above 7, the id of one of its entities, \
+         which the game would give out again"
+    );
+    let message = SaveError::BadNextId {
+        path: "slot1.ksav".into(),
+        next_id: MIN_ID,
+        entity: None,
+    };
+    assert_eq!(
+        message.to_string(),
+        "slot1.ksav: the save's `next_id`, 4611686018427387904, is not below \
+         4611686018427387904, where a level's ids start"
+    );
+
+    // Its backup is read instead.
+    write_unchecked(&backup_path(&path), &save_of(9, &[8]));
+    write_unchecked(&path, &save_of(8, &[8]));
+    let loaded = read_file(&path, limits).unwrap();
+    assert_eq!(loaded.data, save_of(9, &[8]));
+    assert!(matches!(
+        loaded.from_backup,
+        Some(SaveError::BadNextId {
+            next_id: 8,
+            entity: Some(8),
+            ..
+        })
+    ));
+    // And such a save is never written.
+    let other = dir.join("slot2.ksav");
+    assert!(matches!(
+        write_file(&other, &save_of(2, &[2]), "1"),
+        Err(SaveError::BadNextId {
+            next_id: 2,
+            entity: Some(2),
+            ..
+        })
+    ));
+    assert!(!other.exists() && !temp_path(&other).exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn without_save_ids_a_capture_goes_on_from_the_largest_id_below_a_levels() {
+    use nadir_codec::level::MIN_ID;
+    let registry = types();
+    let mut world = World::new();
+    registry.register_components(&mut world);
+    for id in [5, 2, MIN_ID + 3, u64::MAX] {
+        world.spawn().with(SaveId(id));
+    }
+    let data = capture(&world, &registry, &mut ReflectContext::new("test")).unwrap();
+    assert_eq!(data.next_id, 6);
+    let mut levels_only = World::new();
+    registry.register_components(&mut levels_only);
+    levels_only.spawn().with(SaveId(MIN_ID));
+    let data = capture(&levels_only, &registry, &mut ReflectContext::new("test")).unwrap();
+    assert_eq!(data.next_id, 1);
+    // So that it is written, and reads back.
+    let dir = scratch("capture-next-id");
+    let path = dir.join("slot1.ksav");
+    write_file(&path, &data, "1").unwrap();
+    assert_eq!(read_file(&path, Limits::default()).unwrap().data, data);
+    fs::remove_dir_all(&dir).unwrap();
 }

@@ -6921,7 +6921,7 @@ by the batched sprite renderer.
   - Verify: `cargo xtask fuzz-smoke --secs 1800` per target (nightly CI
     logs)
 
-- [ ] **M11.10 — codec, scene, assets and facade: the limits of the game's loaders**
+- [x] **M11.10 — codec, scene, assets and facade: the limits of the game's loaders**
   - Split from M11.6 on 2026-12-07, the user's choice: what M11.6's review
     of the limits found in the code the game ships. It touches four
     crates, which the user accepted with the split.
@@ -6933,6 +6933,73 @@ by the batched sprite renderer.
     under `FxLikeHasher` (bits 31–63 of `key × 0x517cc1b727220a95` the
     same) took 0.08 s for 10,000, 0.31 s for 20,000 and 1.27 s for
     40,000, against 0.001 s for 40,000 others.
+  - Note (2026-12-08): the user chose the budget's first option, both
+    decoders counting their trees against `max_decoded_bytes` (ADR-0100);
+    and, of the smaller risks below, all four fixes in this task: caps on
+    the crash reports, at most 1,024 log targets in the settings, a
+    prefab chain walked without copying its names, and the regular-file
+    check for the pack, the settings file, the places file and the crash
+    notes too. The decoded assets waiting on the workers and the prefab
+    chain's work for each entity, which need budgets, went to a new task,
+    M11.12, the user's choice.
+  - Note (2026-12-08, x86_64 Linux, test profile unless named): built as
+    the items say, with these results.
+    - JSON's and KBJ's decoders count the tree they build, 32 bytes a
+      value and 56 a member, plus each string's bytes, against
+      `max_decoded_bytes`, and refuse the first value past it with
+      `TooLarge` (ADR-0100). A save's payload of 256 MiB now decodes to
+      at most 256 MiB of values, not about 16 GiB. A tree is always larger
+      than its KBJ, so a payload at the limit can no longer be read whole;
+      `ksav::encode` checks the payload's size, then the tree's.
+    - The readers reserve at most 1,024 items of a list ahead
+      (`MOST_RESERVED`, at 27 places). Names from files are quoted to 64
+      characters, then `…`, in errors and warnings.
+    - The level's check of duplicate ids and `SaveIdMap` use B-trees. With
+      the old hash maps, 20,000 ids made to collide took 2.79 s in the
+      level reader and 6.04 s in `SaveIdMap`, against 16.6 ms and 8.0 ms
+      for other ids; with the fix, the level's took 30–34 ms against
+      28–29 ms. The two tests compare those two timings, with bounds of 10
+      and 20 times the other ids', and the old code took about 17 and 37
+      times its bound.
+    - Regular files only, refused before they are opened: in
+      `LooseSource` (up to 256 MiB), `PackSource::open`, the save reader,
+      the settings file, the places file and the crash notes. The FIFO
+      tests skip where `mkfifo` is missing (Windows).
+    - Crash reports: a run's first 8 panics alone, each message and log
+      record cut to 4 KiB after the folders' placeholders, so a report of
+      200 long records stays under 1 MiB.
+    - A save's `next_id` is checked against its entities
+      (`SaveError::BadNextId`); reflection keeps 32 warnings
+      (`MAX_WARNINGS`) and counts the rest; slot names refuse Windows's
+      device names. The settings reader takes 1,024 log targets
+      (`MAX_TARGETS`), so the writer stays under 1 MiB: a file of 80,972
+      targets was written back as 1,696,949 bytes before.
+    - A prefab chain is walked without copying its names: an entity of the
+      longest chain, 17 prefabs with names of 1,000 bytes, takes 13
+      allocations and 3,247 bytes, against 219 and 183,855 before.
+    - Two tests changed, as ADR-0100 requires: KBJ's
+      `what_is_reserved_does_not_grow_with_the_nesting` turns the budget
+      off, since the budget now refuses its input sooner, and
+      `a_payload_over_the_limit_is_refused_before_it_is_read`
+      (`crates/codec/tests/ksav.rs`) reads the payload with the tree's own
+      size as the limit, and expects `TooLarge` one byte under it.
+    - Of 134 bugs planted by hand at the fixes, each applied and compiled,
+      the tests caught 133. The one missed is in the level reader's
+      `Key(At::Root, _)` arm, which no input reaches. On Linux, the folder
+      tests pass without the check too, since the system gives the same
+      error kind; the FIFO tests are the ones that prove it.
+    - `cargo xtask fuzz-smoke --secs 120`, under the nightly workflow's
+      4 GiB cap, three targets at a time, with `NADIR_SEED=20261208`: no
+      finding in `json` (63,598,923 inputs), `kbj` (92,930,004), `level`
+      (7,823,427), `ksav` (4,927,357) or `settings` (20,217,832); the
+      slowest input took 1.0 ms (`ksav`).
+    - Left for later: after 8 other panics, the panic that ends `App::run`
+      gets no report; a backtrace is not cut; the writers of `unseen.txt`
+      and of the settings' and places' temporary files still wait on a
+      FIFO in their place; another program can put a FIFO there between
+      the check and the open; the settings reader warns once per unknown
+      member, about 170,000 times for a 1 MiB file; and the quote helper
+      exists three times (codec, scene and facade).
   - Depends: M9.8
   - Decide first: a budget for the trees of JSON and KBJ. Count the bytes
     of the values made (32 a `Value`, and each string's and list's own)
@@ -7018,6 +7085,36 @@ by the batched sprite renderer.
     --all-features`; `cargo xtask cook`; on Windows, `cargo xtask
     symbolicate` on a dump whose module names a share (manual)
 
+- [ ] **M11.12 — assets and scene: budgets for decoded assets and prefab work**
+  - Split from M11.10 on 2026-12-08, the user's choice: the two risks of
+    M11.10's review that need more than a small fix.
+  - Note (from M11.10, 2026-12-08, x86_64 Linux): the asset server's job
+    channel and its result channels are unbounded, and its 1–4 workers
+    decode every job queued whether or not the main thread takes the
+    results. A QOI of one color, 8192 pixels a side, is about 1.08 MB on
+    disk and 256 MiB decoded, so 64 such pages make 16 GiB if the main
+    thread stalls (derived). A prefab's values are reflected again for
+    each entity made of it: one of 1,000,000 integers took 77–88 ms and
+    4 MB for each entity, in the test profile (measured), so a level of
+    1,000 entities made of it needs about 4 GB and 80 s (derived).
+  - Depends: M11.10
+  - Decide first: the value of the prefab work budget, and where it lives:
+    a constant of nadir-scene, or a field of `Limits`, which breaks code
+    that names every field.
+  - Do:
+    - nadir-assets: a bound on the decoded assets waiting for the main
+      thread, such as twice the workers' count (about 2 GiB at 256 MiB
+      each), without changing the `Asset` trait;
+      `docs/subsystems/assets-and-codecs.md`.
+    - nadir-scene: count each prefab's values once, and refuse a level or
+      save whose entities' prefab chains and overrides take more than the
+      budget, with a new `PrefabError` variant; an ADR;
+      `docs/subsystems/scene.md`.
+  - Accept: each has a test that fails without it; a stalled main thread
+    holds at most the bound of decoded assets.
+  - Verify: `cargo test -p nadir-assets -p nadir-scene -p nadir_engine
+    --all-features`
+
 - [ ] **M11.7 — documentation**
   - Note (from M9.6): the crash reports are in `crashes` in the data
     folder: on Linux `~/.local/share/<game>/crashes`, on Windows
@@ -7032,7 +7129,9 @@ by the batched sprite renderer.
 - [ ] **M11.8 — release-candidate dry run**
   - Note (2026-12-07): waits for M11.10 and M11.11 too, which were split
     from M11.6 that day, the user's choice.
-  - Depends: M11.2–M11.7, M11.9, M11.10, M11.11
+  - Note (2026-12-08): waits for M11.12 too, split from M11.10 that day,
+    the user's choice.
+  - Depends: M11.2–M11.7, M11.9–M11.12
   - Do: work through the full release checklist in `docs/05-release.md`.
   - Accept: every checklist item is checked, with evidence linked.
   - Verify: the completed checklist (human sign-off)

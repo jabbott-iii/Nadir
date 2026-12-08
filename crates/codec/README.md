@@ -68,8 +68,10 @@ with it, and KBJ holds the same value tree.
 
 Every decoder takes its input as untrusted. It takes a `Limits`, checks
 each size against it before it allocates, returns a `CodecError` for
-anything malformed, and never panics, whatever the bytes. Each has a fuzz
-target in the Nadir repository. QOA's `header` and `decode_frame`, which
+anything malformed, and never panics, whatever the bytes. JSON and KBJ
+also count the memory of the values they build against its
+`max_decoded_bytes`, so a small file cannot decode to a large tree. Each
+has a fuzz target in the Nadir repository. QOA's `header` and `decode_frame`, which
 allocate nothing, take no `Limits`; its `decode` does.
 
 ## Usage

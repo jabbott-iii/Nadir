@@ -371,7 +371,8 @@ M11.2. Until then the workflow publishes the engine's releases above.
 - **Panic hook** (all OSes; `App::run` sets it before anything else, once
   in a process, keeping the hook set before it, which runs first; M9.6,
   ADR-0071):
-  - Writes a report for every panic, on any thread, into
+  - Writes a report for each of the process's first 8 panics
+    (`MOST_REPORTS`), on any thread, into
     `crashes/<utc-timestamp>.txt` in the user data folder
     (`2026-11-19_12-34-56.txt`, then `-2` and on within the same second):
     the game, the engine's version and the build's hash, debug or release
@@ -389,10 +390,24 @@ M11.2. Until then the workflow publishes the engine's releases above.
     `NADIR_BUILD_HASH` at build time, which packaging will set (M11.1):
     `unknown` until then. The hook logs where the report went; where the
     data folder is unknown or the write fails, the log gets the report,
-    without the log's records, which it holds already.
+    without the log's records, which it holds already. In the panic's
+    message and the log lines, the paths of the player's folders show as
+    `<data>`, `<logs>`, `<config>` and `<home>`, so
+    `/home/ada/.local/share/Sandbox/saves/slot1.ksav` shows as
+    `<data>/saves/slot1.ksav`: the longest folder is replaced first, and a
+    root is never replaced (M11.10). Then the panic's message and each log
+    line are cut to their first 4 KiB, never inside a character, followed
+    by `…`, so that the 200 lines take about 820 KB at most and a report
+    stays under about 1 MB unless its backtrace, which is not cut, is
+    long. The cut comes after the placeholders, since a cut through a
+    folder's path would leave a part of the user name that no placeholder
+    matches. The ninth panic of a run, and each after it, gets no report:
+    the ninth logs one line saying that it and later panics get none
+    (M11.10).
   - A panic that ends `App::run` is shown, once unwinding has closed the
     window, in a native message box (`MessageBoxW` / `NSAlert` / stderr on
-    Linux, `show_error_dialog`) pointing to the file, then unwinds on. A
+    Linux, `show_error_dialog`) pointing to the file, or saying why it has
+    none, then unwinds on. A
     panic on another thread, such as an asset worker's or the audio
     thread's, which the engine survives, gets its report and no box.
   - A panic before `App::run`, in a game's setup, gets no report. With
@@ -433,6 +448,9 @@ M11.2. Until then the workflow publishes the engine's releases above.
     (`ShellExecuteW`) on Yes: written in M1.5, and checked by hand. On
     macOS it is `show_error_dialog`'s alert for now; one that
     offers to open the folder is M1.6's (ADR-0071).
+    A list that is not a regular file, such as a folder or a FIFO (a named
+    pipe, whose opening waits for a writer), is not opened: the log says
+    it cannot be read, and the player is told of nothing (M11.10).
   - An opt-in uploader is backlog, and would require a privacy review: no
     personal data, no file paths containing user names.
 - **Symbolication** (ADR-0096): turning a report's addresses back into

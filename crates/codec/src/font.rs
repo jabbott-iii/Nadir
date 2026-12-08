@@ -56,6 +56,7 @@
 use std::fmt;
 
 use crate::json::Value;
+use crate::reading::quoted;
 use crate::{CodecError, Limits, kbj};
 
 /// The version of the font file that [`parse`] reads.
@@ -188,7 +189,9 @@ impl fmt::Display for ErrorKind {
             ),
             Self::WrongType { expected } => write!(f, "expected {expected}"),
             Self::MissingMember { name } => write!(f, "`{name}` is missing"),
-            Self::UnknownMember { name } => write!(f, "`{name}` is not a member it has"),
+            Self::UnknownMember { name } => {
+                write!(f, "`{}` is not a member it has", quoted(name))
+            }
             Self::OutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::NotACharacter => write!(
                 f,
@@ -941,6 +944,16 @@ mod tests {
             }
             .to_string(),
             "font file error in the file: `face` is missing"
+        );
+    }
+
+    #[test]
+    fn an_unknown_member_is_quoted_cut_short() {
+        let long = "x".repeat(100_000);
+        let short = format!("{}…", "x".repeat(64));
+        assert_eq!(
+            ErrorKind::UnknownMember { name: long }.to_string(),
+            format!("`{short}` is not a member it has")
         );
     }
 }

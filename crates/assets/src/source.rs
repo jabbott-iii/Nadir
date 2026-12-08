@@ -55,6 +55,12 @@ pub trait Source: Send + Sync {
 ///
 /// An asset path is lowercase, so on a system whose file names keep their
 /// case (Linux), only a lowercase file name is found.
+///
+/// It reads regular files alone, each up to [`Limits::default`]'s
+/// `max_decoded_bytes` (256 MiB), the most a pack's entry may store
+/// ([`PackSource`]): a directory, a FIFO (a named pipe, whose opening waits
+/// for a writer), a socket or a device in a file's place is refused before
+/// it is opened, and a larger file before it is read.
 #[derive(Clone, Debug)]
 pub struct LooseSource {
     root: PathBuf,
@@ -81,10 +87,81 @@ fn read_error(error: io::Error) -> AssetError {
     }
 }
 
+/// The most bytes a loose file may hold: the most a pack's entry may store,
+/// [`Limits::default`]'s `max_decoded_bytes`.
+fn max_loose_bytes() -> u64 {
+    // A `usize` fits in a `u64` on every target the engine builds for.
+    u64::try_from(Limits::default().max_decoded_bytes).unwrap_or(u64::MAX)
+}
+
+/// The regular file at `path`, opened for reading, with its metadata.
+///
+/// A path that is not a regular file is refused before it is opened: a
+/// directory as [`io::ErrorKind::IsADirectory`], anything else (a FIFO, a
+/// socket, a device) as [`io::ErrorKind::InvalidInput`]. Opening a FIFO
+/// waits for a writer, and a device such as `/dev/zero` never ends. What was
+/// opened is checked again, in case another program put something else
+/// there in between.
+fn open_regular(path: &Path) -> Result<(File, fs::Metadata), AssetError> {
+    let not_a_file = |metadata: &fs::Metadata| {
+        if metadata.is_dir() {
+            Some(AssetError::Read(io::ErrorKind::IsADirectory))
+        } else if metadata.is_file() {
+            None
+        } else {
+            Some(AssetError::Read(io::ErrorKind::InvalidInput))
+        }
+    };
+    if let Some(error) = not_a_file(&fs::metadata(path).map_err(read_error)?) {
+        return Err(error);
+    }
+    let file = File::open(path).map_err(read_error)?;
+    // What was opened, which another program may have put there since.
+    let metadata = file.metadata().map_err(read_error)?;
+    if let Some(error) = not_a_file(&metadata) {
+        return Err(error);
+    }
+    Ok((file, metadata))
+}
+
+/// The bytes of the regular file at `path`, of at most `max_bytes`.
+///
+/// A path that is not a regular file is refused before it is opened, as
+/// [`open_regular`] says. A file longer than `max_bytes` is
+/// [`io::ErrorKind::FileTooLarge`], before it is read, or as soon as more
+/// than `max_bytes` were read of one that grew.
+fn read_regular(path: &Path, max_bytes: u64) -> Result<Vec<u8>, AssetError> {
+    let too_large = AssetError::Read(io::ErrorKind::FileTooLarge);
+    let (file, metadata) = open_regular(path)?;
+    if metadata.len() > max_bytes {
+        return Err(too_large);
+    }
+    // At most `max_bytes`, which the length was checked against.
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    // One byte more than the most it may hold, in case it grew since.
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() > usize::try_from(max_bytes).unwrap_or(usize::MAX) {
+        return Err(too_large);
+    }
+    Ok(bytes)
+}
+
 impl Source for LooseSource {
-    /// Reads `root/path`. A directory there is [`AssetError::Read`].
+    /// Reads `root/path`, if it is a regular file of at most 256 MiB
+    /// ([`LooseSource`]).
+    ///
+    /// # Errors
+    ///
+    /// [`AssetError::NotFound`] if there is nothing there;
+    /// [`AssetError::Read`] if it cannot be read, with
+    /// [`io::ErrorKind::IsADirectory`] for a directory,
+    /// [`io::ErrorKind::InvalidInput`] for anything else that is not a
+    /// regular file (a FIFO, a socket, a device), and
+    /// [`io::ErrorKind::FileTooLarge`] for a file larger than 256 MiB.
     fn read(&self, path: &AssetPath) -> Result<Vec<u8>, AssetError> {
-        fs::read(self.root.join(path.as_str())).map_err(read_error)
+        read_regular(&self.root.join(path.as_str()), max_loose_bytes())
     }
 
     fn modified(&self, path: &AssetPath) -> Option<SystemTime> {
@@ -118,17 +195,24 @@ impl PackSource {
     /// Opens the pack at `path`, and reads its header and its table of
     /// contents.
     ///
+    /// It opens a regular file alone: a directory, a FIFO (a named pipe,
+    /// whose opening waits for a writer), a socket or a device at `path` is
+    /// refused before it is opened.
+    ///
     /// # Errors
     ///
-    /// [`AssetError::NotFound`] if there is no file at `path`;
-    /// [`AssetError::Read`] if it cannot be read; [`AssetError::Decode`],
+    /// [`AssetError::NotFound`] if there is nothing at `path`;
+    /// [`AssetError::Read`] if it cannot be read, with
+    /// [`io::ErrorKind::IsADirectory`] for a directory and
+    /// [`io::ErrorKind::InvalidInput`] for anything else that is not a
+    /// regular file (a FIFO, a socket, a device); [`AssetError::Decode`],
     /// with a [`CodecError::Kpak`](nadir_codec::CodecError::Kpak), if it is
     /// not a pack the game reads.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, AssetError> {
         let path = path.into();
         let limits = Limits::default();
-        let mut file = File::open(&path).map_err(read_error)?;
-        let size = file.metadata().map_err(read_error)?.len();
+        let (mut file, metadata) = open_regular(&path)?;
+        let size = metadata.len();
         // A file shorter than a header is the header's error.
         let mut start = Vec::with_capacity(kpak::HEADER_SIZE);
         (&mut file)
@@ -197,7 +281,10 @@ impl Source for PackSource {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::process::Command;
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::Duration;
 
     use nadir_codec::CodecError;
     use nadir_core::hash::{crc32, fnv1a64};
@@ -233,6 +320,99 @@ mod tests {
             source.read(&path("notes")),
             Err(AssetError::Read(_))
         ));
+        fs::remove_dir_all(&dir).expect("remove the test directory");
+    }
+
+    #[test]
+    fn a_loose_source_refuses_a_directory_in_a_file_s_place() {
+        let dir = root("directory");
+        fs::create_dir_all(dir.join("notes/hello.txt")).expect("make a folder");
+        let source = LooseSource::new(&dir);
+        assert_eq!(
+            source.read(&path("notes/hello.txt")),
+            Err(AssetError::Read(io::ErrorKind::IsADirectory))
+        );
+        fs::remove_dir_all(&dir).expect("remove the test directory");
+    }
+
+    /// A FIFO in a file's place is refused before it is opened: opening one
+    /// for reading waits until a program opens it for writing. `mkfifo`
+    /// makes it where the system has the command (Linux and macOS); where
+    /// it has not (Windows), there is nothing to check.
+    #[test]
+    fn a_loose_source_refuses_a_fifo_without_waiting_for_a_writer() {
+        let dir = root("fifo");
+        let fifo = dir.join("notes/pipe.txt");
+        let made = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success());
+        if made {
+            let source = LooseSource::new(&dir);
+            let (send, receive) = mpsc::channel();
+            thread::spawn(move || {
+                // Fails only once the test gave up waiting.
+                let _ = send.send(source.read(&path("notes/pipe.txt")));
+            });
+            match receive.recv_timeout(Duration::from_secs(10)) {
+                Ok(read) => assert_eq!(read, Err(AssetError::Read(io::ErrorKind::InvalidInput))),
+                Err(_) => {
+                    // A writer lets the waiting read go, so that the thread
+                    // ends with the test.
+                    drop(fs::OpenOptions::new().write(true).open(&fifo));
+                    panic!("the read waited for a writer");
+                }
+            }
+        }
+        fs::remove_dir_all(&dir).expect("remove the test directory");
+    }
+
+    #[test]
+    fn a_loose_source_refuses_a_file_larger_than_a_pack_s_entry_before_reading_it() {
+        assert_eq!(max_loose_bytes(), 256 * 1024 * 1024);
+        assert_eq!(
+            max_loose_bytes(),
+            u64::try_from(Limits::default().max_decoded_bytes).expect("a u64")
+        );
+        let dir = root("large");
+        // A sparse file: its length is set, and none of it is written, so it
+        // takes no room on the disk.
+        File::create(dir.join("notes/large.txt"))
+            .and_then(|file| file.set_len(max_loose_bytes() + 1))
+            .expect("make a file one byte larger than the most");
+        let source = LooseSource::new(&dir);
+        // Its length, should it be read, rather than its 256 MiB.
+        assert_eq!(
+            source
+                .read(&path("notes/large.txt"))
+                .map(|bytes| bytes.len()),
+            Err(AssetError::Read(io::ErrorKind::FileTooLarge))
+        );
+        fs::remove_dir_all(&dir).expect("remove the test directory");
+    }
+
+    #[test]
+    fn a_loose_file_may_hold_the_most_and_not_a_byte_more() {
+        let dir = root("most");
+        let file = |name: &str, len: usize| {
+            let file = dir.join("notes").join(name);
+            fs::write(&file, vec![7; len]).expect("write a file");
+            file
+        };
+        assert_eq!(read_regular(&file("16.txt", 16), 16), Ok(vec![7; 16]));
+        assert_eq!(
+            read_regular(&file("17.txt", 17), 16),
+            Err(AssetError::Read(io::ErrorKind::FileTooLarge))
+        );
+        assert_eq!(read_regular(&file("empty.txt", 0), 0), Ok(Vec::new()));
+        assert_eq!(
+            read_regular(&file("one.txt", 1), 0),
+            Err(AssetError::Read(io::ErrorKind::FileTooLarge))
+        );
+        assert_eq!(
+            read_regular(&dir.join("notes/missing.txt"), 16),
+            Err(AssetError::NotFound)
+        );
         fs::remove_dir_all(&dir).expect("remove the test directory");
     }
 
@@ -389,6 +569,47 @@ mod tests {
                 ..
             }))
         ));
+        fs::remove_dir_all(&dir).expect("remove the test directory");
+    }
+
+    #[test]
+    fn a_directory_in_the_pack_s_place_is_refused() {
+        let dir = root("pack_directory");
+        fs::create_dir_all(dir.join(PackSource::FILE_NAME)).expect("make a folder");
+        assert_eq!(
+            PackSource::open(dir.join(PackSource::FILE_NAME)).map(|_| ()),
+            Err(AssetError::Read(io::ErrorKind::IsADirectory))
+        );
+        fs::remove_dir_all(&dir).expect("remove the test directory");
+    }
+
+    /// A FIFO in the pack's place is refused before it is opened, as a
+    /// loose file's is ([`a_loose_source_refuses_a_fifo_without_waiting_for_a_writer`]).
+    #[test]
+    fn a_fifo_in_the_pack_s_place_is_refused_without_waiting_for_a_writer() {
+        let dir = root("pack_fifo");
+        let fifo = dir.join(PackSource::FILE_NAME);
+        let made = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success());
+        if made {
+            let (send, receive) = mpsc::channel();
+            let opened = fifo.clone();
+            thread::spawn(move || {
+                // Fails only once the test gave up waiting.
+                let _ = send.send(PackSource::open(opened).map(|_| ()));
+            });
+            match receive.recv_timeout(Duration::from_secs(10)) {
+                Ok(open) => assert_eq!(open, Err(AssetError::Read(io::ErrorKind::InvalidInput))),
+                Err(_) => {
+                    // A writer lets the waiting open go, so that the thread
+                    // ends with the test.
+                    drop(fs::OpenOptions::new().write(true).open(&fifo));
+                    panic!("opening the pack waited for a writer");
+                }
+            }
+        }
         fs::remove_dir_all(&dir).expect("remove the test directory");
     }
 

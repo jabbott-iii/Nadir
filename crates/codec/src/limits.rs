@@ -43,15 +43,19 @@ pub struct Limits {
     /// size they are decoded to; the resampler's output takes 4 bytes a
     /// sample.
     ///
+    /// JSON and KBJ count the tree of values they build (ADR-0100): the
+    /// size of a [`Value`](crate::json::Value), 32 bytes, for the top value
+    /// and each item of an array; the size of a `(String, Value)`, 56
+    /// bytes, for each member of an object; and the bytes of each string,
+    /// keys included. A value takes 32 or more times the bytes it is read
+    /// from in KBJ, so this is a tighter bound on a KBJ file than on its
+    /// length.
+    ///
     /// It bounds the output. A decoder may hold more while it works: the
     /// PNG decoder keeps the inflated image data beside the pixels, up to
     /// 2.25 times their size, and a copy of the compressed image data when
-    /// it is split over several chunks.
-    ///
-    /// JSON and KBJ do not count the values they make against it: their
-    /// trees are bounded only by `max_depth`, `max_string_bytes` and
-    /// `max_entries`, and a value can take 32 or more times the bytes it
-    /// was read from.
+    /// it is split over several chunks; and JSON's and KBJ's lists grow by
+    /// doubling, so their buffers may hold as much again in spare room.
     ///
     /// It also bounds sizes that some readers are given: a pack file's table
     /// of contents and the stored size of each entry, and the payload of a

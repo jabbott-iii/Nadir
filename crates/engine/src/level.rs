@@ -33,6 +33,7 @@ use nadir_render::{
 use nadir_scene::level::{Level, LevelFile};
 use nadir_scene::{PrefabError, PrefabLibrary, SaveId, TypeRegistry, Value};
 
+use crate::quote::quoted;
 use crate::{ClipError, Clips, CollisionLayers, Collisions, Sprite, Transform, loading_context};
 
 /// The level the world holds, if any: what [`load_level`] made of it. A
@@ -141,6 +142,9 @@ impl CurrentLevel {
 /// Why a level could not be loaded. The previous level is gone then, and
 /// nothing of the new one is in the world but the prefabs it read, which
 /// the [`PrefabLibrary`] keeps.
+///
+/// Its text quotes each name and path by its first 64 characters, then
+/// `…` if it has more: a level file's strings can each be 1 MiB.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum LevelError {
@@ -192,23 +196,33 @@ impl fmt::Display for LevelError {
         match self {
             Self::BadName { name } => write!(
                 f,
-                "`{name}` is not a level's name: lowercase letters, digits and `_`"
+                "`{}` is not a level's name: lowercase letters, digits and `_`",
+                quoted(name)
             ),
-            Self::Load { path, error } => write!(f, "`{path}` could not be loaded: {error}"),
+            Self::Load { path, error } => {
+                write!(f, "`{}` could not be loaded: {error}", quoted(path))
+            }
             Self::Tileset {
                 atlas,
                 sprite,
                 reason,
             } => write!(
                 f,
-                "the tile set `{sprite}` of `{atlas}` is not the level's: {reason}"
+                "the tile set `{}` of `{}` is not the level's: {reason}",
+                quoted(sprite),
+                quoted(atlas)
             ),
             Self::Clips { atlas, error } => {
-                write!(f, "the clips of `{atlas}` could not be added: {error}")
+                write!(
+                    f,
+                    "the clips of `{}` could not be added: {error}",
+                    quoted(atlas)
+                )
             }
             Self::UnknownLayer { name } => write!(
                 f,
-                "the level's grid is on the collision layer `{name}`, which the game has not named"
+                "the level's grid is on the collision layer `{}`, which the game has not named",
+                quoted(name)
             ),
             Self::Prefab(error) => write!(f, "{error}"),
         }
@@ -1055,6 +1069,62 @@ pub(crate) mod tests {
         assert_eq!(
             app.world().resource::<Clips>().find("tiles/flame/burn"),
             burn
+        );
+    }
+
+    #[test]
+    fn a_level_error_quotes_each_name_and_path_by_its_first_64_characters() {
+        // A level file's string may be 1 MiB; 100 characters show the cut.
+        let long = "x".repeat(100);
+        let cut = format!("{}…", "x".repeat(64));
+        let cases = [
+            (
+                LevelError::BadName { name: long.clone() },
+                format!("`{cut}` is not a level's name: lowercase letters, digits and `_`"),
+            ),
+            (
+                LevelError::Load {
+                    path: long.clone(),
+                    error: AssetError::NotFound,
+                },
+                format!("`{cut}` could not be loaded: no such file"),
+            ),
+            (
+                LevelError::Tileset {
+                    atlas: long.clone(),
+                    sprite: long.clone(),
+                    reason: "the sprite is not a tile set",
+                },
+                format!(
+                    "the tile set `{cut}` of `{cut}` is not the level's: the sprite is not a tile set"
+                ),
+            ),
+            (
+                LevelError::Clips {
+                    atlas: long.clone(),
+                    error: ClipError::NameTaken(long.clone()),
+                },
+                format!(
+                    "the clips of `{cut}` could not be added: there is a clip named `{cut}` already"
+                ),
+            ),
+            (
+                LevelError::UnknownLayer { name: long.clone() },
+                format!(
+                    "the level's grid is on the collision layer `{cut}`, which the game has not named"
+                ),
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
+        // 64 characters are quoted whole.
+        let most = "x".repeat(64);
+        assert_eq!(
+            LevelError::UnknownLayer { name: most.clone() }.to_string(),
+            format!(
+                "the level's grid is on the collision layer `{most}`, which the game has not named"
+            )
         );
     }
 

@@ -20,10 +20,11 @@
 //!
 //! [`install`] sets the panic hook and the crash dump handler, once in a
 //! process, and [`App::run`] calls it first. The hook writes a report for
-//! every panic, on any thread, and the handler a dump, and each names its
-//! file in `unseen.txt` beside it; [`tell_of_unseen`] tells the player of
-//! those on the next launch. A panic that ends `App::run` is told of by
-//! [`run_reporting`] once the window has closed.
+//! each of the process's first [`MOST_REPORTS`] panics, on any thread, and
+//! the handler a dump, and each names its file in `unseen.txt` beside it;
+//! [`tell_of_unseen`] tells the player of those on the next launch. A panic
+//! that ends `App::run` is told of by [`run_reporting`] once the window has
+//! closed.
 //!
 //! [`App::run`]: crate::App::run
 
@@ -35,6 +36,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError, TryLockError};
 use std::thread;
 use std::time::SystemTime;
@@ -42,11 +44,11 @@ use std::time::SystemTime;
 use nadir_core::civil::DateTime;
 use nadir_core::log::{self, error, warn};
 use nadir_platform::{
-    CrashDump, os_description, program_load_address, set_crash_dump_handler, show_error_dialog,
-    show_error_dialog_with_folder, user_dirs,
+    CrashDump, UserDirs, os_description, program_load_address, set_crash_dump_handler,
+    show_error_dialog, show_error_dialog_with_folder, user_dirs,
 };
 
-use crate::Config;
+use crate::{Config, regular_file};
 
 /// The folder of the crash reports, in the game's data folder.
 pub(crate) const FOLDER: &str = "crashes";
@@ -63,6 +65,23 @@ const DUMP: &str = "dmp";
 
 /// How many of the log's last records a report holds.
 const LOG_RECORDS: usize = 200;
+
+/// The most bytes of the panic's message, and of each of the log's records,
+/// that a report holds, before the `…` that says the rest was cut: a
+/// record can quote a file, and is as long as its quote. The 200 records
+/// then take about 820 KB at most, so a report stays under about 1 MB,
+/// unless its backtrace, which is not cut, is longer than usual.
+const MOST_RECORD_BYTES: usize = 4 * 1024;
+
+/// The most panics of one process that get a report. A run that panics
+/// again and again, as an asset worker does for each asset whose decoding
+/// panics, mostly repeats itself, and the first reports hold what the rest
+/// would. Eight leave room for the panics of several threads, such as a
+/// worker's, the audio thread's and the one that ends `App::run`, and keep
+/// a run's reports to about 8 MB, each under about 1 MB
+/// ([`MOST_RECORD_BYTES`]). A later panic gets no report, and the first of
+/// them logs one line that says so.
+const MOST_REPORTS: u32 = 8;
 
 /// The most read of [`UNSEEN`], from its end: a name is about 25 bytes, so
 /// some 2,600 names.
@@ -85,6 +104,10 @@ static CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
 /// Sets the panic hook and the crash dump handler once in the process.
 static HOOK: Once = Once::new();
 
+/// How many panics the hook has taken in this process, those past
+/// [`MOST_REPORTS`] too ([`count_panic`]).
+static PANICS: AtomicU32 = AtomicU32::new(0);
+
 thread_local! {
     /// The report of this thread's last panic: where it was written, or
     /// why it was not.
@@ -105,24 +128,74 @@ struct Context {
     program: String,
     /// The GPU, once the device is made ([`set_gpu`]).
     gpu: String,
+    /// The player's folders, each with the placeholder a report shows in
+    /// its place, the longest first ([`private_folders`]).
+    private: Vec<(String, &'static str)>,
 }
 
-/// Starts writing a crash report for each panic, into the `crashes` folder
-/// of the data folder of `config`'s game, and keeps the panic hook that was
-/// set before, which runs first; and, on Windows, a crash dump for a crash
-/// that no panic reports. A second call keeps the hook and the handler, and
+/// Starts writing a crash report for each of the process's first
+/// [`MOST_REPORTS`] panics, into the `crashes` folder of the data folder of
+/// `config`'s game, and keeps the panic hook that was set before, which
+/// runs first; and, on Windows, a crash dump for a crash that no panic
+/// reports. A second call keeps the hook and the handler, and
 /// changes the game they report.
 pub(crate) fn install(config: &Config) {
-    let folder = user_dirs(&config.studio, &config.game)
+    let dirs = user_dirs(&config.studio, &config.game);
+    let folder = dirs
+        .as_ref()
         .map(|dirs| dirs.data.join(FOLDER))
-        .map_err(|error| error.to_string());
+        .map_err(ToString::to_string);
     install_context(Context {
         folder,
         game: format!("{}, by {}", config.game, config.studio),
         os: os_description(),
         program: this_program(),
         gpu: "not known: there was no GPU device yet".to_string(),
+        private: private_folders(dirs.as_ref().ok(), env::home_dir().as_deref()),
     });
+}
+
+/// The folders whose paths hold the player's user name
+/// (`/home/<name>/.local/share/<game>`, `C:\Users\<name>\AppData\...`), each
+/// with the placeholder a report shows in its place: the game's data
+/// folder `<data>`, its logs folder `<logs>`, its config folder `<config>`
+/// ([`user_dirs`]), and the home folder `<home>`. The longest come first,
+/// so that a folder inside another is replaced whole; a folder that is
+/// another's too is kept once, and an empty one or a root (`/`, `C:\`),
+/// which would hide every path, not at all.
+fn private_folders(dirs: Option<&UserDirs>, home: Option<&Path>) -> Vec<(String, &'static str)> {
+    let named = dirs
+        .into_iter()
+        .flat_map(|dirs| {
+            [
+                (dirs.data.as_path(), "<data>"),
+                (dirs.logs.as_path(), "<logs>"),
+                (dirs.config.as_path(), "<config>"),
+            ]
+        })
+        .chain(home.map(|home| (home, "<home>")));
+    let mut private: Vec<(String, &'static str)> = Vec::new();
+    for (folder, placeholder) in named {
+        let shown = folder.display().to_string();
+        if folder.file_name().is_some() && !private.iter().any(|(kept, _)| *kept == shown) {
+            private.push((shown, placeholder));
+        }
+    }
+    // Stable: of two as long, the first named stays first.
+    private.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.len()));
+    private
+}
+
+/// `text` with each of the `private` folders' paths, as `Path::display`
+/// shows them, replaced by its placeholder, in their order.
+fn without_private(text: &str, private: &[(String, &'static str)]) -> String {
+    let mut text = text.to_string();
+    for (folder, placeholder) in private {
+        if text.contains(folder.as_str()) {
+            text = text.replace(folder.as_str(), placeholder);
+        }
+    }
+    text
 }
 
 /// What a report says of this program ([`describe_program`]).
@@ -252,9 +325,29 @@ fn panic_notice() -> String {
 }
 
 /// The panic hook's work: writes the report of `info`, names it in
-/// [`UNSEEN`], and logs where it is.
+/// [`UNSEEN`], and logs where it is; or, past the process's first
+/// [`MOST_REPORTS`] panics, writes none, and at the first panic past them
+/// logs one line that says so.
 fn report(info: &PanicHookInfo<'_>) {
     let now = SystemTime::now();
+    let before = count_panic(&PANICS);
+    if before >= MOST_REPORTS {
+        let why =
+            format!("this run reported {MOST_REPORTS} panics before it, the most one run reports");
+        if before == MOST_REPORTS {
+            let location = info.location().map_or_else(
+                || "an unknown place".to_string(),
+                |location| location.to_string(),
+            );
+            error!(
+                "the game panicked at {location}, and its crash report was not written: {why}; \
+                 no later panic of the run gets one either"
+            );
+        }
+        // A thread that is ending has no locals left: it has nobody to tell.
+        let _ = LAST_REPORT.try_with(|last| *last.borrow_mut() = Some(Err(why)));
+        return;
+    }
     let Some(context) = lock().clone() else {
         return;
     };
@@ -277,6 +370,16 @@ fn report(info: &PanicHookInfo<'_>) {
     let _ = LAST_REPORT.try_with(|last| *last.borrow_mut() = Some(written));
 }
 
+/// How many panics `count` counted before this one, which it counts too, up
+/// to `u32::MAX`.
+fn count_panic(count: &AtomicU32) -> u32 {
+    // Each panic needs a number of its own, which any ordering gives: no
+    // other memory is handed from one panic's thread to another's by it.
+    count.update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        n.saturating_add(1)
+    })
+}
+
 /// The context, whatever a panic did while it was held: nothing here
 /// leaves it half changed.
 fn lock() -> MutexGuard<'static, Option<Context>> {
@@ -297,7 +400,7 @@ struct Report {
 
 impl Report {
     /// The report of `info`, with the backtrace of the thread now and the
-    /// log's last records.
+    /// log's last records, as it is written ([`Report::for_writing`]).
     fn new(info: &PanicHookInfo<'_>, context: Context, now: SystemTime) -> Self {
         let thread = thread::current();
         Self {
@@ -317,6 +420,39 @@ impl Report {
             backtrace: format!("{:#}", Backtrace::force_capture()),
             log: log::tail(LOG_RECORDS),
         }
+        .for_writing()
+    }
+
+    /// The report as it is written: without the player's folders
+    /// ([`Report::without_private`]), then with its panic's message and each
+    /// of its log's records cut ([`cut_long`]).
+    ///
+    /// The cut comes after the placeholders: a cut can split a folder's
+    /// path, which then no longer matches the folder and would show a part
+    /// of the player's user name, while a cut after them only takes text
+    /// away. The placeholders cost a pass over each whole record, which
+    /// [`log::tail`] has copied whole already.
+    fn for_writing(self) -> Self {
+        let mut report = self.without_private();
+        cut_long(&mut report.message);
+        for record in &mut report.log {
+            cut_long(record);
+        }
+        report
+    }
+
+    /// The report with the paths of the player's folders in its panic's
+    /// message and its log's records replaced by placeholders
+    /// ([`private_folders`]): records of the log file, the saves, the
+    /// settings and the last crash's report name them, and they hold the
+    /// player's user name, which a report leaves out, as its `Program:`
+    /// line does.
+    fn without_private(mut self) -> Self {
+        self.message = without_private(&self.message, &self.context.private);
+        for record in &mut self.log {
+            *record = without_private(record, &self.context.private);
+        }
+        self
     }
 }
 
@@ -333,6 +469,16 @@ impl fmt::Display for Report {
             writeln!(f, "{record}")?;
         }
         Ok(())
+    }
+}
+
+/// Cuts `text` to its first [`MOST_RECORD_BYTES`] bytes, or fewer, so that
+/// no character is split, and adds `…`; leaves it whole if it holds no
+/// more.
+fn cut_long(text: &mut String) {
+    if text.len() > MOST_RECORD_BYTES {
+        text.truncate(text.floor_char_boundary(MOST_RECORD_BYTES));
+        text.push('…');
     }
 }
 
@@ -507,9 +653,11 @@ fn create_named(folder: &Path, stamp: &str, extension: &str) -> io::Result<(File
 /// The reports and dumps named in [`UNSEEN`] in `folder` that are still
 /// there, oldest first, or `None` if the file is not there. A line that is
 /// not a report's or a dump's name in the folder is skipped, and so are the
-/// oldest names of a list longer than [`MAX_UNSEEN_BYTES`].
+/// oldest names of a list longer than [`MAX_UNSEEN_BYTES`]. What is there
+/// but is not a regular file, such as a folder or a FIFO, is an error,
+/// before it is opened ([`regular_file::open`]).
 fn read_unseen(folder: &Path) -> io::Result<Option<Vec<PathBuf>>> {
-    let mut file = match File::open(folder.join(UNSEEN)) {
+    let mut file = match regular_file::open(&folder.join(UNSEEN)) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -583,6 +731,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
+    use crate::regular_file::tests::{make_fifo, within_a_while};
 
     /// Set in the child process of [`a_panic_writes_a_complete_report`]: the
     /// folder its reports go to.
@@ -599,6 +748,15 @@ mod tests {
     /// The full name of [`a_native_crash_writes_a_dump_on_windows`], for the
     /// child to run alone.
     const DUMP_CHILD_TEST: &str = "crash::tests::a_native_crash_writes_a_dump_on_windows";
+
+    /// Set in the child process of
+    /// [`a_run_reports_its_first_panics_and_no_more`]: the folder its
+    /// reports go to.
+    const MOST_CHILD: &str = "NADIR_CRASH_MOST_TEST_FOLDER";
+
+    /// The full name of [`a_run_reports_its_first_panics_and_no_more`], for
+    /// the child to run alone.
+    const MOST_CHILD_TEST: &str = "crash::tests::a_run_reports_its_first_panics_and_no_more";
 
     /// Windows's `STATUS_STACK_OVERFLOW`, the exit code of a process that a
     /// stack overflow ended (`ntstatus.h`).
@@ -627,6 +785,8 @@ mod tests {
             os: os_description(),
             program: this_program(),
             gpu: "not known: there was no GPU device yet".to_string(),
+            // The test's folder stands for the player's data folder.
+            private: vec![(folder.display().to_string(), "<data>")],
         }
     }
 
@@ -656,6 +816,7 @@ mod tests {
                 os: "Pop!_OS 24.04 LTS (Linux 7.2.15-generic, x86_64)".to_string(),
                 program: "sandbox, x86_64-linux, loaded at 0x5e48d247c000".to_string(),
                 gpu: "llvmpipe, by Mesa; OpenGL 4.5".to_string(),
+                private: Vec::new(),
             },
             time: DateTime::from_system_time(time()),
             thread: "main".to_string(),
@@ -712,6 +873,244 @@ mod tests {
                 "The log's last records: the log's, before this one."
             )
         );
+    }
+
+    /// The folders of a player named `ada` on Linux, with no `XDG_`
+    /// variables set.
+    fn linux_dirs() -> UserDirs {
+        UserDirs {
+            config: PathBuf::from("/home/ada/.config/Sandbox"),
+            data: PathBuf::from("/home/ada/.local/share/Sandbox"),
+            logs: PathBuf::from("/home/ada/.local/share/Sandbox"),
+        }
+    }
+
+    #[test]
+    fn the_player_s_folders_come_longest_first_each_once_and_no_root() {
+        assert_eq!(
+            private_folders(Some(&linux_dirs()), Some(Path::new("/home/ada"))),
+            [
+                ("/home/ada/.local/share/Sandbox".to_string(), "<data>"),
+                ("/home/ada/.config/Sandbox".to_string(), "<config>"),
+                ("/home/ada".to_string(), "<home>"),
+            ]
+        );
+        // macOS: the settings are kept with the data, the logs apart.
+        let mac = UserDirs {
+            config: PathBuf::from("/Users/ada/Library/Application Support/Sandbox"),
+            data: PathBuf::from("/Users/ada/Library/Application Support/Sandbox"),
+            logs: PathBuf::from("/Users/ada/Library/Logs/Sandbox"),
+        };
+        assert_eq!(
+            private_folders(Some(&mac), Some(Path::new("/Users/ada"))),
+            [
+                (
+                    "/Users/ada/Library/Application Support/Sandbox".to_string(),
+                    "<data>"
+                ),
+                ("/Users/ada/Library/Logs/Sandbox".to_string(), "<logs>"),
+                ("/Users/ada".to_string(), "<home>"),
+            ]
+        );
+        // A folder inside another comes first, to show by its own
+        // placeholder: `XDG_CONFIG_HOME` inside the data folder, say.
+        let nested = UserDirs {
+            config: PathBuf::from("/home/ada/games/cfg/Sandbox"),
+            data: PathBuf::from("/home/ada/games"),
+            logs: PathBuf::from("/home/ada/games"),
+        };
+        let private = private_folders(Some(&nested), Some(Path::new("/home/ada")));
+        assert_eq!(
+            private,
+            [
+                ("/home/ada/games/cfg/Sandbox".to_string(), "<config>"),
+                ("/home/ada/games".to_string(), "<data>"),
+                ("/home/ada".to_string(), "<home>"),
+            ]
+        );
+        assert_eq!(
+            without_private("/home/ada/games/cfg/Sandbox/settings.jsonc", &private),
+            "<config>/settings.jsonc"
+        );
+        // A root or an empty home would hide every path; no folders, none.
+        for home in ["/", ""] {
+            assert_eq!(
+                private_folders(Some(&linux_dirs()), Some(Path::new(home))).len(),
+                2,
+                "{home:?}"
+            );
+        }
+        assert_eq!(
+            private_folders(None, Some(Path::new("/home/ada"))),
+            [("/home/ada".to_string(), "<home>")]
+        );
+        assert_eq!(private_folders(None, None), []);
+    }
+
+    /// A report's log holds the records that name the player's folders, as
+    /// the engine writes them: the log file's, the last crash's notice, a
+    /// save's and the settings'; and the game's own, from its folder in the
+    /// home folder. None of them names the player.
+    #[test]
+    fn a_report_shows_the_player_s_folders_by_placeholders() {
+        let dirs = linux_dirs();
+        // Joined with `/` as on Linux, whatever system runs the test.
+        let (data, config) = (dirs.data.display(), dirs.config.display());
+        let unseen = unseen_notice(&[PathBuf::from(format!(
+            "{data}/crashes/2026-11-19_12-34-56.txt"
+        ))])
+        .expect("a notice");
+        let records = [
+            format!("logging to {}/nadir.log", dirs.logs.display()),
+            format!("WARN  nadir::crash: {unseen}"),
+            format!("INFO  nadir::saves: saved the slot `slot1` in {data}/saves/slot1.ksav"),
+            format!("INFO  nadir::settings: no settings file at {config}/settings.jsonc yet"),
+            "ERROR nadir::pack: /home/ada/Games/Sandbox/assets/game.kpak cannot be read"
+                .to_string(),
+        ];
+        let report = Report {
+            context: Context {
+                folder: Ok(dirs.data.join(FOLDER)),
+                game: "Sandbox, by Nadir".to_string(),
+                os: "Pop!_OS 24.04 LTS (Linux 7.2.15-generic, x86_64)".to_string(),
+                program: "sandbox, x86_64-linux, loaded at 0x5e48d247c000".to_string(),
+                gpu: "llvmpipe, by Mesa; OpenGL 4.5".to_string(),
+                private: private_folders(Some(&dirs), Some(Path::new("/home/ada"))),
+            },
+            time: DateTime::from_system_time(time()),
+            thread: "main".to_string(),
+            location: "src/main.rs:12:5".to_string(),
+            message: "cannot read /home/ada/.config/Sandbox/keys.txt".to_string(),
+            backtrace: "   0: main\n".to_string(),
+            log: records.to_vec(),
+        }
+        .without_private();
+        assert_eq!(
+            report.log,
+            [
+                "logging to <data>/nadir.log",
+                "WARN  nadir::crash: The game crashed the last time it ran. Its crash report is \
+                 <data>/crashes/2026-11-19_12-34-56.txt.",
+                "INFO  nadir::saves: saved the slot `slot1` in <data>/saves/slot1.ksav",
+                "INFO  nadir::settings: no settings file at <config>/settings.jsonc yet",
+                "ERROR nadir::pack: <home>/Games/Sandbox/assets/game.kpak cannot be read",
+            ]
+        );
+        assert_eq!(report.message, "cannot read <config>/keys.txt");
+        let written = report.to_string();
+        assert!(!written.contains("ada"), "{written}");
+        assert!(written.ends_with("cannot be read\n"), "{written}");
+
+        // On Windows, the same in its own paths.
+        let windows = UserDirs {
+            config: PathBuf::from(r"C:\Users\ada\AppData\Roaming\Studio\Sandbox"),
+            data: PathBuf::from(r"C:\Users\ada\AppData\Local\Studio\Sandbox"),
+            logs: PathBuf::from(r"C:\Users\ada\AppData\Local\Studio\Sandbox"),
+        };
+        let private = private_folders(Some(&windows), Some(Path::new(r"C:\Users\ada")));
+        for (record, shown) in [
+            (
+                r"logging to C:\Users\ada\AppData\Local\Studio\Sandbox\nadir.log",
+                r"logging to <data>\nadir.log",
+            ),
+            (
+                r"no settings file at C:\Users\ada\AppData\Roaming\Studio\Sandbox\settings.jsonc",
+                r"no settings file at <config>\settings.jsonc",
+            ),
+            (
+                r"C:\Users\ada\Games\Sandbox\assets\game.kpak cannot be read",
+                r"<home>\Games\Sandbox\assets\game.kpak cannot be read",
+            ),
+        ] {
+            assert_eq!(without_private(record, &private), shown);
+        }
+    }
+
+    /// A report of `log`, whose message is `message`, made as the hook makes
+    /// one, for the player `ada` of [`linux_dirs`].
+    fn report_for_writing(message: String, log: Vec<String>) -> Report {
+        Report {
+            context: Context {
+                folder: Err("no folder".to_string()),
+                game: "Sandbox, by Nadir".to_string(),
+                os: "Pop!_OS 24.04 LTS (Linux 7.2.15-generic, x86_64)".to_string(),
+                program: "sandbox, x86_64-linux, loaded at 0x5e48d247c000".to_string(),
+                gpu: "llvmpipe, by Mesa; OpenGL 4.5".to_string(),
+                private: private_folders(Some(&linux_dirs()), Some(Path::new("/home/ada"))),
+            },
+            time: DateTime::from_system_time(time()),
+            thread: "main".to_string(),
+            location: "src/main.rs:12:5".to_string(),
+            message,
+            backtrace: "   0: main\n".to_string(),
+            log,
+        }
+        .for_writing()
+    }
+
+    /// The message and each record are cut to 4 KiB, never in a character,
+    /// after the player's folders are replaced: cut first, the save's path
+    /// across the cut would keep `/home/ad`, a part of the player's name.
+    #[test]
+    fn a_report_cuts_its_message_and_each_record_after_the_placeholders() {
+        assert_eq!(MOST_RECORD_BYTES, 4096);
+        let most = MOST_RECORD_BYTES;
+        // `é` is two bytes, after the one of `a`: the cut at 4,096 bytes
+        // falls in the middle of the 2,048th, which goes whole.
+        let message = format!("a{}", "é".repeat(most));
+        let data = linux_dirs().data.display().to_string();
+        let across = format!("{}{data}/saves/slot1.ksav", "x".repeat(most - 8));
+        let report = report_for_writing(
+            message,
+            vec![
+                "w".repeat(most),
+                "l".repeat(most + 1),
+                across,
+                "short".to_string(),
+            ],
+        );
+        assert_eq!(report.message, format!("a{}…", "é".repeat(2047)));
+        assert_eq!(report.message.len(), 4095 + "…".len());
+        assert_eq!(
+            report.log,
+            [
+                "w".repeat(most),
+                format!("{}…", "l".repeat(most)),
+                format!("{}<data>/s…", "x".repeat(most - 8)),
+                "short".to_string(),
+            ]
+        );
+        let written = report.to_string();
+        assert!(!written.contains("/home/ad"), "{written}");
+    }
+
+    /// The log's last 200 records, each twice as long as a report keeps,
+    /// and a message as long, make a report of under 1 MiB.
+    #[test]
+    fn a_report_of_long_records_stays_under_1_mib() {
+        let long = "r".repeat(2 * MOST_RECORD_BYTES);
+        let report = report_for_writing(long.clone(), vec![long; LOG_RECORDS]);
+        let written = report.to_string();
+        assert!(written.len() < 1024 * 1024, "{} bytes", written.len());
+        let cut = format!("{}…", "r".repeat(MOST_RECORD_BYTES));
+        assert_eq!(
+            written.lines().filter(|line| *line == cut).count(),
+            LOG_RECORDS + 1
+        );
+    }
+
+    #[test]
+    fn a_panic_is_counted_and_the_count_stops_at_its_most() {
+        let count = AtomicU32::new(0);
+        assert_eq!(
+            [(); 3].map(|()| count_panic(&count)),
+            [0, 1, 2],
+            "each panic, the number of those before it"
+        );
+        let count = AtomicU32::new(u32::MAX - 1);
+        assert_eq!(count_panic(&count), u32::MAX - 1);
+        assert_eq!(count_panic(&count), u32::MAX);
+        assert_eq!(count_panic(&count), u32::MAX, "never back to 0");
     }
 
     #[test]
@@ -853,6 +1252,36 @@ mod tests {
         fs::remove_dir_all(&root).expect("remove the test folder");
     }
 
+    /// A FIFO in the list's place is refused before it is opened, without
+    /// waiting for a writer: no notice, and the FIFO stays. A folder there
+    /// is refused too.
+    #[test]
+    fn a_list_that_is_not_a_regular_file_is_not_read() {
+        let root = test_folder("unseen-other");
+        let folder = root.join("crashes");
+        fs::create_dir_all(&folder).expect("make the folder");
+        let list = folder.join(UNSEEN);
+        if make_fifo(&list) {
+            let read = folder.clone();
+            let error =
+                within_a_while(&list, move || read_unseen(&read)).expect_err("not a regular file");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(error.to_string(), "it is not a regular file");
+            let read = folder.clone();
+            assert_eq!(within_a_while(&list, move || take_unseen(&read)), None);
+            let kept = fs::symlink_metadata(&list).expect("the FIFO stays");
+            assert!(!kept.is_file() && !kept.is_dir(), "{kept:?}");
+            fs::remove_file(&list).expect("remove the FIFO");
+        }
+        fs::create_dir_all(&list).expect("a folder where the list goes");
+        let error = read_unseen(&folder).expect_err("a folder");
+        assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
+        assert_eq!(error.to_string(), "it is a folder, not a file");
+        assert_eq!(take_unseen(&folder), None);
+        assert!(list.is_dir());
+        fs::remove_dir_all(&root).expect("remove the test folder");
+    }
+
     #[test]
     fn the_notice_names_the_latest_report() {
         assert_eq!(unseen_notice(&[]), None);
@@ -969,6 +1398,7 @@ mod tests {
             os: "Windows 11 (10.0.26100, x86_64)".to_string(),
             program: "sandbox.exe, x86_64-windows, loaded at 0x7ff6a1b20000".to_string(),
             gpu: "NVIDIA GeForce RTX 3070, by NVIDIA Corporation; OpenGL 4.6".to_string(),
+            private: Vec::new(),
         };
         assert_eq!(
             dump_comment(&context, time()),
@@ -1087,6 +1517,19 @@ mod tests {
             "{}",
             reports[1]
         );
+        // There, the first report's path shows the data folder, which the
+        // test's folder stands for, by its placeholder; no report names
+        // the folder.
+        let first = format!(
+            "the game panicked; its crash report is <data>{}{}\n",
+            std::path::MAIN_SEPARATOR,
+            names[0]
+        );
+        assert!(reports[1].contains(&first), "{first:?} in:\n{}", reports[1]);
+        let shown = folder.display().to_string();
+        for report in &reports {
+            assert!(!report.contains(&shown), "{shown} in:\n{report}");
+        }
         // The hook set before ran first, every time: at the first panic
         // there was no list yet.
         assert_eq!(
@@ -1118,6 +1561,129 @@ mod tests {
             Some(names.iter().map(|name| folder.join(name)).collect())
         );
         fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
+
+    /// The hook counts the panics of its process, so they are counted in a
+    /// child process, which runs this test alone with [`MOST_CHILD`] set:
+    /// there it panics [`MOST_REPORTS`] times and twice more, each panic
+    /// caught, the first with a message, and after a log record, longer
+    /// than a report keeps.
+    #[test]
+    fn a_run_reports_its_first_panics_and_no_more() {
+        if let Some(folder) = env::var_os(MOST_CHILD) {
+            panic_past_the_most_in_child(Path::new(&folder));
+            return;
+        }
+        assert_eq!(MOST_REPORTS, 8);
+        let folder = test_folder("most");
+        let output = Command::new(env::current_exe().expect("the test binary"))
+            .args([
+                MOST_CHILD_TEST,
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(MOST_CHILD, &folder)
+            .env("RUST_LIB_BACKTRACE", "0")
+            .output()
+            .expect("run the child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+
+        // The first 8 panics' reports, in their order, and no others.
+        let unseen = read(&folder.join(UNSEEN));
+        let names: Vec<&str> = unseen.lines().collect();
+        assert_eq!(names.len(), 8, "{unseen}");
+        let mut written: Vec<String> = fs::read_dir(&folder)
+            .expect("the folder")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| is_report_name(name))
+            .collect();
+        written.sort();
+        let mut listed: Vec<String> = names.iter().map(ToString::to_string).collect();
+        listed.sort();
+        assert_eq!(written, listed);
+        let reports: Vec<String> = names.iter().map(|name| read(&folder.join(name))).collect();
+        let most = MOST_RECORD_BYTES;
+        let first = format!(":\n{}…\n\nBacktrace:\n", "m".repeat(most));
+        assert!(reports[0].contains(&first), "{first:?} in:\n{}", reports[0]);
+        for (n, report) in reports.iter().enumerate().skip(1) {
+            let message = format!(":\npanic {n}\n\nBacktrace:\n");
+            assert!(report.contains(&message), "{message:?} in:\n{report}");
+        }
+        // The long record, cut in the log's part of each report.
+        for report in &reports {
+            let (_, log) = report
+                .split_once("\n\nThe log's last ")
+                .unwrap_or_else(|| panic!("no log in:\n{report}"));
+            let cut = log
+                .lines()
+                .filter(|line| line.ends_with("r…"))
+                .collect::<Vec<_>>();
+            assert_eq!(cut.len(), 1, "{log}");
+            assert_eq!(cut[0].len(), most + "…".len());
+            assert!(
+                log.lines().all(|line| line.len() <= most + "…".len()),
+                "{log}"
+            );
+        }
+
+        // Each of the 8 logged where its report is; the ninth logged one
+        // line, that it and later panics get none; the tenth, nothing.
+        let hook = read(&folder.join("hook.out"));
+        let records: Vec<&str> = hook.lines().collect();
+        assert_eq!(records.len(), 9, "{hook}");
+        for (record, name) in records.iter().zip(&names) {
+            let path = folder.join(name);
+            let logged = format!("the game panicked; its crash report is {}", path.display());
+            assert!(record.ends_with(&logged), "{logged:?} in:\n{hook}");
+        }
+        assert!(
+            records[8].contains(&format!("the game panicked at {}:", file!())),
+            "{hook}"
+        );
+        assert!(
+            records[8].ends_with(
+                ", and its crash report was not written: this run reported 8 panics before it, \
+                 the most one run reports; no later panic of the run gets one either"
+            ),
+            "{hook}"
+        );
+        // The thread that panicked last is told why it has no report.
+        assert_eq!(
+            read(&folder.join("told.out")),
+            "The game crashed, and its crash report was not written: this run reported 8 \
+             panics before it, the most one run reports."
+        );
+        fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
+
+    /// What the child process of [`a_run_reports_its_first_panics_and_no_more`]
+    /// does: it writes what the thread is told of its last panic into
+    /// `told.out`, and the hook's records of the log into `hook.out`.
+    fn panic_past_the_most_in_child(folder: &Path) {
+        log::set_stderr(false);
+        fs::create_dir_all(folder).expect("make the folder");
+        install_context(context(folder));
+        nadir_core::log::info!("{}", "r".repeat(MOST_RECORD_BYTES + 1000));
+        let long = "m".repeat(MOST_RECORD_BYTES + 1000);
+        assert!(panic::catch_unwind(|| panic!("{long}")).is_err());
+        for n in 1..MOST_REPORTS + 2 {
+            assert!(panic::catch_unwind(|| panic!("panic {n}")).is_err());
+        }
+        fs::write(folder.join("told.out"), panic_notice()).expect("write the notice");
+        let hook: Vec<String> = log::tail(LOG_RECORDS)
+            .into_iter()
+            .filter(|record| record.contains("the game panicked"))
+            .collect();
+        fs::write(folder.join("hook.out"), hook.join("\n")).expect("write the records");
     }
 
     /// The address of a frame of a full backtrace, as `   7:     0x5e48d24930cf

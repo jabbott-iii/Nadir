@@ -69,6 +69,7 @@
 use std::fmt;
 
 use crate::json::{self, Value};
+use crate::reading::{list_for, quoted};
 use crate::{CodecError, Limits};
 
 /// The longest a frame can last, in milliseconds: an `.aseprite` file
@@ -211,14 +212,16 @@ pub enum ErrorKind {
     BadTagName,
     /// Two tags have this name.
     DuplicateTag {
-        /// The name.
+        /// The name, whole; the error's text quotes its first 64
+        /// characters.
         name: String,
     },
     /// A tag's `from` is after its `to`, or its `to` is not a frame.
     TagRange,
     /// A tag's direction is not one of the four.
     BadDirection {
-        /// The direction it gives.
+        /// The direction it gives, whole; the error's text quotes its first
+        /// 64 characters.
         found: String,
     },
     /// A tag's `repeat` is not a string of 1 to 5 digits of at most
@@ -256,14 +259,15 @@ impl fmt::Display for ErrorKind {
             Self::NoImage => write!(f, "`image` is missing: export with --sheet"),
             Self::BadImage => write!(f, "must be a file name, beside the export"),
             Self::BadTagName => write!(f, "a tag's name must not be empty or have a `/`"),
-            Self::DuplicateTag { name } => write!(f, "two tags are named `{name}`"),
+            Self::DuplicateTag { name } => write!(f, "two tags are named `{}`", quoted(name)),
             Self::TagRange => write!(
                 f,
                 "`from` must be at most `to`, and `to` less than the number of frames"
             ),
             Self::BadDirection { found } => write!(
                 f,
-                "the direction `{found}` is not forward, reverse, pingpong or pingpong_reverse"
+                "the direction `{}` is not forward, reverse, pingpong or pingpong_reverse",
+                quoted(found)
             ),
             Self::BadRepeat => write!(
                 f,
@@ -419,7 +423,7 @@ fn read(value: &Value, limits: Limits) -> Result<Export, CodecError> {
     if items.is_empty() {
         return Err(frames_at.error(ErrorKind::NoFrames));
     }
-    let mut frames: Vec<ExportFrame> = Vec::with_capacity(items.len());
+    let mut frames: Vec<ExportFrame> = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&frames_at, index);
         let frame = frame(item, &at, width, height)?;
@@ -438,7 +442,7 @@ fn read(value: &Value, limits: Limits) -> Result<Export, CodecError> {
         Some(Value::Array(items)) => items.as_slice(),
         Some(_) => return Err(tags_at.error(ErrorKind::WrongType { expected: "a list" })),
     };
-    let mut tags = Vec::with_capacity(items.len());
+    let mut tags = list_for(items.len());
     let mut total: usize = 0;
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&tags_at, index);
@@ -1110,5 +1114,86 @@ mod tests {
             error.to_string(),
             "Aseprite export error in the file: `meta` is missing"
         );
+    }
+
+    #[test]
+    fn a_long_list_reserves_room_for_1024_items_before_they_are_checked() {
+        use crate::reading::{MOST_RESERVED, reservations};
+
+        let walk = r#"[{ "name": "walk", "from": 0, "to": 1, "direction": "forward" }]"#;
+        let object = ErrorKind::WrongType {
+            expected: "an object",
+        };
+        for (path, at) in [
+            ("frames", "frames[0]"),
+            ("meta.frameTags", "meta.frameTags[0]"),
+        ] {
+            let mut value = json::parse(&export(2, walk), Limits::default()).expect("an export");
+            let len = reservations::lengthen(&mut value, path);
+            reservations::take_longest();
+            let result = read(&value, Limits::default());
+            assert_eq!(
+                (result, reservations::take_longest()),
+                (
+                    Err(CodecError::Aseprite {
+                        at: at.to_string(),
+                        kind: object.clone()
+                    }),
+                    (len, MOST_RESERVED)
+                ),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tag_s_name_and_direction_are_quoted_cut_short() {
+        // Strings of 100,000 characters: the errors keep them whole, and
+        // their text quotes the first 64.
+        let long = format!("{}{}", "a".repeat(63), "é".repeat(100_000));
+        let short = format!("{}é…", "a".repeat(63));
+        let twice = export(
+            2,
+            &format!(
+                r#"[{{ "name": "{long}", "from": 0, "to": 0, "direction": "forward" }},
+                    {{ "name": "{long}", "from": 1, "to": 1, "direction": "forward" }}]"#
+            ),
+        );
+        let backward = export(
+            2,
+            &format!(r#"[{{ "name": "walk", "from": 0, "to": 1, "direction": "{long}" }}]"#),
+        );
+        let cases = [
+            (
+                twice,
+                "meta.frameTags[1].name",
+                ErrorKind::DuplicateTag { name: long.clone() },
+                format!("two tags are named `{short}`"),
+            ),
+            (
+                backward,
+                "meta.frameTags[0].direction",
+                ErrorKind::BadDirection {
+                    found: long.clone(),
+                },
+                format!(
+                    "the direction `{short}` is not forward, reverse, pingpong or pingpong_reverse"
+                ),
+            ),
+        ];
+        for (text, at, kind, said) in cases {
+            let error = parsed(&text).expect_err("an export refused");
+            assert_eq!(
+                error,
+                CodecError::Aseprite {
+                    at: at.to_string(),
+                    kind
+                }
+            );
+            assert_eq!(
+                error.to_string(),
+                format!("Aseprite export error at `{at}`: {said}")
+            );
+        }
     }
 }

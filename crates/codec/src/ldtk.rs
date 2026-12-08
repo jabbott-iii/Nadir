@@ -80,6 +80,7 @@
 use std::fmt;
 
 use crate::json::{self, Value};
+use crate::reading::{list_for, quoted};
 use crate::{CodecError, Limits};
 
 /// The LDtk version whose files [`parse_project`] reads, and the one a
@@ -387,7 +388,8 @@ pub struct FieldInstance {
 pub enum ErrorKind {
     /// The project's `jsonVersion` is not 1.5.x.
     Version {
-        /// The version the file gives.
+        /// The version the file gives, whole; the error's text quotes its
+        /// first 64 characters.
         found: String,
     },
     /// The project has Multi-Worlds: its `worlds` is not empty.
@@ -418,7 +420,8 @@ pub enum ErrorKind {
     },
     /// A string is not one of the values its member may take.
     UnknownValue {
-        /// The string.
+        /// The string, whole; the error's text quotes its first 64
+        /// characters.
         found: String,
     },
     /// A color is not `#rrggbb`.
@@ -467,7 +470,8 @@ pub enum ErrorKind {
     NoLayers,
     /// An `.ldtkl` file's level is not one the project saves apart.
     NoSuchLevel {
-        /// The level's `iid`.
+        /// The level's `iid`, whole; the error's text quotes its first 64
+        /// characters.
         iid: String,
     },
 }
@@ -477,7 +481,8 @@ impl fmt::Display for ErrorKind {
         match self {
             Self::Version { found } => write!(
                 f,
-                "LDtk {found} is not supported: save the project with LDtk {VERSION}"
+                "LDtk {} is not supported: save the project with LDtk {VERSION}",
+                quoted(found)
             ),
             Self::MultiWorlds => write!(f, "a project with Multi-Worlds is not supported"),
             Self::WrongType { expected } => write!(f, "expected {expected}"),
@@ -485,7 +490,9 @@ impl fmt::Display for ErrorKind {
             Self::OutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::NotAFraction => write!(f, "must be a number from 0 to 1"),
             Self::WrongLength { expected } => write!(f, "must have {expected} items"),
-            Self::UnknownValue { found } => write!(f, "{found:?} is not a value it may take"),
+            Self::UnknownValue { found } => {
+                write!(f, "{:?} is not a value it may take", quoted(found))
+            }
             Self::BadColor => write!(f, "a color is `#rrggbb`"),
             Self::DuplicateUid { uid } => write!(f, "another definition has the uid {uid}"),
             Self::NoSuchTileset { uid } => write!(f, "the project has no tile set of uid {uid}"),
@@ -504,7 +511,11 @@ impl fmt::Display for ErrorKind {
             ),
             Self::NoLayers => write!(f, "a level file has its layers"),
             Self::NoSuchLevel { iid } => {
-                write!(f, "the project saves no level of iid {iid:?} apart")
+                write!(
+                    f,
+                    "the project saves no level of iid {:?} apart",
+                    quoted(iid)
+                )
             }
         }
     }
@@ -888,7 +899,7 @@ fn read_project(value: &Value, limits: Limits) -> Result<Project, CodecError> {
     let defs = Object::of(top.require("defs")?, &defs_at)?;
     let tilesets_at = At::Member(&defs_at, "tilesets");
     let items = defs.array("tilesets")?;
-    let mut tilesets = Vec::with_capacity(items.len());
+    let mut tilesets = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         tilesets.push(tileset(item, &At::Item(&tilesets_at, index), limits)?);
     }
@@ -896,7 +907,7 @@ fn read_project(value: &Value, limits: Limits) -> Result<Project, CodecError> {
     unique(&tileset_uids, &tilesets_at)?;
     let layers_at = At::Member(&defs_at, "layers");
     let items = defs.array("layers")?;
-    let mut layers = Vec::with_capacity(items.len());
+    let mut layers = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         layers.push(layer_def(
             item,
@@ -907,7 +918,7 @@ fn read_project(value: &Value, limits: Limits) -> Result<Project, CodecError> {
     unique(&Uids::of(&layers, |layer| layer.uid), &layers_at)?;
     let entities_at = At::Member(&defs_at, "entities");
     let items = defs.array("entities")?;
-    let mut entities = Vec::with_capacity(items.len());
+    let mut entities = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         entities.push(entity_def(item, &At::Item(&entities_at, index))?);
     }
@@ -917,7 +928,7 @@ fn read_project(value: &Value, limits: Limits) -> Result<Project, CodecError> {
     let checks = Defs::new(&tilesets, &layers, &entities, external_levels);
     let levels_at = At::Member(&root, "levels");
     let items = top.array("levels")?;
-    let mut levels = Vec::with_capacity(items.len());
+    let mut levels = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         levels.push(level(
             item,
@@ -959,7 +970,7 @@ fn tileset(value: &Value, at: &At<'_>, limits: Limits) -> Result<TilesetDef, Cod
     let count = grid_fits(columns, rows, limits, at)?;
     let data_at = At::Member(at, "customData");
     let items = members.array("customData")?;
-    let mut custom_data = Vec::with_capacity(items.len());
+    let mut custom_data = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&data_at, index);
         let entry = Object::of(item, &at)?;
@@ -1010,7 +1021,7 @@ fn layer_def(value: &Value, at: &At<'_>, tilesets: &Uids) -> Result<LayerDef, Co
     }
     let values_at = At::Member(at, "intGridValues");
     let items = members.array("intGridValues")?;
-    let mut int_grid_values = Vec::with_capacity(items.len());
+    let mut int_grid_values = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&values_at, index);
         let entry = Object::of(item, &at)?;
@@ -1055,7 +1066,7 @@ fn level(
         None | Some(Value::Null) => None,
         Some(value) => {
             let items = array(value, &layers_at)?;
-            let mut layers = Vec::with_capacity(items.len());
+            let mut layers = list_for(items.len());
             for (index, item) in items.iter().enumerate() {
                 layers.push(layer(item, &At::Item(&layers_at, index), defs, limits)?);
             }
@@ -1089,7 +1100,7 @@ fn level(
 fn fields(members: &Object<'_, '_>, at: &At<'_>) -> Result<Vec<FieldInstance>, CodecError> {
     let fields_at = At::Member(at, "fieldInstances");
     let items = members.array("fieldInstances")?;
-    let mut fields = Vec::with_capacity(items.len());
+    let mut fields = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&fields_at, index);
         let field = Object::of(item, &at)?;
@@ -1136,7 +1147,7 @@ fn layer(
     if items.len() as u64 != expected {
         return Err(csv_at.error(ErrorKind::WrongLength { expected }));
     }
-    let mut int_grid = Vec::with_capacity(items.len());
+    let mut int_grid = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&csv_at, index);
         let value = whole(item, &at, 0, i64::MAX)?;
@@ -1151,7 +1162,7 @@ fn layer(
 
     let entities_at = At::Member(at, "entityInstances");
     let items = members.array("entityInstances")?;
-    let mut entities = Vec::with_capacity(items.len());
+    let mut entities = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         entities.push(entity(item, &At::Item(&entities_at, index), defs)?);
     }
@@ -1192,7 +1203,7 @@ fn tiles(
         }
         return Err(list_at.error(ErrorKind::TilesWithoutTileset));
     };
-    let mut tiles = Vec::with_capacity(items.len());
+    let mut tiles = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&list_at, index);
         let members = Object::of(item, &at)?;
@@ -1234,4 +1245,148 @@ fn entity(value: &Value, at: &At<'_>, defs: &Defs<'_>) -> Result<EntityInstance,
         height: members.unsigned("height", 0)?,
         fields: fields(&members, at)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reading::{MOST_RESERVED, reservations};
+
+    /// The value of the test vector `name`, in `tests/ldtk/`.
+    fn vector(name: &str) -> Value {
+        let path = format!("{}/tests/ldtk/{name}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        json::parse(&text, Limits::default()).expect("a vector")
+    }
+
+    #[test]
+    fn a_long_list_reserves_room_for_1024_items_before_they_are_checked() {
+        type Edit = fn(&mut Value);
+        let none: Edit = |_| {};
+        // An IntGrid's values are one a cell, which is checked first: its
+        // 4 × 3 cells grow with the list.
+        let wider: Edit = |project| {
+            let layer = "levels.0.layerInstances.1";
+            *reservations::at_path(project, &format!("{layer}.__cWid")) =
+                Value::Int(12 + reservations::ADDED as i64);
+            *reservations::at_path(project, &format!("{layer}.__cHei")) = Value::Int(1);
+        };
+        let object = ErrorKind::WrongType {
+            expected: "an object",
+        };
+        let layers = "levels.0.layerInstances";
+        let cases: [(String, Edit, ErrorKind); 13] = [
+            ("defs.tilesets".into(), none, object.clone()),
+            ("defs.tilesets.0.customData".into(), none, object.clone()),
+            ("defs.layers".into(), none, object.clone()),
+            ("defs.layers.1.intGridValues".into(), none, object.clone()),
+            ("defs.entities".into(), none, object.clone()),
+            ("levels".into(), none, object.clone()),
+            (layers.into(), none, object.clone()),
+            (
+                format!("{layers}.1.intGridCsv"),
+                wider,
+                ErrorKind::WrongType {
+                    expected: "a whole number",
+                },
+            ),
+            (format!("{layers}.3.gridTiles"), none, object.clone()),
+            (format!("{layers}.2.autoLayerTiles"), none, object.clone()),
+            (format!("{layers}.0.entityInstances"), none, object.clone()),
+            (
+                format!("{layers}.0.entityInstances.0.fieldInstances"),
+                none,
+                object.clone(),
+            ),
+            ("levels.0.fieldInstances".into(), none, object),
+        ];
+        for (path, edit, kind) in cases {
+            let mut project = vector("project.ldtk");
+            let len = reservations::lengthen(&mut project, &path);
+            edit(&mut project);
+            reservations::take_longest();
+            let result = read_project(&project, Limits::default());
+            // `a.0.b` is where `a[0].b[0]` is.
+            let mut at = String::new();
+            for step in path.split('.') {
+                if step.bytes().all(|b| b.is_ascii_digit()) {
+                    at.push_str(&format!("[{step}]"));
+                } else {
+                    at.push_str(&format!("{}{step}", if at.is_empty() { "" } else { "." }));
+                }
+            }
+            assert_eq!(
+                (result, reservations::take_longest()),
+                (
+                    Err(CodecError::Ldtk {
+                        at: format!("{at}[0]"),
+                        kind
+                    }),
+                    (len, MOST_RESERVED)
+                ),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn strings_from_the_file_are_quoted_cut_short() {
+        // Strings of 100,000 characters: the errors keep them whole, and
+        // their text quotes the first 64.
+        let long = format!("{}{}", "a".repeat(63), "é".repeat(100_000));
+        let short = format!("{}é…", "a".repeat(63));
+        let with = |path: &str| {
+            let mut project = vector("project.ldtk");
+            *reservations::at_path(&mut project, path) = Value::String(long.clone());
+            read_project(&project, Limits::default()).expect_err("a project refused")
+        };
+        let cases = [
+            (
+                with("jsonVersion"),
+                CodecError::Ldtk {
+                    at: "jsonVersion".to_string(),
+                    kind: ErrorKind::Version {
+                        found: long.clone(),
+                    },
+                },
+                format!(
+                    "LDtk error at `jsonVersion`: LDtk {short} is not supported: save the \
+                     project with LDtk 1.5.3"
+                ),
+            ),
+            (
+                with("imageExportMode"),
+                CodecError::Ldtk {
+                    at: "imageExportMode".to_string(),
+                    kind: ErrorKind::UnknownValue {
+                        found: long.clone(),
+                    },
+                },
+                format!("LDtk error at `imageExportMode`: \"{short}\" is not a value it may take"),
+            ),
+        ];
+        // An external level's iid that its project does not have.
+        let project = read_project(&vector("external.ldtk"), Limits::default())
+            .expect("the project of the external levels");
+        let mut level = vector("external/0000-Level_0.ldtkl");
+        *reservations::at_path(&mut level, "iid") = Value::String(long.clone());
+        let no_such_level = parse_level(
+            &json::to_string_compact(&level),
+            &project,
+            Limits::default(),
+        )
+        .expect_err("a level the project does not have");
+        let cases = cases.into_iter().chain([(
+            no_such_level,
+            CodecError::Ldtk {
+                at: "iid".to_string(),
+                kind: ErrorKind::NoSuchLevel { iid: long.clone() },
+            },
+            format!("LDtk error at `iid`: the project saves no level of iid \"{short}\" apart"),
+        )]);
+        for (error, expected, text) in cases {
+            assert_eq!(error, expected);
+            assert_eq!(error.to_string(), text);
+        }
+    }
 }

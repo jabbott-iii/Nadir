@@ -530,6 +530,156 @@ fn an_unknown_field_is_a_warning_naming_the_file_the_type_and_the_field() {
     assert_eq!(cx.warnings()[0].field, "hp");
 }
 
+/// An object of `count` members named `field0`, `field1` and on, each
+/// `null`, which no type of these tests has.
+fn unknown_fields(count: usize) -> Value {
+    Value::Object(
+        (0..count)
+            .map(|index| (format!("field{index}"), Value::Null))
+            .collect(),
+    )
+}
+
+#[test]
+fn the_first_32_unknown_fields_are_kept_and_logged_and_the_rest_counted() {
+    assert_eq!(crate::MAX_WARNINGS, 32);
+    for (count, kept, left_out) in [(0, 0, 0), (32, 32, 0), (33, 32, 1), (1000, 32, 968)] {
+        let mut cx = ReflectContext::new("many.jsonc");
+        assert_eq!(
+            Empty::from_value(&unknown_fields(count), &mut cx),
+            Ok(Empty {})
+        );
+        let fields: Vec<&str> = cx.warnings().iter().map(|w| w.field.as_str()).collect();
+        let first: Vec<String> = (0..kept).map(|index| format!("field{index}")).collect();
+        assert_eq!(fields, first, "{count} fields: the first, in order");
+        assert_eq!(cx.warnings_left_out(), left_out, "{count} fields");
+    }
+}
+
+#[test]
+fn past_the_warnings_cap_one_record_says_the_rest_are_not_listed() {
+    // The source names this test's records apart from other tests'.
+    const SOURCE: &str = "the-warnings-cap-test.jsonc";
+    let mut records = Vec::new();
+    let cursor = nadir_core::log::since(u64::MAX, |_| {});
+    let mut cx = ReflectContext::new(SOURCE);
+    Empty::from_value(&unknown_fields(100), &mut cx).expect("an empty struct");
+    nadir_core::log::since(cursor, |record| {
+        if record.contains(SOURCE) {
+            records.push(record.to_string());
+        }
+    });
+    assert_eq!(
+        records.len(),
+        33,
+        "32 warnings, then one record of the rest"
+    );
+    assert!(
+        records[31].ends_with(&format!(
+            "{SOURCE}: `Empty` has no field `field31`, so it was left out"
+        )),
+        "{}",
+        records[31]
+    );
+    assert!(
+        records[32].ends_with(&format!(
+            "{SOURCE}: more than 32 fields that their types have not got: the rest are \
+             counted, not listed"
+        )),
+        "{}",
+        records[32]
+    );
+}
+
+// ---- Quotes of data in messages --------------------------------------------
+
+#[test]
+fn a_quote_keeps_64_characters_and_marks_a_cut() {
+    use crate::reflect::quote;
+    assert_eq!(quote(""), "");
+    let ascii = "a".repeat(64);
+    assert_eq!(quote(&ascii), ascii);
+    assert_eq!(quote(&"a".repeat(65)), format!("{ascii}…"));
+    // Characters, not bytes: `é` is 2 bytes, and `🦀` is 4.
+    let accents = "é".repeat(64);
+    assert_eq!(quote(&accents), accents);
+    assert_eq!(quote(&format!("{accents}🦀")), format!("{accents}…"));
+    assert_eq!(
+        quote(&"🦀".repeat(1 << 18)),
+        format!("{}…", "🦀".repeat(64))
+    );
+    // A quote of a quote is the same quote.
+    let once = quote(&"b".repeat(1000)).into_owned();
+    assert_eq!(quote(&once), once);
+}
+
+#[test]
+fn messages_quote_at_most_64_characters_of_the_datas_text() {
+    let long = "x".repeat(1 << 20);
+    let cut = format!("{}…", "x".repeat(64));
+    let variant = read::<Facing>(&string(&long)).expect_err("no such variant");
+    assert_eq!(
+        variant.to_string(),
+        format!("test.jsonc: `{cut}` is not a `Facing`: it is one of Down, Up, Left, Right")
+    );
+    let color = read::<Color>(&string(&long)).expect_err("not a color");
+    assert_eq!(
+        color.to_string(),
+        format!("test.jsonc: `{cut}` is not a color: write `#rrggbb` or `#rrggbbaa`")
+    );
+    let digits = "9".repeat(1000);
+    let range = read::<u64>(&string(&digits)).expect_err("too large");
+    assert_eq!(
+        range.to_string(),
+        format!("test.jsonc: {}… does not fit in a `u64`", "9".repeat(64))
+    );
+    let mut cx = ReflectContext::new("test.jsonc");
+    let keyed = cx.key(&long, |cx| cx.expected("an integer", &Value::Null));
+    assert_eq!(keyed.path, cut, "a key the data gives is cut in the path");
+    assert_eq!(
+        keyed.to_string(),
+        format!("test.jsonc: at `{cut}`: expected an integer, found null")
+    );
+    // The error keeps the whole text, for a caller that matches on it.
+    assert_eq!(
+        variant.kind,
+        ReflectErrorKind::UnknownVariant {
+            type_name: "Facing",
+            found: long.clone(),
+            variants: &["Down", "Up", "Left", "Right"],
+        }
+    );
+    // Kinds made outside this crate are quoted too.
+    let named = cx.error(ReflectErrorKind::UnknownName {
+        what: "clip",
+        name: long.clone(),
+    });
+    assert_eq!(
+        named.to_string(),
+        format!("test.jsonc: there is no clip named `{cut}`")
+    );
+    let path = cx.error(ReflectErrorKind::BadAssetPath {
+        path: long.clone(),
+        reason: "it is longer than 1024 bytes".into(),
+    });
+    assert_eq!(
+        path.to_string(),
+        format!("test.jsonc: `{cut}` is not an asset path for this: it is longer than 1024 bytes")
+    );
+
+    let mut cx = ReflectContext::new("prefabs/thing.jsonc");
+    Thing::from_value(&object(&[(&long, Value::Null)]), &mut cx).expect("a thing");
+    assert_eq!(
+        cx.warnings()[0].field,
+        cut,
+        "a warning keeps the quote alone"
+    );
+    assert_eq!(
+        cx.warnings()[0].to_string(),
+        format!("prefabs/thing.jsonc: `Thing` has no field `{cut}`, so it was left out")
+    );
+}
+
 // ---- The registry ----------------------------------------------------------
 
 mod other {

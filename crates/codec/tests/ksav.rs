@@ -179,6 +179,24 @@ fn the_errors_say_what_and_where() {
     );
 }
 
+/// The bytes a tree takes, as `Limits::max_decoded_bytes` counts them: 32
+/// for a value, 56 for an object's member, and each string's bytes.
+fn tree_bytes(value: &Value) -> usize {
+    32 + below(value)
+}
+
+fn below(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(|item| 32 + below(item)).sum(),
+        Value::Object(members) => members
+            .iter()
+            .map(|(key, value)| 56 + key.len() + below(value))
+            .sum(),
+        _ => 0,
+    }
+}
+
 #[test]
 fn a_payload_over_the_limit_is_refused_before_it_is_read() {
     let file = vector("many", "ksav");
@@ -188,7 +206,23 @@ fn a_payload_over_the_limit_is_refused_before_it_is_read() {
         max_decoded_bytes,
         ..Limits::default()
     };
-    assert!(ksav::parse(&file, limits(size)).is_ok());
+    // A payload of exactly the limit passes the payload's check. Its values
+    // take more bytes than their KBJ, and count against the same limit
+    // (ADR-0100), so the whole file reads only within the values' size.
+    assert!(ksav::header(&file, limits(size)).is_ok());
+    let (_, payload) = ksav::parse(&file, Limits::default()).unwrap();
+    let values = tree_bytes(&payload);
+    assert!(values > size);
+    assert!(ksav::parse(&file, limits(values)).is_ok());
+    assert!(matches!(
+        ksav::parse(&file, limits(values - 1)),
+        Err(CodecError::Ksav {
+            kind: ErrorKind::BadPayload {
+                kind: nadir_codec::kbj::ErrorKind::TooLarge { limit },
+            },
+            ..
+        }) if limit == values - 1
+    ));
     assert_eq!(
         ksav::parse(&file, limits(size - 1)),
         Err(CodecError::Ksav {

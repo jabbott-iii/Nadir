@@ -289,6 +289,77 @@ fn a_chain_of_16_bases_loads_and_one_more_is_an_error() {
     }
 }
 
+/// A library of the prefabs `p<index>` for each index of `bases`, inserted
+/// by hand, each extending `p<base>` if it has a base.
+fn inserted(bases: &[Option<usize>]) -> PrefabLibrary {
+    let mut library = PrefabLibrary::new();
+    for (index, base) in bases.iter().enumerate() {
+        let extends = base.map_or(String::new(), |base| format!(r#""extends": "p{base}", "#));
+        let text = format!(r#"{{ "name": "p{index}", {extends}"components": {{}} }}"#);
+        let file = nadir_codec::prefab::read(&json::parse(&text, Limits::default()).expect("JSON"))
+            .expect("a prefab");
+        library.insert(format!("p{index}.jsonc"), file);
+    }
+    library
+}
+
+/// `p0`, `p1` and so on to `p<last>`.
+fn names_to(last: usize) -> Vec<String> {
+    (0..=last).map(|index| format!("p{index}")).collect()
+}
+
+#[test]
+fn following_a_chain_checks_for_a_cycle_then_its_length_then_the_base() {
+    // 17 prefabs, the last extending one not loaded: the chain is too long
+    // before the base is found missing.
+    let bases: Vec<Option<usize>> = (1..=MAX_EXTENDS + 1).map(Some).collect();
+    assert_eq!(
+        inserted(&bases).chain("p0"),
+        Err(PrefabError::TooLong {
+            chain: names_to(MAX_EXTENDS + 1)
+        })
+    );
+    // 16 prefabs, the last extending one not loaded: that base is missing.
+    assert_eq!(
+        inserted(&bases[..MAX_EXTENDS]).chain("p0"),
+        Err(PrefabError::MissingBase {
+            prefab: format!("p{}", MAX_EXTENDS - 1),
+            base: format!("p{MAX_EXTENDS}"),
+        })
+    );
+    // 17 prefabs, the last extending the first: a cycle, though the chain
+    // is too long too.
+    let mut cycle = bases.clone();
+    cycle[MAX_EXTENDS] = Some(0);
+    let mut chain = names_to(MAX_EXTENDS);
+    chain.push("p0".to_string());
+    assert_eq!(
+        inserted(&cycle).chain("p0"),
+        Err(PrefabError::Cycle { chain })
+    );
+    // A cycle that comes back to a prefab after the first.
+    let back = [Some(1), Some(2), Some(1)];
+    assert_eq!(
+        inserted(&back).chain("p0"),
+        Err(PrefabError::Cycle {
+            chain: ["p0", "p1", "p2", "p1"].map(String::from).to_vec()
+        })
+    );
+    // The longest chain, with its furthest base first.
+    let mut longest = bases;
+    longest[MAX_EXTENDS] = None;
+    let library = inserted(&longest);
+    let found: Vec<&str> = library
+        .chain("p0")
+        .expect("16 bases")
+        .iter()
+        .map(|prefab| prefab.name())
+        .collect();
+    let mut expected = names_to(MAX_EXTENDS);
+    expected.reverse();
+    assert_eq!(found, expected);
+}
+
 #[test]
 fn a_missing_base_or_prefab_is_an_error() {
     let mut library = PrefabLibrary::new();
@@ -606,4 +677,84 @@ fn a_save_s_prefabs_load_with_their_bases() {
         library.load_save(&mut server, &types(), &data, Scope::Level),
         Err(PrefabError::Load { ref path, .. }) if path == "data/prefabs/ghost.kbj"
     ));
+}
+
+#[test]
+fn a_message_quotes_at_most_64_characters_of_a_prefabs_name() {
+    let long = |letter: &str| letter.repeat(1 << 20);
+    let cut = |letter: &str| format!("{}…", letter.repeat(64));
+    let (world, registry) = a_world();
+    let mut cx = ReflectContext::new("levels/a.klvl");
+    let library = PrefabLibrary::new();
+    let error = library
+        .spawn(&long("a"), &[], &registry, &mut world.commands(), &mut cx)
+        .expect_err("not loaded");
+    assert_eq!(
+        error.to_string(),
+        format!("the prefab `{}` is not loaded", cut("a"))
+    );
+    assert!(
+        matches!(&error, PrefabError::NotLoaded { name } if *name == long("a")),
+        "the error keeps the whole name"
+    );
+
+    // Two prefabs of long names extending each other, and a third
+    // extending one not loaded.
+    let mut library = PrefabLibrary::new();
+    for (name, base) in [
+        (long("x"), long("y")),
+        (long("y"), long("x")),
+        ("z".into(), long("w")),
+    ] {
+        let text = format!(r#"{{ "name": "{name}", "extends": "{base}", "components": {{}} }}"#);
+        let file = nadir_codec::prefab::read(&json::parse(&text, Limits::default()).expect("JSON"))
+            .expect("a prefab");
+        library.insert("by hand", file);
+    }
+    assert_eq!(
+        library.chain(&long("x")).expect_err("a cycle").to_string(),
+        format!(
+            "{} -> {} -> {}: a prefab cannot extend itself, through others or not",
+            cut("x"),
+            cut("y"),
+            cut("x")
+        )
+    );
+    assert_eq!(
+        library.chain("z").expect_err("no base").to_string(),
+        format!("the prefab `z` extends `{}`, which is not loaded", cut("w"))
+    );
+    let unknown = PrefabError::UnknownComponent {
+        source: "levels/a.klvl".into(),
+        prefab: long("p"),
+        component: long("C"),
+    };
+    assert_eq!(
+        unknown.to_string(),
+        format!(
+            "levels/a.klvl: the prefab `{}` has the component `{}`, which is not a reflected \
+             type the game registered",
+            cut("p"),
+            cut("C")
+        )
+    );
+    let mismatch = PrefabError::NameMismatch {
+        path: "data/prefabs/a.kbj".into(),
+        name: long("b"),
+    };
+    assert_eq!(
+        mismatch.to_string(),
+        format!(
+            "data/prefabs/a.kbj: the prefab is named `{}`, not as its file is",
+            cut("b")
+        )
+    );
+    let load = PrefabError::Load {
+        path: PrefabLibrary::path(&long("q")),
+        error: AssetError::NotFound,
+    };
+    assert_eq!(
+        load.to_string(),
+        format!("data/prefabs/{}…: no such file", "q".repeat(51))
+    );
 }

@@ -21,7 +21,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nadir_assets::{AssetServer, Scope};
+use nadir_assets::{AssetPath, AssetServer, Scope};
 use nadir_codec::Limits;
 use nadir_codec::json::Value;
 use nadir_core::log::{info, warn};
@@ -33,6 +33,7 @@ use nadir_scene::{
 };
 
 use crate::level::level_path;
+use crate::quote::quoted_value;
 use crate::{CurrentLevel, Parent, loading_context, reflect_context};
 
 /// The longest name a save slot may have, in bytes.
@@ -44,7 +45,9 @@ const MAX_SLOT_NAME: usize = 64;
 /// gives: [`App::run`](crate::App::run) makes it `saves` in the game's
 /// data folder (on Linux `~/.local/share/<game>/saves`), unless the game
 /// gave one before. A slot's name is 1 to 64 lowercase ASCII letters,
-/// digits, `_` and `-`, such as `slot1` or `autosave`.
+/// digits, `_` and `-`, such as `slot1` or `autosave`, but not a name that
+/// Windows keeps for a device (`con`, `prn`, `aux`, `nul`, `com1` to
+/// `com9`, `lpt1` to `lpt9`), whose file it would open as the device.
 ///
 /// A system asks for a save or a load, and the engine makes it between
 /// ticks, as it makes the game's state transitions
@@ -231,12 +234,17 @@ impl Saves {
 
 /// Whether `name` is a slot's: 1 to [`MAX_SLOT_NAME`] lowercase ASCII
 /// letters, digits, `_` and `-`, so that it is a file's name on every
-/// system, the same whatever case the file system ignores.
+/// system, the same whatever case the file system ignores; and not a name
+/// that Windows keeps for a device, such as `con` or `com1`, whose file,
+/// `con.ksav`, Windows would open as the device.
 fn is_slot_name(name: &str) -> bool {
     (1..=MAX_SLOT_NAME).contains(&name.len())
         && name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        // An asset path refuses a file named for a device, as Windows names
+        // them, whatever its extension.
+        && AssetPath::new(&format!("{name}.ksav")).is_ok()
 }
 
 /// The file of the slot `slot` in `folder`, or why there is none.
@@ -244,7 +252,7 @@ fn slot_path(folder: Option<&Path>, slot: &str) -> Result<PathBuf, String> {
     if !is_slot_name(slot) {
         return Err(format!(
             "{slot:?} is not a slot's name: 1 to {MAX_SLOT_NAME} lowercase letters, digits, `_` \
-             and `-`"
+             and `-`, and not a name Windows keeps for a device, such as `con` or `com1`"
         ));
     }
     let folder = folder.ok_or_else(|| {
@@ -386,15 +394,22 @@ fn load(world: &mut World, slot: String) -> Option<SaveEvent> {
 
 /// The level the save `data` names ([`SavedLevel`]): `None` for a save of
 /// no level, or one written without it.
+///
+/// A level's name whose file's path is too long to be an asset path names
+/// no level, and is refused here, before the loading and its log records
+/// quote it. What is not a level's name is quoted short ([`quoted_value`]):
+/// a save's value can be hundreds of MiB.
 fn saved_level(data: &SaveData) -> Result<Option<String>, String> {
     let name = <SavedLevel as nadir_scene::FromValue>::TYPE_NAME;
+    let is_level =
+        |level: &str| level_path(level).is_some_and(|path| AssetPath::new(&path).is_ok());
     match data.globals.iter().find(|(global, _)| global == name) {
         None => Ok(None),
         Some((_, Value::String(level))) if level.is_empty() => Ok(None),
-        Some((_, Value::String(level))) if level_path(level).is_some() => Ok(Some(level.clone())),
+        Some((_, Value::String(level))) if is_level(level) => Ok(Some(level.clone())),
         Some((_, value)) => Err(format!(
             "its level, `globals.{name}`, is not a level's name: {}",
-            nadir_codec::json::to_string_compact(value)
+            quoted_value(value)
         )),
     }
 }

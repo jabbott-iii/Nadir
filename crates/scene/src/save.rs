@@ -23,20 +23,22 @@
 //! game's version, the time and a CRC-32, and a KBJ payload of
 //! [`SaveData`].
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nadir_codec::json::Value;
 use nadir_codec::ksav::{self, SaveData, SavedEntity};
-use nadir_codec::{CodecError, Limits};
+use nadir_codec::{CodecError, Limits, level};
 use nadir_core::FastHashMap;
 use nadir_core::log::warn;
 use nadir_ecs::{Component, Entity, World};
 
 use crate::prefab::Made;
+use crate::reflect::quote;
 use crate::{
     FieldInfo, FromValue, Layer, PrefabError, PrefabLibrary, Reflect, ReflectContext, ReflectError,
     ReflectErrorKind, ReflectKind, TypeRegistry,
@@ -110,10 +112,16 @@ impl Default for SaveIds {
 /// holds to write an [`Entity`] as its save id and to read one back
 /// ([`ReflectContext::with_save_ids`]). [`capture`] and [`restore`] give
 /// their context one of their own while they run.
+///
+/// It keeps the ids in order, in a B-tree, not a hash map: a save's ids
+/// come from its file, and the engine's hasher has no random seed, so ids
+/// made to collide in it would make a load, and each save after it, take
+/// time quadratic in the entities. Inserting and finding an id takes time
+/// logarithmic in the entities, whatever the ids.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SaveIdMap {
     ids: FastHashMap<Entity, u64>,
-    entities: FastHashMap<u64, Entity>,
+    entities: BTreeMap<u64, Entity>,
 }
 
 impl SaveIdMap {
@@ -180,9 +188,10 @@ impl SaveIdMap {
 
     /// Every entity and its id, by id.
     fn by_id(&self) -> Vec<(u64, Entity)> {
-        let mut entities: Vec<_> = self.ids.iter().map(|(&e, &id)| (id, e)).collect();
-        entities.sort_unstable_by_key(|&(id, _)| id);
-        entities
+        self.entities
+            .iter()
+            .map(|(&id, &entity)| (id, entity))
+            .collect()
     }
 }
 
@@ -305,8 +314,10 @@ pub fn migrate(
 /// each resource registered as saved
 /// ([`TypeRegistry::register_saved_resource`]) that the world has; and
 /// where the world's [`SaveIds`] is, or, if it has none, the id after the
-/// largest saved. A [`SaveId`] is the entity's id, never one of its
-/// components.
+/// largest saved below a level's ids
+/// ([`level::MIN_ID`](nadir_codec::level::MIN_ID)), or 1 if there is none,
+/// as [`read_file`] checks. A [`SaveId`] is the entity's id, never one of
+/// its components.
 ///
 /// The values are written with `cx`, given a [`SaveIdMap`] of the world
 /// while it runs: give it the asset server for handles
@@ -333,9 +344,13 @@ pub fn capture(
     let next_id = if world.contains_resource::<SaveIds>() {
         world.resource::<SaveIds>().next_id()
     } else {
+        // Below a level's ids, so 1 more cannot overflow.
         order
-            .last()
-            .map_or(1, |&(largest, _)| largest.saturating_add(1))
+            .iter()
+            .rev()
+            .map(|&(id, _)| id)
+            .find(|&id| id < level::MIN_ID)
+            .map_or(1, |largest| largest + 1)
     };
     let outer = cx.replace_save_ids(Some(ids));
     let mut data = SaveData::new(next_id);
@@ -611,9 +626,10 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 ///
 /// [`SaveError::Codec`] if `data` cannot be written as a save file, or
 /// would not read back with the default [`Limits`]: a prefab's name that is
-/// not one, say; [`SaveError::Io`] naming the file of the step that failed.
-/// A failure before the last rename leaves the save before at `path` or
-/// its backup.
+/// not one, say; [`SaveError::BadNextId`] if its `next_id` would give out
+/// an id that is taken; [`SaveError::Io`] naming the file of the step that
+/// failed. A failure before the last rename leaves the save before at
+/// `path` or its backup.
 pub fn write_file(path: &Path, data: &SaveData, game_version: &str) -> Result<(), SaveError> {
     let limits = Limits::default();
     let codec = |error| SaveError::Codec {
@@ -622,7 +638,7 @@ pub fn write_file(path: &Path, data: &SaveData, game_version: &str) -> Result<()
     };
     let bytes = ksav::encode(game_version, now_utc(), &data.to_value(), limits).map_err(codec)?;
     let (_, payload) = ksav::parse(&bytes, limits).map_err(codec)?;
-    ksav::read(&payload).map_err(codec)?;
+    check_next_id(path, &ksav::read(&payload).map_err(codec)?)?;
 
     let temp = temp_path(path);
     if let Err(error) = write_synced(&temp, &bytes) {
@@ -661,16 +677,29 @@ fn now_utc() -> i64 {
 
 /// Reads the save file `path`, within `limits`: its header, then its
 /// payload, migrated from the file's version by [`MIGRATIONS`] and checked
-/// ([`ksav::read`]). If the file cannot be read (it is damaged, cut short,
-/// missing, or not a save the engine can migrate), its backup
-/// ([`backup_path`]) is read instead, with a warning in the log, and
+/// ([`ksav::read`]), then its `next_id`, which must give out no id that is
+/// taken ([`SaveError::BadNextId`]). If the file cannot be read (it is
+/// damaged, cut short, missing, not a regular file, larger than a save can
+/// be, not a save the engine can migrate, or its `next_id` is refused), its
+/// backup ([`backup_path`]) is read instead, with a warning in the log, and
 /// [`LoadedSave::from_backup`] says why.
+///
+/// The path is checked to be a regular file before it is opened: a FIFO in
+/// its place would make the open wait for something to write to it, and a
+/// device such as `/dev/zero` never ends. A file larger than a save can be
+/// within `limits`, its [`ksav::HEADER_SIZE`]-byte header, a game version
+/// of 65,535 bytes and a payload of [`Limits::max_decoded_bytes`], is
+/// refused before it is read, and the read stops past that size, should
+/// the file grow.
 ///
 /// # Errors
 ///
 /// When the file cannot be read and has no backup, its error:
-/// [`SaveError::Io`] ([`SaveError::is_missing`] if there is no save), or
-/// [`SaveError::Codec`]. When neither can be read,
+/// [`SaveError::Io`] ([`SaveError::is_missing`] if there is no save; of
+/// [`io::ErrorKind::InvalidInput`] if it is not a regular file, and
+/// [`io::ErrorKind::FileTooLarge`] if it is larger than a save can be),
+/// [`SaveError::Codec`], [`SaveError::Version`] or
+/// [`SaveError::BadNextId`]. When neither can be read,
 /// [`SaveError::Unreadable`] with both errors.
 pub fn read_file(path: &Path, limits: Limits) -> Result<LoadedSave, SaveError> {
     let main_error = match read_one(path, limits) {
@@ -710,17 +739,131 @@ fn read_one(path: &Path, limits: Limits) -> Result<(ksav::Header, SaveData), Sav
         path: path.to_path_buf(),
         error,
     };
-    let bytes = fs::read(path).map_err(|error| SaveError::Io {
+    let bytes = read_whole(path, most_bytes(limits)).map_err(|error| SaveError::Io {
         path: path.to_path_buf(),
         error,
     })?;
     let (header, mut payload) = ksav::parse(&bytes, limits).map_err(codec)?;
     migrate(&mut payload, header.version, MIGRATIONS)?;
     let data = ksav::read(&payload).map_err(codec)?;
+    check_next_id(path, &data)?;
     Ok((header, data))
 }
 
+/// The most bytes a save file can have within `limits`: its header, a game
+/// version of 65,535 bytes, the most its length counts, and a payload of
+/// [`Limits::max_decoded_bytes`].
+fn most_bytes(limits: Limits) -> u64 {
+    let most = ksav::HEADER_SIZE
+        .saturating_add(usize::from(u16::MAX))
+        .saturating_add(limits.max_decoded_bytes);
+    u64::try_from(most).unwrap_or(u64::MAX)
+}
+
+/// The bytes of the file `path`, if it is a regular file of at most `most`
+/// bytes, as [`read_file`] says: checked before it is opened, and again,
+/// with its size, once it is.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] if `path` is not a regular file,
+/// [`io::ErrorKind::FileTooLarge`] if it has more than `most` bytes, and
+/// any error of reading it.
+fn read_whole(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        // Only if something replaced the file after it was checked.
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file once opened: it was replaced after it was checked",
+        ));
+    }
+    if metadata.len() > most {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "{} bytes, over the {most} a save file may have",
+                metadata.len()
+            ),
+        ));
+    }
+    // Its size when it was opened, at most `most`: only room to start with.
+    read_at_most(file, most, usize::try_from(metadata.len()).unwrap_or(0))
+}
+
+/// Reads `reader` to its end, into a buffer with room for `capacity`
+/// bytes to start with, if it ends within `most` bytes. It reads at most
+/// one byte past `most`, to tell whether there are more.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::FileTooLarge`] if it has more than `most` bytes, and
+/// any error of reading it.
+fn read_at_most(reader: impl Read, most: u64, capacity: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(capacity);
+    let read = reader
+        .take(most.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if u64::try_from(read).map_or(true, |read| read > most) {
+        return Err(too_large(most));
+    }
+    Ok(bytes)
+}
+
+/// The error of a file that grew past `most` bytes as it was read.
+fn too_large(most: u64) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        format!("over the {most} bytes a save file may have"),
+    )
+}
+
+/// Checks that the `next_id` of `data`, read from `path`, gives out no id
+/// that is taken once a load puts it in the world's [`SaveIds`]. It must be
+/// below a level's ids, which start at
+/// [`level::MIN_ID`](nadir_codec::level::MIN_ID), 2^62, and which no
+/// counter gives out (ADR-0078); and above every id of the save's entities
+/// below them. An entity's id of a level's or above is no danger: the
+/// counter would have to give out 2^62 ids before it.
+///
+/// # Errors
+///
+/// [`SaveError::BadNextId`].
+fn check_next_id(path: &Path, data: &SaveData) -> Result<(), SaveError> {
+    let next_id = data.next_id;
+    let bad = |entity| {
+        Err(SaveError::BadNextId {
+            path: path.to_path_buf(),
+            next_id,
+            entity,
+        })
+    };
+    if next_id >= level::MIN_ID {
+        return bad(None);
+    }
+    let taken = data
+        .entities
+        .iter()
+        .map(|entity| entity.id)
+        .filter(|id| (next_id..level::MIN_ID).contains(id))
+        .max();
+    match taken {
+        Some(id) => bad(Some(id)),
+        None => Ok(()),
+    }
+}
+
 /// Why a save could not be written, read or put into the world.
+///
+/// Its message quotes at most 64 characters of a name the save gave, then
+/// `…`. Its fields keep the whole name.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SaveError {
@@ -752,6 +895,21 @@ pub enum SaveError {
         id: u64,
         /// The two entities.
         entities: [Entity; 2],
+    },
+    /// A save's `next_id`, where the world's [`SaveIds`] goes on from after
+    /// a load, would give out an id that is taken, so that the saves after
+    /// the load would fail with [`SaveError::DuplicateId`]: it must be below
+    /// a level's ids, from [`level::MIN_ID`](nadir_codec::level::MIN_ID),
+    /// 2^62, up, and above every id of the save's entities below them.
+    BadNextId {
+        /// The file.
+        path: PathBuf,
+        /// The save's `next_id`.
+        next_id: u64,
+        /// The largest id of the save's entities from `next_id` up to a
+        /// level's ids, which the counter would give out again; `None` if
+        /// `next_id` is a level's id or above.
+        entity: Option<u64>,
     },
     /// A component of a saved entity of no prefab is of no type the
     /// registry has.
@@ -805,16 +963,40 @@ impl fmt::Display for SaveError {
                 "{:?} and {:?} both have the save id {id}",
                 entities[0], entities[1]
             ),
+            Self::BadNextId {
+                path,
+                next_id,
+                entity: Some(id),
+            } => write!(
+                f,
+                "{}: the save's `next_id`, {next_id}, is not above {id}, the id of one of its \
+                 entities, which the game would give out again",
+                path.display()
+            ),
+            Self::BadNextId {
+                path,
+                next_id,
+                entity: None,
+            } => write!(
+                f,
+                "{}: the save's `next_id`, {next_id}, is not below {}, where a level's ids start",
+                path.display(),
+                level::MIN_ID
+            ),
             Self::UnknownComponent { id, component } => write!(
                 f,
-                "the saved entity {id} has a component `{component}`, which is not registered"
+                "the saved entity {id} has a component `{}`, which is not registered",
+                quote(component)
             ),
-            Self::UnknownResource { name } => {
-                write!(f, "the saved resource `{name}` is not registered as saved")
-            }
+            Self::UnknownResource { name } => write!(
+                f,
+                "the saved resource `{}` is not registered as saved",
+                quote(name)
+            ),
             Self::NoResource { name } => write!(
                 f,
-                "the world has no resource `{name}` for the saved one to replace"
+                "the world has no resource `{}` for the saved one to replace",
+                quote(name)
             ),
             Self::Prefab(error) => write!(f, "{error}"),
             Self::Reflect(error) => write!(f, "{error}"),
@@ -826,3 +1008,32 @@ impl fmt::Display for SaveError {
 }
 
 impl std::error::Error for SaveError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_stops_one_byte_past_the_most_it_takes() {
+        let ten = [7_u8; 10];
+        assert_eq!(read_at_most(&ten[..], 10, 0).unwrap(), ten);
+        let error = read_at_most(&ten[..], 9, 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+        assert_eq!(error.to_string(), "over the 9 bytes a save file may have");
+        assert_eq!(read_at_most(io::empty(), 0, 0).unwrap(), []);
+        // A reader with no end, as `/dev/zero` is, or a file that grows
+        // while it is read: the read ends all the same.
+        let endless = read_at_most(io::repeat(0), 1000, 0).unwrap_err();
+        assert_eq!(endless.kind(), io::ErrorKind::FileTooLarge);
+    }
+
+    #[test]
+    fn the_most_a_save_file_has_is_its_header_its_game_version_and_its_payload() {
+        assert_eq!(most_bytes(Limits::default()), 24 + 65_535 + 268_435_456);
+        let limits = Limits {
+            max_decoded_bytes: usize::MAX,
+            ..Limits::default()
+        };
+        assert_eq!(most_bytes(limits), u64::MAX, "no overflow");
+    }
+}

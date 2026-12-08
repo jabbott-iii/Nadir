@@ -44,8 +44,8 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
     between ticks, atomically with a backup, and reads back strictly,
     through the save's level, finding the level's entities again by the
     ids the cook gives them;
-  - crash reports: every panic writes a report into the game's data
-    folder, and the next launch tells the player; on Linux,
+  - crash reports: each of a run's first 8 panics writes a report into
+    the game's data folder, and the next launch tells the player; on Linux,
     `cargo xtask symbolicate` names a report's frames from the symbols
     that `cargo xtask dist` keeps beside the release's stripped programs;
   - assets loaded on worker threads;

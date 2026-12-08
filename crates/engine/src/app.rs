@@ -1516,18 +1516,20 @@ impl App {
     /// renders later or more.
     ///
     /// Before anything else, it sets a panic hook that writes a crash
-    /// report for each panic in the process, on any thread, from then on:
-    /// a file in `crashes` in the game's data folder, on Linux
+    /// report for each of the process's first 8 panics, on any thread, from
+    /// then on: a file in `crashes` in the game's data folder, on Linux
     /// `~/.local/share/<game>/crashes`, named after the time, as
     /// `2026-11-19_12-34-56.txt`. It has the panic's message and place, a
     /// backtrace, the engine's version, the system, the GPU and the log's
-    /// last 200 records; the hook set before it runs first. A panic that
-    /// ends `run` is shown to the player with [`show_error_dialog`] once
-    /// the window has closed, with where its report is, and goes on
-    /// unwinding. The next launch tells the player of the reports written
-    /// since the last, in the log and with the same dialog. Where the data
-    /// folder is not known, a panic's report goes into the log alone. A
-    /// panic in a game's setup, before `run`, gets no report.
+    /// last 200 records, the message and each record cut to 4 KiB; the hook
+    /// set before it runs first. A later panic gets no report, and the first
+    /// of them logs that. A panic that ends `run` is shown to the player
+    /// with [`show_error_dialog`] once the window has closed, with where its
+    /// report is, or why it has none, and goes on unwinding. The next launch
+    /// tells the player of the reports written since the last, in the log
+    /// and with the same dialog. Where the data folder is not known, a
+    /// panic's report goes into the log alone. A panic in a game's setup,
+    /// before `run`, gets no report.
     ///
     /// # Errors
     ///

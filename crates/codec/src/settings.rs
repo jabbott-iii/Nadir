@@ -50,7 +50,7 @@
 //! | `input.deadzones.stick_inner`, `stick_outer`, `trigger`, `press`, `release` | a number from 0 to 1 |
 //! | `input.bindings.<action>` | an array of at most [`SLOTS`] slots, each `null` (empty) or a binding (below); slots past its end are empty |
 //! | `log.level` | the level of every target without one of its own: `"error"`, `"warn"`, `"info"`, `"debug"` or `"trace"` |
-//! | `log.targets.<module path>` | that target's level, a name as above, for a module path such as `nadir_render::batch` ([`is_module_path`]) |
+//! | `log.targets.<module path>` | that target's level, a name as above, for a module path such as `nadir_render::batch` ([`is_module_path`]); at most [`MAX_TARGETS`] targets |
 //!
 //! The deadzones' rules between each other, such as `stick_inner` below
 //! `stick_outer`, are nadir-input's to check: this module checks each
@@ -100,7 +100,10 @@
 //!   action the defaults do not have ([`WarningKind::UnknownAction`]): a
 //!   game's that renamed the action, or another game's.
 //! - **A log target** that is not a module path, or whose level is not a
-//!   level's name, is left out ([`WarningKind::LeftOut`]).
+//!   level's name, is left out ([`WarningKind::LeftOut`]). So is every
+//!   member of `log.targets` past the [`MAX_TARGETS`]th, with one
+//!   [`WarningKind::TooManyTargets`] for all of them, so that the file
+//!   written back stays small enough to read.
 //!
 //! # Writing: what it does not know stays
 //!
@@ -118,6 +121,7 @@ use nadir_core::log::Level;
 use nadir_core::{GamepadAxis, GamepadButton, Key, MouseButton};
 
 use crate::json::{self, Value};
+use crate::reading::quoted;
 use crate::{CodecError, Limits};
 
 /// The version [`write`](fn@write) writes, and the newest [`read`] reads.
@@ -145,6 +149,20 @@ pub const MAX_LANGUAGE_BYTES: usize = 35;
 
 /// The longest log target the file takes, in bytes.
 pub const MAX_TARGET_BYTES: usize = 256;
+
+/// The most log targets [`read`] takes: it reads the first `MAX_TARGETS`
+/// members of `log.targets`, and leaves out the rest, with one
+/// [`WarningKind::TooManyTargets`] for all of them.
+///
+/// [`write`](fn@write) writes each target on a line of its own, which
+/// makes short targets grow: a file of [`MAX_BYTES`] holds about 81,000
+/// targets of one to three bytes, which would be written back in about
+/// 1.7 MB, more than [`read`] takes. `MAX_TARGETS` targets of
+/// [`MAX_TARGET_BYTES`] each are written in 281,604 bytes, so the settings
+/// [`read`] gives are written back, by [`write`](fn@write)'s fallback if
+/// need be, in less than [`MAX_BYTES`], unless the bindings of the game's
+/// own actions take more than the other 767 KB.
+pub const MAX_TARGETS: usize = 1024;
 
 /// The comment [`write`](fn@write) starts the file with.
 pub const HEADER: &str = "// The game's settings. The game reads this file as it starts, and\n\
@@ -296,7 +314,8 @@ pub enum Stick {
 pub struct Log {
     /// The level of every target without one of its own.
     pub level: Level,
-    /// Each target's own level, by its module path, in the file's order.
+    /// Each target's own level, by its module path, in the file's order:
+    /// at most [`MAX_TARGETS`] of them, as [`read`] reads them.
     pub targets: Vec<(String, Level)>,
 }
 
@@ -343,6 +362,13 @@ pub enum WarningKind {
         /// What a target takes.
         expected: &'static str,
     },
+    /// `log.targets` has more than [`MAX_TARGETS`] members: the first
+    /// [`MAX_TARGETS`] are read, and the rest are left out.
+    TooManyTargets {
+        /// How many members were left out: those past the
+        /// [`MAX_TARGETS`]th.
+        left_out: usize,
+    },
 }
 
 impl fmt::Display for Warning {
@@ -362,6 +388,11 @@ impl fmt::Display for Warning {
             WarningKind::LeftOut { expected } => {
                 write!(f, "`{at}` is not {expected}: it is left out")
             }
+            WarningKind::TooManyTargets { left_out } => write!(
+                f,
+                "`{at}` has more than {MAX_TARGETS} targets: the first {MAX_TARGETS} are read, \
+                 and the {left_out} after them are left out"
+            ),
         }
     }
 }
@@ -436,7 +467,7 @@ pub fn read(text: &str, defaults: &Settings, limits: Limits) -> Result<Loaded, C
             "ui" => reader.ui(value, &mut settings.ui),
             "input" => reader.input(value, &mut settings.input),
             "log" => reader.log(value, &mut settings.log),
-            _ => reader.warn(name.clone(), WarningKind::Unknown),
+            _ => reader.warn(quoted(name).into_owned(), WarningKind::Unknown),
         }
     }
     Ok(Loaded {
@@ -652,7 +683,7 @@ impl Reader {
             return;
         };
         for (name, value) in members {
-            let at = format!("display.{name}");
+            let at = format!("display.{}", quoted(name));
             match name.as_str() {
                 "fullscreen" => self.take(at, value, &mut out.fullscreen, A_BOOL, Value::as_bool),
                 "vsync" => self.take(at, value, &mut out.vsync, A_BOOL, Value::as_bool),
@@ -672,7 +703,7 @@ impl Reader {
                 .filter(|&percent| percent <= 100)
         };
         for (name, value) in members {
-            let at = format!("audio.{name}");
+            let at = format!("audio.{}", quoted(name));
             let bus = match name.as_str() {
                 "music" => &mut out.music,
                 "sfx" => &mut out.sfx,
@@ -692,7 +723,7 @@ impl Reader {
             return;
         };
         for (name, value) in members {
-            let at = format!("ui.{name}");
+            let at = format!("ui.{}", quoted(name));
             match name.as_str() {
                 "scale" => self.take(at, value, &mut out.scale, A_SCALE, |value| match value {
                     Value::Null => Some(None),
@@ -720,7 +751,7 @@ impl Reader {
             match name.as_str() {
                 "deadzones" => self.deadzones(value, &mut out.deadzones),
                 "bindings" => self.bindings(value, &mut out.bindings),
-                _ => self.warn(format!("input.{name}"), WarningKind::Unknown),
+                _ => self.warn(format!("input.{}", quoted(name)), WarningKind::Unknown),
             }
         }
     }
@@ -731,7 +762,7 @@ impl Reader {
         };
         let part = |value: &Value| value.as_f64().filter(|part| (0.0..=1.0).contains(part));
         for (name, value) in members {
-            let at = format!("input.deadzones.{name}");
+            let at = format!("input.deadzones.{}", quoted(name));
             let deadzone = match name.as_str() {
                 "stick_inner" => &mut out.stick_inner,
                 "stick_outer" => &mut out.stick_outer,
@@ -754,7 +785,7 @@ impl Reader {
             return;
         };
         for (name, value) in members {
-            let at = format!("input.bindings.{name}");
+            let at = format!("input.bindings.{}", quoted(name));
             let Some(action) = out.iter_mut().find(|action| action.action == *name) else {
                 self.warn(at, WarningKind::UnknownAction);
                 continue;
@@ -784,7 +815,7 @@ impl Reader {
             return;
         };
         for (name, value) in members {
-            let at = format!("log.{name}");
+            let at = format!("log.{}", quoted(name));
             match name.as_str() {
                 "level" => self.take(at, value, &mut out.level, A_LEVEL, |value| {
                     value.as_str().and_then(level_from_name)
@@ -794,16 +825,21 @@ impl Reader {
                         continue;
                     };
                     out.targets.clear();
-                    for (target, level) in targets {
+                    let (first, rest) = targets.split_at(targets.len().min(MAX_TARGETS));
+                    for (target, level) in first {
                         match level.as_str().and_then(level_from_name) {
                             Some(level) if is_module_path(target) => {
                                 out.targets.push((target.clone(), level));
                             }
                             _ => self.warn(
-                                format!("log.targets.{target}"),
+                                format!("log.targets.{}", quoted(target)),
                                 WarningKind::LeftOut { expected: A_TARGET },
                             ),
                         }
+                    }
+                    if !rest.is_empty() {
+                        let left_out = rest.len();
+                        self.warn(at, WarningKind::TooManyTargets { left_out });
                     }
                 }
                 _ => self.warn(at, WarningKind::Unknown),
@@ -1632,5 +1668,182 @@ mod tests {
             assert_eq!(level_from_name(level_name(level)), Some(level));
         }
         assert_eq!(level_from_name("INFO"), None);
+    }
+
+    #[test]
+    fn a_long_name_from_the_file_is_quoted_cut_short() {
+        let long = "x".repeat(100_000);
+        let short = format!("{}…", "x".repeat(64));
+        let text = format!(
+            r#"{{"version": 1, "{long}": 1, "display": {{"{long}": 1}},
+                "audio": {{"{long}": 1}}, "ui": {{"{long}": 1}},
+                "input": {{"{long}": 1, "deadzones": {{"{long}": 1}},
+                           "bindings": {{"{long}": []}}}},
+                "log": {{"{long}": 1, "targets": {{"{long}": "nope"}}}}}}"#
+        );
+        let loaded = read_text(&text);
+        let at = |section: &str| {
+            if section.is_empty() {
+                short.clone()
+            } else {
+                format!("{section}.{short}")
+            }
+        };
+        assert_eq!(
+            loaded.warnings,
+            [
+                unknown(&at("")),
+                unknown(&at("display")),
+                unknown(&at("audio")),
+                unknown(&at("ui")),
+                unknown(&at("input")),
+                unknown(&at("input.deadzones")),
+                Warning {
+                    at: at("input.bindings"),
+                    kind: WarningKind::UnknownAction,
+                },
+                unknown(&at("log")),
+                Warning {
+                    at: at("log.targets"),
+                    kind: WarningKind::LeftOut { expected: A_TARGET },
+                },
+            ]
+        );
+    }
+
+    /// The file of `count` log targets, `t0` to `t<count - 1>`, each at
+    /// `debug`, and every target it gives, in its order.
+    fn many_targets(count: usize) -> (String, Vec<(String, Level)>) {
+        let targets: Vec<(String, Level)> = (0..count)
+            .map(|index| (format!("t{index}"), Level::Debug))
+            .collect();
+        let members: Vec<String> = targets
+            .iter()
+            .map(|(target, _)| format!(r#""{target}": "debug""#))
+            .collect();
+        let text = file(&format!(
+            r#""log": {{"targets": {{{}}}}}"#,
+            members.join(", ")
+        ));
+        (text, targets)
+    }
+
+    fn too_many_targets(left_out: usize) -> Warning {
+        Warning {
+            at: "log.targets".to_string(),
+            kind: WarningKind::TooManyTargets { left_out },
+        }
+    }
+
+    #[test]
+    fn max_targets_log_targets_are_all_taken_without_a_warning() {
+        let (text, all) = many_targets(MAX_TARGETS);
+        let loaded = read_text(&text);
+        assert_eq!(loaded.settings.log.targets, all);
+        assert_eq!(loaded.warnings, []);
+    }
+
+    #[test]
+    fn log_targets_past_the_max_are_left_out_with_one_warning() {
+        let (text, all) = many_targets(MAX_TARGETS + 1);
+        let loaded = read_text(&text);
+        assert_eq!(loaded.settings.log.targets, all[..MAX_TARGETS]);
+        assert_eq!(loaded.warnings, [too_many_targets(1)]);
+        assert_eq!(
+            too_many_targets(1).to_string(),
+            "`log.targets` has more than 1024 targets: the first 1024 are read, and the 1 \
+             after them are left out"
+        );
+    }
+
+    #[test]
+    fn members_of_log_targets_that_are_not_targets_count_toward_the_max() {
+        // The first member has no level's name, and three come after the
+        // 1,024th.
+        let (text, all) = many_targets(MAX_TARGETS + 3);
+        let text = text.replacen(r#""t0": "debug""#, r#""t0": "loud""#, 1);
+        let loaded = read_text(&text);
+        assert_eq!(loaded.settings.log.targets, all[1..MAX_TARGETS]);
+        assert_eq!(
+            loaded.warnings,
+            [
+                Warning {
+                    at: "log.targets.t0".to_string(),
+                    kind: WarningKind::LeftOut { expected: A_TARGET },
+                },
+                too_many_targets(3),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_of_many_short_log_targets_is_written_back_to_one_that_reads() {
+        // As many targets of one to three bytes as a file of MAX_BYTES
+        // holds, written compactly. Written back one to a line, all of them
+        // would take about 1.7 MB, which `read` refuses.
+        let symbols: Vec<char> = ('a'..='z')
+            .chain('A'..='Z')
+            .chain('0'..='9')
+            .chain(['_'])
+            .collect();
+        let mut names: Vec<String> = symbols.iter().map(char::to_string).collect();
+        for a in &symbols {
+            names.extend(symbols.iter().map(|b| format!("{a}{b}")));
+        }
+        for a in &symbols {
+            for b in &symbols {
+                names.extend(symbols.iter().map(|c| format!("{a}{b}{c}")));
+            }
+        }
+        let end = "}}}";
+        let mut text = r#"{"version":1,"log":{"targets":{"#.to_string();
+        let mut count = 0;
+        for name in &names {
+            let comma = if count == 0 { "" } else { "," };
+            let member = format!(r#"{comma}"{name}":"info""#);
+            if text.len() + member.len() + end.len() > MAX_BYTES {
+                break;
+            }
+            text.push_str(&member);
+            count += 1;
+        }
+        text.push_str(end);
+        assert_eq!((count, text.len()), (80_972, 1_048_574));
+
+        let loaded = read_text(&text);
+        let written = write(&loaded.settings, Some(&loaded.source));
+        let again = read(&written, &defaults(), Limits::default());
+        assert!(again.is_ok(), "{} bytes written: {again:?}", written.len());
+        let first: Vec<(String, Level)> = names
+            .into_iter()
+            .take(MAX_TARGETS)
+            .map(|name| (name, Level::Info))
+            .collect();
+        assert_eq!(loaded.settings.log.targets, first);
+        assert_eq!(loaded.warnings, [too_many_targets(count - MAX_TARGETS)]);
+    }
+
+    #[test]
+    fn the_most_targets_of_the_longest_paths_are_written_back_to_a_file_that_reads() {
+        let targets: Vec<(String, Level)> = (0..MAX_TARGETS)
+            .map(|index| {
+                let path = format!("{}{index:04}", "a".repeat(MAX_TARGET_BYTES - 4));
+                (path, Level::Debug)
+            })
+            .collect();
+        assert!(targets.iter().all(|(path, _)| is_module_path(path)));
+        assert_eq!(targets[0].0.len(), MAX_TARGET_BYTES);
+        let mut settings = defaults();
+        settings.log.targets = targets;
+        let written = write(&settings, None);
+        let loaded = read_text(&written);
+        assert_eq!(loaded.settings, settings);
+        assert_eq!(loaded.warnings, []);
+        // Each target is a line of 274 bytes: a line break, six spaces, the
+        // quoted path, `: ` and `"debug"`. The empty `{}` becomes `{`, the
+        // lines with a comma between each two, a line break, four spaces
+        // and `}`: 1,024 × 274 + 1,023 + 5 = 281,604 bytes more.
+        let none = write(&defaults(), None);
+        assert_eq!(written.len() - none.len(), 281_604);
     }
 }

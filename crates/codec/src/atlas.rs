@@ -62,6 +62,7 @@
 use std::fmt;
 
 use crate::json::Value;
+use crate::reading::{list_for, quoted};
 use crate::{CodecError, Limits, kbj};
 
 /// The version of the atlas file that [`parse`] reads: 2, which added
@@ -192,7 +193,8 @@ pub enum ErrorKind {
     },
     /// An object has a member the format does not have.
     UnknownMember {
-        /// The member.
+        /// The member, whole; the error's text quotes its first 64
+        /// characters.
         name: String,
     },
     /// A whole number is outside its member's range.
@@ -255,7 +257,9 @@ impl fmt::Display for ErrorKind {
             ),
             Self::WrongType { expected } => write!(f, "expected {expected}"),
             Self::MissingMember { name } => write!(f, "`{name}` is missing"),
-            Self::UnknownMember { name } => write!(f, "`{name}` is not a member it has"),
+            Self::UnknownMember { name } => {
+                write!(f, "`{}` is not a member it has", quoted(name))
+            }
             Self::OutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::NotFinite => write!(f, "must be a finite number that fits 32 bits"),
             Self::WrongLength { expected } => write!(f, "must have {expected} items"),
@@ -438,14 +442,14 @@ fn read(value: &Value) -> Result<AtlasFile, CodecError> {
     if items.is_empty() {
         return Err(at.error(ErrorKind::Empty));
     }
-    let mut pages = Vec::with_capacity(items.len());
+    let mut pages = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         pages.push(page(item, &At::Item(&at, index))?);
     }
 
     let at = At::Member(&root, "sprites");
     let items = array(top.require("sprites", &root)?, &at)?;
-    let mut sprites: Vec<SpriteEntry> = Vec::with_capacity(items.len());
+    let mut sprites: Vec<SpriteEntry> = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&at, index);
         let sprite = sprite(item, &at, &pages)?;
@@ -485,7 +489,7 @@ fn sprite(value: &Value, at: &At<'_>, pages: &[Page]) -> Result<SpriteEntry, Cod
     if items.is_empty() {
         return Err(frames_at.error(ErrorKind::Empty));
     }
-    let mut frames = Vec::with_capacity(items.len());
+    let mut frames = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         frames.push(frame(item, &At::Item(&frames_at, index), pages)?);
     }
@@ -519,7 +523,7 @@ fn sprite(value: &Value, at: &At<'_>, pages: &[Page]) -> Result<SpriteEntry, Cod
         if items.is_empty() {
             return Err(at.error(ErrorKind::Empty));
         }
-        clips.reserve_exact(items.len());
+        clips = list_for(items.len());
         for (index, item) in items.iter().enumerate() {
             let at = At::Item(&at, index);
             let clip = clip(item, &at, frames.len())?;
@@ -560,7 +564,7 @@ fn clip(value: &Value, at: &At<'_>, frame_count: usize) -> Result<ClipEntry, Cod
     if items.is_empty() {
         return Err(frames_at.error(ErrorKind::Empty));
     }
-    let mut frames = Vec::with_capacity(items.len());
+    let mut frames = list_for(items.len());
     for (index, item) in items.iter().enumerate() {
         let at = At::Item(&frames_at, index);
         let [frame, millis] = pair(item, &at)?;
@@ -1165,6 +1169,67 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "atlas error in the file: `pages` is missing"
+        );
+    }
+
+    #[test]
+    fn a_long_list_reserves_room_for_1024_items_before_they_are_checked() {
+        use crate::reading::{MOST_RESERVED, reservations};
+
+        let object = ErrorKind::WrongType {
+            expected: "an object",
+        };
+        let cases = [
+            ("pages", "pages[0]", object.clone()),
+            ("sprites", "sprites[0]", object.clone()),
+            ("sprites.0.frames", "sprites[0].frames[0]", object.clone()),
+            ("sprites.0.clips", "sprites[0].clips[0]", object),
+            (
+                "sprites.0.clips.1.frames",
+                "sprites[0].clips[1].frames[0]",
+                ErrorKind::WrongType { expected: "a list" },
+            ),
+        ];
+        for (path, at, kind) in cases {
+            let mut atlas =
+                json::parse(&person_clips(CLIPS), Limits::default()).expect("the test's JSON");
+            let len = reservations::lengthen(&mut atlas, path);
+            reservations::take_longest();
+            let result = read(&atlas);
+            assert_eq!(
+                (result, reservations::take_longest()),
+                (
+                    Err(CodecError::Atlas {
+                        at: at.to_string(),
+                        kind
+                    }),
+                    (len, MOST_RESERVED)
+                ),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_s_name_is_quoted_cut_short() {
+        // A member of 100,000 characters: the error keeps it whole, and its
+        // text quotes the first 64.
+        let long = format!("{}{}", "a".repeat(63), "é".repeat(100_000));
+        let error =
+            parsed(&file(&format!(r#"[{PERSON}], "{long}": 0"#))).expect_err("an unknown member");
+        assert_eq!(
+            error,
+            CodecError::Atlas {
+                at: String::new(),
+                kind: ErrorKind::UnknownMember { name: long }
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "atlas error in the file: `{}é…` is not a member it has",
+                "a".repeat(63)
+            )
         );
     }
 }

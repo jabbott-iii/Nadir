@@ -10504,3 +10504,78 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - a nightly run hits the cap on an input that the parser accepts within
     its limits;
   - or GitHub turns the schedule off for inactivity.
+
+## ADR-0100 — JSON and KBJ count the trees they build against `max_decoded_bytes`
+
+- **Status:** Accepted: the user chose it on 2026-12-08
+- **Date:** 2026-12-08
+- **Context:**
+  - M11.6's review of the limits (ADR-0099) measured, on x86_64 Linux, that
+    a `Value` of nadir-codec's JSON is 32 bytes, and that a KBJ list of
+    524,289 `null`s, a file of 524,297 bytes, decodes to a list whose
+    buffer is 33,554,432 bytes: 64 times the file. `json::parse` and
+    `kbj::decode` bounded only the depth, each string's bytes and each
+    list's entries, so the tree they build had no bound of its own.
+  - A save's payload may be `max_decoded_bytes` (256 MiB by default), so
+    a save a player downloads could decode to about 16 GiB, and so could a
+    KBJ file in a pack. The overview assumes machines with 4 GB of memory
+    (`docs/00-overview.md`).
+  - M11.10's "Decide first" asked whether to count the tree against
+    `max_decoded_bytes` in both decoders, to lower the payload a save may
+    claim, or both.
+- **Decision** (the user chose the first on 2026-12-08):
+  - `json::parse`, `kbj::decode` and `kbj::encode` count the bytes of the
+    tree they build: `size_of::<Value>()` for the top value and for each
+    item of an array, `size_of::<(String, Value)>()` for each member of an
+    object, and the bytes of each string, keys included. On Nadir's
+    targets, which are all 64-bit, those are 32 and 56 bytes. The sum is
+    the size of the tree's buffers at their exact lengths.
+  - The first value that takes the sum past `max_decoded_bytes` is refused
+    with a new error, `TooLarge { limit }`, in `json::ErrorKind`,
+    `kbj::ErrorKind` and `kbj::EncodeErrorKind`. KBJ counts an array's
+    or an object's entries when it reads their count, before it reads
+    them; JSON counts each entry as it starts.
+  - `ksav::parse` passes its limits to `kbj::decode`, so a save's payload
+    and its tree are each bounded by `max_decoded_bytes`. `ksav::encode`
+    checks the payload's size first and then its tree, the order its
+    reader checks them in.
+  - The payload a save may claim is not lowered.
+- **Consequences:**
+  - Good:
+    - A JSON or KBJ file decodes to at most `max_decoded_bytes` of
+      values, 256 MiB by default, whatever it claims; KBJ refuses a count
+      that would pass it before reading the entries.
+    - No file format changes: no version is bumped, and no fuzz seed is
+      rewritten.
+  - Bad:
+    - A break in nadir-codec's API: three enums that are not
+      `#[non_exhaustive]` gain a variant, so a `match` over them outside
+      the crate must handle it. The workspace is at 0.5, before 1.0, when
+      a break is allowed with its record (`AGENTS.md`, rule 6).
+    - Lists grow by doubling while they are read (JSON's from empty,
+      KBJ's past the 1,024 entries it reserves ahead), so their buffers
+      can hold as much again in spare room: the memory a tree takes can
+      reach about twice the budget, plus the allocator's own overhead.
+    - A tree always takes more bytes than its KBJ, at least 32 a value
+      against at least 1, so the tree is the tighter limit on a save: a
+      save whose payload is exactly `max_decoded_bytes` can no longer be
+      read whole. The payload's own check stays, as the check made before
+      the CRC-32 and before anything is decoded.
+  - Follow-up: the rest of M11.10.
+- **Alternatives considered:**
+  - A lower limit on a save's payload alone: no API break, but a save of
+    16 MiB could still decode to 1 GiB, and KBJ files in packs or loose
+    files would keep the 64-fold growth.
+  - Both, with saves limited to 64 MiB: nobody has measured how large a
+    real game's saves get, so the number would be a guess.
+  - A new field of `Limits` for the tree: one more number to choose, and
+    a break in `Limits`, which games construct.
+  - Reserving each list's whole count once it is counted: a hostile file
+    could then reserve the whole budget with a few bytes, which the bound
+    on what KBJ reserves ahead (`MOST_RESERVED`) and its test exist to
+    prevent.
+- **Revisit when:**
+  - a game's own level, save or cooked file is refused by the budget;
+  - the memory measured for a file the budget accepts passes twice the
+    budget;
+  - or Nadir adds a target that is not 64-bit.

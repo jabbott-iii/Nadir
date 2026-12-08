@@ -37,6 +37,7 @@ pub use nadir_codec::prefab::PrefabFile;
 use nadir_core::IVec2;
 use nadir_ecs::{Commands, Entity};
 
+use crate::reflect::quote;
 use crate::{Layer, ReflectContext, ReflectError, Registration, SpawnedFrom, TypeRegistry};
 
 /// The most prefabs one may extend, through one another: a chain of 16
@@ -175,7 +176,7 @@ impl PrefabLibrary {
         let mut chain: Vec<String> = Vec::new();
         let mut current = name.to_string();
         loop {
-            check_chain(&chain, &current)?;
+            check_chain(chain.iter().map(String::as_str), &current)?;
             if !self.prefabs.contains_key(&current) {
                 let path = Self::path(&current);
                 let loaded = server
@@ -260,26 +261,27 @@ impl PrefabLibrary {
     /// [`PrefabError::Cycle`] and [`PrefabError::TooLong`] as
     /// [`PrefabLibrary::load`] gives them.
     pub fn chain(&self, name: &str) -> Result<Vec<&Prefab>, PrefabError> {
+        // Each prefab is stored under its own name, so the names of the
+        // chain so far are its prefabs'. They are compared where they are,
+        // and copied only into an error.
         let mut chain: Vec<&Prefab> = Vec::new();
-        let mut names: Vec<String> = Vec::new();
-        let mut current = name.to_string();
+        let mut current = name;
         loop {
-            check_chain(&names, &current)?;
-            let Some(prefab) = self.prefabs.get(&current) else {
+            check_chain(chain.iter().copied().map(Prefab::name), current)?;
+            let Some(prefab) = self.prefabs.get(current) else {
                 return Err(match chain.last() {
                     Some(derived) => PrefabError::MissingBase {
                         prefab: derived.name().to_string(),
-                        base: current,
+                        base: current.to_string(),
                     },
-                    None => PrefabError::NotLoaded { name: current },
+                    None => PrefabError::NotLoaded {
+                        name: current.to_string(),
+                    },
                 });
             };
             chain.push(prefab);
             match prefab.extends() {
-                Some(base) => {
-                    names.push(current);
-                    current = base.to_string();
-                }
+                Some(base) => current = base,
                 None => break,
             }
         }
@@ -472,21 +474,33 @@ fn insert(prefab: &str, made: Vec<Made<'_>>, commands: &mut Commands<'_>) -> Ent
     entity
 }
 
-/// Fails if `next`, after the prefabs of `chain`, would make a cycle, or a
-/// chain of more than [`MAX_EXTENDS`] bases.
-fn check_chain(chain: &[String], next: &str) -> Result<(), PrefabError> {
-    let mut names = chain.to_vec();
-    names.push(next.to_string());
-    if chain.iter().any(|known| known == next) {
-        return Err(PrefabError::Cycle { chain: names });
+/// Fails if `next`, after the prefabs named `chain`, from the first, would
+/// make a cycle, or a chain of more than [`MAX_EXTENDS`] bases. It copies
+/// the names only into the error: `make` follows a chain for each entity
+/// it spawns.
+fn check_chain<'n>(
+    chain: impl ExactSizeIterator<Item = &'n str> + Clone,
+    next: &str,
+) -> Result<(), PrefabError> {
+    let names = || {
+        let mut names: Vec<String> = chain.clone().map(str::to_string).collect();
+        names.push(next.to_string());
+        names
+    };
+    if chain.clone().any(|known| known == next) {
+        return Err(PrefabError::Cycle { chain: names() });
     }
     if chain.len() > MAX_EXTENDS {
-        return Err(PrefabError::TooLong { chain: names });
+        return Err(PrefabError::TooLong { chain: names() });
     }
     Ok(())
 }
 
 /// Why a prefab could not be loaded or spawned.
+///
+/// Its message quotes at most 64 characters of each name, and each path
+/// made of one, that a file or a level gave, then `…`. Its fields keep the
+/// whole text.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum PrefabError {
@@ -544,25 +558,29 @@ pub enum PrefabError {
 impl fmt::Display for PrefabError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Load { path, error } => write!(f, "{path}: {error}"),
+            Self::Load { path, error } => write!(f, "{}: {error}", quote(path)),
             Self::NameMismatch { path, name } => write!(
                 f,
-                "{path}: the prefab is named `{name}`, not as its file is"
+                "{}: the prefab is named `{}`, not as its file is",
+                quote(path),
+                quote(name)
             ),
-            Self::NotLoaded { name } => write!(f, "the prefab `{name}` is not loaded"),
+            Self::NotLoaded { name } => write!(f, "the prefab `{}` is not loaded", quote(name)),
             Self::MissingBase { prefab, base } => write!(
                 f,
-                "the prefab `{prefab}` extends `{base}`, which is not loaded"
+                "the prefab `{}` extends `{}`, which is not loaded",
+                quote(prefab),
+                quote(base)
             ),
             Self::Cycle { chain } => write!(
                 f,
                 "{}: a prefab cannot extend itself, through others or not",
-                chain.join(" -> ")
+                quoted_chain(chain)
             ),
             Self::TooLong { chain } => write!(
                 f,
                 "{}: a prefab extends at most {MAX_EXTENDS} others, one through another",
-                chain.join(" -> ")
+                quoted_chain(chain)
             ),
             Self::UnknownComponent {
                 source,
@@ -570,11 +588,19 @@ impl fmt::Display for PrefabError {
                 component,
             } => write!(
                 f,
-                "{source}: the prefab `{prefab}` has the component `{component}`, which is not a reflected type the game registered"
+                "{source}: the prefab `{}` has the component `{}`, which is not a reflected type the game registered",
+                quote(prefab),
+                quote(component)
             ),
             Self::Reflect(error) => write!(f, "{error}"),
         }
     }
+}
+
+/// The names of a chain of prefabs, each quoted, from the first: `a -> b`.
+fn quoted_chain(chain: &[String]) -> String {
+    let names: Vec<_> = chain.iter().map(|name| quote(name)).collect();
+    names.join(" -> ")
 }
 
 impl Error for PrefabError {

@@ -27,12 +27,12 @@
 //!
 //! A window's name is its explicit ID or its title, and its rectangle is in
 //! the debug UI's units. The reader is lenient: a file that is not there
-//! is no places; one that is too large, not JSONC, or of another version is
-//! a warning and no places; a window without a name, a finite rectangle or
-//! its collapse is left out, with a warning; members it does not know are
-//! ignored. The file is written whole, to a temporary file beside it,
-//! synced, then renamed over it, so that a crash leaves the old file or the
-//! new.
+//! is no places; one that is not a regular file (a folder or a FIFO, say),
+//! too large, not JSONC, or of another version is a warning and no places;
+//! a window without a name, a finite rectangle or its collapse is left out,
+//! with a warning; members it does not know are ignored. The file is
+//! written whole, to a temporary file beside it, synced, then renamed over
+//! it, so that a crash leaves the old file or the new.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -43,6 +43,8 @@ use nadir_codec::json::{self, Value};
 use nadir_core::log::warn;
 use nadir_core::{Rect, Vec2};
 use nadir_debug::WindowPlace;
+
+use crate::regular_file;
 
 /// The file's name.
 pub(crate) const FILE_NAME: &str = "debug_ui.jsonc";
@@ -92,9 +94,11 @@ pub(crate) fn read(path: &Path) -> Vec<Place> {
     }
 }
 
-/// The file's text, or `None` if it is not there.
+/// The file's text, or `None` if it is not there. What is there but is not
+/// a regular file, such as a folder or a FIFO, is refused before it is
+/// opened ([`regular_file::open`]), as a file that cannot be read.
 fn read_text(path: &Path) -> Result<Option<String>, String> {
-    let file = match File::open(path) {
+    let file = match regular_file::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
@@ -211,6 +215,7 @@ mod tests {
     use nadir_debug::{DebugUi, TextMetrics};
 
     use super::*;
+    use crate::regular_file::tests::{make_fifo, within_a_while};
 
     struct Mono;
 
@@ -329,8 +334,48 @@ mod tests {
         // Damaged, or too large: no places.
         fs::write(&path, "{ \"version\": 1, \"windows\": [").expect("damaged");
         assert!(read(&path).is_empty());
-        fs::write(&path, vec![b' '; MAX_BYTES as usize + 1]).expect("large");
+        // The places, padded with spaces to a length: a file that is read
+        // whole at the most, and is refused one byte past it for its size
+        // alone.
+        let text = to_text(ui.places());
+        let most = usize::try_from(MAX_BYTES).expect("1 MiB");
+        let padded = |len: usize| format!("{text}{}", " ".repeat(len - text.len()));
+        fs::write(&path, padded(most + 1)).expect("large");
+        assert_eq!(
+            read_text(&path),
+            Err(format!("it is larger than {MAX_BYTES} bytes"))
+        );
         assert!(read(&path).is_empty());
+        fs::write(&path, padded(most)).expect("the most");
+        assert_eq!(read(&path).len(), 2);
+        fs::remove_dir_all(&dir).expect("remove the folder");
+    }
+
+    /// A FIFO or a folder in the file's place is refused before it is
+    /// opened, as a file that cannot be read: no places, without waiting
+    /// for a writer.
+    #[test]
+    fn a_fifo_or_a_folder_in_the_file_s_place_is_no_places() {
+        let dir = env::temp_dir().join(format!("nadir-engine-places-other-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make the folder");
+        let fifo = dir.join(FILE_NAME);
+        if make_fifo(&fifo) {
+            let read_fifo = fifo.clone();
+            assert_eq!(
+                within_a_while(&fifo, move || read_text(&read_fifo)),
+                Err("it is not a regular file".to_string())
+            );
+            let read_fifo = fifo.clone();
+            assert!(within_a_while(&fifo, move || read(&read_fifo)).is_empty());
+            fs::remove_file(&fifo).expect("remove the FIFO");
+        }
+        fs::create_dir_all(&fifo).expect("a folder where the file goes");
+        assert_eq!(
+            read_text(&fifo),
+            Err("it is a folder, not a file".to_string())
+        );
+        assert!(read(&fifo).is_empty());
         fs::remove_dir_all(&dir).expect("remove the folder");
     }
 }

@@ -99,6 +99,7 @@ use std::fmt;
 
 use nadir_core::hash::{crc32, fnv1a64};
 
+use crate::reading::quoted;
 use crate::{CodecError, Limits, klz};
 
 /// The first four bytes of a pack.
@@ -480,7 +481,7 @@ struct Named<'a>(Option<&'a str>, usize);
 impl fmt::Display for Named<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Some(name) => write!(f, "the entry `{name}`"),
+            Some(name) => write!(f, "the entry `{}`", quoted(name)),
             None => write!(f, "entry {}", self.1),
         }
     }
@@ -561,7 +562,8 @@ impl fmt::Display for ErrorKind {
             Self::BadName => f.write_str("a path of the string table is empty, or not UTF-8"),
             Self::NameHash { name } => write!(
                 f,
-                "the path `{name}` does not hash to its entry's path hash"
+                "the path `{}` does not hash to its entry's path hash",
+                quoted(name)
             ),
             Self::TrailingBytes => f.write_str("bytes follow the TOC's last entry or path"),
             Self::NoEntry { index } => write!(f, "the pack has no entry {index}"),
@@ -1055,6 +1057,28 @@ mod tests {
         assert_eq!(
             texts[2],
             "the flags 0x0002 set bits that version 1 does not have"
+        );
+    }
+
+    #[test]
+    fn a_path_from_the_pack_is_quoted_cut_short() {
+        let long = "x".repeat(100_000);
+        let short = format!("{}…", "x".repeat(64));
+        assert_eq!(
+            ErrorKind::NameHash { name: long.clone() }.to_string(),
+            format!("the path `{short}` does not hash to its entry's path hash")
+        );
+        let damaged = ErrorKind::Damaged {
+            name: Some(long),
+            index: 3,
+            expected: 1,
+            found: 2,
+        };
+        assert_eq!(
+            damaged.to_string(),
+            format!(
+                "the entry `{short}` is damaged: its CRC-32 is 00000002, not the TOC's 00000001"
+            )
         );
     }
 }

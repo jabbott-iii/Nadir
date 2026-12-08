@@ -583,3 +583,92 @@ fn a_save_names_its_level_by_a_level_s_name_or_none() {
         );
     }
 }
+
+#[test]
+fn a_name_windows_keeps_for_a_device_is_not_a_slot_s_name() {
+    let folder = std::env::temp_dir().join(format!("nadir-saves-devices-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    let mut app = App::new(Config::default())
+        .insert_resource(Heard::default())
+        .add_fixed_system(FixedStage::Gameplay, "hear_tick", hear_tick);
+    saves(&app).set_folder(&folder);
+    let ports = (1..=9).flat_map(|n| [format!("com{n}"), format!("lpt{n}")]);
+    let devices: Vec<String> = ["con", "prn", "aux", "nul"]
+        .map(str::to_string)
+        .into_iter()
+        .chain(ports)
+        .collect();
+    assert_eq!(devices.len(), 22);
+    for name in &devices {
+        assert_eq!(saves(&app).path(name), None, "{name}");
+        assert!(!saves(&app).exists(name), "{name}");
+        // Made after the tick that asks, and told of in the next.
+        saves(&app).save(name);
+        app.update(TICK, &[]);
+        app.update(TICK, &[]);
+        let events = heard(&app);
+        let [("tick", SaveEvent::SaveFailed { slot, reason })] = &events[..] else {
+            panic!("a save to {name}: {events:?}");
+        };
+        assert_eq!(slot, name);
+        assert_eq!(
+            *reason,
+            format!(
+                "{name:?} is not a slot's name: 1 to 64 lowercase letters, digits, `_` and `-`, \
+                 and not a name Windows keeps for a device, such as `con` or `com1`"
+            )
+        );
+        saves(&app).load(name);
+        app.update(TICK, &[]);
+        app.update(TICK, &[]);
+        let events = heard(&app);
+        let [("tick", SaveEvent::LoadFailed { missing: false, .. })] = &events[..] else {
+            panic!("a load of {name}: {events:?}");
+        };
+    }
+    assert!(!folder.exists(), "nothing written");
+    // Names that only start like a device's are slots' names.
+    for name in [
+        "con1", "console", "com0", "com10", "lpt", "nul-2", "aux_x", "prn9",
+    ] {
+        assert_eq!(
+            saves(&app).path(name),
+            Some(folder.join(format!("{name}.ksav"))),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn what_a_save_names_as_its_level_is_quoted_short_when_no_level_has_that_name() {
+    let with = |level: Value| {
+        let mut data = SaveData::new(1);
+        data.globals.push(("SavedLevel".to_string(), level));
+        data
+    };
+    let refused = "its level, `globals.SavedLevel`, is not a level's name: ";
+    // Short, it is quoted whole, as compact JSON.
+    assert_eq!(
+        saved_level(&with(Value::String("../meadow".to_string()))),
+        Err(format!("{refused}\"../meadow\""))
+    );
+    // A list of a million values is quoted by its first 64 characters.
+    let list = Value::Array(vec![Value::Int(1); 1_000_000]);
+    let start: String = format!("[{}", "1,".repeat(40)).chars().take(64).collect();
+    assert_eq!(saved_level(&with(list)), Err(format!("{refused}{start}…")));
+    // The longest name whose file's path is an asset path, 1,024 bytes, is
+    // a level's; one more byte is not, and is quoted short.
+    let longest = "a".repeat(1024 - "levels/".len() - ".klvl".len());
+    assert_eq!(longest.len(), 1012);
+    assert_eq!(
+        saved_level(&with(Value::String(longest.clone()))),
+        Ok(Some(longest))
+    );
+    for length in [1013, 1024 * 1024] {
+        assert_eq!(
+            saved_level(&with(Value::String("a".repeat(length)))),
+            Err(format!("{refused}\"{}…", "a".repeat(63))),
+            "{length}"
+        );
+    }
+}

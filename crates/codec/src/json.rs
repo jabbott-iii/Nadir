@@ -57,6 +57,8 @@ mod write;
 
 use std::fmt;
 
+use crate::reading::quoted;
+
 pub use parse::parse;
 pub use write::{to_string_compact, to_string_pretty};
 
@@ -207,6 +209,14 @@ pub enum ErrorKind {
         /// The limit that was exceeded.
         limit: usize,
     },
+    /// The values read so far take more than [`Limits::max_decoded_bytes`],
+    /// counted as [`Limits::max_decoded_bytes`] describes.
+    ///
+    /// [`Limits::max_decoded_bytes`]: crate::Limits::max_decoded_bytes
+    TooLarge {
+        /// The limit that was exceeded.
+        limit: usize,
+    },
 }
 
 impl fmt::Display for ErrorKind {
@@ -228,7 +238,9 @@ impl fmt::Display for ErrorKind {
             }
             Self::LeadingZero => f.write_str("numbers cannot have leading zeros"),
             Self::NumberOutOfRange => f.write_str("the number is too large"),
-            Self::DuplicateKey { key } => write!(f, "the key {key:?} appears twice in one object"),
+            Self::DuplicateKey { key } => {
+                write!(f, "the key {:?} appears twice in one object", quoted(key))
+            }
             Self::TooDeep { limit } => write!(
                 f,
                 "arrays and objects nest deeper than the limit of {limit}"
@@ -240,7 +252,61 @@ impl fmt::Display for ErrorKind {
                 f,
                 "an array or object has more than the limit of {limit} entries"
             ),
+            Self::TooLarge { limit } => {
+                write!(f, "the values take more than the limit of {limit} bytes")
+            }
         }
+    }
+}
+
+/// What a value takes in a tree, counted against
+/// [`Limits::max_decoded_bytes`](crate::Limits::max_decoded_bytes): the
+/// top value and each item of an array (ADR-0100).
+pub(crate) const VALUE_BYTES: usize = size_of::<Value>();
+
+/// What a member of an object takes in a tree, its key's bytes aside.
+pub(crate) const MEMBER_BYTES: usize = size_of::<(String, Value)>();
+
+/// The bytes of a tree counted so far, against a limit: the JSON parser,
+/// and the KBJ decoder and encoder, count [`VALUE_BYTES`] for the top
+/// value and each item of an array, [`MEMBER_BYTES`] for each member of an
+/// object, and the bytes of each string, keys included. That is the size
+/// of the tree's buffers at their exact lengths.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Budget {
+    used: usize,
+    limit: usize,
+}
+
+impl Budget {
+    /// A budget of `limit` bytes, none used.
+    pub(crate) fn new(limit: usize) -> Self {
+        Self { used: 0, limit }
+    }
+
+    /// Counts `count` things of `size` bytes each, or returns `false` and
+    /// counts nothing if they would take the total past the limit.
+    pub(crate) fn take(&mut self, count: usize, size: usize) -> bool {
+        match count
+            .checked_mul(size)
+            .and_then(|bytes| self.used.checked_add(bytes))
+        {
+            Some(total) if total <= self.limit => {
+                self.used = total;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The bytes counted so far.
+    pub(crate) fn used(&self) -> usize {
+        self.used
+    }
+
+    /// The most bytes the budget counts.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
     }
 }
 
@@ -356,5 +422,15 @@ mod tests {
         ] {
             assert!(!kind.to_string().is_empty());
         }
+    }
+
+    #[test]
+    fn a_repeated_key_is_quoted_cut_short() {
+        let long = "x".repeat(100_000);
+        let short = format!("{}…", "x".repeat(64));
+        assert_eq!(
+            ErrorKind::DuplicateKey { key: long }.to_string(),
+            format!("the key {short:?} appears twice in one object")
+        );
     }
 }
