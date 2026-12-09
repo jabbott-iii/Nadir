@@ -30,7 +30,8 @@ pub struct Limits {
     /// Applies to object keys as well.
     pub max_string_bytes: usize,
     /// The most elements one array, or members one object, may have; the
-    /// most pages, glyphs or kerning pairs of a bitmap font; the most
+    /// most pages, glyphs (its fallback glyph among them) or kerning pairs
+    /// of a bitmap font, or `key=value` pairs on one of its lines; the most
     /// entries of a pack file; the most frames of all an Aseprite export's
     /// clips together; and the most tiles of an LDtk tile set, or cells of
     /// an LDtk layer.

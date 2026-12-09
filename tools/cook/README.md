@@ -133,7 +133,8 @@ assets/                          target/cooked/
   rate the game's output opens at, unless its sidecar gives another, and a
   sound below `audio/music/` loops. The WAV may be 16 or 24 bits, or float
   of 32, mono or stereo (not 8 bits, which jsfxr writes unless told
-  otherwise). A sidecar `<name>.sound.jsonc` changes any of it:
+  otherwise), at a 48th or more of the rate it is cooked to: 1,000 Hz or
+  more for 48 kHz. A sidecar `<name>.sound.jsonc` changes any of it:
 
   ```jsonc
   { "format": "qoa", "rate": 22050, "loop": true }
@@ -174,8 +175,9 @@ Any other file is listed as not cooked and left alone. Names starting
 with `.` are left out. A file the cook reads must have a path that is an
 asset path and a UTF-8 name, and not be a symbolic link; neither its name
 nor a folder's above it may differ only in case from another name beside
-it. Each is an error naming the file. Paths are lowercased, so the
-outputs' are lowercase.
+it. It must be a regular file, not a FIFO, a socket or a device, of at
+most 512 MiB. Each is an error naming the file. Paths are lowercased, so
+the outputs' are lowercase.
 
 ## The output and the cache
 

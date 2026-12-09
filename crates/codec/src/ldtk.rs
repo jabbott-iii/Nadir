@@ -69,6 +69,8 @@
 //! - **Level files:** an `.ldtkl` is one level, with its layers, of a
 //!   project's: [`parse_level`] checks it against that project's
 //!   definitions, and that the project has it as an external level.
+//!   [`LevelReader`] does the same for each of a project's level files,
+//!   with the project indexed once.
 //!
 //! Field values are kept as JSON values beside their type's name: what the
 //! cook makes of them is its business (ADR-0038).
@@ -537,28 +539,71 @@ pub fn parse_project(text: &str, limits: Limits) -> Result<Project, CodecError> 
 /// within `limits`, then checked as the module says, against the
 /// project's definitions.
 ///
+/// It indexes the project for this one file, in time that grows with the
+/// project's definitions and levels: to read each of a project's level
+/// files, make one [`LevelReader`] of it.
+///
 /// # Errors
 ///
 /// [`CodecError::Json`] if the text is not JSON, and [`CodecError::Ldtk`],
 /// naming where, if it is not one of the project's levels saved apart,
 /// with its layers.
 pub fn parse_level(text: &str, project: &Project, limits: Limits) -> Result<Level, CodecError> {
-    let value = json::parse(text, limits)?;
-    let root = At::Root;
-    let level = level(&value, &root, &Defs::of(project), limits, false)?;
-    if level.layers.is_none() {
-        return Err(At::Member(&root, "layerInstances").error(ErrorKind::NoLayers));
+    LevelReader::new(project).parse(text, limits)
+}
+
+/// Reads the level files, `.ldtkl`, of one project, as [`parse_level`]
+/// does, with the project's definitions and the iids of its levels saved
+/// apart indexed once, when it is made.
+///
+/// Reading each of a project's level files with [`parse_level`] indexes the
+/// project again for each: a project of many levels and definitions then
+/// takes time quadratic in its size.
+#[derive(Debug)]
+pub struct LevelReader<'p> {
+    defs: Defs<'p>,
+    /// The iids of the project's levels saved apart, sorted.
+    apart: Vec<&'p str>,
+}
+
+impl<'p> LevelReader<'p> {
+    /// A reader of `project`'s level files.
+    pub fn new(project: &'p Project) -> Self {
+        let mut apart: Vec<&str> = project
+            .levels
+            .iter()
+            .filter(|level| level.external_path.is_some())
+            .map(|level| level.iid.as_str())
+            .collect();
+        apart.sort_unstable();
+        Self {
+            defs: Defs::of(project),
+            apart,
+        }
     }
-    if !project
-        .levels
-        .iter()
-        .any(|known| known.iid == level.iid && known.external_path.is_some())
-    {
-        return Err(At::Member(&root, "iid").error(ErrorKind::NoSuchLevel {
-            iid: level.iid.clone(),
-        }));
+
+    /// Reads one level file of the project: JSON, parsed within `limits`,
+    /// then checked as the module says, against the project's definitions.
+    ///
+    /// # Errors
+    ///
+    /// [`CodecError::Json`] if the text is not JSON, and
+    /// [`CodecError::Ldtk`], naming where, if it is not one of the
+    /// project's levels saved apart, with its layers.
+    pub fn parse(&self, text: &str, limits: Limits) -> Result<Level, CodecError> {
+        let value = json::parse(text, limits)?;
+        let root = At::Root;
+        let level = level(&value, &root, &self.defs, limits, false)?;
+        if level.layers.is_none() {
+            return Err(At::Member(&root, "layerInstances").error(ErrorKind::NoLayers));
+        }
+        if self.apart.binary_search(&level.iid.as_str()).is_err() {
+            return Err(At::Member(&root, "iid").error(ErrorKind::NoSuchLevel {
+                iid: level.iid.clone(),
+            }));
+        }
+        Ok(level)
     }
-    Ok(level)
 }
 
 /// Where a value is in the file, for errors: made into text only for one.
@@ -768,6 +813,7 @@ fn readable(version: &str) -> bool {
 /// The uids of a list of definitions, sorted, with each one's place: so that
 /// finding one, and finding two of one uid, takes no more than a sort, and
 /// no check is quadratic in a crafted project's size.
+#[derive(Debug)]
 struct Uids(Vec<(i64, usize)>);
 
 impl Uids {
@@ -800,6 +846,7 @@ impl Uids {
 }
 
 /// The definitions a level is checked against, indexed.
+#[derive(Debug)]
 struct Defs<'p> {
     tilesets: &'p [TilesetDef],
     tileset_uids: Uids,

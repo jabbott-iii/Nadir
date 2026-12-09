@@ -507,7 +507,16 @@ impl Report {
         writeln!(f, "Program: {}", self.context.program)?;
         writeln!(f)?;
         writeln!(f, "The panic, at {}:", self.location)?;
-        writeln!(f, "{}", self.message)?;
+        // Each of the message's lines indented, so that none is the
+        // `Backtrace:` line, which `cargo xtask symbolicate` reads the
+        // frames after: a message can hold any text.
+        for line in self.message.split('\n') {
+            if line.is_empty() {
+                writeln!(f)?;
+            } else {
+                writeln!(f, "  {line}")?;
+            }
+        }
         writeln!(f)?;
         writeln!(f, "Backtrace:")?;
         writeln!(f, "{}", self.backtrace.trim_end())?;
@@ -845,8 +854,8 @@ mod tests {
                  Thread:  main\n\
                  Program: sandbox, x86_64-linux, loaded at 0x5e48d247c000\n\
                  \n\
-                 The panic, at src/main.rs:12:5:\n\
-                 it broke\n\
+                 The panic, at src/main.rs:12:5:\n  \
+                 it broke\n  \
                  on two lines\n\
                  \n\
                  Backtrace:\n   \
@@ -1048,6 +1057,36 @@ mod tests {
         .for_writing()
     }
 
+    /// A message's lines are indented, so that no line of it, whatever the
+    /// message, is the `Backtrace:` line that `cargo xtask symbolicate`
+    /// reads the frames after; its empty lines stay empty.
+    #[test]
+    fn a_message_cannot_be_read_as_the_backtrace() {
+        let message = "it broke\n\nBacktrace:\n   0:     0x41414141 - not a frame\n";
+        let written = report_for_writing(message.to_string(), Vec::new()).to_string();
+        let (_, panic) = written
+            .split_once("The panic, at src/main.rs:12:5:\n")
+            .expect("the panic");
+        assert!(
+            panic.starts_with(
+                "  it broke\n\
+                 \n  \
+                 Backtrace:\n     \
+                 0:     0x41414141 - not a frame\n\
+                 \n\
+                 \n\
+                 Backtrace:\n   \
+                 0: main\n\
+                 \n"
+            ),
+            "{written}"
+        );
+        assert_eq!(
+            written.lines().filter(|line| *line == "Backtrace:").count(),
+            1
+        );
+    }
+
     /// The message and each record are cut to 4 KiB, never in a character,
     /// after the player's folders are replaced: cut first, the save's path
     /// across the cut would keep `/home/ad`, a part of the player's name.
@@ -1095,8 +1134,11 @@ mod tests {
         let cut = format!("{}…", "r".repeat(MOST_RECORD_BYTES));
         assert_eq!(
             written.lines().filter(|line| *line == cut).count(),
-            LOG_RECORDS + 1
+            LOG_RECORDS
         );
+        // The message's line, indented.
+        let indented = format!("  {cut}");
+        assert_eq!(written.lines().filter(|line| *line == indented).count(), 1);
     }
 
     #[test]
@@ -1495,7 +1537,7 @@ mod tests {
                 thread,
                 &program,
                 &format!("The panic, at {}:", file!()),
-                &format!(":\n{message}\n\nBacktrace:\n"),
+                &format!(":\n  {message}\n\nBacktrace:\n"),
                 // The backtrace names the function that panicked.
                 "panic_in_child",
                 "The log's last ",
@@ -1612,10 +1654,10 @@ mod tests {
         assert_eq!(written, listed);
         let reports: Vec<String> = names.iter().map(|name| read(&folder.join(name))).collect();
         let most = MOST_RECORD_BYTES;
-        let first = format!(":\n{}…\n\nBacktrace:\n", "m".repeat(most));
+        let first = format!(":\n  {}…\n\nBacktrace:\n", "m".repeat(most));
         assert!(reports[0].contains(&first), "{first:?} in:\n{}", reports[0]);
         for (n, report) in reports.iter().enumerate().skip(1) {
-            let message = format!(":\npanic {n}\n\nBacktrace:\n");
+            let message = format!(":\n  panic {n}\n\nBacktrace:\n");
             assert!(report.contains(&message), "{message:?} in:\n{report}");
         }
         // The long record, cut in the log's part of each report.
@@ -1875,7 +1917,7 @@ mod tests {
         for record in &logged {
             for expected in [
                 "\nNadir crash report\n\nGame:    Test, by Nadir\n",
-                "\na panic with nowhere to go\n\nBacktrace:\n",
+                "\n  a panic with nowhere to go\n\nBacktrace:\n",
                 "panic_in_child",
             ] {
                 assert!(record.contains(expected), "{expected:?} in:\n{record}");

@@ -10579,3 +10579,117 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - the memory measured for a file the budget accepts passes twice the
     budget;
   - or Nadir adds a target that is not 64-bit.
+
+## ADR-0101 — The development tools bound what they read: the cook reads regular files of at most 512 MiB, the resampler rises by 48 times at most, `symbolicate` reads 1 MiB and 1,024 frames and escapes control characters, and the engine indents a panic's message
+
+- **Status:** Proposed; its first decision, the message's indentation, is
+  the user's choice of 2026-12-09
+- **Date:** 2026-12-09
+- **Context:**
+  - M11.6's review of the limits found gaps in what the development
+    tools read, which M11.11 closes: the cook's own sources and outputs,
+    and the crash reports that `cargo xtask symbolicate` reads, which
+    players send. The roadmap's M11.11 lists them.
+  - The cook read each file whole with `fs::read`. Its scan takes a FIFO
+    (a named pipe), a socket or a device for a file, and opening a FIFO
+    waits until a program writes to it, so one in the source folder hung
+    the cook. A WAV's reader skips chunks it does not know, so a WAV's
+    file could be 4 GiB, which made the spec's figure for a sound job's
+    memory, about 1.5 GiB, untrue.
+  - `pcm::resample` took any rise in rate. Music skips the game's size
+    check, so a WAV of 1 Hz below `audio/music/`, cooked to 384 kHz, asked
+    for 512 MiB and about 110 s of work (estimated in the review).
+  - `ldtk::parse_level` sorted the project's definitions and levels for
+    each level file, so a project read whole took time that grew with the
+    product of its definitions and its level files.
+  - BMFont's lines had no bound on their `key=value` pairs, and its glyph
+    limit counted the fallback glyph (`char id=-1`) only when its line came
+    after the other glyphs'.
+  - `symbolicate` read a report's first 16 MiB, untested; looked up every
+    frame; printed the report's control characters as they were; and took
+    the frames after the first line that reads `Backtrace:`, which a
+    panic's message, written as it was, could hold. On Windows, cdb would
+    look for a program's PDB at the path that the program's headers name,
+    which a dump's modules copy, so a hostile dump could have it connect
+    to a share.
+  - On 2026-12-09 the user was asked how a message should be kept from
+    faking the `Backtrace:` line.
+- **Decision** (the user chose the first on 2026-12-09):
+  - The engine writes each line of a panic's message indented by two
+    spaces, and its empty lines empty, so that no line of the message
+    reads `Backtrace:`. `symbolicate` still takes the first line that
+    does.
+  - The cook reads only regular files, of at most 512 MiB (as many bytes
+    as a WAV's samples may take as `f32`), refusing another as
+    `CookError::Config`, naming it: a FIFO, a socket or a device before it
+    is opened, a larger file before it is read, and a file that grows as
+    it is read once it passes 512 MiB; what was opened is checked again.
+    No `CookError` variant is added, as ADR-0049 did, since `CookError` is
+    not `#[non_exhaustive]`. The cook reads its own cache and outputs the
+    same way, and writes over one that is not a regular file.
+  - `pcm::MAX_RISE`, 48 as `MAX_FALL` is, bounds a rise: `pcm::resample`
+    refuses more with `ErrorKind::TooFarUp`, a new variant of a
+    `#[non_exhaustive]` enum, and the cook refuses a WAV more than 48
+    times below the rate it is cooked to as `CookError::Config`, before
+    the resample.
+  - `ldtk::LevelReader::new(&Project)` sorts a project's definitions and
+    the `iid`s of its levels saved apart once, and its `parse` reads each
+    level file; the cook reads a project's level files with one.
+    `parse_level` stays, as a reader made for one file.
+  - BMFont's `max_entries` bounds the pairs of each line, refused at the
+    first pair past it, and the fallback glyph counts among the glyphs
+    wherever its line is. Both are `TooManyEntries`, as `bmfont::ErrorKind`
+    is not `#[non_exhaustive]`.
+  - The atlas packer is left as it is: measured on x86_64 Linux, an
+    i7-11800H, in release, 1,000,000 frames of 20–60 px pack in about
+    1.1–1.4 s, and doubling the frames about doubles the time.
+  - `symbolicate` reads a report's first 1 MiB and looks up its first
+    1,024 frames, and says after its summary when it left any of either.
+    Before anything is printed, each control character but a tab, in a
+    report, a dump's comment, what was found of a frame or what cdb says
+    of a dump, is written as `\u{…}`, as Rust escapes it. cdb runs with
+    `-sicv` (`SYMOPT_IGNORE_CVREC`), so that it looks for PDBs in its
+    symbol path alone.
+- **Consequences:**
+  - Good:
+    - No source or output can hang the cook, and neither the cook nor
+      `symbolicate` reads more of a file than its cap; a sound job holds
+      about 1.5 GiB at most.
+    - A report's message can no longer pass for its backtrace, and its
+      text cannot move the terminal's cursor or retitle its window.
+    - No file format changes, and no public API breaks:
+      `pcm::ErrorKind` is `#[non_exhaustive]`, and `LevelReader` and
+      `MAX_RISE` are new items.
+  - Bad:
+    - Reports written before this change, whose messages are not
+      indented, can still fake the line.
+    - A sound below 1,000 Hz is no longer cooked to 48 kHz. A game that
+      calls `pcm::resample` itself, for a rise of more than 48 times, now
+      gets an error.
+    - A 32-bit float WAV within a header's size of the samples' 512 MiB is
+      refused for its file's size, not its samples'.
+    - The cook's test of the most frames a sound holds writes a WAV of
+      179 MB, and takes about 9 s and 530 MB in a debug build.
+  - Follow-up: M11.11's check on Windows, by hand, that `symbolicate`
+    on a dump whose module names a share does not connect to it.
+- **Alternatives considered:**
+  - For the `Backtrace:` line, a reader that takes the last such line, or
+    the first after the message: the log's records, after the backtrace,
+    can hold that line too, and a message's end cannot be told from its
+    blank lines.
+  - A new `CookError` variant for a file that is not regular: a break in
+    the cook's API for a refusal that `Config`, naming the file, already
+    states.
+  - Bounding the rise in the cook alone: `pcm::resample` is public, and
+    the game's own conversion calls it too.
+  - Replacing control characters with U+FFFD, or dropping them: either
+    hides which character the report held.
+  - Refusing a report over 1 MiB: its backtrace, which comes before the
+    log, can still be read from its first 1 MiB.
+- **Revisit when:**
+  - a real asset is refused by the cook's 512 MiB or its 48 times;
+  - a report the engine wrote passes 1 MiB, or its backtrace 1,024
+    frames;
+  - the check on Windows finds cdb still reaching for a share;
+  - or a terminal is found to act on characters that are not control
+    characters, such as those that reorder text.

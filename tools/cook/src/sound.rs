@@ -123,9 +123,10 @@ pub(crate) struct Cooked {
 ///
 /// - [`CookError::Decode`] for a WAV the reader refuses, as an 8-bit one;
 /// - [`CookError::Config`] for one of no samples, of a rate above
-///   384,000 Hz, or of more frames than a sound can hold, resampled, or a
-///   sound, not music, that would take the game more than its limits to
-///   hold, as it reads it or as it converts it;
+///   384,000 Hz, or more than 48 times below the rate to cook it to
+///   ([`pcm::MAX_RISE`]), or of more frames than a sound can hold,
+///   resampled, or a sound, not music, that would take the game more than
+///   its limits to hold, as it reads it or as it converts it;
 /// - [`CookError::Encode`] for a file the encoder, or its reader, refuses.
 pub(crate) fn cook(
     path: &str,
@@ -158,6 +159,17 @@ pub(crate) fn cook(
             kpcm::MAX_SAMPLE_RATE
         )));
     }
+    let rate = settings.rate;
+    // Each of its frames would make more than 48: a short WAV of 1 Hz below
+    // `audio/music/`, which skips the game's size check, would take the
+    // resampler 512 MiB and minutes.
+    if rate > sample_rate.saturating_mul(pcm::MAX_RISE) {
+        return Err(config(format!(
+            "its rate of {sample_rate} Hz is more than {} times below the {rate} Hz it is \
+             cooked to, the most the cook raises a rate by",
+            pcm::MAX_RISE
+        )));
+    }
     // The WAV's own last frame, before the resample, which rings past it.
     let loud_end = if settings.looped {
         None
@@ -168,7 +180,6 @@ pub(crate) fn cook(
             .max()
             .filter(|&loudest| loudest > QUIET_END)
     };
-    let rate = settings.rate;
     let out_frames = pcm::resampled_frames(frames as u64, sample_rate, rate).unwrap_or(0);
     let Ok(out_frames_u32) = u32::try_from(out_frames) else {
         return Err(config(format!(

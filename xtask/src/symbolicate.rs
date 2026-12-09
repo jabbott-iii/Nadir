@@ -18,18 +18,21 @@
 //! symbols that `cargo xtask dist` keeps (`docs/05-release.md`,
 //! "Symbolication"; ADR-0096, ADR-0098).
 //!
-//! 1. Reads the report, or the comment of the crash dump, a minidump that
-//!    the engine writes on Windows, which starts with `MDMP`: the engine's
-//!    version (`Engine:`), the program's file name, target and load address
-//!    (`Program:`), and the report's backtrace's frames, each with its
-//!    address.
+//! 1. Reads the report, its first 1 MiB, or the comment of the crash dump,
+//!    a minidump that the engine writes on Windows, which starts with
+//!    `MDMP`: the engine's version (`Engine:`), the program's file name,
+//!    target and load address (`Program:`), and the report's backtrace's
+//!    frames, each with its address. Each control character in it but a
+//!    tab is written as `\u{…}`, as Rust escapes it, before anything is
+//!    printed.
 //! 2. Finds the release's symbols, `nadir-<version>-<target>-symbols`,
 //!    `.tar.gz` for Linux and `.zip` for Windows, in `DIR` or `target/dist`,
 //!    and unpacks it with `tar` into `target/symbolicate`.
 //! 3. For a report from Linux, checks that the program there is
 //!    position-independent (ELF type `ET_DYN`): only then is an address
 //!    less the load address the address in the file. Then it runs binutils'
-//!    `addr2line` once over all the frames' offsets: each frame's address,
+//!    `addr2line` once over the offsets of the first 1,024 frames: each
+//!    frame's address,
 //!    less the load address, less one. A frame's address is where its call
 //!    returns to, the instruction after the call, so one byte back is the
 //!    call itself, as std looks it up too.
@@ -37,7 +40,9 @@
 //!    and how much memory it takes, from its PE headers. Then it runs cdb,
 //!    the console debugger of Debugging Tools for Windows, once, over the
 //!    program opened as a dump, and asks it with `ln` for the symbol nearest
-//!    each frame's offset in the program, from the program's PDB.
+//!    each of the first 1,024 frames' offset in the program, from the
+//!    program's PDB, never from the path that a program or a dump names
+//!    for its PDB (cdb's `-sicv`).
 //! 5. Prints the report, each frame found followed by its function, file
 //!    and line (and on Linux, the calls inlined into it). A frame of
 //!    another library is found nowhere, and stays as it is.
@@ -69,8 +74,17 @@ const SYMBOLS: &str = "target/dist";
 /// Where the symbols are unpacked.
 const WORK: &str = "target/symbolicate";
 
-/// The most read of a report: they are some kilobytes.
-const MAX_REPORT_BYTES: u64 = 16 * 1024 * 1024;
+/// The most read of a report. The engine's stay under about 1 MB, the
+/// log's 200 records of at most 4 KiB each taking the most of it; a report
+/// cut here keeps its backtrace, which comes before the log, unless the
+/// backtrace is about 1 MB itself.
+const MAX_REPORT_BYTES: u64 = 1024 * 1024;
+
+/// The most frames of a report looked up, and the rest left as they are.
+/// A backtrace has some tens, or some thousands where a function calls
+/// itself; 1 MiB of the shortest frames, some 100,000, would overflow
+/// `addr2line`'s command line, and keep cdb busy for minutes.
+const MAX_FRAMES: usize = 1024;
 
 /// How far the lines that `addr2line` and cdb give are indented below
 /// their frame's: past the frame's number, as std indents a frame's file.
@@ -149,8 +163,8 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
         detail,
     };
     let work = root.join(WORK);
-    let (head, found, total) = match read_input(&path)? {
-        Input::Report(text) => {
+    let (head, found, total, cut) = match read_input(&path)? {
+        Input::Report { text, cut } => {
             let report = Report::parse(&text).map_err(refused)?;
             readable_here(report.head.system, consts::OS).map_err(refused)?;
             let (archive, folder) = find_symbols(&symbols, &report.head, &work).map_err(refused)?;
@@ -183,7 +197,12 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
                     run.frames(&text, &report, &program, image, out)?
                 }
             };
-            (report.head, (archive, found), Some(report.frames.len()))
+            (
+                report.head,
+                (archive, found),
+                Some(report.frames.len()),
+                cut,
+            )
         }
         Input::Dump(comment) => {
             let head = Head::parse(&comment).map_err(refused)?.0;
@@ -203,7 +222,7 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
                 work: &work,
             };
             let found = run.dump(&path, &comment, out)?;
-            (head, (archive, found), None)
+            (head, (archive, found), None, false)
         }
     };
     let (archive, found) = found;
@@ -230,22 +249,51 @@ pub(crate) fn command(mut args: Args, root: &Path, out: &mut dyn Write) -> Resul
         ),
     };
     writeln!(out, "{summary}").map_err(Error::Output)?;
+    for note in notes(total, cut) {
+        writeln!(out, "{note}").map_err(Error::Output)?;
+    }
     Ok(found > 0)
 }
 
+/// What `symbolicate` says after its summary of a report of `total` frames
+/// that was `cut`, if anything: that it looked up only the first
+/// [`MAX_FRAMES`], and read only the first [`MAX_REPORT_BYTES`].
+fn notes(total: Option<usize>, cut: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(total) = total.filter(|&total| total > MAX_FRAMES) {
+        notes.push(format!(
+            "symbolicate: only the first {MAX_FRAMES} of the {total} frames were looked up; the \
+             rest are as the report gives them"
+        ));
+    }
+    if cut {
+        notes.push(format!(
+            "symbolicate: only the first {} MiB of the report was read",
+            MAX_REPORT_BYTES >> 20
+        ));
+    }
+    notes
+}
+
 /// What `symbolicate` is given: a crash report's text, or a crash dump's
-/// comment.
+/// comment, each [`printable`].
 #[derive(Debug, PartialEq, Eq)]
 enum Input {
-    /// A report's text.
-    Report(String),
+    /// A report's text, and whether it was cut at [`MAX_REPORT_BYTES`].
+    Report {
+        /// The text.
+        text: String,
+        /// Whether the file held more.
+        cut: bool,
+    },
     /// A minidump's comment.
     Dump(String),
 }
 
 /// Reads the file at `path`: a minidump's comment if it starts with
 /// [`MINIDUMP_SIGNATURE`], or else a report's text, its first
-/// [`MAX_REPORT_BYTES`], with what is not UTF-8 replaced.
+/// [`MAX_REPORT_BYTES`], with what is not UTF-8 replaced. Either is made
+/// [`printable`].
 fn read_input(path: &Path) -> Result<Input, Error> {
     let read = |source| Error::Read {
         path: path.to_path_buf(),
@@ -262,14 +310,48 @@ fn read_input(path: &Path) -> Result<Input, Error> {
             path: path.to_path_buf(),
             detail,
         })?;
-        return Ok(Input::Dump(comment));
+        return Ok(Input::Dump(printable(&comment)));
     }
     file.seek(SeekFrom::Start(0)).map_err(read)?;
     let mut bytes = Vec::new();
-    file.take(MAX_REPORT_BYTES)
+    // A byte past the most, which tells a report cut there from one that
+    // ends there.
+    file.take(MAX_REPORT_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(read)?;
-    Ok(Input::Report(String::from_utf8_lossy(&bytes).into_owned()))
+    let most = usize::try_from(MAX_REPORT_BYTES).expect("1 MiB fits in a usize");
+    let cut = bytes.len() > most;
+    bytes.truncate(most);
+    Ok(Input::Report {
+        text: printable(&String::from_utf8_lossy(&bytes)),
+        cut,
+    })
+}
+
+/// `text`, line by line, with each control character in it but a tab
+/// written as `\u{…}`, as Rust escapes it (`\u{1b}` for escape). A report's
+/// message and log records, and a dump's comment, can hold any text, and
+/// a terminal reads an escape sequence among what it prints as a command:
+/// to move its cursor back over the lines before, to set its window's
+/// title, or in some terminals to write to the clipboard. A line's end,
+/// `\n` or `\r\n`, is not escaped: it ends the line.
+fn printable(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(printable_line).collect();
+    lines.join("\n")
+}
+
+/// `line` with each control character but a tab written as `\u{…}`
+/// ([`printable`]).
+fn printable_line(line: &str) -> String {
+    let mut printable = String::with_capacity(line.len());
+    for character in line.chars() {
+        if character.is_control() && character != '\t' {
+            printable.extend(character.escape_unicode());
+        } else {
+            printable.push(character);
+        }
+    }
+    printable
 }
 
 /// The comment of the minidump `dump`, or why it has none: the head of a
@@ -510,12 +592,14 @@ impl Report {
         })
     }
 
-    /// The offset in the program of each frame's call, with the frame's
-    /// line in the report: its address less the load address, less one. A
-    /// frame below the program's start has none.
+    /// The offset in the program of each of the first [`MAX_FRAMES`]
+    /// frames' call, with the frame's line in the report: its address less
+    /// the load address, less one. A frame below the program's start has
+    /// none.
     fn offsets(&self) -> Vec<(usize, u64)> {
         self.frames
             .iter()
+            .take(MAX_FRAMES)
             .filter_map(|&(line, address)| {
                 let offset = address.checked_sub(self.load_address)?.checked_sub(1)?;
                 Some((line, offset))
@@ -719,7 +803,8 @@ fn symbolicate(
 
 /// Prints `text`, a report, line for line, and below the lines that
 /// `found` names, counted from 0, what was found of their frames, each
-/// indented by [`INDENT`]. Returns how many of `found`'s lines are in it.
+/// indented by [`INDENT`] and [`printable_line`]. Returns how many of
+/// `found`'s lines are in it.
 fn annotate(
     text: &str,
     found: impl IntoIterator<Item = (usize, Vec<String>)>,
@@ -736,7 +821,7 @@ fn annotate(
     for (line, found) in text.lines().zip(found_at) {
         writeln!(out, "{line}").map_err(Error::Output)?;
         for found in found.iter().flatten() {
-            writeln!(out, "{INDENT}{found}").map_err(Error::Output)?;
+            writeln!(out, "{INDENT}{}", printable_line(found)).map_err(Error::Output)?;
         }
     }
     Ok(count)
@@ -871,14 +956,24 @@ struct Cdb<'a> {
 
 impl Cdb<'_> {
     /// Runs cdb over `file`, a dump or a program opened as one, with
-    /// `script`, and returns what it printed. Its symbol path and its image
-    /// path are the symbols' folder alone: not Microsoft's symbol server,
-    /// and not the paths the environment sets, so that it downloads
-    /// nothing. `-lines` has it read files and lines.
+    /// `script`, and returns what it printed ([`Cdb::command`]).
     fn run(&self, file: &Path, script: &str) -> Result<String, Error> {
         site::make_dir(self.work)?;
         let path = self.work.join("script.cdb");
         site::write(&path, script.as_bytes())?;
+        site::output(&mut self.command(file, &path))
+    }
+
+    /// The command that runs cdb over `file` with the script at `script`.
+    /// Its symbol path and its image path are the symbols' folder alone:
+    /// not Microsoft's symbol server, and not the paths the environment
+    /// sets. `-sicv` has it ignore the path to its PDB that a program's
+    /// headers give, which a dump's modules copy: a dump names any path,
+    /// such as a share's (`\\host\share\game.pdb`), which Windows would
+    /// connect to, signing in as the user. So it reads nothing but
+    /// the symbols, and downloads nothing. `-lines` has it read files and
+    /// lines.
+    fn command(&self, file: &Path, script: &Path) -> Command {
         let mut command = Command::new(self.cdb);
         for variable in [
             "_NT_SYMBOL_PATH",
@@ -890,6 +985,7 @@ impl Cdb<'_> {
         }
         command
             .arg("-lines")
+            .arg("-sicv")
             .arg("-y")
             .arg(self.symbols)
             .arg("-i")
@@ -897,8 +993,8 @@ impl Cdb<'_> {
             .arg("-z")
             .arg(file)
             .arg("-cf")
-            .arg(&path);
-        site::output(&mut command)
+            .arg(script);
+        command
     }
 
     /// Prints `text`, a report from Windows, with what cdb finds in
@@ -940,12 +1036,20 @@ impl Cdb<'_> {
             command: format!("cdb -z {} -cf …", dump.display()),
             detail,
         })?;
-        writeln!(out, "{}\n", comment.trim_end()).map_err(Error::Output)?;
-        for line in &said {
-            writeln!(out, "{line}").map_err(Error::Output)?;
-        }
-        Ok(said.iter().filter(|line| has_source_line(line)).count())
+        write_dump(comment, &said, out)
     }
+}
+
+/// Prints `comment`, a dump's, then `said`, what cdb says of the dump,
+/// each line [`printable_line`]: it quotes the dump, its modules' names and
+/// what its exception says. Returns how many of `said`'s lines end with a
+/// file and line.
+fn write_dump(comment: &str, said: &[&str], out: &mut dyn Write) -> Result<usize, Error> {
+    writeln!(out, "{}\n", comment.trim_end()).map_err(Error::Output)?;
+    for line in said {
+        writeln!(out, "{}", printable_line(line)).map_err(Error::Output)?;
+    }
+    Ok(said.iter().filter(|line| has_source_line(line)).count())
 }
 
 /// The cdb script that asks for the symbol nearest each of `asked`'s
@@ -1718,7 +1822,10 @@ Program: sandbox.exe, x86_64-windows, loaded at 0x7ff61a2b0000
         fs::write(&report, b"MDM\xffnot quite").expect("write the report");
         assert_eq!(
             read_input(&report).expect("read"),
-            Input::Report("MDM\u{fffd}not quite".to_string())
+            Input::Report {
+                text: "MDM\u{fffd}not quite".to_string(),
+                cut: false
+            }
         );
         let damaged = dir.join("damaged.dmp");
         fs::write(&damaged, b"MDMP").expect("write the dump");
@@ -1735,9 +1842,195 @@ Program: sandbox.exe, x86_64-windows, loaded at 0x7ff61a2b0000
         fs::write(&report, "").expect("write the report");
         assert_eq!(
             read_input(&report).expect("read"),
-            Input::Report(String::new())
+            Input::Report {
+                text: String::new(),
+                cut: false
+            }
         );
         fs::remove_dir_all(&dir).expect("remove the test folder");
+    }
+
+    /// A report is read to 1 MiB, and one longer is cut there, which
+    /// `symbolicate` says after its summary.
+    #[test]
+    fn a_report_of_1_mib_is_read_whole_and_a_longer_one_cut() {
+        let dir = scratch("long");
+        let most = usize::try_from(MAX_REPORT_BYTES).expect("a usize");
+        assert_eq!(most, 1024 * 1024);
+        let report = dir.join("report.txt");
+        fs::write(&report, "x".repeat(most)).expect("write the report");
+        assert_eq!(
+            read_input(&report).expect("read"),
+            Input::Report {
+                text: "x".repeat(most),
+                cut: false
+            }
+        );
+        fs::write(&report, "x".repeat(most + 1)).expect("write the report");
+        assert_eq!(
+            read_input(&report).expect("read"),
+            Input::Report {
+                text: "x".repeat(most),
+                cut: true
+            }
+        );
+        assert_eq!(
+            notes(Some(4), true),
+            ["symbolicate: only the first 1 MiB of the report was read"]
+        );
+        assert_eq!(notes(Some(4), false), Vec::<String>::new());
+        assert_eq!(notes(None, false), Vec::<String>::new());
+        fs::remove_dir_all(&dir).expect("remove the test folder");
+    }
+
+    /// Of a backtrace of more than 1,024 frames, the first 1,024 are looked
+    /// up, and `symbolicate` says so after its summary.
+    #[test]
+    fn only_the_first_1024_frames_are_looked_up() {
+        assert_eq!(MAX_FRAMES, 1024);
+        let (head, _) = REPORT.split_once("Backtrace:\n").expect("a backtrace");
+        let frames: String = (0..=0x400_u64)
+            .map(|n| format!("{n:4}:     {:#x} - f\n", 0x5e48_d247_d000 + n))
+            .collect();
+        let report = Report::parse(&format!(
+            "{head}Backtrace:\n{frames}\nThe log's last record:\n"
+        ))
+        .expect("a report");
+        assert_eq!(report.frames.len(), 1025);
+        let offsets = report.offsets();
+        assert_eq!(offsets.len(), 1024);
+        // Frame n is on line 14 + n, at 0x1000 + n in the program.
+        assert_eq!(offsets.first(), Some(&(14, 0xfff)));
+        assert_eq!(offsets.last(), Some(&(14 + 1023, 0x1000 + 1022)));
+        assert_eq!(
+            notes(Some(1025), false),
+            [
+                "symbolicate: only the first 1024 of the 1025 frames were looked up; the rest \
+                 are as the report gives them"
+            ]
+        );
+        assert_eq!(notes(Some(1024), false), Vec::<String>::new());
+        assert_eq!(notes(Some(1025), true).len(), 2);
+    }
+
+    /// No control character reaches the terminal, but a tab: not from the
+    /// report, the dump's comment, what was found of a frame, or what cdb
+    /// says of a dump.
+    #[test]
+    fn control_characters_are_escaped_before_anything_is_printed() {
+        // An escape sequence that sets the terminal's title, then a bell, a
+        // lone carriage return, DEL and the C1 control CSI.
+        assert_eq!(
+            printable("a\tb\u{1b}]0;title\u{7}\r\nc\u{9b}2J\u{7f}\nd\re\n"),
+            "a\tb\\u{1b}]0;title\\u{7}\nc\\u{9b}2J\\u{7f}\nd\\u{d}e"
+        );
+        let dir = scratch("control");
+        let report = dir.join("report.txt");
+        fs::write(&report, "it broke\u{1b}[2J\r\n").expect("write the report");
+        assert_eq!(
+            read_input(&report).expect("read"),
+            Input::Report {
+                text: "it broke\\u{1b}[2J".to_string(),
+                cut: false
+            }
+        );
+        let dump = dir.join("crash.dmp");
+        fs::write(
+            &dump,
+            minidump(&[(COMMENT_STREAM_W, &utf16("the head\u{1b}[2J"))]),
+        )
+        .expect("write the dump");
+        assert_eq!(
+            read_input(&dump).expect("read"),
+            Input::Dump("the head\\u{1b}[2J".to_string())
+        );
+        let mut out = Vec::new();
+        let found = annotate(
+            "a\nb",
+            [(0, vec!["f\u{1b}[2J at x.rs:1".to_string()])],
+            &mut out,
+        )
+        .expect("printed");
+        assert_eq!(found, 1);
+        assert_eq!(
+            String::from_utf8(out).expect("UTF-8"),
+            format!("a\n{INDENT}f\\u{{1b}}[2J at x.rs:1\nb\n")
+        );
+        let mut out = Vec::new();
+        let found = write_dump(
+            "the head\n",
+            &["sandbox!f+0x1 [C:\\src\\main.rs @ 1]", "a\u{1b}[2Jb"],
+            &mut out,
+        )
+        .expect("printed");
+        assert_eq!(found, 1);
+        assert_eq!(
+            String::from_utf8(out).expect("UTF-8"),
+            "the head\n\nsandbox!f+0x1 [C:\\src\\main.rs @ 1]\na\\u{1b}[2Jb\n"
+        );
+        fs::remove_dir_all(&dir).expect("remove the test folder");
+    }
+
+    /// A panic's message can hold any text, but the engine indents its
+    /// lines: a `Backtrace:` line in it is not the backtrace's.
+    #[test]
+    fn a_message_s_backtrace_line_is_not_the_backtrace() {
+        let report = REPORT.replace(
+            "a panic, asked for with --debug-panic\n",
+            "  a panic\n  Backtrace:\n     0:     0x41414141 - not a frame\n",
+        );
+        let parsed = Report::parse(&report).expect("a report");
+        assert_eq!(
+            parsed.frames,
+            [
+                (16, 0x5e48_d249_30cf),
+                (17, 0x7dde_b1c2_a1ca),
+                (18, 0x1000),
+                (19, 0)
+            ]
+        );
+    }
+
+    /// cdb reads the symbols' folder alone: not the paths of the
+    /// environment, nor the path to a PDB that a dump's modules name.
+    #[test]
+    fn cdb_ignores_the_pdb_paths_that_a_dump_names() {
+        let run = Cdb {
+            cdb: Path::new("cdb.exe"),
+            symbols: Path::new("symbols"),
+            work: Path::new("work"),
+        };
+        let command = run.command(Path::new("crash.dmp"), Path::new("work/script.cdb"));
+        assert_eq!(command.get_program(), "cdb.exe");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "-lines",
+                "-sicv",
+                "-y",
+                "symbols",
+                "-i",
+                "symbols",
+                "-z",
+                "crash.dmp",
+                "-cf",
+                "work/script.cdb"
+            ]
+        );
+        let mut removed: Vec<_> = command
+            .get_envs()
+            .map(|(name, value)| (name, value.is_none()))
+            .collect();
+        removed.sort();
+        assert_eq!(
+            removed,
+            [
+                ("_NT_ALT_SYMBOL_PATH".as_ref(), true),
+                ("_NT_EXECUTABLE_IMAGE_PATH".as_ref(), true),
+                ("_NT_SOURCE_PATH".as_ref(), true),
+                ("_NT_SYMBOL_PATH".as_ref(), true)
+            ]
+        );
     }
 
     /// The first bytes of a 64-bit Windows program that asks for `base` and

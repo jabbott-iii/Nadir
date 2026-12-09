@@ -74,9 +74,12 @@ pub enum CookError {
     },
     /// A sidecar, an `atlas.jsonc`, an Aseprite export, a font or a data
     /// file that says something wrong, or names a sheet or page that is not
-    /// there; a sound's sidecar with no sound beside it; or a sound the
-    /// cook cannot take: of no samples, of a rate above 384,000 Hz, or too
-    /// long for the limits, resampled, or for the game to hold as a sound.
+    /// there; a sound's sidecar with no sound beside it; a sound the cook
+    /// cannot take: of no samples, of a rate above 384,000 Hz or more than
+    /// 48 times below the rate to cook it to, or too long for the limits,
+    /// resampled, or for the game to hold as a sound; or a file the cook
+    /// reads that is not a regular file (a FIFO, a socket, a device), or is
+    /// larger than 512 MiB.
     Config {
         /// The file, as found.
         path: String,

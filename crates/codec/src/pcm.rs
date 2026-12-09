@@ -94,6 +94,12 @@ pub const MAX_RATE: u32 = crate::kpcm::MAX_SAMPLE_RATE;
 /// bounds the kernel to 1,688 input frames each side of a point.
 pub const MAX_FALL: u32 = 48;
 
+/// The most [`resample`] multiplies a rate by: 8,000 Hz to 384,000. Each
+/// input frame then makes at most 48 output frames, which bounds the work
+/// and the memory that a short input can ask for: one second at 1 Hz would
+/// otherwise make 384,000 frames.
+pub const MAX_RISE: u32 = 48;
+
 /// What is wrong with what [`resample`] was given. See
 /// [`CodecError::Pcm`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +115,14 @@ pub enum ErrorKind {
     /// A fall in rate of more than [`MAX_FALL`] times, whose kernel would
     /// reach too far.
     TooFarDown {
+        /// The rate from.
+        from: u32,
+        /// The rate to.
+        to: u32,
+    },
+    /// A rise in rate of more than [`MAX_RISE`] times, whose output would
+    /// be too many frames for its input.
+    TooFarUp {
         /// The rate from.
         from: u32,
         /// The rate to.
@@ -138,6 +152,9 @@ impl fmt::Display for ErrorKind {
             }
             Self::TooFarDown { from, to } => {
                 write!(f, "{from} Hz to {to} Hz falls more than {MAX_FALL} times")
+            }
+            Self::TooFarUp { from, to } => {
+                write!(f, "{from} Hz to {to} Hz rises more than {MAX_RISE} times")
             }
             Self::PartialFrame { samples, channels } => write!(
                 f,
@@ -177,9 +194,10 @@ pub fn resampled_frames(frames: u64, from: u32, to: u32) -> Option<u64> {
 /// # Errors
 ///
 /// A [`CodecError::Pcm`] for no channels, a rate of 0 or above [`MAX_RATE`],
-/// a fall of more than [`MAX_FALL`] times, samples that are not whole
-/// frames, or an output of more than `limits.max_decoded_bytes` at 4 bytes a
-/// sample, checked in that order, before anything is allocated.
+/// a fall of more than [`MAX_FALL`] times, a rise of more than [`MAX_RISE`]
+/// times, samples that are not whole frames, or an output of more than
+/// `limits.max_decoded_bytes` at 4 bytes a sample, checked in that order,
+/// before anything is allocated.
 pub fn resample(
     samples: &[f32],
     channels: usize,
@@ -198,6 +216,9 @@ pub fn resample(
     }
     if from > to.saturating_mul(MAX_FALL) {
         return Err(error(ErrorKind::TooFarDown { from, to }));
+    }
+    if to > from.saturating_mul(MAX_RISE) {
+        return Err(error(ErrorKind::TooFarUp { from, to }));
     }
     if !samples.len().is_multiple_of(channels) {
         return Err(error(ErrorKind::PartialFrame {
@@ -480,6 +501,37 @@ mod tests {
             resample(&[0.0; 96], 1, 384_000, 8_000, false, limits).map(|out| out.len()),
             Ok(2)
         );
+        // So are the frames each input frame makes: a second at 1 Hz would
+        // make 384,000.
+        assert_eq!(
+            kind(resample(&[0.0], 1, 1, 384_000, false, limits)),
+            ErrorKind::TooFarUp {
+                from: 1,
+                to: 384_000
+            }
+        );
+        assert_eq!(
+            kind(resample(&[0.0], 1, 8_000, 384_001, false, limits)),
+            ErrorKind::BadRate { found: 384_001 }
+        );
+        assert_eq!(
+            kind(resample(&[0.0], 1, 7_999, 384_000, false, limits)),
+            ErrorKind::TooFarUp {
+                from: 7_999,
+                to: 384_000
+            }
+        );
+        assert_eq!(
+            kind(resample(&[0.0], 1, 1_000, 48_001, false, limits)),
+            ErrorKind::TooFarUp {
+                from: 1_000,
+                to: 48_001
+            }
+        );
+        assert_eq!(
+            resample(&[0.0; 2], 1, 1_000, 48_000, false, limits).map(|out| out.len()),
+            Ok(96)
+        );
         assert_eq!(
             kind(resample(&[0.0; 3], 2, 1, 2, false, limits)),
             ErrorKind::PartialFrame {
@@ -487,13 +539,13 @@ mod tests {
                 channels: 2
             }
         );
-        // A second at 1 Hz, made 384,000: the limit, not the memory.
+        // A second at 8,000 Hz, made 384,000: the limit, not the memory.
         let tight = Limits {
             max_decoded_bytes: 384_000 * 4 - 1,
             ..limits
         };
         assert_eq!(
-            kind(resample(&[0.0], 1, 1, 384_000, false, tight)),
+            kind(resample(&[0.0; 8_000], 1, 8_000, 384_000, false, tight)),
             ErrorKind::TooManyBytes {
                 limit: 384_000 * 4 - 1
             }
@@ -504,7 +556,7 @@ mod tests {
             ..limits
         };
         assert_eq!(
-            resample(&[0.0], 1, 1, 384_000, false, exact).map(|out| out.len()),
+            resample(&[0.0; 8_000], 1, 8_000, 384_000, false, exact).map(|out| out.len()),
             Ok(384_000)
         );
     }

@@ -603,7 +603,10 @@ sound's rate; `pcm::resampled_frames` says how many frames it gives;
   mono at 44.1 kHz take about 0.4 s to 48 kHz, optimized.
 - **Rates:** 1 to 384,000 Hz (`pcm::MAX_RATE`, the sound file's), falling
   by 48 times at most (`pcm::MAX_FALL`, 384,000 Hz to 8,000), which bounds
-  the kernel's reach to 1,688 input frames each side of a point.
+  the kernel's reach to 1,688 input frames each side of a point, and
+  rising by 48 times at most (`pcm::MAX_RISE`, 8,000 Hz to 384,000), so
+  that each input frame makes at most 48 output frames (M11.11,
+  ADR-0101): from 1 Hz to 384,000, a second of input would make 384,000.
 - **Length and place:** `frames × to / from` frames, rounded to the
   nearest, 1 or more; output frame `n` is at input frame `n × frames /
   output frames`, as a whole number and a remainder, so nothing drifts.
@@ -625,9 +628,9 @@ sound's rate; `pcm::resampled_frames` says how many frames it gives;
   −32768 … 32767, so a sample read from 16 bits comes back as it was)
   clamps them, and the cook counts them.
 - **Errors:** `CodecError::Pcm { kind }`, for no channels, a rate of 0 or
-  above 384,000 Hz, a fall of more than 48 times, samples that are not
-  whole frames, or an output past `max_decoded_bytes` at 4 bytes a sample,
-  before anything is allocated.
+  above 384,000 Hz, a fall or a rise of more than 48 times, samples that
+  are not whole frames, or an output past `max_decoded_bytes` at 4 bytes a
+  sample, before anything is allocated.
 
 ### BMFont subset (documented, tested)
 
@@ -671,9 +674,11 @@ frames of an atlas and a font file (M5.5; below, "Font file").
   their alpha (M5.5).
 - **Limits:** `max_string_bytes` for each string the font keeps (the face
   and the page files; the strings of keys it ignores are not copied),
-  `max_entries` for the pages, the glyphs and the kerning pairs. Each line
-  is split into its pairs as it is reached, so a limit or an error stops
-  the parse there.
+  `max_entries` for the pages, the glyphs (the fallback glyph among them,
+  wherever its line is) and the kerning pairs, and for the pairs of each
+  line (M11.11, ADR-0101). Each line is split into its pairs as it is
+  reached, and refused at the first pair past the limit, so a limit or an
+  error stops the parse there.
   Repeated keys on a line of more than 16 pairs are found at the line's
   end, and repeated pages, glyphs and kerning pairs at the file's, by
   sorting, so that no check is quadratic.
@@ -865,6 +870,13 @@ their `TileInstance`s and `EntityInstance`s, and fields as
   is refused. `imageExportMode` is one of LDtk's four values. No check is
   quadratic: definitions are found by their uids sorted, and IntGrid values
   among their layer's sorted.
+- **Level files, many:** `ldtk::LevelReader::new(&Project)` sorts the
+  project's definitions and the `iid`s of its levels saved apart once, and
+  its `parse(&str, Limits)` reads each level file as `parse_level` does,
+  finding each definition by a binary search. `parse_level` sorts them
+  again for each file, so a project of many definitions and level files
+  read with it alone takes time that grows with their product (M11.11,
+  ADR-0101).
 - **Definitions:** tile sets, layers and entities each of a uid of their
   own; a tile set's grid of `__cWid` × `__cHei` at most `max_entries`
   tiles, and its `customData` of tiles it has; a layer definition's
@@ -1634,6 +1646,16 @@ symbolic links. Names starting with `.` are left out.
   beside it may equal its own once folded: each character uppercased, then
   lowercased, so that `Σ`, `σ` and `ς` are one, as Windows and macOS see
   them. Each is an error naming the file.
+- A file the cook reads must also be a regular file of at most 512 MiB
+  (M11.11, ADR-0101). A FIFO (a named pipe), a socket or a device is
+  `CookError::Config` before it is opened, as opening a FIFO waits for a
+  program to write to it and a device such as `/dev/zero` never ends; a
+  larger file is `CookError::Config` before it is read. What was opened
+  is checked again, in case something else took the name in between, and
+  a file that grows as it is read is refused once it passes 512 MiB. The
+  cook reads its own files in `OUT` the same way: the outputs it packs,
+  and its cache and the outputs it compares, which it writes over when
+  they are not regular files.
 - An image's, an export's or a font's folder names its **atlas group**:
   `sprites/hero.png` is in group `sprites`. One directly in the source
   folder is an error.
@@ -1819,7 +1841,11 @@ cooks to `audio/sfx/step.kpcm`, and `audio/music/field.wav` to
 - **Refused, naming the WAV:** a WAV the reader refuses
   (`CookError::Decode`, an 8-bit one among them, as jsfxr writes unless it
   is told otherwise); one of no samples; one of a rate above 384,000 Hz,
-  the game's, whatever the sidecar says; one that resampled would have more
+  the game's, whatever the sidecar says; one of a rate more than 48 times
+  below the one to cook it to (`pcm::MAX_RISE`: below 1,000 Hz, cooked to
+  48 kHz), as a short WAV of 1 Hz below `audio/music/`, which the game's
+  limit below does not hold, would ask the resampler for 512 MiB and
+  minutes (M11.11, ADR-0101); one that resampled would have more
   than `u32::MAX` frames, or take more than 512 MiB as `f32`; a sound, not
   music, whose samples would take the game more than its 256 MiB as `f32`,
   2²⁶ of them, about 11.6 minutes of 48 kHz stereo (`CookError::Config`,
@@ -2095,6 +2121,7 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
 | Max array or object entries | 1,000,000 |
 | Max pack entries (`max_entries`, as for an array) | 1,000,000 |
 | Max frames of an Aseprite export's clips together, tiles of an LDtk tile set, or cells of an LDtk layer (`max_entries`) | 1,000,000 |
+| Max pages, glyphs (the fallback glyph among them) or kerning pairs of a bitmap font, or `key=value` pairs on one of its lines (`max_entries`) | 1,000,000 |
 
 `max_decoded_bytes` bounds what the decoders of images, sounds and
 compressed streams produce, and the sizes a pack's table of contents, a
@@ -2123,8 +2150,10 @@ since one may be 1 MiB long.
 
 The cook raises `max_texture_dimension` for its source PNGs, and
 `max_decoded_bytes` to 512 MiB for its WAVs and their resampled samples; a
-job of a sound that size holds at most about 1.5 GiB at once (the WAV's
-bytes, its samples, the resampled ones, and the file).
+job of a sound that size holds at most about 1.5 GiB at once: the WAV's
+bytes, as the cook reads no file larger than 512 MiB (M11.11, ADR-0101),
+its samples and the resampled ones, which take the WAV's samples' place
+before the file is encoded.
 
 ## Tests
 

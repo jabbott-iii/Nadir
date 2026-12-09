@@ -14,9 +14,16 @@
 
 //! What the cook refuses, warns about and leaves alone.
 
-use nadir_cook::CookError;
+use std::fs::{self, File};
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
-use crate::common::{case_sensitive, cook, dir, plain, png, write};
+use nadir_cook::{CACHE, CookError};
+
+use crate::common::{case_sensitive, cook, dir, files, jobs, plain, png, write};
 use crate::tree;
 
 #[test]
@@ -213,4 +220,111 @@ fn files_no_pipeline_cooks_are_listed_and_nothing_fails_for_them() {
         report.warnings,
         ["`empty/atlas.jsonc` is in a folder with no image, export or font, so it does nothing"]
     );
+}
+
+/// Makes a FIFO (a named pipe) at `path` with `mkfifo`, where the system
+/// has the command (Linux and macOS); false where it has not (Windows).
+fn fifo(path: &Path) -> bool {
+    Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// What `run` gives, run on a thread of its own, or a failed test if it
+/// takes more than 10 s: opening the FIFO `pipe` for reading waits until a
+/// program opens it for writing.
+fn without_waiting<T: Send + 'static>(pipe: &Path, run: impl FnOnce() -> T + Send + 'static) -> T {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        // Fails only once the test gave up waiting.
+        let _ = send.send(run());
+    });
+    match receive.recv_timeout(Duration::from_secs(10)) {
+        Ok(result) => result,
+        Err(_) => {
+            // A writer lets the waiting read go, so that the thread ends
+            // with the test.
+            drop(fs::OpenOptions::new().write(true).open(pipe));
+            panic!("the cook waited for a writer of `{}`", pipe.display());
+        }
+    }
+}
+
+#[test]
+fn a_source_that_is_not_a_regular_file_is_refused_without_waiting() {
+    let root = dir("fifo_source");
+    let (source, out) = (root.join("source"), root.join("out"));
+    tree(&source);
+    let pipe = source.join("chars/hero.png");
+    fs::remove_file(&pipe).expect("remove the sheet");
+    if fifo(&pipe) {
+        let result = without_waiting(&pipe, move || cook(&source, &out).map(drop));
+        assert_eq!(
+            result,
+            Err(CookError::Config {
+                path: "chars/hero.png".to_string(),
+                reason: "it is not a regular file, but a FIFO, a socket or a device, which the \
+                         cook does not read"
+                    .to_string(),
+            })
+        );
+    }
+    fs::remove_dir_all(root).expect("remove the test's folder");
+}
+
+#[test]
+fn a_source_larger_than_the_cook_reads_is_refused_before_it_is_read() {
+    let root = dir("large_source");
+    let (source, out) = (root.join("source"), root.join("out"));
+    tree(&source);
+    // A sparse file: its length is set, and none of it is written, so it
+    // takes no room on the disk. Read, it would be 512 MiB of zeros, which
+    // are not a PNG.
+    File::create(source.join("chars/hero.png"))
+        .and_then(|file| file.set_len((512 << 20) + 1))
+        .expect("make a file one byte larger than the most");
+    assert_eq!(
+        cook(&source, &out).map(drop),
+        Err(CookError::Config {
+            path: "chars/hero.png".to_string(),
+            reason: "it is larger than the 512 MiB the cook reads of a file".to_string(),
+        })
+    );
+    fs::remove_dir_all(root).expect("remove the test's folder");
+}
+
+#[test]
+fn fifos_in_place_of_the_cache_or_an_output_are_replaced_without_waiting() {
+    let root = dir("fifo_out");
+    let (source, out) = (root.join("source"), root.join("out"));
+    tree(&source);
+    cook(&source, &out).expect("a cook");
+    let cooked = files(&out);
+    // The cache, which every job is then cooked again without; and an
+    // output, whose job is then cooked again.
+    for (path, again) in [
+        (CACHE, [true, true, true]),
+        ("atlas/chars.kbj", [true, false, false]),
+    ] {
+        let pipe = out.join(path);
+        fs::remove_file(&pipe).expect("remove the file");
+        if !fifo(&pipe) {
+            break;
+        }
+        let (source, out) = (source.clone(), out.clone());
+        let report = without_waiting(&pipe, move || cook(&source, &out)).expect("a cook");
+        let groups = ["atlas/chars", "atlas/tiles", "atlas/world"];
+        assert_eq!(
+            jobs(&report),
+            groups
+                .iter()
+                .zip(again)
+                .map(|(job, again)| (job.to_string(), again))
+                .collect::<Vec<_>>(),
+            "{path}"
+        );
+        assert_eq!(files(&root.join("out")), cooked, "{path}");
+    }
+    fs::remove_dir_all(root).expect("remove the test's folder");
 }

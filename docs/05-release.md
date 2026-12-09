@@ -380,6 +380,9 @@ M11.2. Until then the workflow publishes the engine's releases above.
     GPU's renderer, vendor and version, the thread, the program, the
     panic's place and message, `std::backtrace::Backtrace::force_capture()`
     in full, and the last 200 log lines from the in-memory ring buffer.
+    Each line of the message is indented by two spaces, so that no
+    message, whatever it says, holds a line that reads `Backtrace:`, the
+    line after which `symbolicate` reads the frames (M11.11, ADR-0101).
     The program is its file's name, without its folder, which can hold the
     player's user name; its target, as `<arch>-<os>`; and its load address
     (`nadir_platform::program_load_address`), or `an unknown address`
@@ -480,10 +483,23 @@ M11.2. Until then the workflow publishes the engine's releases above.
     there, below it. A frame of another library, libc's say, resolves to
     nothing and stays as it is. It exits 1 if no frame was found, which
     happens when the archive is not the build's that wrote the report.
+  - **Its limits** (M11.11, ADR-0101): it reads a report's first 1 MiB,
+    and looks up its first 1,024 frames, saying after its summary when it
+    left any of either; the engine's reports stay under about 1 MB, and a
+    backtrace has some tens of frames, or some thousands where a function
+    calls itself. Before it prints anything, each control character of the
+    report, or of a dump's comment, but a tab, is written as `\u{…}`, as
+    Rust escapes it (`\u{1b}` for escape): a message or a log line can
+    hold an escape sequence, which a terminal would act on, moving its
+    cursor over the lines before or setting its window's title.
   - **Windows reports and dumps** (ADR-0098) are read on Windows, with
     cdb, the console debugger of Debugging Tools for Windows (a feature of
     the Windows SDK), whose symbol and image paths are the unpacked folder
-    alone, so that it downloads nothing. `symbolicate` tells a dump from a
+    alone, so that it downloads nothing. Its `-sicv`
+    (`SYMOPT_IGNORE_CVREC`) has it ignore the path to its PDB that a
+    program's headers give, which a dump's modules copy: a dump can name a
+    share, `\\host\share\game.pdb`, which Windows would connect to,
+    signing in as the user (M11.11). `symbolicate` tells a dump from a
     report by its first bytes, `MDMP`, and finds a dump's symbols by its
     comment's `Engine:` and `Program:` lines, as a report's by its own.
     For a report, cdb opens the

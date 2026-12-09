@@ -7053,6 +7053,47 @@ by the batched sprite renderer.
     for `json`, `kbj`, `level`, `ksav` and `settings`
 
 - [ ] **M11.11 — cook, codec and xtask: the limits of the development tools' inputs**
+  - ⏳ needs Windows: `cargo xtask symbolicate` on a crash dump one of
+    whose modules names its PDB on a share (`\\host\share\game.pdb`),
+    checking by hand that cdb does not connect to the share; and `cargo
+    test -p xtask` there, whose test runs cdb through the new
+    `Cdb::command`.
+  - Note (2026-12-09, x86_64 Linux): everything else is done (ADR-0101).
+    - A panic's message is written with each line indented by two spaces,
+      so that none reads `Backtrace:`: the user's choice of 2026-12-09.
+      Reports written before still can fake the line.
+    - The cook reads regular files of at most 512 MiB, its own outputs and
+      cache too (`CookError::Config`, no new variant); `pcm::MAX_RISE` is
+      48 (`ErrorKind::TooFarUp`), so the cook refuses a WAV below 1,000 Hz
+      cooked to 48 kHz; `ldtk::LevelReader` reads a project's level files;
+      BMFont's `max_entries` bounds a line's pairs, and counts the
+      fallback glyph wherever its line is; `symbolicate` reads 1 MiB and
+      1,024 frames, saying when it left any, escapes control characters
+      as `\u{…}`, and runs cdb with `-sicv`.
+    - The packer is not quadratic, so it is unchanged. In release, on an
+      i7-11800H: 1,000,000 frames of 5 px pack in 0.27 s, of 5–20 px in
+      0.89 s, and of 20–60 px in 1.14–1.43 s (96 pages); frames of
+      20–300 px take 94 ms, 304 ms, 780 ms and 1.68 s for 8,000, 16,000,
+      32,000 and 64,000 frames: doubling the frames about doubles the
+      time.
+    - LDtk, in a debug build: a level file of a project of 50,000
+      definitions and 40,000 level files read in 1.1–1.3 times the time
+      of a small project's, against 35 times when indexed for each file
+      and 21 times with a search one by one; the test's bound is 5.
+    - Tests changed for the behavior this task asks for: the resampler's
+      `TooManyBytes` and exact-limit cases now rise from 8,000 Hz, not
+      1 Hz, with the same expectations; BMFont's three limit tests use a
+      `max_entries` of 9, not 1 or 2, as a font's lines have up to 9
+      pairs, and expect exact fonts and positions; the cook's `too_long`
+      WAV is 2,796,203 frames at 8 kHz, its old 1 Hz WAV now expects the
+      rise's refusal, and `too_many_frames` became a test of its own, of
+      a 179 MB WAV, about 9 s and 530 MB in a debug build; five crash
+      tests expect the message indented; and `symbolicate`'s input test
+      expects `cut: false`.
+    - Planted bugs: the tests catch 29 of 30. The one left drops the
+      cook's size check before reading, whose error the read's own bound
+      of 512 MiB and a byte gives too, after reading. `symbolicate`'s
+      notes are tested apart from the summary that prints them.
   - Split from M11.6 on 2026-12-07, the user's choice: what M11.6's review
     of the limits found in the cook and `cargo xtask symbolicate`, whose
     inputs are a developer's assets and the crash reports players send.

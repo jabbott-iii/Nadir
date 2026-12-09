@@ -18,7 +18,8 @@
 
 use nadir_codec::json::{self, Value};
 use nadir_codec::ldtk::{
-    self, ErrorKind, ImageExport, LayerInstance, LayerKind, Level, Project, TileInstance,
+    self, ErrorKind, ImageExport, LayerInstance, LayerKind, Level, LevelReader, Project,
+    TileInstance,
 };
 use nadir_codec::{CodecError, Limits};
 
@@ -658,5 +659,113 @@ fn a_layer_of_max_entries_cells_is_read_and_one_more_refused() {
             "levels[0].layerInstances[3]".to_string(),
             ErrorKind::TooManyCells
         )
+    );
+}
+
+#[test]
+fn a_reader_reads_each_level_file_of_a_project_as_parse_level_does() {
+    let external = project("external.ldtk");
+    let reader = LevelReader::new(&external);
+    for path in ["external/0000-Level_0.ldtkl", "external/0001-Level_1.ldtkl"] {
+        assert_eq!(
+            reader.parse(&text(path), Limits::default()),
+            ldtk::parse_level(&text(path), &external, Limits::default())
+        );
+    }
+    let other = edited("external/0000-Level_0.ldtkl", |level| {
+        *at(level, "iid") = Value::String("not-a-level".to_string());
+    });
+    assert_eq!(
+        reader.parse(&other, Limits::default()),
+        Err(CodecError::Ldtk {
+            at: "iid".to_string(),
+            kind: ErrorKind::NoSuchLevel {
+                iid: "not-a-level".to_string()
+            }
+        })
+    );
+    // A project that keeps its levels inside it has none saved apart.
+    let inside = project("project.ldtk");
+    assert!(matches!(
+        LevelReader::new(&inside).parse(&text("external/0000-Level_0.ldtkl"), Limits::default()),
+        Err(CodecError::Ldtk {
+            kind: ErrorKind::NoSuchLevel { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_reader_reads_a_level_file_in_time_that_does_not_grow_with_its_project() {
+    use std::time::{Duration, Instant};
+
+    // Measured on x86_64 Linux in the test profile (M11.11): through one
+    // reader each, a level file of a project of 50,000 entity definitions
+    // and 40,000 levels took 1.1 to 1.3 times as long as through a reader
+    // of `external.ldtk`. Indexing the definitions again for each file
+    // made it 35 times as long, and finding the file's level among the
+    // project's one by one, 21 times. The bound below is 5 times.
+    const DEFINITIONS: i64 = 50_000;
+    const LEVELS: usize = 40_000;
+    const READS: usize = 100;
+    let big_text = edited("external.ldtk", |project| {
+        let Value::Array(entities) = at(project, "defs.entities") else {
+            panic!("a list of entities");
+        };
+        for uid in 0..DEFINITIONS {
+            entities.push(Value::Object(vec![
+                ("uid".to_string(), Value::Int(1_000_000 + uid)),
+                ("identifier".to_string(), Value::String(format!("E{uid}"))),
+                ("width".to_string(), Value::Int(1)),
+                ("height".to_string(), Value::Int(1)),
+                ("pivotX".to_string(), Value::Int(0)),
+                ("pivotY".to_string(), Value::Int(0)),
+            ]));
+        }
+        let Value::Array(levels) = at(project, "levels") else {
+            panic!("a list of levels");
+        };
+        // The project's own levels last, so that a search from the front
+        // meets every other first. The others' iids share their first 28
+        // characters with the files'.
+        let own = std::mem::take(levels);
+        for index in 0..LEVELS {
+            let mut level = own[0].clone();
+            *at(&mut level, "iid") =
+                Value::String(format!("8e1b2c30-006e-11ef-0302-0000{index:08}"));
+            *at(&mut level, "externalRelPath") =
+                Value::String(format!("external/other_{index}.ldtkl"));
+            levels.push(level);
+        }
+        levels.extend(own);
+    });
+    let big = ldtk::parse_project(&big_text, Limits::default()).expect("a project");
+    assert_eq!(big.levels.len(), LEVELS + 2);
+    let small = project("external.ldtk");
+    // Its layers left out, so that reading the file itself takes little
+    // time beside what finding its level and definitions takes.
+    let file = edited("external/0000-Level_0.ldtkl", |level| {
+        *at(level, "layerInstances") = Value::Array(Vec::new());
+    });
+    let time = |project: &Project| {
+        let reader = LevelReader::new(project);
+        let start = Instant::now();
+        for _ in 0..READS {
+            let level = reader.parse(&file, Limits::default()).expect("its level");
+            assert_eq!(level.identifier, "Level_0");
+        }
+        start.elapsed()
+    };
+    // The fastest of three, and of up to three tries of the large project,
+    // in case the machine is busy for one of them.
+    let small_took = (0..3).map(|_| time(&small)).min().expect("three");
+    let bound = small_took * 5;
+    let mut tries: Vec<Duration> = Vec::new();
+    while tries.len() < 3 && tries.iter().all(|took| *took >= bound) {
+        tries.push(time(&big));
+    }
+    assert!(
+        tries.iter().any(|took| *took < bound),
+        "the large project's level took {tries:?}, the small one's {small_took:?}"
     );
 }

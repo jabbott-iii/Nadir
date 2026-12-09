@@ -389,7 +389,7 @@ fn what_cannot_be_cooked_is_named_and_nothing_is_written_for_a_sidecar() {
 #[test]
 fn a_wav_the_cook_cannot_take_is_named() {
     let one_hertz: Vec<i16> = vec![0; 1400];
-    let cases: [(&str, Vec<u8>, Option<&str>, &str); 5] = [
+    let cases: [(&str, Vec<u8>, Option<&str>, &str); 6] = [
         (
             "eight_bit",
             wav_bytes(1, 1, 8000, 8, &[128, 129]),
@@ -403,18 +403,29 @@ fn a_wav_the_cook_cannot_take_is_named() {
             None,
             "its rate of 384001 Hz is above the 384000 Hz the game plays",
         ),
+        // Each of its frames would make 384,000, which would take the
+        // resampler minutes for a second.
         (
-            "too_long",
+            "too_far_up",
             wav16(1, 1, &one_hertz),
             Some(r#"{ "rate": 384000 }"#),
-            "resampled to 384000 Hz, it would take more than 512 MiB",
+            "its rate of 1 Hz is more than 48 times below the 384000 Hz it is cooked to, the \
+             most the cook raises a rate by",
         ),
-        // 11,185 frames at 1 Hz are 4,295,040,000 at 384 kHz.
         (
-            "too_many_frames",
-            wav16(1, 1, &[0; 11_185]),
+            "just_too_far_up",
+            wav16(1, 7_999, &[0, 0]),
             Some(r#"{ "rate": 384000 }"#),
-            "resampled to 384000 Hz, it would have 4295040000 frames, more than a sound holds",
+            "its rate of 7999 Hz is more than 48 times below the 384000 Hz it is cooked to, \
+             the most the cook raises a rate by",
+        ),
+        // 2,796,203 frames at 8 kHz are 134,217,744 at 384 kHz, 64 bytes
+        // more than 512 MiB as `f32`.
+        (
+            "too_long",
+            wav16(1, 8_000, &vec![0; 2_796_203]),
+            Some(r#"{ "rate": 384000 }"#),
+            "resampled to 384000 Hz, it would take more than 512 MiB",
         ),
     ];
     for (test, bytes, sidecar, reason) in cases {
@@ -451,6 +462,46 @@ fn a_wav_the_cook_cannot_take_is_named() {
             );
         }
     }
+}
+
+#[test]
+fn a_sound_raised_48_times_is_cooked() {
+    let root = dir("sounds_raised");
+    let (source, out) = (root.join("source"), root.join("out"));
+    write(&source, "audio/x.wav", wav16(1, 8_000, &[0, 0]));
+    write(&source, "audio/x.sound.jsonc", r#"{ "rate": 384000 }"#);
+    let report = cook(&source, &out).expect("a cook");
+    assert_eq!(
+        report.jobs[0].counts,
+        sound(SoundEncoding::Pcm16, 96, 384_000)
+    );
+    assert_eq!(kpcm_at(&out, "audio/x.kpcm").samples, [0; 96]);
+    fs::remove_dir_all(root).expect("remove the test's folder");
+}
+
+#[test]
+fn a_sound_of_more_frames_than_a_sound_holds_once_resampled_is_refused() {
+    // 89,478,486 frames at 8 kHz, 179 MB, are 4,294,967,328 at 384 kHz,
+    // more than the `u32` that counts a sound's frames: the fewest that
+    // are, raised by the most the cook raises a rate by.
+    let root = dir("sounds_too_many_frames");
+    let (source, out) = (root.join("source"), root.join("out"));
+    write(
+        &source,
+        "audio/x.wav",
+        wav16(1, 8_000, &vec![0; 89_478_486]),
+    );
+    write(&source, "audio/x.sound.jsonc", r#"{ "rate": 384000 }"#);
+    assert_eq!(
+        cook(&source, &out).map(drop),
+        Err(CookError::Config {
+            path: "audio/x.wav".to_string(),
+            reason: "resampled to 384000 Hz, it would have 4294967328 frames, more than a \
+                     sound holds"
+                .to_string()
+        })
+    );
+    fs::remove_dir_all(root).expect("remove the test's folder");
 }
 
 /// What the cook says to do with a sound too long for the game to hold.

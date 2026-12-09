@@ -164,7 +164,8 @@ mod scan;
 mod sound;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use nadir_assets::AssetPath;
@@ -303,8 +304,81 @@ struct Read {
     hash: u64,
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, CookError> {
-    fs::read(path).map_err(|error| CookError::io(path, "read", &error))
+/// The most bytes the cook reads of a file: as many as a WAV's samples may
+/// take as `f32` ([`sound::source_limits`]). A sound's job then holds at
+/// most about 1.5 GiB at once: the WAV's bytes, its samples and the
+/// resampled ones.
+const MAX_FILE_BYTES: u64 = 512 << 20;
+
+/// The bytes of the regular file at `path`, of at most `max_bytes`.
+///
+/// A path that is not a regular file is refused before it is opened, as
+/// [`io::ErrorKind::InvalidInput`]: opening a FIFO (a named pipe) waits for
+/// a writer, and a device such as `/dev/zero` never ends. What was opened
+/// is checked again, in case another program put something else there in
+/// between. A file longer than `max_bytes` is
+/// [`io::ErrorKind::FileTooLarge`], before it is read, or as soon as more
+/// than `max_bytes` were read of one that grew.
+fn read_regular(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let regular = |metadata: &fs::Metadata| {
+        if metadata.is_file() {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::InvalidInput))
+        }
+    };
+    let too_large = || io::Error::from(io::ErrorKind::FileTooLarge);
+    regular(&fs::metadata(path)?)?;
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    regular(&metadata)?;
+    if metadata.len() > max_bytes {
+        return Err(too_large());
+    }
+    // At most `max_bytes`, which the length was checked against.
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    // One byte more than the most it may hold, in case it grew since.
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+/// Reads the source `found`, below `source`: a regular file of at most
+/// [`MAX_FILE_BYTES`].
+///
+/// # Errors
+///
+/// [`CookError::Config`] for one that is not a regular file, or is larger;
+/// [`CookError::Io`] if it cannot be read.
+fn read(source: &Path, found: &str) -> Result<Vec<u8>, CookError> {
+    let path = source.join(found);
+    read_regular(&path, MAX_FILE_BYTES).map_err(|error| {
+        let reason = match error.kind() {
+            io::ErrorKind::InvalidInput => {
+                "it is not a regular file, but a FIFO, a socket or a device, which the cook \
+                 does not read"
+                    .to_string()
+            }
+            io::ErrorKind::FileTooLarge => format!(
+                "it is larger than the {} MiB the cook reads of a file",
+                MAX_FILE_BYTES >> 20
+            ),
+            _ => return CookError::io(&path, "read", &error),
+        };
+        CookError::Config {
+            path: found.to_string(),
+            reason,
+        }
+    })
+}
+
+/// Reads the cook's own output `path`, below `out`: a regular file of at
+/// most [`MAX_FILE_BYTES`].
+fn read_output(out: &Path, path: &str) -> io::Result<Vec<u8>> {
+    read_regular(&out.join(path), MAX_FILE_BYTES)
 }
 
 /// Writes `bytes` as `path` below `out`, through a file beside it that is
@@ -314,8 +388,9 @@ fn read(path: &Path) -> Result<Vec<u8>, CookError> {
 /// reloads changed files watches (ADR-0042).
 fn write(out: &Path, path: &str, bytes: &[u8]) -> Result<(), CookError> {
     let target = out.join(path);
-    let same = fs::metadata(&target).is_ok_and(|file| file.len() == bytes.len() as u64)
-        && fs::read(&target).is_ok_and(|old| old == bytes)
+    let same = fs::metadata(&target)
+        .is_ok_and(|file| file.is_file() && file.len() == bytes.len() as u64)
+        && read_output(out, path).is_ok_and(|old| old == bytes)
         && named_as(&target);
     if same {
         return Ok(());
@@ -709,7 +784,7 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     fs::create_dir_all(&resolved).map_err(|error| CookError::io(&resolved, "create", &error))?;
     let out =
         fs::canonicalize(&resolved).map_err(|error| CookError::io(&resolved, "open", &error))?;
-    let previous = match fs::read(out.join(CACHE)) {
+    let previous = match read_output(&out, CACHE) {
         Ok(bytes) => Cache::read(&bytes).unwrap_or_else(|why| {
             report.warnings.push(format!(
                 "the cache `{CACHE}` cannot be used, so every job is cooked again: {why}"
@@ -744,7 +819,7 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
                     .flat_map(|&index| fonts[index].pages.iter().copied()),
             );
         for image in read_pngs {
-            let bytes = read(&source.join(&image.found))?;
+            let bytes = read(&source, &image.found)?;
             inputs.push((image.path.clone(), fnv1a64(&bytes)));
             pngs.insert(&image.path, bytes);
         }
@@ -844,7 +919,7 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     } in sounds
     {
         let output = sound::output(&job, settings.encoding);
-        let bytes = read(&source.join(&file.found))?;
+        let bytes = read(&source, &file.found)?;
         let mut inputs = vec![(file.path.clone(), fnv1a64(&bytes))];
         if let Some(sidecar) = sidecar {
             // Read with the sidecars, before the jobs.
@@ -891,7 +966,7 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     // Each data file: JSONC, written as KBJ below `data/`, at its path.
     for (job, file) in data {
         let output = format!("{job}.kbj");
-        let bytes = read(&source.join(&file.found))?;
+        let bytes = read(&source, &file.found)?;
         let inputs = vec![(file.path.clone(), fnv1a64(&bytes))];
         if let Some(kept) = kept(&previous, &job, &inputs, &out, fresh) {
             report.jobs.push(JobReport {
@@ -1017,7 +1092,11 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     // changes nothing leaves it as it was.
     let mut packed = Vec::with_capacity(written.len());
     for path in &written {
-        packed.push((path.clone(), read(&out.join(path))?));
+        packed.push((
+            path.clone(),
+            read_output(&out, path)
+                .map_err(|error| CookError::io(out.join(path), "read", &error))?,
+        ));
     }
     write(&out, PACK, &kpak::write(&packed)?)?;
     let bytes = cache.write().map_err(|error| CookError::Encode {
@@ -1042,7 +1121,7 @@ fn kept<'c>(
         fresh
             && kept.inputs == *inputs
             && kept.outputs.iter().all(|(path, hash)| {
-                fs::read(out.join(path)).is_ok_and(|bytes| fnv1a64(&bytes) == *hash)
+                read_output(out, path).is_ok_and(|bytes| fnv1a64(&bytes) == *hash)
             })
     })
 }
@@ -1222,6 +1301,8 @@ fn projects<'p>(
         let mut inputs: BTreeMap<String, u64> = BTreeMap::new();
         inputs.insert(file.path.clone(), reads[&file.path].hash);
 
+        // The project's definitions indexed once, for all its level files.
+        let reader = ldtk::LevelReader::new(&project);
         let mut levels = Vec::with_capacity(project.levels.len());
         for (index, known) in project.levels.iter().enumerate() {
             let identifier = &known.identifier;
@@ -1282,15 +1363,12 @@ fn projects<'p>(
                     }
                     let read = take(found.source, reads, level_file)?;
                     inputs.insert(level_file.path.clone(), read.hash);
-                    let level = ldtk::parse_level(
-                        utf8(&read.bytes, level_file)?,
-                        &project,
-                        Limits::default(),
-                    )
-                    .map_err(|error| CookError::Decode {
-                        path: level_file.path.clone(),
-                        error,
-                    })?;
+                    let level = reader
+                        .parse(utf8(&read.bytes, level_file)?, Limits::default())
+                        .map_err(|error| CookError::Decode {
+                            path: level_file.path.clone(),
+                            error,
+                        })?;
                     if level.iid != known.iid {
                         return Err(fault(
                             level_file,
@@ -1391,7 +1469,7 @@ fn projects<'p>(
                 .cloned()
                 .unwrap_or_else(|| here.to_string());
             if !pngs.contains_key(&image.path) {
-                let png = read(&found.source.join(&image.found))?;
+                let png = read(found.source, &image.found)?;
                 inputs.insert(image.path.clone(), fnv1a64(&png));
                 pngs.insert(image.path.clone(), png);
             }
@@ -1477,7 +1555,7 @@ fn take<'a>(
     reads: &'a mut BTreeMap<String, Read>,
     file: &Source,
 ) -> Result<&'a Read, CookError> {
-    let bytes = read(&source.join(&file.found))?;
+    let bytes = read(source, &file.found)?;
     let hash = fnv1a64(&bytes);
     Ok(reads
         .entry(file.path.clone())
@@ -1578,6 +1656,64 @@ fn remove_others(out: &Path, owned: &str, written: &BTreeSet<String>) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_of_the_most_bytes_is_read_and_one_byte_more_refused() {
+        let dir = std::env::temp_dir().join(format!("nadir-cook-read-{}", std::process::id()));
+        fs::create_dir_all(dir.join("folder")).expect("create the test folder");
+        let file = |name: &str, len: usize| {
+            let file = dir.join(name);
+            fs::write(&file, vec![7; len]).expect("write a file");
+            file
+        };
+        let read_at_most =
+            |path: &Path, most| read_regular(path, most).map_err(|error| error.kind());
+        assert_eq!(read_at_most(&file("16", 16), 16), Ok(vec![7; 16]));
+        assert_eq!(
+            read_at_most(&file("17", 17), 16),
+            Err(io::ErrorKind::FileTooLarge)
+        );
+        assert_eq!(read_at_most(&file("empty", 0), 0), Ok(Vec::new()));
+        assert_eq!(
+            read_at_most(&file("one", 1), 0),
+            Err(io::ErrorKind::FileTooLarge)
+        );
+        assert_eq!(
+            read_at_most(&dir.join("folder"), 16),
+            Err(io::ErrorKind::InvalidInput)
+        );
+        assert_eq!(
+            read_at_most(&dir.join("missing"), 16),
+            Err(io::ErrorKind::NotFound)
+        );
+        // As the cook names them: a source that is not a file is the
+        // source's fault, and one it cannot read the system's.
+        assert_eq!(
+            read(&dir, "folder"),
+            Err(CookError::Config {
+                path: "folder".to_string(),
+                reason: "it is not a regular file, but a FIFO, a socket or a device, which the \
+                         cook does not read"
+                    .to_string()
+            })
+        );
+        assert_eq!(
+            read(&dir, "missing"),
+            Err(CookError::io(
+                dir.join("missing"),
+                "read",
+                &io::Error::from(io::ErrorKind::NotFound)
+            ))
+        );
+        assert_eq!(read(&dir, "16"), Ok(vec![7; 16]));
+        // As many as a WAV's samples may take as `f32`.
+        assert_eq!(MAX_FILE_BYTES, 512 << 20);
+        assert_eq!(
+            MAX_FILE_BYTES,
+            u64::try_from(sound::source_limits().max_decoded_bytes).expect("a u64")
+        );
+        fs::remove_dir_all(&dir).expect("remove the test folder");
+    }
 
     #[test]
     fn a_sound_jobs_output_is_an_asset_path_too() {

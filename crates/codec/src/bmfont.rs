@@ -221,7 +221,8 @@ pub enum ErrorKind {
         /// The lines there are.
         found: usize,
     },
-    /// More glyphs, kerning pairs or pages than [`Limits::max_entries`].
+    /// More glyphs (the fallback glyph among them), kerning pairs or pages
+    /// than [`Limits::max_entries`], or more `key=value` pairs on one line.
     TooManyEntries {
         /// The limit that was exceeded.
         limit: usize,
@@ -291,7 +292,7 @@ impl fmt::Display for ErrorKind {
             }
             Self::TooManyEntries { limit } => write!(
                 f,
-                "more glyphs, kerning pairs or pages than the limit of {limit}"
+                "more glyphs, kerning pairs, pages or keys on one line than the limit of {limit}"
             ),
             Self::StringTooLong { limit } => {
                 write!(f, "a string is longer than the limit of {limit} bytes")
@@ -439,8 +440,9 @@ fn advance<'a>(rest: &mut &'a str, column: &mut usize, to: &'a str) {
     *rest = to;
 }
 
-/// Splits one line into its tag and pairs. `None` for a blank line.
-fn split(number: u32, text: &str) -> Result<Option<Line<'_>>, CodecError> {
+/// Splits one line into its tag and pairs, of which it takes at most
+/// `most`. `None` for a blank line.
+fn split(number: u32, text: &str, most: usize) -> Result<Option<Line<'_>>, CodecError> {
     let error = |column: usize, kind| CodecError::BmFont {
         line: number,
         column: u32::try_from(column).unwrap_or(u32::MAX),
@@ -461,6 +463,9 @@ fn split(number: u32, text: &str) -> Result<Option<Line<'_>>, CodecError> {
     let mut pairs: Vec<Pair<'_>> = Vec::new();
     while !rest.is_empty() {
         let start = column;
+        if pairs.len() >= most {
+            return Err(error(start, ErrorKind::TooManyEntries { limit: most }));
+        }
         let Some((key, after)) = rest.split_once('=') else {
             return Err(error(start, ErrorKind::BadPair));
         };
@@ -556,7 +561,7 @@ pub fn parse(text: &str, limits: Limits) -> Result<Font, CodecError> {
     // stops the parse there.
     let mut lines = std::iter::once((number, raw))
         .chain(raw_lines)
-        .filter_map(|(number, raw)| split(number, raw).transpose());
+        .filter_map(|(number, raw)| split(number, raw, limits.max_entries).transpose());
     let end = CodecError::BmFont {
         line: u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX),
         column: 1,
@@ -695,7 +700,8 @@ pub fn parse(text: &str, limits: Limits) -> Result<Font, CodecError> {
                 *seen = Some((count, line.number, column));
             }
             "char" => {
-                if glyphs.len() >= limits.max_entries {
+                // The fallback glyph counts, wherever its line is.
+                if glyphs.len() + usize::from(fallback.is_some()) >= limits.max_entries {
                     return Err(too_many(&line));
                 }
                 let channel: Option<u8> = line.optional_number("chnl")?;
@@ -1207,16 +1213,24 @@ mod tests {
         );
     }
 
+    /// The lines of glyphs of the ids `ids`, each as [`CHAR`].
+    fn glyphs(ids: impl IntoIterator<Item = i64>) -> String {
+        ids.into_iter()
+            .map(|id| format!("{}\n", CHAR.replace("id=65", &format!("id={id}"))))
+            .collect()
+    }
+
     #[test]
     fn limits_hold() {
+        // 9, the most pairs a line of the font has (`CHAR`'s), so that only
+        // the glyphs meet it.
         let limits = Limits {
-            max_entries: 1,
+            max_entries: 9,
             ..Limits::default()
         };
-        let second = CHAR.replace("id=65", "id=66");
         assert_eq!(
-            err_with(&font(&format!("{CHAR}\n{second}\n")), limits),
-            (5, 1, ErrorKind::TooManyEntries { limit: 1 })
+            err_with(&font(&glyphs(65..75)), limits),
+            (13, 1, ErrorKind::TooManyEntries { limit: 9 })
         );
         let limits = Limits {
             max_string_bytes: 3,
@@ -1230,63 +1244,125 @@ mod tests {
 
     #[test]
     fn glyphs_and_kerning_pairs_of_max_entries_are_read_and_one_more_refused() {
+        // 9, the most pairs a line of the font has (`CHAR`'s): a line's
+        // pairs count against the limit too.
         let limits = Limits {
-            max_entries: 2,
+            max_entries: 9,
             ..Limits::default()
         };
-        let b = CHAR.replace("id=65", "id=66");
-        let c = CHAR.replace("id=65", "id=67");
-        let two = parse(&font(&format!("{CHAR}\n{b}\n")), limits).unwrap();
-        let ids: Vec<u32> = two.glyphs.iter().map(|glyph| glyph.id).collect();
-        assert_eq!(ids, [65, 66]);
+        let nine = parse(&font(&glyphs(65..74)), limits).unwrap();
+        let ids: Vec<u32> = nine.glyphs.iter().map(|glyph| glyph.id).collect();
+        assert_eq!(ids, [65, 66, 67, 68, 69, 70, 71, 72, 73]);
         assert_eq!(
-            err_with(&font(&format!("{CHAR}\n{b}\n{c}\n")), limits),
-            (6, 1, ErrorKind::TooManyEntries { limit: 2 })
+            err_with(&font(&glyphs(65..75)), limits),
+            (13, 1, ErrorKind::TooManyEntries { limit: 9 })
         );
-        let pairs = "kerning first=65 second=86 amount=-1\nkerning first=65 second=87 amount=-2\n";
+        let pairs = |count: u32| -> String {
+            (0..count)
+                .map(|i| format!("kerning first=65 second={} amount=-{}\n", 86 + i, 1 + i))
+                .collect()
+        };
+        let expected: Vec<Kerning> = (0..9)
+            .map(|i| Kerning {
+                first: 65,
+                second: 86 + i,
+                amount: -1 - i as i32,
+            })
+            .collect();
+        assert_eq!(parse(&font(&pairs(9)), limits).unwrap().kernings, expected);
         assert_eq!(
-            parse(&font(pairs), limits).unwrap().kernings,
-            [
-                Kerning {
-                    first: 65,
-                    second: 86,
-                    amount: -1
-                },
-                Kerning {
-                    first: 65,
-                    second: 87,
-                    amount: -2
-                }
-            ]
+            err_with(&font(&pairs(10)), limits),
+            (13, 1, ErrorKind::TooManyEntries { limit: 9 })
         );
+    }
+
+    #[test]
+    fn the_fallback_glyph_counts_among_the_glyphs_wherever_its_line_is() {
+        let limits = Limits {
+            max_entries: 9,
+            ..Limits::default()
+        };
+        let fallback = glyphs([-1]);
+        // Eight glyphs and the fallback: nine, in either order.
+        for text in [
+            format!("{fallback}{}", glyphs(65..73)),
+            format!("{}{fallback}", glyphs(65..73)),
+        ] {
+            let read = parse(&font(&text), limits).unwrap();
+            assert_eq!((read.glyphs.len(), read.fallback.is_some()), (8, true));
+        }
+        // Nine glyphs and the fallback: ten, refused at the tenth line
+        // whichever it is.
+        for text in [
+            format!("{fallback}{}", glyphs(65..74)),
+            format!("{}{fallback}", glyphs(65..74)),
+        ] {
+            assert_eq!(
+                err_with(&font(&text), limits),
+                (13, 1, ErrorKind::TooManyEntries { limit: 9 })
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_of_max_entries_pairs_is_read_and_one_more_refused() {
+        let limits = Limits {
+            max_entries: 9,
+            ..Limits::default()
+        };
+        // `CHAR` has nine pairs.
         assert_eq!(
-            err_with(
-                &font(&format!("{pairs}kerning first=66 second=86 amount=1\n")),
-                limits
-            ),
-            (6, 1, ErrorKind::TooManyEntries { limit: 2 })
+            parse(&font(&format!("{CHAR}\n")), limits)
+                .unwrap()
+                .glyphs
+                .len(),
+            1
+        );
+        // A tenth, refused where it starts, before it is read: a key of a
+        // tool's own, which would be ignored, or one the font needs.
+        for tenth in ["k=0", "chnl=15", "junk"] {
+            let line = format!("{CHAR} {tenth}");
+            let column = CHAR.chars().count() as u32 + 2;
+            assert_eq!(
+                err_with(&font(&format!("{line}\n")), limits),
+                (4, column, ErrorKind::TooManyEntries { limit: 9 }),
+                "{tenth}"
+            );
+        }
+        // On the first line too.
+        let info = "info face=\"F\" size=8 a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0";
+        assert_eq!(
+            err_with(&format!("{info}\n"), limits),
+            (
+                1,
+                info.len() as u32 - 2,
+                ErrorKind::TooManyEntries { limit: 9 }
+            )
         );
     }
 
     #[test]
     fn pages_of_max_entries_are_read_and_one_more_refused() {
         let limits = Limits {
-            max_entries: 2,
+            max_entries: 9,
             ..Limits::default()
         };
-        let two = format!(
-            "{}page id=1 file=\"g.png\"\n",
-            HEAD.replace("pages=1", "pages=2")
-        );
-        assert_eq!(parse(&two, limits).unwrap().pages, ["f.png", "g.png"]);
+        let pages = |count: u32| -> String {
+            let lines: String = (1..count)
+                .map(|id| format!("page id={id} file=\"p{id}.png\"\n"))
+                .collect();
+            format!(
+                "{}{lines}",
+                HEAD.replace("pages=1", &format!("pages={count}"))
+            )
+        };
+        let mut expected = vec!["f.png".to_string()];
+        expected.extend((1..9).map(|id| format!("p{id}.png")));
+        assert_eq!(parse(&pages(9), limits).unwrap().pages, expected);
         // Refused at `common`'s count, before the page lines are read.
-        let three = format!(
-            "{}page id=1 file=\"g.png\"\npage id=2 file=\"h.png\"\n",
-            HEAD.replace("pages=1", "pages=3")
-        );
         assert_eq!(
-            err_with(&three, limits),
-            (2, 1, ErrorKind::TooManyEntries { limit: 2 })
+            err_with(&pages(10), limits),
+            (2, 1, ErrorKind::TooManyEntries { limit: 9 })
         );
     }
 
