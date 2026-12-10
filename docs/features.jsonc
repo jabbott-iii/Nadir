@@ -313,9 +313,9 @@
     {
       "name": "Release readiness",
       "area": "Release",
-      "summary": "The game's loaders hold their limits against hostile files: JSON and KBJ count the memory of the values they build, the readers open regular files alone, ids made to collide cost no more than others, and a run writes at most 8 crash reports, each without the player's folders. Every performance budget will be measured on the slowest machine the engine aims to run on. The parsers will get 30 minutes of fuzzing each night, limits on the tools' inputs, and budgets for decoded assets and prefab work. Players will get documentation, and a release-candidate dry run will walk the release checklist.",
+      "summary": "The game's loaders hold their limits against hostile files: JSON and KBJ count the memory of the values they build, the readers open regular files alone, ids made to collide cost no more than others, and a run writes at most 8 crash reports, each without the player's folders. The asset workers hold at most twice their count of decoded files the game has not made yet, and one level or save makes at most 64 MiB of values through its prefabs. Every performance budget will be measured on the slowest machine the engine aims to run on. The parsers will get 30 minutes of fuzzing each night, and the tools' inputs limits of their own. Players will get documentation, and a release-candidate dry run will walk the release checklist.",
       "tasks": ["M11.5", "M11.6", "M11.10", "M11.11", "M11.12", "M11.7", "M11.8"],
-      "ticked": ["M11.10"]
+      "ticked": ["M11.10", "M11.12"]
     },
     {
       "name": "Scripting",

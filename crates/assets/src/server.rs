@@ -28,7 +28,7 @@ use nadir_core::{FastHashMap, Handle};
 
 use crate::assets::{self, Assets, Budget, Decoded, Slot};
 use crate::watch::{self, Watch};
-use crate::workers::Workers;
+use crate::workers::{Gate, Permit, Workers};
 use crate::{Asset, AssetError, AssetPath, DecodeCtx, FinalizeCtx, LoadState, LooseSource, Source};
 
 /// What a failed load leaves behind.
@@ -60,7 +60,7 @@ pub enum Scope {
 /// The assets of each type, as [`Assets`] boxed and typed away.
 trait Storage: Any {
     fn finish(&mut self, ctx: &mut FinalizeCtx<'_>, on_failure: OnFailure, budget: &mut Budget);
-    fn wait(&mut self);
+    fn wait(&mut self, gate: &Gate);
     fn unload(&mut self, scope: Scope) -> usize;
     fn has_pending(&self) -> bool;
     /// Queues a read of the asset at `path`, which is lowercased, if this
@@ -134,8 +134,8 @@ impl<T: Asset> Storage for Assets<T> {
         Assets::finish(self, ctx, on_failure, budget);
     }
 
-    fn wait(&mut self) {
-        Assets::wait(self);
+    fn wait(&mut self, gate: &Gate) {
+        Assets::wait(self, gate);
     }
 
     fn unload(&mut self, scope: Scope) -> usize {
@@ -204,10 +204,10 @@ impl<'a> Reader<'a> {
     ) {
         let (source, limits) = (Arc::clone(self.source), self.limits);
         let watch = self.watch.map(Arc::clone);
-        self.workers.run(Box::new(move || {
+        self.workers.run(Box::new(move |permit| {
             let result = read_and_decode::<T>(source.as_ref(), &path, limits, watch.as_deref());
             // Fails only once the server is gone, when nothing waits for it.
-            let _ = done.send((handle, read, result));
+            let _ = done.send((handle, read, (result, permit)));
         }));
     }
 }
@@ -328,7 +328,9 @@ impl AssetServer {
         }
         let path = match checked::<T>(path) {
             Ok(path) => path,
-            Err(error) => return assets.insert(path, scope, Slot::Pending(Err(error))),
+            Err(error) => {
+                return assets.insert(path, scope, Slot::Pending((Err(error), Permit::free())));
+            }
         };
         let handle = assets.insert(path.as_str(), scope, Slot::Decoding);
         let job = assets.job(handle);
@@ -401,10 +403,10 @@ impl AssetServer {
                         watch.map(Arc::as_ref),
                     )
                 });
-                assets.insert(path, scope, Slot::Pending(result))
+                assets.insert(path, scope, Slot::Pending((result, Permit::free())))
             }
         };
-        assets.finish_now(handle, ctx, self.on_failure)?;
+        assets.finish_now(handle, self.workers.gate(), ctx, self.on_failure)?;
         Ok(handle)
     }
 
@@ -481,6 +483,29 @@ impl AssetServer {
         self.finish_budget = budget;
     }
 
+    /// How many files the workers may hold at once, being read, being
+    /// decoded, or decoded and waiting for a finish to make them: twice the
+    /// workers unless set (ADR-0103). A worker waits for a file to be made,
+    /// or dropped, before it reads another past this many, so a main thread
+    /// that stops calling [`AssetServer::finish_completed_loads`] holds at
+    /// most this many decoded assets, a reload's among them.
+    ///
+    /// While [`AssetServer::finish_all_loads`] or
+    /// [`AssetServer::load_now_in`] waits for the workers, they read past
+    /// it: the files waited for may be queued behind others that hold every
+    /// place until they are made.
+    pub fn read_ahead(&self) -> usize {
+        self.workers.gate().limit()
+    }
+
+    /// Sets [`AssetServer::read_ahead`], 1 at least: higher to load many
+    /// small files sooner, behind a loading screen say, since a finish
+    /// makes at most this many of the files the workers read; lower to hold
+    /// less memory while the main thread is busy.
+    pub fn set_read_ahead(&mut self, files: usize) {
+        self.workers.gate().set_limit(files);
+    }
+
     /// Makes the assets the workers have decoded since the last call, with
     /// the resources in `ctx`, until the finish budget is spent; the rest
     /// wait for the next call. It also frees the assets of unloaded scopes,
@@ -510,8 +535,9 @@ impl AssetServer {
     /// were loaded, so the same loads are made in the same order every time.
     pub fn finish_all_loads(&mut self, ctx: &mut FinalizeCtx<'_>) {
         let mut budget = Budget::until(None);
+        let gate = self.workers.gate();
         for storage in self.storages.each(false) {
-            storage.wait();
+            storage.wait(gate);
             storage.finish(ctx, self.on_failure, &mut budget);
         }
     }

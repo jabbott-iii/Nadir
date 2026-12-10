@@ -212,6 +212,31 @@ As built in M5.11 (ADR-0038):
   prefab and the component, and a value that does not fit names its file
   and its place: `components.<Type>.<field>` of a prefab's file, or
   `entities[<i>].overrides.<Type>.<field>` of a level's.
+- **The work budget** (M11.12, ADR-0102): a prefab's values are made
+  again for each entity of it, so a level of many entities of one large
+  prefab could take minutes and gigabytes to spawn from a small file. One
+  `spawn`, `spawn_level` or `restore` may make at most
+  `PrefabLibrary::work_budget()` bytes of values through prefabs: 64 MiB
+  (`DEFAULT_WORK_BUDGET`) unless `set_work_budget` changes it.
+  - The bytes are counted as nadir-codec counts a tree against
+    `max_decoded_bytes` (ADR-0100): 56 for each component and each member
+    of an object, 32 for each item of an array, and the bytes of each name
+    and string. `{"Health": {"max": 12}}` takes 121.
+  - Each prefab's count, `Prefab::work`, is taken once, when the library
+    adds it. An entity costs its prefab's count and its bases', plus its
+    own overrides' (a save's entity's components), and the entities of one
+    call share the budget.
+  - The entity that would pass the budget is refused with
+    `PrefabError::OverBudget`, which names the file and the entity
+    (`entities[3]`), before any of its values is made; as with any error,
+    a level or save that fails spawns none. An entity of a save with no
+    prefab does not count: its components are the save's own, which the
+    payload's limit bounds.
+  - The sandbox's prefabs are 1.0–1.4 KB each, so the budget holds about
+    48,000 entities of them. At the budget, 20 entities of a prefab of
+    100,000 integers, 64,002,460 bytes, spawned in 126–144 ms in the test
+    profile and 32–44 ms in release, on an i7-11800H under Linux
+    (2026-12-09).
 - The context gives what the values need: the facade's `loading_context`
   holds the asset server, with the scope handles load in, the `Clips` and
   the `CollisionLayers`. `spawn` takes the library, the registry and the
@@ -505,6 +530,12 @@ As built in M9.1 (ADR-0067):
 - **Prefabs:**
   - inheritance and override order
   - a cycle is a clear error
+  - the work budget (`crates/scene/tests/prefabs.rs`, M11.12): each
+    prefab's exact count; a level's and a save's entities share the
+    budget, which takes its own value and refuses the entity one byte past
+    it, spawning none; the budget is checked before an override that does
+    not fit is read; and the default refuses the 21st entity of a prefab of
+    100,000 integers
 - **Saves** (`crates/scene/tests/saves.rs`, M9.4):
   - write/read round-trip
   - a corrupted main file falls back to `.bak`

@@ -7126,7 +7126,7 @@ by the batched sprite renderer.
     --all-features`; `cargo xtask cook`; on Windows, `cargo xtask
     symbolicate` on a dump whose module names a share (manual)
 
-- [ ] **M11.12 — assets and scene: budgets for decoded assets and prefab work**
+- [x] **M11.12 — assets and scene: budgets for decoded assets and prefab work**
   - Split from M11.10 on 2026-12-08, the user's choice: the two risks of
     M11.10's review that need more than a small fix.
   - Note (from M11.10, 2026-12-08, x86_64 Linux): the asset server's job
@@ -7138,6 +7138,48 @@ by the batched sprite renderer.
     each entity made of it: one of 1,000,000 integers took 77–88 ms and
     4 MB for each entity, in the test profile (measured), so a level of
     1,000 entities made of it needs about 4 GB and 80 s (derived).
+  - Note (2026-12-09): the user chose the prefab work budget: a setting of
+    `PrefabLibrary`, with a named default of 64 MiB, counted in the bytes
+    of the value trees as ADR-0100 counts them (32 a value, 56 a member,
+    and the bytes of each name and string), so that no API breaks and a
+    game or a tool can raise it. The sandbox's prefabs are 1.0–1.4 KB
+    each.
+  - Note (2026-12-09, x86_64 Linux on an i7-11800H): built as the items
+    say, with these results.
+    - nadir-scene: `PrefabLibrary` counts each prefab's values once, when
+      it adds the prefab (`Prefab::work`). An entity costs its chain's
+      counts plus its overrides', and the entities of one `spawn`,
+      `spawn_level` or `restore` share `work_budget()`, 64 MiB unless
+      `set_work_budget` changes it. The entity that would pass it is
+      refused before any of its values is made, with
+      `PrefabError::OverBudget` (ADR-0102). At the default, 20 entities of
+      a prefab of 100,000 integers, 64,002,460 bytes, spawn in 126–144 ms
+      in the test profile and 32–44 ms in release, and the 21st is
+      refused.
+    - nadir-assets: the workers share a gate of `read_ahead()` places,
+      twice the workers unless `set_read_ahead` changes it. A decoded
+      file keeps its place until the main thread makes or drops it; the
+      gate opens while the main thread waits in `finish_all_loads` or
+      `load_now`, and closes when the server drops (ADR-0103, Proposed:
+      the user has not reviewed it yet). With a read-ahead of 3, a test
+      finds at most three decoded values alive, of ten loads and of ten
+      reloads. In release, the load storm's 1,000 images of 64 × 64 pixels
+      took 125 frames and 138–144 ms, against 5–8 frames and 7.5–11.3 ms
+      before; the slowest finish fell from 0.77–1.56 ms to 0.09–0.21 ms.
+    - 17 new tests: 6 in `crates/scene/tests/prefabs.rs`, 5 in
+      `crates/assets/src/workers.rs` and 6 in
+      `crates/assets/tests/server.rs`. Older tests changed only in how
+      they call the changed internals: a worker's job takes a permit,
+      `work` and `finish_now` take the gate, and the storage's tests build
+      their results with a `decoded` helper. No assertion changed.
+    - Of 36 bugs planted by hand at the two budgets, each applied and
+      compiled, the tests catch all 36. Two were missed at first, an
+      array's items left out of the count and a reload's place never
+      given back, and the tests gained a prefab with strings, objects and
+      arrays inside an array, and a reload made by a finish of no budget.
+    - Left for later: whether the facade's `Loading` state (M9.1) raises
+      the read-ahead while a level loads, measured on a level of the real
+      game (ADR-0103's follow-up).
   - Depends: M11.10
   - Decide first: the value of the prefab work budget, and where it lives:
     a constant of nadir-scene, or a field of `Limits`, which breaks code

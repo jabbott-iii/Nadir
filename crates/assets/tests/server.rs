@@ -16,10 +16,12 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nadir_assets::{
     Asset, AssetError, AssetPath, AssetServer, DecodeCtx, FinalizeCtx, Handle, LoadState,
@@ -692,4 +694,255 @@ fn load_now_makes_its_asset_alone_of_those_the_workers_decoded() {
     // The first is made by the next finish, and the second not again.
     assert_eq!(finish(&mut server).finalized, ["hello"]);
     assert_eq!(text(&server, hello), Some("HELLO"));
+}
+
+/// Decoded values of [`Held`] alive now, and the most alive at once:
+/// [`Held`] is used by one test alone, since tests run at once.
+static ALIVE: AtomicUsize = AtomicUsize::new(0);
+static MOST_ALIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// A decoded value that counts itself in [`ALIVE`] while it lives.
+struct Alive;
+
+impl Alive {
+    fn new() -> Self {
+        let alive = ALIVE.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST_ALIVE.fetch_max(alive, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        ALIVE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// An asset whose decoded values count themselves: made, the value is
+/// dropped.
+#[derive(Debug)]
+struct Held;
+
+impl Asset for Held {
+    type Decoded = Alive;
+    const EXTENSIONS: &'static [&'static str] = &["held"];
+
+    fn decode(_: &[u8], _: &DecodeCtx<'_>) -> Result<Alive, AssetError> {
+        Ok(Alive::new())
+    }
+
+    fn finalize(_: Alive, _: &mut FinalizeCtx<'_>) -> Result<Self, AssetError> {
+        Ok(Self)
+    }
+}
+
+/// A second type of plain data, beside [`Raw`].
+#[derive(Debug)]
+struct Plain;
+
+impl Asset for Plain {
+    type Decoded = ();
+    const EXTENSIONS: &'static [&'static str] = &["bin"];
+
+    fn decode(_: &[u8], _: &DecodeCtx<'_>) -> Result<(), AssetError> {
+        Ok(())
+    }
+
+    fn finalize((): (), _: &mut FinalizeCtx<'_>) -> Result<Self, AssetError> {
+        Ok(Self)
+    }
+}
+
+/// Any path, read as one byte, counting the reads.
+#[derive(Default)]
+struct Counted(Arc<AtomicUsize>);
+
+impl Source for Counted {
+    fn read(&self, _: &AssetPath) -> Result<Vec<u8>, AssetError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![0])
+    }
+}
+
+/// Waits up to 10 s for `done`, checking every millisecond.
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Long enough for a worker that is free to read a file it may.
+const SETTLE: Duration = Duration::from_millis(100);
+
+#[test]
+fn a_stalled_main_thread_holds_at_most_read_ahead_decoded_assets() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut server = AssetServer::with_source(Counted(Arc::clone(&reads)), OnFailure::Nothing);
+    server.set_read_ahead(3);
+    let handles: Vec<Handle<Held>> = (0..10)
+        .map(|index| server.load(&format!("{index}.held")))
+        .collect();
+    let alive = || ALIVE.load(Ordering::SeqCst);
+    wait_until("three files decoded", || alive() == 3);
+    // The main thread makes nothing: the workers stop at three.
+    thread::sleep(SETTLE);
+    assert_eq!(MOST_ALIVE.load(Ordering::SeqCst), 3);
+
+    // A finish of no budget makes one, and one more is read.
+    server.set_finish_budget(Duration::ZERO);
+    server.finish_completed_loads(&mut FinalizeCtx::new());
+    let loaded = |server: &AssetServer| {
+        let loaded = handles
+            .iter()
+            .filter(|&&handle| server.state(handle) == Some(LoadState::Loaded));
+        loaded.count()
+    };
+    assert_eq!(loaded(&server), 1);
+    wait_until("a fourth file decoded", || alive() == 3);
+    thread::sleep(SETTLE);
+    assert_eq!(MOST_ALIVE.load(Ordering::SeqCst), 3);
+
+    // Waiting for every load reads past the limit, and makes them all.
+    server.finish_all_loads(&mut FinalizeCtx::new());
+    assert_eq!(loaded(&server), 10);
+    assert_eq!(alive(), 0);
+
+    // Reloads hold places too.
+    MOST_ALIVE.store(0, Ordering::SeqCst);
+    assert_eq!(server.reload_all(), 10);
+    wait_until("three reloads decoded", || alive() == 3);
+    thread::sleep(SETTLE);
+    assert_eq!(MOST_ALIVE.load(Ordering::SeqCst), 3);
+    // A reload made gives its place back, and one more is read: the
+    // reads count places taken, whenever the main thread looks.
+    assert_eq!(reads.load(Ordering::SeqCst), 13);
+    server.finish_completed_loads(&mut FinalizeCtx::new());
+    wait_until("a fourth reload read", || {
+        reads.load(Ordering::SeqCst) == 14
+    });
+    wait_until("a fourth reload decoded", || alive() == 3);
+    thread::sleep(SETTLE);
+    assert_eq!(reads.load(Ordering::SeqCst), 14);
+    assert_eq!(MOST_ALIVE.load(Ordering::SeqCst), 3);
+    server.finish_all_loads(&mut FinalizeCtx::new());
+    assert_eq!(alive(), 0);
+}
+
+#[test]
+fn read_ahead_is_twice_the_workers_unless_set_and_one_at_least() {
+    let mut server = AssetServer::new(root("read_ahead"), OnFailure::Nothing);
+    let cores = thread::available_parallelism().map_or(1, NonZero::get);
+    assert_eq!(server.read_ahead(), 2 * cores.saturating_sub(2).clamp(1, 4));
+    server.set_read_ahead(16);
+    assert_eq!(server.read_ahead(), 16);
+    server.set_read_ahead(0);
+    assert_eq!(server.read_ahead(), 1);
+}
+
+/// Runs `test` on a thread of its own, and fails if it has not ended in
+/// 30 s: a wait that never ends fails the test instead of hanging it.
+fn ends(test: impl FnOnce() + Send + 'static) {
+    let (ended, end) = mpsc::channel();
+    let runner = thread::spawn(move || {
+        test();
+        ended.send(()).expect("the test waits");
+    });
+    match end.recv_timeout(Duration::from_secs(30)) {
+        Ok(()) => runner.join().expect("the test passes"),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            // The test panicked: report its own failure.
+            if let Err(panic) = runner.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("it waited for good"),
+    }
+}
+
+#[test]
+fn a_load_waited_for_is_read_past_read_ahead() {
+    ends(|| {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut server = AssetServer::with_source(Counted(Arc::clone(&reads)), OnFailure::Nothing);
+        server.set_read_ahead(1);
+        let _first = server.load::<Raw>("1.txt");
+        let _second = server.load::<Raw>("2.txt");
+        let third = server.load::<Raw>("3.txt");
+        wait_until("the first file read", || reads.load(Ordering::SeqCst) == 1);
+        thread::sleep(SETTLE);
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "read past the limit");
+        // The third waits behind the second, which waits for the first's
+        // place: `load_now` waits for it, so the workers read on.
+        let now = server.load_now::<Raw>("3.txt", &mut FinalizeCtx::new());
+        assert_eq!(now, Ok(third));
+        assert_eq!(server.get(third), Some(&Raw(vec![0])));
+    });
+}
+
+#[test]
+fn waiting_for_every_load_reads_past_read_ahead_in_every_type() {
+    ends(|| {
+        let mut server = AssetServer::with_source(Counted::default(), OnFailure::Nothing);
+        server.set_read_ahead(1);
+        // The first type's loads come first, and hold the only place
+        // while the server waits for the second's.
+        let raw: Vec<Handle<Raw>> = (0..4)
+            .map(|index| server.load(&format!("{index}.txt")))
+            .collect();
+        let plain: Vec<Handle<Plain>> = (0..4)
+            .map(|index| server.load(&format!("{index}.bin")))
+            .collect();
+        server.finish_all_loads(&mut FinalizeCtx::new());
+        assert!(
+            raw.iter()
+                .all(|&handle| server.state(handle) == Some(LoadState::Loaded))
+        );
+        assert!(
+            plain
+                .iter()
+                .all(|&handle| server.state(handle) == Some(LoadState::Loaded))
+        );
+    });
+}
+
+#[test]
+fn a_server_whose_workers_wait_for_a_place_drops() {
+    ends(|| {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut server = AssetServer::with_source(Counted(Arc::clone(&reads)), OnFailure::Nothing);
+        server.set_read_ahead(1);
+        for index in 0..8 {
+            server.load::<Raw>(&format!("{index}.txt"));
+        }
+        wait_until("a file read", || reads.load(Ordering::SeqCst) == 1);
+        thread::sleep(SETTLE);
+        drop(server);
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "a stopped job read its file"
+        );
+    });
+}
+
+#[test]
+fn an_unloaded_asset_gives_its_place_back_at_the_next_finish() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut server = AssetServer::with_source(Counted(Arc::clone(&reads)), OnFailure::Nothing);
+    server.set_read_ahead(1);
+    let gone = server.load_in::<Raw>("gone.txt", Scope::Level);
+    let kept = server.load::<Raw>("kept.txt");
+    wait_until("the first file read", || reads.load(Ordering::SeqCst) == 1);
+    thread::sleep(SETTLE);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    server.unload_scope(Scope::Level);
+    assert_eq!(server.state(gone), None);
+    // The finish drops what was read for the unloaded asset, so the next
+    // file is read.
+    server.finish_completed_loads(&mut FinalizeCtx::new());
+    wait_until("the second file read", || reads.load(Ordering::SeqCst) == 2);
+    server.finish_all_loads(&mut FinalizeCtx::new());
+    assert_eq!(server.get(kept), Some(&Raw(vec![0])));
 }

@@ -90,7 +90,10 @@
 //!   then its own, then the override's. A spawn that fails leaves no
 //!   entity; [`PrefabError`] says why, naming the file. It keeps each
 //!   prefab it read, which later loads use; [`PrefabLibrary::remove`] takes
-//!   one out, so that the next load reads its file again.
+//!   one out, so that the next load reads its file again. One spawn, level
+//!   or save makes at most [`PrefabLibrary::work_budget`] bytes of values
+//!   through prefabs, [`DEFAULT_WORK_BUDGET`] (64 MiB) unless set: a
+//!   prefab's values are made again for each entity of it (ADR-0102).
 //! - **Levels.** [`Level`] is the cooked level file as an asset
 //!   ([`level`] re-exports its types), and
 //!   [`PrefabLibrary::spawn_level`] spawns its entities, each with its
@@ -252,7 +255,9 @@ struct ReadmeDoctests;
 pub use level::Level;
 pub use nadir_codec::json::Value;
 pub use nadir_codec::ksav::{SaveData, SavedEntity};
-pub use prefab::{MAX_EXTENDS, Prefab, PrefabAsset, PrefabError, PrefabLibrary};
+pub use prefab::{
+    DEFAULT_WORK_BUDGET, MAX_EXTENDS, Prefab, PrefabAsset, PrefabError, PrefabLibrary,
+};
 pub use reflect::{
     FieldInfo, FromValue, MAX_WARNINGS, Reflect, ReflectContext, ReflectError, ReflectErrorKind,
     ReflectKind, ReflectWarning,

@@ -1938,10 +1938,15 @@ mod tests {
     fn a_stream_s_drop_waits_for_its_thread_only_so_long() {
         let stop = Arc::new(AtomicBool::new(false));
         let (done, finished) = mpsc::channel::<()>();
-        // A thread that does not look at the stop, as one held in ALSA.
+        let (release, held) = mpsc::channel::<()>();
+        let (ended, thread_ended) = mpsc::channel();
+        // A thread that does not look at the stop, as one held in ALSA: it
+        // ends when the test lets it, or after 10 s, and says which.
         let thread = thread::spawn(move || {
             let _done = done;
-            thread::sleep(Duration::from_millis(500));
+            let released = held.recv_timeout(Duration::from_secs(10)).is_ok();
+            // The test waits on the receiver.
+            let _ = ended.send(released);
         });
         let stream = Stream {
             stop: Arc::clone(&stop),
@@ -1956,16 +1961,21 @@ mod tests {
         let took = dropped.elapsed();
 
         assert!(stop.load(Ordering::Relaxed));
-        assert!(
-            (Duration::from_millis(50)..Duration::from_millis(400)).contains(&took),
-            "{took:?}"
-        );
+        // It waited its limit, then left the thread, which the test holds.
+        assert!(took >= Duration::from_millis(50), "{took:?}");
+        assert_eq!(thread_ended.try_recv(), Err(mpsc::TryRecvError::Empty));
         let lines = log::tail(log::RING_CAPACITY);
         assert!(
             lines.iter().any(|line| line.contains(
                 "the audio thread did not stop within 0.05 s: it is left to end with the process"
             )),
             "{lines:?}"
+        );
+        release.send(()).expect("the thread waits for it");
+        assert_eq!(
+            thread_ended.recv_timeout(Duration::from_secs(10)),
+            Ok(true),
+            "the thread ended when the test let it go"
         );
     }
 
@@ -2043,7 +2053,10 @@ mod device_tests {
         next: usize,
         frames: usize,
         renders: Arc<AtomicUsize>,
-        done: Option<mpsc::Sender<()>>,
+        /// A channel with room made for the one message, so that sending it
+        /// allocates nothing on the audio thread, whose allocations a test
+        /// counts: an unbounded channel's first send allocates.
+        done: Option<mpsc::SyncSender<()>>,
         /// The thread's allocations and frees at its tenth render, and
         /// since then.
         allocations: Arc<[AtomicU64; 2]>,
@@ -2051,7 +2064,7 @@ mod device_tests {
     }
 
     impl Pattern {
-        fn new(frames: usize, done: Option<mpsc::Sender<()>>) -> Self {
+        fn new(frames: usize, done: Option<mpsc::SyncSender<()>>) -> Self {
             Self {
                 next: 0,
                 frames,
@@ -2121,7 +2134,7 @@ mod device_tests {
         let path = output("order");
         // A quarter of a second of sound, which takes about as long.
         let frames = 12_000;
-        let (done, finished) = mpsc::channel();
+        let (done, finished) = mpsc::sync_channel(1);
         let render = Pattern::new(frames, Some(done));
         let allocated = Arc::clone(&render.allocations);
         let timing = TIMING;
@@ -2170,34 +2183,134 @@ mod device_tests {
         assert_eq!(since, 0, "allocations and frees on the audio thread");
     }
 
+    /// A sleep the loop asked of the clock: after how many renders, when
+    /// it asked, and until when.
+    #[derive(Clone, Copy, Debug)]
+    struct Sleep {
+        renders: usize,
+        asked: Instant,
+        until: Instant,
+    }
+
+    /// The system's clock, which notes each sleep asked of it.
+    struct Noting {
+        renders: Arc<AtomicUsize>,
+        sleeps: Mutex<Vec<Sleep>>,
+    }
+
+    impl Noting {
+        fn sleeps(&self) -> Vec<Sleep> {
+            self.sleeps
+                .lock()
+                .expect("no test panics while holding it")
+                .clone()
+        }
+    }
+
+    impl Clock for Noting {
+        fn now(&self) -> Instant {
+            Wall.now()
+        }
+
+        fn sleep_until(&self, until: Instant) {
+            let sleep = Sleep {
+                // Counted on this thread, the loop's.
+                renders: self.renders.load(Ordering::Relaxed),
+                asked: Instant::now(),
+                until,
+            };
+            self.sleeps
+                .lock()
+                .expect("no test panics while holding it")
+                .push(sleep);
+            Wall.sleep_until(until);
+        }
+    }
+
+    // The loop's own sleeps, rather than its renders in a span of the
+    // wall's, show that it keeps time: a busy system can hold the thread
+    // back from any render, but not change when it asks to sleep until.
     #[test]
     fn a_device_with_no_clock_is_played_in_time() {
-        let render = Pattern::new(usize::MAX / 4, None);
+        let alsa = alsa().unwrap_or_else(|error| panic!("{error}"));
+        let config = AudioOutputConfig::default();
+        let mut render = Pattern::new(usize::MAX / 4, None);
         let renders = Arc::clone(&render.renders);
+        let clock = Noting {
+            renders: Arc::clone(&renders),
+            sleeps: Mutex::default(),
+        };
+        let stop = AtomicBool::new(false);
+        let buffer_frames = AtomicUsize::new(0);
         let started = Instant::now();
-        let stream = start(
-            c"null".to_owned(),
-            AudioOutputConfig::default(),
-            Box::new(render),
-            TIMING,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-        thread::sleep(Duration::from_millis(300));
-        drop(stream);
+        let format = thread::scope(|scope| {
+            let player = scope.spawn(|| {
+                let (pcm, format) = Pcm::open(alsa, c"null", &config)
+                    .unwrap_or_else(|failure| panic!("the null device: {failure:?}"));
+                play(
+                    Some((pcm, format)),
+                    format,
+                    || None,
+                    |error| describe(&alsa.asound, error),
+                    &mut render,
+                    &Shared {
+                        stop: &stop,
+                        buffer_frames: &buffer_frames,
+                    },
+                    TIMING,
+                    &clock,
+                );
+                format
+            });
+            // 40 sleeps, 300 ms past the buffer when nothing holds the
+            // thread back.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while clock.sleeps().len() < 40 && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            stop.store(true, Ordering::Relaxed);
+            player.join().expect("the loop does not panic")
+        });
         let elapsed = started.elapsed();
 
         // A period of 7.5 ms, and a buffer of four of them ahead.
+        assert_eq!((format.period_frames, format.buffer_frames), (360, 1_440));
+        let sleeps = clock.sleeps();
+        assert!(sleeps.len() >= 40, "{} sleeps in {elapsed:?}", sleeps.len());
+        // Each sleep lasts until a buffer before the period after it is
+        // due, all counted from one start, since the device never made the
+        // loop wait: the clock alone holds it, and holds it no longer.
+        let origin = |sleep: &Sleep| {
+            sleep.until + format.time_of(format.buffer_frames)
+                - format.time_of(sleep.renders * format.period_frames)
+        };
+        let since = origin(&sleeps[0]);
+        assert!(
+            (started..=sleeps[0].asked).contains(&since),
+            "the loop started at {:?}, its first sleep was asked at {:?}",
+            since.saturating_duration_since(started),
+            sleeps[0].asked.saturating_duration_since(started),
+        );
+        for (n, sleep) in sleeps.iter().enumerate() {
+            assert_eq!(origin(sleep), since, "sleep {n}: {sleep:?}");
+            assert!(sleep.renders > 4, "sleep {n} was not a buffer ahead");
+        }
+        for (n, pair) in sleeps.windows(2).enumerate() {
+            assert!(
+                pair[0].renders < pair[1].renders,
+                "sleep {} came with no render after sleep {n}",
+                n + 1
+            );
+        }
+        // And it is never more than a buffer ahead of the wall.
         let renders = renders.load(Ordering::Relaxed);
         let in_time = (elapsed.as_secs_f64() / 0.0075) as usize + 4;
-        assert!(
-            (in_time / 2..=in_time + 2).contains(&renders),
-            "{renders} renders in {elapsed:?}"
-        );
+        assert!(renders <= in_time + 2, "{renders} renders in {elapsed:?}");
     }
 
     #[test]
     fn a_device_that_does_not_open_starts_the_stream_without_one() {
-        let (done, finished) = mpsc::channel();
+        let (done, finished) = mpsc::sync_channel(1);
         let render = Pattern::new(1, Some(done));
         let name = c"nadir_platform_has_no_such_device".to_owned();
         let stream = start(name, AudioOutputConfig::default(), Box::new(render), TIMING)
@@ -2219,6 +2332,21 @@ mod device_tests {
         assert!(warned, "{lines:?}");
     }
 
+    /// Waits up to 10 s for a line of the log that holds `text`.
+    fn logged(text: &str) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let lines = log::tail(log::RING_CAPACITY);
+            if lines.iter().any(|line| line.contains(text)) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn a_format_the_device_refuses_fails_in_its_setup() {
         let path = output("refused");
@@ -2227,18 +2355,36 @@ mod device_tests {
             channels: 0,
             ..AudioOutputConfig::default()
         };
-        let render = Pattern::new(0, None);
-        let result = start(file_device(&path), config, Box::new(render), TIMING);
+        let render = Silence { hold: None };
+        let timing = TIMING;
+        let opening = Instant::now();
+        let result = start(file_device(&path), config, Box::new(render), timing);
+        let waited = opening.elapsed();
+        match result {
+            Err(PlatformError::AudioCallFailed { call, error }) => {
+                assert_eq!(call, "snd_pcm_set_params");
+                assert!(error.contains("(the ALSA device `file:"), "{error}");
+            }
+            Err(error) => panic!("{error}"),
+            // `start` waits for the device only `open_wait`: on a busy
+            // system even this device has taken longer. The refusal is then
+            // logged, as the device is tried again, rather than returned.
+            Ok(stream) => {
+                assert!(
+                    waited >= timing.open_wait,
+                    "`start` gave up on the device after {waited:?}"
+                );
+                let refusal = format!(
+                    "the audio device opened, but did not take the format: snd_pcm_set_params \
+                     failed: Invalid argument (the ALSA device `file:'{}',raw`). Trying again \
+                     every 1 s",
+                    path.display()
+                );
+                assert!(logged(&refusal), "{:?}", log::tail(log::RING_CAPACITY));
+                drop(stream);
+            }
+        }
         let _ = fs::remove_file(&path);
-        let error = match result {
-            Ok(_) => panic!("the device took no channels"),
-            Err(error) => error,
-        };
-        let PlatformError::AudioCallFailed { call, error } = error else {
-            panic!("{error}");
-        };
-        assert_eq!(call, "snd_pcm_set_params");
-        assert!(error.contains("(the ALSA device `file:"), "{error}");
     }
 
     #[test]
@@ -2247,34 +2393,62 @@ mod device_tests {
         let mut render = Pattern::new(usize::MAX / 4, None);
         render.panic_at = Some(3);
         let renders = Arc::clone(&render.renders);
+        // A limit no other test gives, so that the drop's warning, were it
+        // to give up on the thread, is this test's own.
+        let timing = Timing {
+            join_wait: Duration::from_millis(1_250),
+            ..TIMING
+        };
         let stream = start(
             file_device(&path),
             AudioOutputConfig::default(),
             Box::new(render),
-            TIMING,
+            timing,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        // The thread has ended by then.
-        thread::sleep(Duration::from_millis(100));
+        // The thread ends: its `Ending` disconnects the stream's `finished`.
+        let ended = stream
+            .finished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv_timeout(Duration::from_secs(10));
+        assert_eq!(ended, Err(RecvTimeoutError::Disconnected));
         assert_eq!(
             renders.load(Ordering::Relaxed),
             4,
             "nothing renders after the panic"
         );
         assert_eq!(stream.latency(), None, "no device plays");
-        let dropped = Instant::now();
         drop(stream);
-        let _ = fs::remove_file(&path);
-        assert!(dropped.elapsed() < JOIN_WAIT, "{:?}", dropped.elapsed());
-        // The three periods before the panic.
+        // It joined the thread, which had ended, rather than give up on it.
+        let lines = log::tail(log::RING_CAPACITY);
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("the audio thread did not stop within 1.25 s")),
+            "{lines:?}"
+        );
+        // The three periods before the panic, which the device's close
+        // flushed as the thread unwound.
         let bytes = fs::read(&path).unwrap_or_default();
-        assert!(bytes.len() <= 3 * 720 * 4, "{} bytes", bytes.len());
+        let _ = fs::remove_file(&path);
+        assert_eq!(bytes.len(), 3 * 720 * 4);
     }
 
-    /// Silence, with a drop that takes 600 ms.
-    struct SlowToDrop;
+    /// Silence. With a hold, its drop waits until the test lets it go, or
+    /// 10 s, should the test never come to it.
+    struct Silence {
+        hold: Option<Hold>,
+    }
 
-    impl AudioRender for SlowToDrop {
+    /// What holds a [`Silence`]'s drop: a message to let it go, and where
+    /// it says whether the test let it go.
+    struct Hold {
+        release: mpsc::Receiver<()>,
+        ended: mpsc::Sender<bool>,
+    }
+
+    impl AudioRender for Silence {
         fn render(&mut self, out: &mut [f32], _channels: u16, _sample_rate: u32) {
             out.fill(0.0);
         }
@@ -2282,9 +2456,13 @@ mod device_tests {
         fn underrun(&mut self) {}
     }
 
-    impl Drop for SlowToDrop {
+    impl Drop for Silence {
         fn drop(&mut self) {
-            thread::sleep(Duration::from_millis(600));
+            if let Some(hold) = &self.hold {
+                let released = hold.release.recv_timeout(Duration::from_secs(10)).is_ok();
+                // The test waits on the receiver.
+                let _ = hold.ended.send(released);
+            }
         }
     }
 
@@ -2294,17 +2472,42 @@ mod device_tests {
             join_wait: Duration::from_millis(100),
             ..TIMING
         };
+        let (release, held) = mpsc::channel();
+        let (ended, render_dropped) = mpsc::channel();
+        let render = Silence {
+            hold: Some(Hold {
+                release: held,
+                ended,
+            }),
+        };
         let stream = start(
             c"null".to_owned(),
             AudioOutputConfig::default(),
-            Box::new(SlowToDrop),
+            Box::new(render),
             timing,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let dropped = Instant::now();
         drop(stream);
         let took = dropped.elapsed();
-        assert!(took < Duration::from_millis(400), "{took:?}");
+
+        // The drop waited its limit, then went on without the thread, which
+        // is still in the render's drop: the test has not let it go.
+        assert!(took >= timing.join_wait, "{took:?}");
+        assert_eq!(render_dropped.try_recv(), Err(mpsc::TryRecvError::Empty));
+        let lines = log::tail(log::RING_CAPACITY);
+        assert!(
+            lines.iter().any(|line| line.contains(
+                "the audio thread did not stop within 0.1 s: it is left to end with the process"
+            )),
+            "{lines:?}"
+        );
+        release.send(()).expect("the render's drop waits for it");
+        assert_eq!(
+            render_dropped.recv_timeout(Duration::from_secs(10)),
+            Ok(true),
+            "the render's drop ended when the test let it go"
+        );
     }
 
     #[test]
@@ -2317,20 +2520,34 @@ mod device_tests {
             .status()
             .expect("mkfifo runs");
         assert!(made.success());
+        // The reader comes when the test lets it, or after 10 s, so that a
+        // `start` that waited for the open would fail the test, not hang it.
+        let (come, wait) = mpsc::channel::<()>();
+        let reader = {
+            let path = path.clone();
+            thread::spawn(move || {
+                let _ = wait.recv_timeout(Duration::from_secs(10));
+                fs::read(&path).map(|bytes| bytes.len())
+            })
+        };
         let timing = Timing {
             open_wait: Duration::from_millis(100),
             ..TIMING
         };
+        // Said after the first period is written.
+        let (done, played) = mpsc::sync_channel(1);
         let started = Instant::now();
         let stream = start(
             file_device(&path),
             AudioOutputConfig::default(),
-            Box::new(Pattern::new(usize::MAX / 4, None)),
+            Box::new(Pattern::new(360, Some(done))),
             timing,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let took = started.elapsed();
-        assert!(took < Duration::from_millis(1_000), "{took:?}");
+        // It waited its limit, then went on without the device, whose open
+        // waits for the reader still.
+        assert!(took >= timing.open_wait, "{took:?}");
         assert_eq!(stream.latency(), None);
         let lines = log::tail(log::RING_CAPACITY);
         assert!(
@@ -2341,21 +2558,19 @@ mod device_tests {
         );
 
         // A reader comes: the device opens, and plays.
-        let reader = {
-            let path = path.clone();
-            thread::spawn(move || fs::read(&path).map(|bytes| bytes.len()))
-        };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while stream.latency().is_none() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
+        come.send(()).expect("the reader waits for it");
+        played
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the device opened and played a period");
         assert_eq!(stream.latency(), Some(Duration::from_millis(30)));
-        thread::sleep(Duration::from_millis(50));
         // Closing the device ends the reader's file.
         drop(stream);
         let read = reader.join().expect("the reader does not panic");
         let _ = fs::remove_file(&path);
-        assert!(read.as_ref().is_ok_and(|&bytes| bytes > 0), "{read:?}");
+        assert!(
+            read.as_ref().is_ok_and(|&bytes| bytes >= 720 * 4),
+            "{read:?}"
+        );
     }
 
     #[test]

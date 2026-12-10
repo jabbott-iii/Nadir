@@ -23,6 +23,7 @@ use std::time::Instant;
 use nadir_core::log::{error, info, warn};
 use nadir_core::{FastHashMap, GenArena, Handle};
 
+use crate::workers::{Gate, Permit};
 use crate::{Asset, AssetError, FinalizeCtx, OnFailure, Scope};
 
 /// `path` with its ASCII letters lowercased, allocating only if it has
@@ -48,15 +49,19 @@ pub enum LoadState {
     Failed,
 }
 
+/// What reading and decoding a file made, with the place among the
+/// workers' reads that it holds until it is made or dropped (ADR-0103).
+pub(crate) type Read<T> = (Result<<T as Asset>::Decoded, AssetError>, Permit);
+
 /// What a worker sends back: the asset, which of its reads this was, and
 /// what reading and decoding its file made.
-pub(crate) type Decoded<T> = (Handle<T>, u64, Result<<T as Asset>::Decoded, AssetError>);
+pub(crate) type Decoded<T> = (Handle<T>, u64, Read<T>);
 
 pub(crate) enum Slot<T: Asset> {
     /// Being read and decoded on a worker.
     Decoding,
     /// Read and decoded, or failed on the way, and waiting to be finalized.
-    Pending(Result<T::Decoded, AssetError>),
+    Pending(Read<T>),
     Loaded(T),
     Failed {
         error: AssetError,
@@ -92,7 +97,7 @@ struct Entry<T: Asset> {
     landed: u64,
     /// A reload's result, waiting to be made in place of the value it has:
     /// the asset stays as it was until then.
-    reloaded: Option<Result<T::Decoded, AssetError>>,
+    reloaded: Option<Read<T>>,
 }
 
 /// How long one call may spend finalizing assets.
@@ -303,8 +308,14 @@ impl<T: Asset> Assets<T> {
         }
     }
 
-    /// Waits for every result the workers owe.
-    pub(crate) fn wait(&mut self) {
+    /// Waits for every result the workers owe, letting them read past
+    /// `gate`'s limit meanwhile: those results may be queued behind others
+    /// that hold every place until they are made.
+    pub(crate) fn wait(&mut self, gate: &Gate) {
+        if self.in_flight == 0 {
+            return;
+        }
+        let _waiting = gate.waiting();
         while self.in_flight > 0 {
             // It cannot be disconnected: `done` is a sender.
             let Ok(decoded) = self.results().recv() else {
@@ -336,26 +347,32 @@ impl<T: Asset> Assets<T> {
     }
 
     /// Makes the asset under `handle` now: waits for its worker if it is
-    /// still decoding, and finalizes it if it waits to be. Returns how its
-    /// load ended.
+    /// still decoding, letting the workers read past `gate`'s limit
+    /// meanwhile, and finalizes it if it waits to be. Returns how its load
+    /// ended.
     pub(crate) fn finish_now(
         &mut self,
         handle: Handle<T>,
+        gate: &Gate,
         ctx: &mut FinalizeCtx<'_>,
         on_failure: OnFailure,
     ) -> Result<(), AssetError> {
         let decoding = |assets: &Self| {
-            assets
-                .arena
-                .get(handle.id())
-                .is_some_and(|entry| matches!(entry.slot, Slot::Decoding))
+            assets.in_flight > 0
+                && assets
+                    .arena
+                    .get(handle.id())
+                    .is_some_and(|entry| matches!(entry.slot, Slot::Decoding))
         };
-        while decoding(self) && self.in_flight > 0 {
-            // It cannot be disconnected: `done` is a sender.
-            let Ok(decoded) = self.results().recv() else {
-                break;
-            };
-            self.take(decoded);
+        if decoding(self) {
+            let _waiting = gate.waiting();
+            while decoding(self) {
+                // It cannot be disconnected: `done` is a sender.
+                let Ok(decoded) = self.results().recv() else {
+                    break;
+                };
+                self.take(decoded);
+            }
         }
         let Some(entry) = self.arena.get_mut(handle.id()) else {
             return Err(AssetError::Invalid("it was unloaded".to_string()));
@@ -472,10 +489,13 @@ impl<T: Asset> Assets<T> {
 /// placeholder too. A reload that fails is logged with the path, and the
 /// asset keeps its value. Returns whether it swapped.
 fn swap<T: Asset>(entry: &mut Entry<T>, ctx: &mut FinalizeCtx<'_>) -> bool {
-    let Some(result) = entry.reloaded.take() else {
+    let Some((result, permit)) = entry.reloaded.take() else {
         return false;
     };
-    match result.and_then(|decoded| T::finalize(decoded, ctx)) {
+    let made = result.and_then(|decoded| T::finalize(decoded, ctx));
+    // What was decoded is made, or dropped: its place is free.
+    drop(permit);
+    match made {
         Ok(asset) => {
             let replaced = match mem::replace(&mut entry.slot, Slot::Loaded(asset)) {
                 Slot::Loaded(old)
@@ -517,8 +537,12 @@ fn swap<T: Asset>(entry: &mut Entry<T>, ctx: &mut FinalizeCtx<'_>) -> bool {
 /// fails.
 fn finalize<T: Asset>(entry: &mut Entry<T>, ctx: &mut FinalizeCtx<'_>, on_failure: OnFailure) {
     let result = match mem::replace(&mut entry.slot, Slot::Finalizing) {
-        Slot::Pending(Ok(decoded)) => T::finalize(decoded, ctx),
-        Slot::Pending(Err(error)) => Err(error),
+        Slot::Pending((result, permit)) => {
+            let made = result.and_then(|decoded| T::finalize(decoded, ctx));
+            // What was decoded is made, or dropped: its place is free.
+            drop(permit);
+            made
+        }
         done => {
             entry.slot = done;
             return;
@@ -595,6 +619,11 @@ mod tests {
         }
     }
 
+    /// A read of `n`, which holds no place among the workers' reads.
+    fn decoded(n: u32) -> Read<Number> {
+        (Ok(n), Permit::free())
+    }
+
     /// Finishes with no budget, and returns how many were released.
     fn finish(assets: &mut Assets<Number>) -> u32 {
         let mut released = 0u32;
@@ -613,7 +642,7 @@ mod tests {
     /// An asset at `a.n` made with the value 1.
     fn loaded() -> (Assets<Number>, Handle<Number>) {
         let mut assets = Assets::new();
-        let handle = assets.insert("a.n", Scope::Global, Slot::Pending(Ok(1)));
+        let handle = assets.insert("a.n", Scope::Global, Slot::Pending(decoded(1)));
         assert_eq!(finish(&mut assets), 0);
         assert_eq!(value(&assets, handle), Some(1));
         (assets, handle)
@@ -626,10 +655,10 @@ mod tests {
         let (_, third, read_3) = assets.reload("a.n").expect("an asset at the path");
         assert!(read_2 < read_3);
         third
-            .send((handle, read_3, Ok(3)))
+            .send((handle, read_3, decoded(3)))
             .expect("the assets hold the receiver");
         second
-            .send((handle, read_2, Ok(2)))
+            .send((handle, read_2, decoded(2)))
             .expect("the assets hold the receiver");
         assert_eq!(finish(&mut assets), 1, "the value it had, released once");
         assert_eq!(value(&assets, handle), Some(3));
@@ -643,14 +672,14 @@ mod tests {
         let (_, second, read_2) = assets.reload("a.n").expect("an asset at the path");
         let (_, third, read_3) = assets.reload("a.n").expect("an asset at the path");
         third
-            .send((handle, read_3, Ok(3)))
+            .send((handle, read_3, decoded(3)))
             .expect("the assets hold the receiver");
         assert_eq!(finish(&mut assets), 1);
         assert_eq!(value(&assets, handle), Some(3));
         // The earlier read is still out, so the asset waits for it.
         assert!(assets.has_pending());
         second
-            .send((handle, read_2, Ok(2)))
+            .send((handle, read_2, decoded(2)))
             .expect("the assets hold the receiver");
         assert_eq!(finish(&mut assets), 0, "nothing was swapped");
         assert_eq!(value(&assets, handle), Some(3));
@@ -665,10 +694,10 @@ mod tests {
         let (first, read_1) = assets.job(handle);
         let (_, second, read_2) = assets.reload("a.n").expect("an asset at the path");
         second
-            .send((handle, read_2, Ok(2)))
+            .send((handle, read_2, decoded(2)))
             .expect("the assets hold the receiver");
         first
-            .send((handle, read_1, Ok(1)))
+            .send((handle, read_1, decoded(1)))
             .expect("the assets hold the receiver");
         assert_eq!(finish(&mut assets), 0, "nothing was made before it");
         assert_eq!(value(&assets, handle), Some(2));
@@ -684,11 +713,11 @@ mod tests {
     fn a_reload_waits_for_the_budget_and_keeps_the_value_until_then() {
         let (mut assets, handle) = loaded();
         let (_, done, read) = assets.reload("a.n").expect("an asset at the path");
-        done.send((handle, read, Ok(2)))
+        done.send((handle, read, decoded(2)))
             .expect("the assets hold the receiver");
         // A budget spent at once still makes one, so make two loads wait
         // in front of it.
-        let other = assets.insert("b.n", Scope::Global, Slot::Pending(Ok(5)));
+        let other = assets.insert("b.n", Scope::Global, Slot::Pending(decoded(5)));
         let mut released = 0u32;
         let past = Instant::now().checked_sub(std::time::Duration::from_secs(1));
         assets.finish(
@@ -713,7 +742,7 @@ mod tests {
         let (mut assets, handle) = loaded();
         for n in [2, 3] {
             let (_, done, read) = assets.reload("a.n").expect("an asset at the path");
-            done.send((handle, read, Ok(n)))
+            done.send((handle, read, decoded(n)))
                 .expect("the assets hold the receiver");
             assert_eq!(finish(&mut assets), 1);
         }
@@ -727,13 +756,13 @@ mod tests {
         let (_, second, read_2) = assets.reload("a.n").expect("an asset at the path");
         let (_, third, read_3) = assets.reload("a.n").expect("an asset at the path");
         second
-            .send((handle, read_2, Ok(2)))
+            .send((handle, read_2, decoded(2)))
             .expect("the assets hold the receiver");
         assert_eq!(finish(&mut assets), 1);
         assert_eq!(value(&assets, handle), Some(2));
         assert!(assets.has_pending(), "the later read is still out");
         third
-            .send((handle, read_3, Ok(3)))
+            .send((handle, read_3, decoded(3)))
             .expect("the assets hold the receiver");
         assert_eq!(finish(&mut assets), 1);
         assert_eq!(value(&assets, handle), Some(3));
@@ -747,12 +776,13 @@ mod tests {
         let (first, read_1) = assets.job(handle);
         let (_, second, read_2) = assets.reload("a.n").expect("an asset at the path");
         first
-            .send((handle, read_1, Ok(1)))
+            .send((handle, read_1, decoded(1)))
             .expect("the assets hold the receiver");
         let mut released = 0u32;
         assert_eq!(
             assets.finish_now(
                 handle,
+                &Gate::new(1),
                 &mut FinalizeCtx::new().with(&mut released),
                 OnFailure::Nothing
             ),
@@ -761,7 +791,7 @@ mod tests {
         assert_eq!(value(&assets, handle), Some(1));
         assert!(assets.has_pending(), "the reload is still out");
         second
-            .send((handle, read_2, Ok(2)))
+            .send((handle, read_2, decoded(2)))
             .expect("the assets hold the receiver");
         assert_eq!(finish(&mut assets), 1);
         assert_eq!(value(&assets, handle), Some(2));

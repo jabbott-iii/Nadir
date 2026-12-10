@@ -1240,8 +1240,9 @@ watcher (below, "Hot reload (dev)").
 ```rust
 pub use nadir_core::Handle;                 // { id: GenIndex, marker: PhantomData<fn() -> T> }: Copy, Eq, Hash
 pub struct Assets<T> { arena: GenArena<Entry<T>>, by_path, pending: Vec<Handle<T>>, /* result channel, released, reloading, swapped */ }
-struct Entry<T> { path: String, scopes, slot: Slot<T>, reads: u64, landed: u64, reloaded: Option<Result<T::Decoded, AssetError>> }
-enum Slot<T> { Decoding, Pending(Result<T::Decoded, AssetError>), Loaded(T), Failed { error: AssetError, placeholder: Option<T> }, Finalizing }
+struct Entry<T> { path: String, scopes, slot: Slot<T>, reads: u64, landed: u64, reloaded: Option<Read<T>> }
+type Read<T> = (Result<T::Decoded, AssetError>, Permit);   // M11.12: the read and its place among the workers' reads
+enum Slot<T> { Decoding, Pending(Read<T>), Loaded(T), Failed { error: AssetError, placeholder: Option<T> }, Finalizing }
 pub enum LoadState { Loading, Loaded, Failed }   // Loading: decoding, or waiting to be finalized
 pub enum OnFailure { Placeholder, Nothing }
 pub enum Scope { Global, Level, Transient }
@@ -1261,6 +1262,8 @@ impl AssetServer {
     pub fn assets<T: Asset>(&self) -> Option<&Assets<T>>;
     pub fn has_pending(&self) -> bool;                             // loads or reloads out, or assets to free
     pub fn set_finish_budget(&mut self, budget: Duration);         // 2 ms unless set
+    pub fn read_ahead(&self) -> usize;                             // M11.12: files the workers hold at once; twice the workers unless set
+    pub fn set_read_ahead(&mut self, files: usize);                // 1 at least
     pub fn finish_completed_loads(&mut self, ctx: &mut FinalizeCtx<'_>); // main thread, once a frame; never waits
     pub fn finish_all_loads(&mut self, ctx: &mut FinalizeCtx<'_>);       // waits for every load: tools, tests, offscreen frames
     pub fn reload(&mut self, path: &str) -> usize;                 // M5.16: each type at the path; how many
@@ -1295,6 +1298,27 @@ pub struct FinalizeCtx<'a> { /* up to 4 `&mut dyn Any` resources, by type: no al
   - With no thread started, jobs run on the thread that asks for the load.
   - Dropping the server drops the jobs still queued and waits for those
     running.
+  - **Read-ahead** (M11.12, ADR-0103): the workers hold at most
+    `read_ahead()` files at once, being read, being decoded, or decoded
+    and waiting to be made: twice the workers unless `set_read_ahead`
+    changes it, and 1 at least. A worker takes a place before it reads a
+    job's file, and the result keeps it until the main thread makes the
+    asset, or drops the result (a later read's, an unloaded asset's), so
+    a main thread that stops finishing holds at most that many decoded
+    assets, reloads among them: at 256 MiB a file, 2 GiB with four
+    workers. A worker waits only once it has a job, so an idle one holds
+    no place.
+  - While `finish_all_loads` or `load_now` waits for a worker, the workers
+    read past the limit: the file waited for may be queued behind others
+    that hold every place until they are made. Dropping the server lets a
+    worker that waits for a place go, and drops its job.
+  - A finish makes at most `read_ahead()` of the files the workers read,
+    so many small files load over more frames: on an i7-11800H under
+    Linux, in release, the load storm's 1,000 images of 64 × 64 pixels
+    took 125 frames and 138–144 ms with a read-ahead of 8, against 5–8
+    frames and 7.5–11.3 ms with none, while its slowest finish fell from
+    0.77–1.56 ms to 0.09–0.21 ms (2026-12-09). A game can raise it behind a
+    loading screen.
 - **Loading:**
   - `load` gives the same handle for the same path, whatever happened to
     its load, until every scope it was loaded in is unloaded. Otherwise it
@@ -2247,3 +2271,12 @@ before the file is encoded.
   five runs, 2 s apart, must keep to the limit, so that another process
   taking a core for a time slice, or a shared machine busy for seconds,
   does not fail it (ADR-0034).
+- **Read-ahead** (M11.12): the gate's own tests (`workers.rs`) hold a job
+  until a place is given back, let one past while the main thread waits,
+  and let a waiting worker go when the pool is dropped. `server.rs` counts
+  the decoded values alive: a main thread that finishes nothing holds at
+  most `read_ahead()` of them, loads and reloads, and a finish that makes
+  one lets one more be read. Waiting for a load queued behind the limit
+  (`load_now`, and `finish_all_loads` over two types), and dropping a
+  server whose workers wait, each end, or fail after 30 s; an unloaded
+  asset's read gives its place back at the next finish.

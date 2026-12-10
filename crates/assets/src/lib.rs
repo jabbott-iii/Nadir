@@ -260,6 +260,11 @@
 //! - [`AssetServer::start_watcher`] starts one more, `nadir-assets-watch`,
 //!   which only asks the source when files changed. Dropping the server
 //!   stops it.
+//! - The workers hold at most [`AssetServer::read_ahead`] files at once,
+//!   twice their count unless set: being read, being decoded, or decoded
+//!   and waiting for a finish to make them (ADR-0103). A main thread that
+//!   stops finishing holds at most that many decoded assets; while it waits
+//!   for a load, the workers read past it.
 //! - A [`Source`] is `Send + Sync`: the workers call it from several
 //!   threads at once.
 //! - A panic while a file is read or decoded fails that asset alone.

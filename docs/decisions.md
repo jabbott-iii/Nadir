@@ -10693,3 +10693,154 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - the check on Windows finds cdb still reaching for a share;
   - or a terminal is found to act on characters that are not control
     characters, such as those that reorder text.
+
+## ADR-0102 — One spawn, level or save makes at most 64 MiB of values through prefabs, a setting of `PrefabLibrary`
+
+- **Status:** Accepted: the user chose it on 2026-12-09
+- **Date:** 2026-12-09
+- **Context:**
+  - A prefab's values are made again for each entity spawned of it: its
+    components are reflected anew, with its bases' and the entity's
+    overrides applied (ADR-0038). M11.10's review measured, in the test
+    profile on x86_64 Linux, 77–88 ms and 4 MB for each entity of a prefab
+    of 1,000,000 integers, so a level of 1,000 such entities would take
+    about 80 s and 4 GB (derived). The prefab's file is bounded by the
+    codecs' limits, but nothing bounded how often it is made.
+  - M11.12, split from M11.10 on 2026-12-08, the user's choice, asked to
+    count each prefab's values once and refuse a level or save whose
+    entities take more than a budget. Its "Decide first" asked for the
+    budget's value, and whether it lives in nadir-scene or in
+    `nadir_codec::Limits`, whose new field would break code that names
+    every field.
+  - The sandbox's six prefabs take 966–1,370 bytes of values each,
+    counted as below, and its level has 27 entities.
+- **Decision** (the user chose the first two options asked on 2026-12-09):
+  - The budget is a setting of `PrefabLibrary`: `work_budget()` and
+    `set_work_budget(bytes)`, with a named default,
+    `DEFAULT_WORK_BUDGET`, of 64 MiB.
+  - It counts bytes of values as nadir-codec counts a tree against
+    `max_decoded_bytes` (ADR-0100): 56 for each component and each member
+    of an object, 32 for each item of an array, and the bytes of each
+    name and string, so that a long string is not free. Each prefab's
+    count, `Prefab::work`, is taken once, when the library adds it.
+  - An entity costs its prefab's count and its bases', plus its own
+    overrides', a save's entity's components among them. The entities of
+    one `spawn`, `spawn_level` or `restore` share the budget, and the
+    entity that would pass it is refused, before any of its values is
+    made, with a new variant, `PrefabError::OverBudget { source, at,
+    prefab, budget }`; the call then spawns none, as on any error. An
+    entity of a save with no prefab does not count: its components are
+    the save's own, bounded by the payload (ADR-0100).
+- **Consequences:**
+  - Good:
+    - A level or save makes at most 64 MiB of values through prefabs,
+      whatever it holds: measured on an i7-11800H under Linux, 20
+      entities of a prefab of 100,000 integers, 64,002,460 bytes, spawned
+      in 126–144 ms in the test profile and 32–44 ms in release, and the
+      21st is refused.
+    - The budget holds about 48,000 entities of the sandbox's largest
+      prefab, more than nine times the overview's 5,000 entities.
+    - No API breaks: `PrefabError` is `#[non_exhaustive]`, and the new
+      items are added beside the old. No file format changes.
+  - Bad:
+    - A game whose levels make more through prefabs is refused until it
+      raises the budget; the error names the budget and the entity.
+    - An entity's overrides are walked once more, to count them, before
+      they are reflected: one allocation for an entity with overrides,
+      none without.
+  - Follow-up: none.
+- **Alternatives considered:**
+  - A fixed constant of nadir-scene, as `MAX_EXTENDS` is: no game or
+    tool could raise it.
+  - A field of `nadir_codec::Limits`: a break in a type games construct,
+    and a third crate changed.
+  - 256 MiB, as `max_decoded_bytes`: about 650–740 ms at worst in the
+    test profile, estimated from M11.10's measurement, and up to 256 MiB
+    of component data made. 16 MiB: about 11,000 entities of 1.4 KB, tight
+    for a large level of heavier prefabs.
+  - Counting values rather than bytes: a prefab of one string of 1 MiB
+    would count as one value, and copy 1 MiB for each entity.
+  - Making each prefab's components once and copying them for each
+    entity: components need not be `Clone`, and the copies would take
+    the same memory.
+- **Revisit when:**
+  - a game's own level or save is refused by the default budget;
+  - spawning within the budget is measured above 100 ms in release on the
+    min-spec machine M11.5 records;
+  - or reflection gains a cost that the bytes do not follow, such as a
+    type whose value is much larger than the data it is read from.
+
+## ADR-0103 — The asset server's workers hold at most twice their count of files ahead of the main thread, unless set, and read past it while the main thread waits for them
+
+- **Status:** Proposed
+- **Date:** 2026-12-09
+- **Context:**
+  - The asset server's job channel and its result channels are
+    unbounded, and its 1–4 workers (ADR-0030) decoded every job queued
+    whether or not the main thread made the results. M11.10's review noted
+    that a QOI of one color, 8,192 pixels a side, is about 1.08 MB on disk
+    and 256 MiB decoded, so 64 such pages make 16 GiB if the main thread
+    stalls (derived).
+  - M11.12 asked for a bound on the decoded assets waiting for the main
+    thread, "such as twice the workers' count (about 2 GiB at 256 MiB
+    each), without changing the `Asset` trait". The trait's decoded type is
+    opaque, so the bound counts files, not bytes.
+  - The main thread blocks on the workers in two places:
+    `finish_all_loads`, and `load_now` of a path a worker is still
+    decoding. A file waited for there can be queued behind files that
+    hold every place, which only the main thread can make: a plain bound
+    would wait for good.
+- **Decision:**
+  - The workers share a gate of `read_ahead()` places: twice the workers
+    that started, unless `AssetServer::set_read_ahead(files)` changes it,
+    and 1 at least. A worker takes a place once it has a job, before it
+    reads the file. The result keeps the place, as a permit stored beside
+    the decoded value, until the main thread makes the asset or drops the
+    result: a later read's, an unloaded asset's, or a failure. Reloads
+    take places as loads do.
+  - While the main thread waits for a worker, in `finish_all_loads` or
+    `load_now`, the workers take places past the limit.
+  - A file read on the main thread (`load_now` of a new path, or no
+    worker started) takes no place. Dropping the server closes the gate,
+    so a worker that waits for a place goes, and drops its job.
+- **Consequences:**
+  - Good:
+    - A main thread that stops finishing holds at most `read_ahead()`
+      decoded assets: 2 GiB with four workers at 256 MiB each. A test
+      counts the decoded values alive and finds three at most, with a
+      read-ahead of 3, of ten loads and of ten reloads.
+    - No break: the `Asset` trait is unchanged, and `read_ahead` and
+      `set_read_ahead` are new methods. Each finish's own time falls,
+      since it makes fewer assets.
+  - Bad:
+    - A finish makes at most `read_ahead()` of the files the workers
+      read, so many small files load over more frames. On an i7-11800H
+      under Linux, in release, the load storm's 1,000 images of 64 × 64
+      pixels took 125 frames and 138–144 ms with a read-ahead of 8,
+      against 5–8 frames and 7.5–11.3 ms with none; at 60 frames a
+      second, 125 frames are about 2 s. The slowest finish fell from
+      0.77–1.56 ms to 0.09–0.21 ms. A game can raise the read-ahead
+      behind a loading screen.
+    - While the main thread waits, the workers read every file queued
+      before the one waited for, as they did before.
+    - A worker holds a job while it waits for a place.
+  - Follow-up: whether the facade's `Loading` state (M9.1) raises the
+    read-ahead while a level loads, measured on a level of the real game.
+- **Alternatives considered:**
+  - Bounding the bytes decoded: needs each decoded value's size, which
+    the `Asset` trait does not give.
+  - Giving the place back when the main thread takes the result, not
+    when it makes it: a finish takes every result each frame, so a slow
+    main thread would again hold every decoded file waiting for the
+    budget.
+  - Dispatching jobs from the main thread only while places are free:
+    no worker waits, but a job starts only at the next frame, and the
+    same waits need the limit lifted.
+  - A larger default, such as 32: up to 8 GiB at 256 MiB a file, past
+    the overview's 4 GB machine.
+- **Revisit when:**
+  - a game's level takes noticeably longer to load with the bound than
+    without, measured;
+  - the `Asset` trait gains a way to say how large a decoded value is;
+  - or a test or a game finds a wait of the main thread's that the gate
+    holds for good.

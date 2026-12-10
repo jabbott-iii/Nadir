@@ -32,7 +32,9 @@ Built today:
 - prefabs: `PrefabLibrary` loads `data/prefabs/<name>.kbj` and the prefabs
   each extends (at most 16, with no cycle), keeps them, until `remove`
   takes one out to be read again, and spawns entities of them, each
-  component's value its base's, then its own, then an override's;
+  component's value its base's, then its own, then an override's; one
+  spawn, level or save makes at most 64 MiB of values through prefabs
+  unless `set_work_budget` changes it;
 - `Level`, the cooked level file as an asset, whose entities
   `PrefabLibrary::spawn_level` spawns through their prefabs;
 - game states: `GameState` (booting, loading a level, the main menu,

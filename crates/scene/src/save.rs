@@ -436,7 +436,11 @@ pub fn capture(
 /// the world has not got; [`SaveError::UnknownComponent`] for a component
 /// of an entity of no prefab that the registry has not got;
 /// [`SaveError::Prefab`] for an entity whose prefab fails, as
-/// [`PrefabLibrary::spawn`] says; and [`SaveError::Reflect`] for a value
+/// [`PrefabLibrary::spawn`] says, or that would take the values the save's
+/// entities make through prefabs past [`PrefabLibrary::work_budget`]
+/// ([`PrefabError::OverBudget`]): their prefabs' and their saved
+/// components' bytes of values, which an entity of no prefab does not
+/// count; and [`SaveError::Reflect`] for a value
 /// that does not fit its type, at `entities[<i>].components.<Type>` or
 /// `globals.<Type>` under `cx`'s source.
 ///
@@ -535,12 +539,16 @@ fn make<'r>(
         globals.push((registration, made));
     }
     let mut entities = Vec::with_capacity(data.entities.len());
+    let mut work = library.work();
     cx.field("entities", |cx| {
         for (index, saved) in data.entities.iter().enumerate() {
             let components = cx.index(index, |cx| match &saved.prefab {
-                Some(prefab) => library
-                    .make(prefab, &saved.components, "components", registry, cx)
-                    .map_err(SaveError::Prefab),
+                Some(prefab) => {
+                    let components = &saved.components;
+                    library
+                        .make(prefab, components, "components", registry, &mut work, cx)
+                        .map_err(SaveError::Prefab)
+                }
                 None => make_components(saved, registry, cx),
             })?;
             entities.push(components);

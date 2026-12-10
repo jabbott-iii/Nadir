@@ -574,14 +574,24 @@ it requires `unsafe impl GlobalAlloc`.
   - with `headless-test`, libasound through ALSA's `null` and `file`
     devices, which play nothing (`file` writes what it gets to a file): the
     file holds every sample in order, and the audio thread allocates
-    nothing as it plays (with `dev` too); `null` is played in time; a
-    device that does not exist starts the stream without one; one slow to
-    open (a FIFO with no reader) is waited for 2 s at most, and plays once
-    it opens; a format the device refuses fails; a render that panics ends
-    the stream, `latency()` is then `None`, and its drop returns;
-    `quietly` puts the thread's own handler of alsa-lib's messages back; a
-    real PCM's errors come back negative. Some print alsa-lib's own
-    `ALSA lib ...` lines;
+    nothing as it plays (with `dev` too); `null` is played in time: each
+    sleep the loop asks of the clock lasts until a buffer before its
+    period is due, counted from the loop's start, and it renders no more
+    than a buffer ahead of the wall; a device that does not exist starts
+    the stream without one; one slow to open (a FIFO whose reader comes
+    only once `start` has returned) is waited for only `open_wait`, and
+    plays once it opens; a format the device refuses fails, or is logged
+    when the device opened only after `start` stopped waiting; a render
+    that panics ends the stream, `latency()` is then `None`, and its drop
+    joins the thread; a drop gives up on a thread held in the render's own
+    drop; `quietly` puts the thread's own handler of alsa-lib's messages
+    back; a real PCM's errors come back negative. Some print alsa-lib's
+    own `ALSA lib ...` lines. These tests check the order of events and
+    the loop's own requests. Where they measure the wall clock, they check
+    only the bound that a delay cannot break (a wait of at least its limit,
+    no more renders than the wall allows), so that a busy machine, which
+    can hold any thread back, does not fail them; only a stall longer than
+    a test's 10 s guard can;
   - an ignored test on the default device, which plays a second of
     silence with one period late by three buffers, and needs the
     underrun right after it;

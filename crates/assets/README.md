@@ -20,7 +20,9 @@ Built:
   and decodes the file. `finish_completed_loads`, called once a frame on
   the main thread, makes the decoded assets within a time budget (2 ms
   unless set). `finish_all_loads` waits for every load, and `load_now`
-  makes one asset before it returns.
+  makes one asset before it returns. The workers hold at most
+  `read_ahead()` files at once, twice their count unless set, so a main
+  thread that stops finishing holds at most that many decoded assets.
 - The `Asset` trait, which any type implements to be loaded: `decode` runs
   on a worker, `finalize` on the main thread, with the resources it needs,
   such as the GPU device, in a `FinalizeCtx`.

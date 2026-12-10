@@ -23,6 +23,11 @@
 //! onto one value, which [`Registration::insert_layers`] inserts. Every
 //! component is made before the entity is spawned, so a spawn that fails
 //! leaves no entity.
+//!
+//! A prefab's values are made again for each entity of it, so one spawn,
+//! level or save may make at most [`PrefabLibrary::work_budget`] bytes of
+//! values through prefabs, [`DEFAULT_WORK_BUDGET`] unless set: each
+//! entity's prefabs' components, and its own overrides (ADR-0102).
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -44,6 +49,12 @@ use crate::{Layer, ReflectContext, ReflectError, Registration, SpawnedFrom, Type
 /// `extends` at most, so that a cycle or a runaway chain is an error, not a
 /// hang.
 pub const MAX_EXTENDS: usize = 16;
+
+/// The bytes of values one spawn, level or save may make through prefabs
+/// unless [`PrefabLibrary::set_work_budget`] changes it: 64 MiB, counted
+/// as [`Prefab::work`] says (ADR-0102). A prefab of 1.4 KB, as large as
+/// the sandbox's, fits about 48,000 times.
+pub const DEFAULT_WORK_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A prefab's cooked file, as an asset: `data/prefabs/<name>.kbj`, read
 /// with [`nadir_codec::prefab::parse`]. [`PrefabLibrary::load`] loads it.
@@ -72,11 +83,14 @@ impl Asset for PrefabAsset {
     }
 }
 
-/// A prefab of a [`PrefabLibrary`]: its file, and where it came from.
+/// A prefab of a [`PrefabLibrary`]: its file, where it came from, and the
+/// bytes of its values.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefab {
     source: String,
     file: PrefabFile,
+    /// [`Prefab::work`], counted once, when it was added.
+    work: usize,
 }
 
 impl Prefab {
@@ -99,13 +113,96 @@ impl Prefab {
     pub fn components(&self) -> &[(String, Value)] {
         &self.file.components
     }
+
+    /// The bytes of its own components' values, as a tree of
+    /// [`Value`]s takes them, which each entity of it, or of a prefab
+    /// that extends it, counts against [`PrefabLibrary::work_budget`]:
+    /// 56 bytes for each component and each member of an object, 32 for
+    /// each item of an array, and the bytes of each string and each name,
+    /// as nadir-codec counts a tree against
+    /// [`Limits::max_decoded_bytes`](nadir_codec::Limits::max_decoded_bytes)
+    /// (ADR-0100). It is counted once, when the prefab is added. The
+    /// component `{"Health": {"max": 12}}` takes 56 + 6 for `Health`, and
+    /// 56 + 3 for `max`: 121 bytes.
+    pub fn work(&self) -> usize {
+        self.work
+    }
+}
+
+/// The bytes of `members`' values, as [`Prefab::work`] counts them: each
+/// member, its name's bytes, and its value's tree. It follows the tree
+/// with a list of its own, not by recursion, so that no depth can
+/// overflow the stack.
+fn work_of(members: &[(String, Value)]) -> usize {
+    /// A member of an object, its name's bytes aside.
+    const MEMBER: usize = size_of::<(String, Value)>();
+    /// An item of an array.
+    const ITEM: usize = size_of::<Value>();
+    let mut work = 0_usize;
+    let mut left: Vec<&Value> = Vec::new();
+    for (name, value) in members {
+        work = work.saturating_add(MEMBER).saturating_add(name.len());
+        left.push(value);
+        while let Some(value) = left.pop() {
+            match value {
+                Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {}
+                Value::String(text) => work = work.saturating_add(text.len()),
+                Value::Array(items) => {
+                    work = work.saturating_add(items.len().saturating_mul(ITEM));
+                    left.extend(items);
+                }
+                Value::Object(members) => {
+                    for (name, value) in members {
+                        work = work.saturating_add(MEMBER).saturating_add(name.len());
+                        left.push(value);
+                    }
+                }
+            }
+        }
+    }
+    work
+}
+
+/// What one spawn, level or save has made of
+/// [`PrefabLibrary::work_budget`] so far.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Work {
+    used: usize,
+    budget: usize,
+}
+
+impl Work {
+    /// Counts `bytes` more, or returns `false` and counts nothing if they
+    /// would take the total past the budget.
+    fn take(&mut self, bytes: usize) -> bool {
+        match self.used.checked_add(bytes) {
+            Some(used) if used <= self.budget => {
+                self.used = used;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// The prefabs a game has loaded, by name, in order of their names
-/// (ADR-0025): a world resource, which the facade adds.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// (ADR-0025), and the most their entities may make at once
+/// ([`PrefabLibrary::work_budget`]): a world resource, which the facade
+/// adds.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PrefabLibrary {
     prefabs: BTreeMap<String, Prefab>,
+    work_budget: usize,
+}
+
+impl Default for PrefabLibrary {
+    /// No prefabs, and a work budget of [`DEFAULT_WORK_BUDGET`].
+    fn default() -> Self {
+        Self {
+            prefabs: BTreeMap::new(),
+            work_budget: DEFAULT_WORK_BUDGET,
+        }
+    }
 }
 
 /// One component a prefab spawns with, and the type that makes it.
@@ -134,11 +231,38 @@ impl PrefabLibrary {
 
     /// Adds `file`, read from `source`, as its prefab, replacing one of its
     /// name: for prefabs that do not come from the asset server, such as a
-    /// test's or a tool's.
+    /// test's or a tool's. Its [`Prefab::work`] is counted now.
     pub fn insert(&mut self, source: impl Into<String>, file: PrefabFile) {
         let source = source.into();
+        let work = work_of(&file.components);
         self.prefabs
-            .insert(file.name.clone(), Prefab { source, file });
+            .insert(file.name.clone(), Prefab { source, file, work });
+    }
+
+    /// The most bytes of values one [`PrefabLibrary::spawn`],
+    /// [`PrefabLibrary::spawn_level`] or [`restore`](crate::restore) may
+    /// make through prefabs: for each entity, the [`Prefab::work`] of its
+    /// prefab and of each prefab it extends, and its own overrides' (a
+    /// save's entity's components), counted the same way.
+    /// [`DEFAULT_WORK_BUDGET`] unless set.
+    pub fn work_budget(&self) -> usize {
+        self.work_budget
+    }
+
+    /// Sets [`PrefabLibrary::work_budget`], in bytes of values: for a game
+    /// or a tool whose levels make more through prefabs than
+    /// [`DEFAULT_WORK_BUDGET`] (ADR-0102).
+    pub fn set_work_budget(&mut self, bytes: usize) {
+        self.work_budget = bytes;
+    }
+
+    /// None of [`PrefabLibrary::work_budget`] made yet: for one spawn,
+    /// level or save.
+    pub(crate) fn work(&self) -> Work {
+        Work {
+            used: 0,
+            budget: self.work_budget,
+        }
     }
 
     /// Removes the prefab `name`, and returns it, if it is loaded, so that
@@ -332,7 +456,9 @@ impl PrefabLibrary {
     /// its prefab; and [`PrefabError::Reflect`] for a value that does not
     /// fit its type: a prefab's at `components.<Type>.<field>` of its file,
     /// an override's at `overrides.<Type>.<field>`, under `cx`'s source and
-    /// path. No entity is spawned then.
+    /// path; and [`PrefabError::OverBudget`] if its prefabs' values and its
+    /// overrides take more than [`PrefabLibrary::work_budget`], before any
+    /// value is made. No entity is spawned then.
     pub fn spawn(
         &self,
         name: &str,
@@ -341,7 +467,8 @@ impl PrefabLibrary {
         commands: &mut Commands<'_>,
         cx: &mut ReflectContext<'_>,
     ) -> Result<Entity, PrefabError> {
-        let made = self.make(name, overrides, "overrides", registry, cx)?;
+        let mut work = self.work();
+        let made = self.make(name, overrides, "overrides", registry, &mut work, cx)?;
         Ok(insert(name, made, commands))
     }
 
@@ -358,7 +485,10 @@ impl PrefabLibrary {
     ///
     /// As [`PrefabLibrary::spawn`], for the first entity that fails, whose
     /// overrides' errors are at `entities[<index>].overrides.<Type>` of the
-    /// level's file.
+    /// level's file. The level's entities share one
+    /// [`PrefabLibrary::work_budget`]: [`PrefabError::OverBudget`] names
+    /// the first entity that would take them past it, at
+    /// `entities[<index>]`, which is not made.
     pub fn spawn_level(
         &self,
         level: &LevelFile,
@@ -367,10 +497,19 @@ impl PrefabLibrary {
         cx: &mut ReflectContext<'_>,
     ) -> Result<Vec<(Entity, IVec2)>, PrefabError> {
         let mut made = Vec::with_capacity(level.entities.len());
+        let mut work = self.work();
         cx.field("entities", |cx| {
             for (index, entity) in level.entities.iter().enumerate() {
                 let components = cx.index(index, |cx| {
-                    self.make(&entity.prefab, &entity.overrides, "overrides", registry, cx)
+                    let overrides = &entity.overrides;
+                    self.make(
+                        &entity.prefab,
+                        overrides,
+                        "overrides",
+                        registry,
+                        &mut work,
+                        cx,
+                    )
                 })?;
                 let [x, y] = entity.position;
                 made.push((&entity.prefab, components, IVec2::new(x, y)));
@@ -386,16 +525,30 @@ impl PrefabLibrary {
     /// The components of an entity of the prefab `name` with `overrides`,
     /// made, as [`PrefabLibrary::spawn`] says; the overrides' places named
     /// as members `member` of `cx`'s path: `overrides` of a level's entity,
-    /// `components` of a save's.
+    /// `components` of a save's. Its prefabs' and its overrides' bytes of
+    /// values are counted in `work` first, and none is made if they would
+    /// take it past its budget.
     pub(crate) fn make<'r>(
         &self,
         name: &str,
         overrides: &[(String, Value)],
         member: &str,
         registry: &'r TypeRegistry,
+        work: &mut Work,
         cx: &mut ReflectContext<'_>,
     ) -> Result<Vec<Made<'r>>, PrefabError> {
         let chain = self.chain(name)?;
+        let needed = chain.iter().fold(work_of(overrides), |sum, prefab| {
+            sum.saturating_add(prefab.work)
+        });
+        if !work.take(needed) {
+            return Err(PrefabError::OverBudget {
+                source: cx.source().to_string(),
+                at: cx.at(),
+                prefab: name.to_string(),
+                budget: work.budget,
+            });
+        }
         let override_source = cx.source().to_string();
         let outer = cx.at();
         // Each component, in the order the chain first names it, then the
@@ -553,6 +706,22 @@ pub enum PrefabError {
     },
     /// A value does not fit its component's type.
     Reflect(ReflectError),
+    /// An entity would take the values one spawn, level or save makes
+    /// through prefabs past [`PrefabLibrary::work_budget`]: its prefabs'
+    /// [`Prefab::work`] and its overrides', added to those of the entities
+    /// before it. It is not made, and none is spawned.
+    OverBudget {
+        /// The file the entities are read under: the level's, or the
+        /// save's.
+        source: String,
+        /// Where the entity is in it: `entities[3]`, or empty for one
+        /// [`PrefabLibrary::spawn`].
+        at: String,
+        /// The entity's prefab.
+        prefab: String,
+        /// The budget, in bytes of values.
+        budget: usize,
+    },
 }
 
 impl fmt::Display for PrefabError {
@@ -593,6 +762,22 @@ impl fmt::Display for PrefabError {
                 quote(component)
             ),
             Self::Reflect(error) => write!(f, "{error}"),
+            Self::OverBudget {
+                source,
+                at,
+                prefab,
+                budget,
+            } => {
+                write!(f, "{source}: ")?;
+                if !at.is_empty() {
+                    write!(f, "at `{at}`: ")?;
+                }
+                write!(
+                    f,
+                    "an entity of the prefab `{}` takes the values made through prefabs past the budget of {budget} bytes",
+                    quote(prefab)
+                )
+            }
         }
     }
 }

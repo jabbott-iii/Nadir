@@ -26,8 +26,9 @@ use nadir_codec::json::{self, Value};
 use nadir_codec::{Limits, kbj, level};
 use nadir_ecs::{Component, World};
 use nadir_scene::{
-    FromValue, MAX_EXTENDS, PrefabError, PrefabLibrary, Reflect, ReflectContext, ReflectErrorKind,
-    SaveData, SavedEntity, SpawnedFrom, TypeRegistry,
+    DEFAULT_WORK_BUDGET, FromValue, MAX_EXTENDS, PrefabError, PrefabLibrary, Reflect,
+    ReflectContext, ReflectErrorKind, SaveData, SaveError, SavedEntity, SpawnedFrom, TypeRegistry,
+    restore,
 };
 
 nadir_scene::reflect_struct! {
@@ -757,4 +758,273 @@ fn a_message_quotes_at_most_64_characters_of_a_prefabs_name() {
         load.to_string(),
         format!("data/prefabs/{}…: no such file", "q".repeat(51))
     );
+}
+
+/// `text`, a prefab's JSON, read as the library reads its file.
+fn prefab_of(text: &str) -> nadir_scene::prefab::PrefabFile {
+    let value = json::parse(text, Limits::default()).expect("the test's JSON");
+    nadir_codec::prefab::read(&value).expect("a prefab")
+}
+
+/// A library of `ENEMY` and `SLIME`, as read from their files, with a
+/// work budget of `budget` bytes.
+fn slimes(budget: usize) -> PrefabLibrary {
+    let mut library = PrefabLibrary::new();
+    library.insert(PrefabLibrary::path("enemy"), prefab_of(ENEMY));
+    library.insert(PrefabLibrary::path("slime"), prefab_of(SLIME));
+    library.set_work_budget(budget);
+    library
+}
+
+/// What an entity of `SLIME` with no overrides counts: `ENEMY`'s 563
+/// bytes and `SLIME`'s 340.
+const SLIME_WORK: usize = 563 + 340;
+
+/// A level of `entities`, the JSON of its entity list.
+fn level_of(entities: &str) -> level::LevelFile {
+    let text = format!(
+        r#"{{ "version": 2, "size": [16, 16], "background": [0, 0, 0], "assets": [],
+             "tilesets": [], "layers": [], "tall": [], "entities": [{entities}] }}"#
+    );
+    level::parse(&kbj(&text), Limits::default()).expect("a level file")
+}
+
+/// An entity of `prefab` at index `index` of a level, with `overrides`.
+fn entity_of(index: u64, prefab: &str, overrides: &str) -> String {
+    let id = 4_611_686_018_427_387_905 + index;
+    format!(
+        r#"{{ "id": {id}, "prefab": "{prefab}", "position": [0, 0], "overrides": {overrides} }}"#
+    )
+}
+
+#[test]
+fn a_prefab_s_work_is_the_bytes_of_its_values_as_a_tree_takes_them() {
+    let library = slimes(DEFAULT_WORK_BUDGET);
+    let work = |name: &str| library.get(name).map(|prefab| prefab.work());
+    // `Health`, 56 + 6; `current`, `max`, `drops` and `shield`, 56 + 7,
+    // 56 + 3, 56 + 5 and 56 + 6; two items, 32 each; `strength` and
+    // `color`, 56 + 8 and 56 + 5, and `gray`, 4; `Hostile`, 56 + 7.
+    assert_eq!(work("enemy"), Some(563));
+    // `Health`, `max`, `drops` and one item, `shield` and `strength`.
+    assert_eq!(work("slime"), Some(340));
+    // The example of `Prefab::work`'s documentation.
+    let mut library = PrefabLibrary::new();
+    library.insert(
+        "by hand",
+        prefab_of(r#"{ "name": "a", "components": { "Health": { "max": 12 } } }"#),
+    );
+    library.insert("by hand", prefab_of(r#"{ "name": "b", "components": {} }"#));
+    // Inside an array, strings, objects and arrays count as well: `Tag`,
+    // 56 + 3; `list`, 56 + 4; three items, 32 each; `ab`, 2; `k`, 56 + 1,
+    // and `xyz`, 3; one item, 32.
+    library.insert(
+        "by hand",
+        prefab_of(
+            r#"{ "name": "c", "components": { "Tag": { "list": ["ab", { "k": "xyz" }, [1]] } } }"#,
+        ),
+    );
+    let work = |name: &str| library.get(name).map(|prefab| prefab.work());
+    assert_eq!(
+        (work("a"), work("b"), work("c")),
+        (Some(121), Some(0), Some(309))
+    );
+}
+
+#[test]
+fn a_library_s_work_budget_is_64_mib_unless_set() {
+    assert_eq!(DEFAULT_WORK_BUDGET, 67_108_864);
+    let mut library = PrefabLibrary::new();
+    assert_eq!(library.work_budget(), DEFAULT_WORK_BUDGET);
+    assert_eq!(PrefabLibrary::default().work_budget(), DEFAULT_WORK_BUDGET);
+    library.set_work_budget(10);
+    assert_eq!(library.work_budget(), 10);
+}
+
+#[test]
+fn a_level_s_entities_share_the_work_budget_and_the_one_past_it_is_refused() {
+    // The first slime's override, `Health` and `current`, takes 125 bytes
+    // more.
+    let entities = [
+        entity_of(0, "slime", r#"{ "Health": { "current": 1 } }"#),
+        entity_of(1, "slime", "{}"),
+        entity_of(2, "slime", "{}"),
+    ]
+    .join(", ");
+    let level = level_of(&entities);
+    let needed = 3 * SLIME_WORK + 125;
+    let spawn = |budget: usize| {
+        let library = slimes(budget);
+        let (mut world, registry) = a_world();
+        let mut cx = ReflectContext::new("levels/slimes.klvl");
+        let spawned = library.spawn_level(&level, &registry, &mut world.commands(), &mut cx);
+        world.apply_commands();
+        (spawned.map(|spawned| spawned.len()), world.entity_count())
+    };
+    assert_eq!(spawn(needed), (Ok(3), 3), "the budget itself is taken");
+    let (spawned, count) = spawn(needed - 1);
+    assert_eq!(
+        spawned,
+        Err(PrefabError::OverBudget {
+            source: "levels/slimes.klvl".into(),
+            at: "entities[2]".into(),
+            prefab: "slime".into(),
+            budget: needed - 1,
+        })
+    );
+    assert_eq!(count, 0, "a level past its budget spawns none");
+    assert_eq!(
+        spawned.expect_err("past the budget").to_string(),
+        format!(
+            "levels/slimes.klvl: at `entities[2]`: an entity of the prefab `slime` takes the \
+             values made through prefabs past the budget of {} bytes",
+            needed - 1
+        )
+    );
+    // The first entity's override counts.
+    let (spawned, _) = spawn(SLIME_WORK + 124);
+    assert!(
+        matches!(&spawned, Err(PrefabError::OverBudget { at, .. }) if at == "entities[0]"),
+        "{spawned:?}"
+    );
+}
+
+#[test]
+fn the_budget_is_counted_before_any_value_of_the_entity_is_made() {
+    let library = slimes(SLIME_WORK);
+    let (world, registry) = a_world();
+    // An override that does not fit, and that takes the entity past the
+    // budget: it is refused for the budget, so its value was never read.
+    let overrides = [("Health".to_string(), Value::Array(Vec::new()))];
+    let mut cx = ReflectContext::new("game");
+    let error = library
+        .spawn(
+            "slime",
+            &overrides,
+            &registry,
+            &mut world.commands(),
+            &mut cx,
+        )
+        .expect_err("past the budget");
+    assert_eq!(
+        error,
+        PrefabError::OverBudget {
+            source: "game".into(),
+            at: String::new(),
+            prefab: "slime".into(),
+            budget: SLIME_WORK,
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "game: an entity of the prefab `slime` takes the values made through prefabs past \
+             the budget of {SLIME_WORK} bytes"
+        )
+    );
+    // Within it, the same override is read, and does not fit.
+    let library = slimes(SLIME_WORK + 62);
+    let error = library
+        .spawn(
+            "slime",
+            &overrides,
+            &registry,
+            &mut world.commands(),
+            &mut cx,
+        )
+        .expect_err("an array is no struct");
+    assert!(matches!(error, PrefabError::Reflect(_)), "{error:?}");
+    // Each spawn has a budget of its own.
+    for _ in 0..3 {
+        library
+            .spawn("slime", &[], &registry, &mut world.commands(), &mut cx)
+            .expect("an entity");
+    }
+}
+
+#[test]
+fn a_save_s_entities_of_prefabs_share_the_work_budget() {
+    let mut data = SaveData::new(10);
+    let mut first = SavedEntity::new(1);
+    first.prefab = Some("slime".into());
+    // `Health` and `max`: 121 bytes.
+    first.components = vec![(
+        "Health".to_string(),
+        Value::Object(vec![("max".to_string(), Value::Int(3))]),
+    )];
+    data.entities.push(first);
+    // An entity of no prefab, whose components the budget does not count.
+    let mut plain = SavedEntity::new(2);
+    plain.components = vec![(
+        "Health".to_string(),
+        Value::Object(vec![(
+            "drops".to_string(),
+            Value::Array(vec![Value::Int(1); 1000]),
+        )]),
+    )];
+    data.entities.push(plain);
+    let mut second = SavedEntity::new(3);
+    second.prefab = Some("slime".into());
+    data.entities.push(second);
+    let needed = 2 * SLIME_WORK + 121;
+
+    let restored = |budget: usize| {
+        let library = slimes(budget);
+        let (mut world, registry) = a_world();
+        let mut cx = ReflectContext::new("saves/slot.ksav");
+        let restored = restore(&data, &world, &registry, &library, &mut cx);
+        world.apply_commands();
+        (
+            restored.map(|entities| entities.len()),
+            world.entity_count(),
+        )
+    };
+    let (restored_all, count) = restored(needed);
+    assert!(matches!(restored_all, Ok(3)), "{restored_all:?}");
+    assert_eq!(count, 3, "the budget itself is taken");
+    let (error, count) = restored(needed - 1);
+    assert_eq!(count, 0, "a save past its budget restores nothing");
+    match error {
+        Err(SaveError::Prefab(error)) => assert_eq!(
+            error,
+            PrefabError::OverBudget {
+                source: "saves/slot.ksav".into(),
+                at: "entities[2]".into(),
+                prefab: "slime".into(),
+                budget: needed - 1,
+            }
+        ),
+        other => panic!("expected the budget's error, found {other:?}"),
+    }
+}
+
+#[test]
+fn a_level_of_the_default_budget_refuses_the_entity_that_would_pass_64_mib() {
+    // A prefab of 100,000 integers, 3,200,123 bytes of values: `Health`,
+    // `drops`, and 32 bytes an item. 20 entities of it take 64,002,460
+    // bytes, and the 21st would take 67,202,583, past 67,108,864.
+    let drops = vec!["0"; 100_000].join(", ");
+    let text =
+        format!(r#"{{ "name": "hoard", "components": {{ "Health": {{ "drops": [{drops}] }} }} }}"#);
+    let mut library = PrefabLibrary::new();
+    library.insert(PrefabLibrary::path("hoard"), prefab_of(&text));
+    assert_eq!(
+        library.get("hoard").map(|prefab| prefab.work()),
+        Some(3_200_123)
+    );
+    let entities: Vec<String> = (0..21)
+        .map(|index| entity_of(index, "hoard", "{}"))
+        .collect();
+    let level = level_of(&entities.join(", "));
+    let (mut world, registry) = a_world();
+    let mut cx = ReflectContext::new("levels/hoard.klvl");
+    let error = library
+        .spawn_level(&level, &registry, &mut world.commands(), &mut cx)
+        .expect_err("past 64 MiB");
+    assert!(
+        matches!(&error, PrefabError::OverBudget { at, budget, .. }
+            if at == "entities[20]" && *budget == DEFAULT_WORK_BUDGET),
+        "{error:?}"
+    );
+    world.apply_commands();
+    assert_eq!(world.entity_count(), 0);
 }
