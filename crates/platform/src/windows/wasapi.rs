@@ -2147,10 +2147,15 @@ mod tests {
     fn a_stream_s_drop_waits_for_its_thread_only_so_long() {
         let stop = Arc::new(AtomicBool::new(false));
         let (done, finished) = mpsc::channel::<()>();
-        // A thread that does not look at the stop, as one held in a call.
+        let (release, held) = mpsc::channel::<()>();
+        let (ended, thread_ended) = mpsc::channel();
+        // A thread that does not look at the stop, as one held in a call: it
+        // ends when the test lets it, or after 10 s, and says which.
         let thread = thread::spawn(move || {
             let _done = done;
-            thread::sleep(Duration::from_millis(500));
+            let released = held.recv_timeout(Duration::from_secs(10)).is_ok();
+            // The test waits on the receiver.
+            let _ = ended.send(released);
         });
         let stream = Stream {
             stop: Arc::clone(&stop),
@@ -2165,13 +2170,18 @@ mod tests {
         let took = dropped.elapsed();
 
         assert!(stop.load(Ordering::Relaxed));
-        assert!(
-            (Duration::from_millis(50)..Duration::from_millis(400)).contains(&took),
-            "{took:?}"
-        );
+        // It waited its limit, then left the thread, which the test holds.
+        assert!(took >= Duration::from_millis(50), "{took:?}");
+        assert_eq!(thread_ended.try_recv(), Err(mpsc::TryRecvError::Empty));
         assert!(logged(
             "the audio thread did not stop within 0.05 s: it is left to end with the process"
         ));
+        release.send(()).expect("the thread waits for it");
+        assert_eq!(
+            thread_ended.recv_timeout(Duration::from_secs(10)),
+            Ok(true),
+            "the thread ended when the test let it go"
+        );
     }
 
     #[test]
@@ -2338,6 +2348,8 @@ mod tests {
 /// which they play silence.
 #[cfg(all(test, feature = "headless-test"))]
 mod device_tests {
+    use nadir_core::log;
+
     use super::*;
     use crate::open_audio;
 
@@ -2408,26 +2420,47 @@ mod device_tests {
         let mut render = Silence::new();
         render.panic_at = Some(3);
         let renders = Arc::clone(&render.renders);
-        let stream = start(AudioOutputConfig::default(), Box::new(render), TIMING)
+        // A limit no other test gives, so that the drop's warning, were it
+        // to give up on the thread, is this test's own.
+        let timing = Timing {
+            join_wait: Duration::from_millis(1_250),
+            ..TIMING
+        };
+        let stream = start(AudioOutputConfig::default(), Box::new(render), timing)
             .unwrap_or_else(|error| panic!("{error}"));
-        // The thread has ended by then: four renders take 30 ms with no
-        // device, and the first fill and three wakes about as long with one.
-        thread::sleep(Duration::from_millis(200));
+        // The thread ends: its `Ending` disconnects the stream's `finished`.
+        let ended = stream
+            .finished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv_timeout(Duration::from_secs(10));
+        assert_eq!(ended, Err(RecvTimeoutError::Disconnected));
         assert_eq!(
             renders.load(Ordering::Relaxed),
             4,
             "nothing renders after the panic"
         );
         assert_eq!(stream.latency(), None, "no device plays");
-        let dropped = Instant::now();
         drop(stream);
-        assert!(dropped.elapsed() < JOIN_WAIT, "{:?}", dropped.elapsed());
+        // It joined the thread, which had ended, rather than give up on it.
+        let lines = log::tail(log::RING_CAPACITY);
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("the audio thread did not stop within 1.25 s")),
+            "{lines:?}"
+        );
     }
 
-    /// Silence, with a drop that takes 600 ms.
-    struct SlowToDrop;
+    /// Silence, with a drop that waits until the test lets it go, or 10 s,
+    /// should the test never come to it.
+    struct HeldInDrop {
+        release: mpsc::Receiver<()>,
+        /// Where the drop says whether the test let it go.
+        ended: mpsc::Sender<bool>,
+    }
 
-    impl AudioRender for SlowToDrop {
+    impl AudioRender for HeldInDrop {
         fn render(&mut self, out: &mut [f32], _channels: u16, _sample_rate: u32) {
             out.fill(0.0);
         }
@@ -2435,9 +2468,11 @@ mod device_tests {
         fn underrun(&mut self) {}
     }
 
-    impl Drop for SlowToDrop {
+    impl Drop for HeldInDrop {
         fn drop(&mut self) {
-            thread::sleep(Duration::from_millis(600));
+            let released = self.release.recv_timeout(Duration::from_secs(10)).is_ok();
+            // The test waits on the receiver.
+            let _ = self.ended.send(released);
         }
     }
 
@@ -2447,12 +2482,35 @@ mod device_tests {
             join_wait: Duration::from_millis(100),
             ..TIMING
         };
-        let stream = start(AudioOutputConfig::default(), Box::new(SlowToDrop), timing)
+        let (release, held) = mpsc::channel();
+        let (ended, render_dropped) = mpsc::channel();
+        let render = HeldInDrop {
+            release: held,
+            ended,
+        };
+        let stream = start(AudioOutputConfig::default(), Box::new(render), timing)
             .unwrap_or_else(|error| panic!("{error}"));
         let dropped = Instant::now();
         drop(stream);
         let took = dropped.elapsed();
-        assert!(took < Duration::from_millis(400), "{took:?}");
+
+        // The drop waited its limit, then went on without the thread, which
+        // is still in the render's drop: the test has not let it go.
+        assert!(took >= timing.join_wait, "{took:?}");
+        assert_eq!(render_dropped.try_recv(), Err(mpsc::TryRecvError::Empty));
+        let lines = log::tail(log::RING_CAPACITY);
+        assert!(
+            lines.iter().any(|line| line.contains(
+                "the audio thread did not stop within 0.1 s: it is left to end with the process"
+            )),
+            "{lines:?}"
+        );
+        release.send(()).expect("the render's drop waits for it");
+        assert_eq!(
+            render_dropped.recv_timeout(Duration::from_secs(10)),
+            Ok(true),
+            "the render's drop ended when the test let it go"
+        );
     }
 
     /// Runs `body` on a thread of its own with COM started, as the audio
