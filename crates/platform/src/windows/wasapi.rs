@@ -2384,28 +2384,41 @@ mod device_tests {
     }
 
     #[test]
-    fn a_stream_renders_in_time_with_a_device_or_without_one() {
+    fn a_stream_renders_with_a_device_or_without_one_but_never_ahead_of_the_wall() {
         let render = Silence::new();
         let frames = Arc::clone(&render.frames);
-        let opened = Instant::now();
         let stream = open_audio(&AudioOutputConfig::default(), Box::new(render))
             .unwrap_or_else(|error| panic!("{error}"));
-        assert!(opened.elapsed() < OPEN_WAIT + Duration::from_millis(500));
         let started = Instant::now();
         let before = frames.load(Ordering::Relaxed);
-        thread::sleep(Duration::from_millis(500));
-        let rendered = frames.load(Ordering::Relaxed) - before;
+        // Half a second of frames, or 10 s, should the machine hold the
+        // audio thread back that long.
+        let deadline = started + Duration::from_secs(10);
+        let mut rendered = 0;
+        while rendered < 24_000 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+            rendered = frames.load(Ordering::Relaxed) - before;
+        }
+        // Read after the last count, so that the span holds every frame
+        // counted: a delay can only lengthen it.
         let elapsed = started.elapsed();
         let latency = stream.latency();
         drop(stream);
 
-        // Half a second of frames, give or take a buffer of the device's, or
-        // of 30 ms without one, and the scheduler's slack.
-        let expected = elapsed.as_secs_f64() * 48_000.0;
-        let buffer = latency.unwrap_or(Duration::from_millis(30)).as_secs_f64() * 48_000.0;
-        let slack = buffer + 0.1 * 48_000.0;
         assert!(
-            (rendered as f64 - expected).abs() <= slack,
+            rendered >= 24_000,
+            "{rendered} frames in {elapsed:?}: the stream stopped rendering"
+        );
+        // No more frames than the span plays, plus a buffer of the device's,
+        // or of 30 ms without one, and 0.1 s: the system's audio engine
+        // takes frames out of the buffer a period (about 10 ms) at a time,
+        // so room can come before the frames in it have played. Too few
+        // frames is no failure here, as a busy machine can hold the thread
+        // back; the tests on a fake clock check that the loop keeps time.
+        let played = elapsed.as_secs_f64() * 48_000.0;
+        let buffer = latency.unwrap_or(Duration::from_millis(30)).as_secs_f64() * 48_000.0;
+        assert!(
+            rendered as f64 <= played + buffer + 0.1 * 48_000.0,
             "{rendered} frames in {elapsed:?}, with a latency of {latency:?}"
         );
         // A device's buffer holds at least the 30 ms asked for: 1,440 frames.

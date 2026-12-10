@@ -663,6 +663,8 @@ PipeWire backend is backlog.
   - a render that panics ends the stream: nothing more plays, and the
     panic hook reports it (in a callback of the system's, the backend
     catches the panic, as unwinding out of it aborts);
-  - `open_audio` waits for the device 2 s at most, then starts without it;
+  - `open_audio` waits for the device 2 s at most, then starts without it
+    (checked on Linux only, with a device slow to open: no test can make
+    Windows' default device slow);
   - `AudioStream` is `Send` and `Sync`, and its drop waits for the thread
     at most 2 s.
