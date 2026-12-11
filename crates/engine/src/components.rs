@@ -24,25 +24,42 @@ use nadir_ecs::{Component, Entity};
 use nadir_render::{AtlasSprite, Flip, SortMode, SpriteDraw, Texture};
 
 nadir_scene::reflect_struct! {
-    /// Where an entity is, in world pixels (+Y down), as the last tick left
-    /// it. For a sprite, it is where its pivot is: its feet.
+    /// Where an entity is, in world pixels (+Y down), and how far it is
+    /// turned, as the last tick left it. For a sprite, the position is
+    /// where its pivot is, its feet, and it is drawn turned about it.
+    ///
+    /// It is reflected and saved as `{"position": [x, y], "rotation": r}`.
+    /// A value without a `rotation`, such as a save written before there
+    /// was one, gives 0 (ADR-0106).
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Transform {
         /// The entity's position.
         pub position: Vec2,
+        /// How far the entity is turned, in radians, clockwise on screen
+        /// from +X. Its [`Sprite`] is drawn turned by it, and a [`Parent`]'s
+        /// children turn with it. Any value works: frames turn the short
+        /// way between ticks, across ±π too. Colliders do not turn: a box
+        /// stays aligned with the axes, and a collider's offset is not
+        /// turned.
+        pub rotation: f32,
     }
 }
 
 impl Transform {
-    /// An entity at `position`.
+    /// An entity at `position`, not turned.
     pub const fn at(position: Vec2) -> Self {
-        Self { position }
+        Self {
+            position,
+            rotation: 0.0,
+        }
     }
 }
 
-/// Where an entity was at the start of the last tick: a frame between two
-/// ticks draws it part of the way from there to its [`Transform`], by the
-/// frame's `alpha`.
+/// Where an entity was, and how far it was turned, at the start of the last
+/// tick: a frame between two ticks draws it part of the way from there to
+/// its [`Transform`], by the frame's `alpha`. Its angle goes the short way
+/// round, `prev + angle_delta(prev, current) × alpha`, so a turn across ±π
+/// does not spin the long way.
 ///
 /// The engine keeps it. The system `nadir::snapshot` copies each
 /// `Transform` into it at the start of every tick. It also gives one to
@@ -62,8 +79,8 @@ nadir_scene::reflect_newtype! {
     pub struct Velocity(pub Vec2);
 }
 
-/// What an entity looks like: a sprite drawn at its [`Transform`], between
-/// ticks part of the way from its [`PrevTransform`].
+/// What an entity looks like: a sprite drawn at its [`Transform`], and
+/// turned by it, between ticks part of the way from its [`PrevTransform`].
 ///
 /// It holds what [`SpriteDraw`] holds but the position. It is reflected by
 /// hand, its texture as its page's path, and prefabs may name a frame of a
@@ -87,7 +104,10 @@ pub struct Sprite {
     /// The point of the sprite at the entity's position, normalized:
     /// (0.5, 1) is the middle of its bottom edge, its feet.
     pub pivot: Vec2,
-    /// Radians, clockwise on screen, about the pivot.
+    /// How far it is turned from its entity, in radians, clockwise on
+    /// screen, about the pivot: it is drawn turned by its entity's
+    /// rotation plus this (ADR-0106). Set it for art drawn facing another
+    /// way than +X: `FRAC_PI_2` for art that faces up the screen.
     pub rotation: f32,
     /// A tint, sRGB, multiplied with the texture in linear light.
     pub color: Color,
@@ -144,7 +164,9 @@ impl Sprite {
         Some(drawn)
     }
 
-    /// The sprite to draw with its pivot at `position`.
+    /// The sprite to draw with its pivot at `position`, turned by its own
+    /// rotation alone: `nadir::extract_sprites` adds its entity's to the
+    /// draw's `rotation`.
     pub fn draw(&self, position: Vec2) -> SpriteDraw {
         SpriteDraw {
             texture: self.texture,
@@ -224,28 +246,39 @@ nadir_scene::reflect_enum! {
     }
 }
 
-/// Puts an entity at another's position plus `offset`: the system
-/// `nadir::parent_offsets` writes its [`Transform`] after each tick's
-/// movement, and frames draw it at its parent's drawn position plus the
-/// offset.
+/// Puts an entity at another's position plus `offset`, turned with it:
+/// the system `nadir::parent_offsets` writes its [`Transform`] after each
+/// tick's movement, and frames draw it where its parent is drawn, by the
+/// same rule.
+///
+/// The offset is in the parent's frame: it turns by the parent's rotation,
+/// so a child at offset (10, 0) of a parent turned by π/2 is at (0, 10)
+/// from it, as +Y is down. The child's rotation is its parent's plus
+/// `rotation` (ADR-0106).
 ///
 /// A parent may have a parent of its own: a child goes with the first
-/// entity up the chain that has none, its root, by the offsets along the
-/// way, up to 8 steps. Entities on the way need no `Transform`. A child
-/// whose chain is longer, or loops, or ends at an entity without a
-/// `Transform` (one that was despawned, say) is left where it is.
+/// entity up the chain that has none, its root, by the offsets and
+/// rotations along the way, up to 8 steps. Entities on the way need no
+/// `Transform`. A child whose chain is longer, or loops, or ends at an
+/// entity without a `Transform` (one that was despawned, say) is left
+/// where it is.
 ///
-/// It is reflected, and saved, as `{"entity": 12, "offset": [0, -8]}`:
-/// its entity as that entity's [`SaveId`](crate::SaveId), which only a
-/// save knows (ADR-0078). So a prefab or a level cannot give one, and a
-/// save of a child whose parent has no `SaveId` fails
-/// ([`Saves`](crate::Saves)).
+/// It is reflected, and saved, as `{"entity": 12, "offset": [0, -8],
+/// "rotation": 0.0}`: its entity as that entity's
+/// [`SaveId`](crate::SaveId), which only a save knows (ADR-0078). So a
+/// prefab or a level cannot give one, and a save of a child whose parent
+/// has no `SaveId` fails ([`Saves`](crate::Saves)). An offset or a
+/// rotation left out is none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parent {
     /// The entity it goes with.
     pub entity: Entity,
-    /// Where it is from that entity, in pixels.
+    /// Where it is from that entity, in pixels, in that entity's frame:
+    /// turned by its rotation.
     pub offset: Vec2,
+    /// How far it is turned from that entity, in radians, clockwise on
+    /// screen.
+    pub rotation: f32,
 }
 
 /// Where the game hears from: the first entity with one and a

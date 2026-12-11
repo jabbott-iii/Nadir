@@ -22,6 +22,9 @@ Built:
 - a fixed 60 Hz simulation, which drawing interpolates between ticks;
 - an ECS of entities, components, resources and events, with systems in
   stages;
+- entities that turn: a rotation beside each position, drawn turning
+  smoothly between ticks, and children (a `Parent`) whose offsets and
+  rotations turn with their parent;
 - input actions, with bindings of keys, mouse buttons and gamepads (their
   sticks with deadzones), latched once a tick, and replays of them; and
   each pad's family, with a table of what each family prints on its
@@ -444,7 +447,7 @@ adds its own first in their stages:
 | tick `Input` | `nadir::snapshot` | Copies each `Transform` into its `PrevTransform` |
 | tick `Input` | `nadir::saves` | Sends a `SaveEvent` for each save or load that `Saves` made since the last tick |
 | tick `Movement` | `nadir::movement` | Moves each entity with a `Velocity`; one with a `Collider` slides along what it meets |
-| tick `PostMovement` | `nadir::parent_offsets` | Puts each entity with a `Parent` at its parent's position, plus its offset |
+| tick `PostMovement` | `nadir::parent_offsets` | Puts each entity with a `Parent` at its parent's position, plus its offset turned by the parent's rotation, and turns it with its parent |
 | tick `PostMovement` | `nadir::triggers` | Sends `TriggerEnter` and `TriggerExit` |
 | tick `PostMovement` | `nadir::navigation` | Searches the paths asked of `Navigation`, within its budget of expansions a tick |
 | frame `Animate` | `nadir::animate` | Advances each `Animator`, writes its frame into its `Sprite`, and mirrors the sprites that face left |
@@ -523,10 +526,20 @@ the pivot's y, so that what is lower on screen is in front.
 `Sprite::new(texture, size)` shows a whole texture, and
 `Sprite::from_atlas` a frame of a cooked atlas.
 
+A `Transform` holds a `rotation` too, in radians, clockwise on screen from
++X. The sprite is drawn turned about its pivot by its entity's rotation
+plus its own `Sprite::rotation`: give art drawn facing up the screen a
+`Sprite::rotation` of `FRAC_PI_2`. A `Parent` puts a child at its parent's
+position plus an offset in the parent's frame, turned by the parent's
+rotation, and turns the child as far, plus its own `rotation`: a turret at
+offset (10, 0) of a ship turned a quarter turn sits at (0, 10) from it.
+Colliders do not turn: a box stays aligned with the axes.
+
 Frames draw each sprite part of the way from where it was at the start of
-the last tick to where the tick left it. The engine keeps the
-`PrevTransform` that this needs. To move an entity at once, with nothing
-drawn on the way, write both its `Transform` and its `PrevTransform`.
+the last tick to where the tick left it, turned the short way round
+between the two angles. The engine keeps the `PrevTransform` that this
+needs. To move an entity at once, with nothing drawn on the way, write
+both its `Transform` and its `PrevTransform`.
 
 The world is drawn into an image of `Config::virtual_resolution` pixels,
 scaled up into the window by the largest whole factor that fits, with bars

@@ -7,7 +7,7 @@ OS calls, no dependencies.
 
 | Module | Provides |
 | :- | :- |
-| `math` | `Vec2`, `IVec2`, `UVec2`, `Mat3` (2D affine), `Affine2`, `Rect`, `IRect`, `lerp`, `approx_eq`, `clamp`, angle helpers. `#[repr(C)]` where used in GPU data |
+| `math` | `Vec2`, `IVec2`, `UVec2`, `Mat3` (2D affine), `Affine2`, `Rect`, `IRect`, `lerp`, `approx_eq`, `clamp`, angle helpers; `sin_cos`, the same bits on every system, which `Vec2::rotate` turns by (M14.1, ADR-0106). `#[repr(C)]` where used in GPU data |
 | `color` | `Color` (sRGB `u8` RGBA), `LinearColor` (`f32`), conversion with exact sRGB transfer functions, hex parsing |
 | `time` | `FixedClock` (accumulator, hitch clamp, `alpha`), `Tick` (index, dt), `Frame` (dt, alpha), `Stopwatch` |
 | `log` | Macros `error!`, `warn!`, `info!`, `debug!`, `trace!` with a module target; sinks: stderr, rotating file, in-memory ring buffer (last 1000 lines, for console and crash reports: `tail`, or a record at a time from a cursor with `since`, which allocates nothing); a level filter per target, set with `set_target_level` (the debug console's `log level` command), and from the facade's settings file as the game starts, with the default level (M9.3, ADR-0077) |
@@ -26,7 +26,13 @@ OS calls, no dependencies.
 - `GenArena` never hands out an index whose generation matches a removed
   entry. Generations start at 1 and never wrap: a slot whose generation
   would pass `u32::MAX` is retired permanently.
-- All math is `f32`. No implicit `f64` promotion in hot paths.
+- All math is `f32`. No implicit `f64` promotion in hot paths. `sin_cos`
+  works in `f64` on purpose, inside, and returns `f32`.
+- `math::sin_cos`, and so `Vec2::rotate`, give the same bits on every
+  system: they are built from `+`, `-`, `*`, `/` and `floor`, which round
+  alike everywhere, never from the platform's `sin` and `cos`. They are
+  within one unit in the last place of the exact values for angles up to
+  2^22 × π/2 in size (ADR-0106). Tick systems may use them (ADR-0025).
 - The value of a `Key` is its id in the USB HID usage tables (keyboard page
   `0x07`), so `Key::A as u8` is `0x04`. The enum has the keys of ANSI and ISO
   keyboards, including the keypad and F1 to F24. The keys that only Japanese
@@ -53,5 +59,10 @@ OS calls, no dependencies.
 - `GenArena` stress test: random insert/remove sequences against a reference
   model.
 - Logger rotation, using a temporary directory under `target/`.
+- `sin_cos` (`math/trig.rs`): within one unit in the last place of the
+  platform's `f64` sine and cosine, rounded, over 3.4 million angles up to
+  100,000 radians and around every multiple of π/4 to ±500π; on the unit
+  circle for angles up to the largest `f32`; and the exact bits of 16
+  angles, which CI checks on Linux, Windows and macOS.
 - `civil` against known timestamps, including leap years and the 2038
   boundary.

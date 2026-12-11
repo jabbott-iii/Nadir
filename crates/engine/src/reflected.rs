@@ -659,11 +659,12 @@ impl FromValue for Collider {
     }
 }
 
-/// A [`Parent`] is `{"entity": <the parent's save id>, "offset": [x, y]}`:
-/// its entity as an [`Entity`] is written, through the context's
-/// [`SaveIdMap`](nadir_scene::SaveIdMap), so that only a save, which has
-/// one, can write or read it, and a prefab or a level cannot give one. An
-/// offset left out is none.
+/// A [`Parent`] is `{"entity": <the parent's save id>, "offset": [x, y],
+/// "rotation": r}`: its entity as an [`Entity`] is written, through the
+/// context's [`SaveIdMap`](nadir_scene::SaveIdMap), so that only a save,
+/// which has one, can write or read it, and a prefab or a level cannot give
+/// one. An offset or a rotation left out is none, as in a save written
+/// before parents turned (ADR-0106).
 impl Reflect for Parent {
     opaque!("Parent");
 
@@ -671,6 +672,7 @@ impl Reflect for Parent {
         Value::Object(vec![
             pair("entity", cx.field("entity", |cx| self.entity.to_value(cx))),
             pair("offset", self.offset.to_value(cx)),
+            pair("rotation", self.rotation.to_value(cx)),
         ])
     }
 
@@ -697,6 +699,9 @@ impl Parent {
                     self.entity = cx.field("entity", |cx| Entity::from_value(member, cx))?
                 }
                 "offset" => self.offset = cx.field("offset", |cx| Vec2::from_value(member, cx))?,
+                "rotation" => {
+                    self.rotation = cx.field("rotation", |cx| f32::from_value(member, cx))?
+                }
                 _ => cx.unknown_field("Parent", key),
             }
         }
@@ -708,7 +713,7 @@ impl FromValue for Parent {
     const TYPE_NAME: &'static str = "Parent";
 
     /// The parent the value's `entity` names, which it needs, at its
-    /// `offset`, or at none.
+    /// `offset` and turned by its `rotation`, or by none.
     fn from_value(value: &Value, cx: &mut ReflectContext<'_>) -> Result<Self, ReflectError> {
         let members = object(value, cx, "an object of a parent's fields")?;
         let entity = member(members, "entity")
@@ -716,6 +721,7 @@ impl FromValue for Parent {
         let mut parent = Parent {
             entity: cx.field("entity", |cx| Entity::from_value(entity, cx))?,
             offset: Vec2::ZERO,
+            rotation: 0.0,
         };
         parent.apply_members(members, cx)?;
         Ok(parent)

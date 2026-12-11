@@ -217,17 +217,18 @@ struct Entry<C> {
 
 ## Supporting patterns
 
-- **Hierarchy (minimal):** a `Parent { entity, offset }` component. The
-  facade's `nadir::parent_offsets`, first in `PostMovement`, writes each
-  child's `Transform`. There is no general transform tree (ADR-0022):
+- **Hierarchy (minimal):** a `Parent { entity, offset, rotation }`
+  component. The facade's `nadir::parent_offsets`, first in `PostMovement`,
+  writes each child's `Transform`, its rotation too ("Rotation", below).
+  There is no general transform tree (ADR-0022):
   - A parent may have a parent. A child goes with the first entity up its
-    chain that has none, its root, plus the offsets on the way, so the
-    result does not depend on storage order. Entities on the way need no
-    `Transform`. The chain is limited to 8 steps; a longer one, a loop, or
-    a root without a `Transform` (a despawned entity ends the chain there)
-    leaves the child where it is.
-  - Frames draw a child at its root's interpolated position plus the
-    offsets, from its first frame.
+    chain that has none, its root, by the offsets and rotations on the
+    way, so the result does not depend on storage order. Entities on the
+    way need no `Transform`. The chain is limited to 8 steps; a longer one,
+    a loop, or a root without a `Transform` (a despawned entity ends the
+    chain there) leaves the child where it is.
+  - Frames draw a child where its root is drawn, between ticks, by the
+    offsets and rotations, from its first frame.
   - A child's solid collider is in its parent's way when the child's layer
     is in the parent's mask: give it another layer, or make it a trigger.
 - **Stable IDs for saves:** a `SaveId(u64)` component, assigned from a
@@ -242,21 +243,59 @@ struct Entry<C> {
 
 ### Rotation
 
-Not built: M14.1 will build it (ADR-0104). The reasoning is in
-`docs/space-fleet-games.md`, G1.
+Built in M14.1 as described here (ADR-0106), from the reasoning in
+`docs/space-fleet-games.md`, G1. Entities turn, and their children turn
+with them, so a game keeps no heading of its own to copy into sprites and
+offsets, and a turning ship is drawn turning smoothly between ticks.
 
-- `Transform` will hold a `rotation` in radians, clockwise on screen, beside
-  its position, and `PrevTransform` will keep the angle too. Frames will
-  interpolate the angle the short way round, `prev + angle_delta(prev,
-  current) * alpha`, so a turn across ±π doesn't spin the long way.
-- `Parent` will gain a `rotation`, added to its parent's, and its `offset`
-  will be in the parent's frame: `nadir::parent_offsets` will turn it by the
-  parent's rotation along the chain, so a child at offset (10, 0) of a
-  parent turned by π/2 sits at (0, 10), as +Y is down.
-- A sprite will be drawn turned by its entity's rotation and its own, as
-  M14.1 decides.
-- `Transform` is saved, and a save of version 1 will load with every
-  rotation 0. The world hash will cover the rotation.
+```rust
+pub struct Transform { pub position: Vec2, pub rotation: f32 } // radians, clockwise
+pub struct Parent {
+    pub entity: Entity,
+    pub offset: Vec2,  // in the parent's frame: turns with the parent
+    pub rotation: f32, // added to the parent's rotation
+}
+```
+
+- `Transform` holds a `rotation` in radians, clockwise on screen, beside its
+  position, and `PrevTransform` keeps the angle too. It has no scale: no
+  game the study looked at needs one (the user's choice, 2026-12-11).
+  Frames interpolate the angle the short way round, `prev +
+  angle_delta(prev, current) * alpha`, so a turn across ±π doesn't spin the
+  long way. Any angle works, past ±π too: nothing wraps it.
+- `Parent`'s `offset` is in the parent's frame: `nadir::parent_offsets`
+  turns it by the parent's rotation along the chain, so a child at offset
+  (10, 0) of a parent turned by π/2 sits at (0, 10), as +Y is down. The
+  child's rotation is its parent's plus `Parent::rotation`. Walking up from
+  the child, each step turns what the child is from the step's entity by
+  the step's rotation, then adds the step's offset, and the root's
+  `Transform` places the result.
+- A sprite is drawn turned by its entity's rotation plus its own
+  `Sprite::rotation`, which is an offset from the entity's (the user's
+  choice, 2026-12-11): art drawn facing up the screen takes π/2, and a
+  sprite that must not turn, such as a shadow, goes on an entity of its
+  own.
+- Colliders do not turn: a box stays aligned with the axes, and a
+  collider's offset is not turned (`collision.md`). M14.4 gives polygon
+  colliders their entity's rotation.
+- The turning in the tick uses `Vec2::rotate`, whose sine and cosine are
+  nadir-core's own `math::sin_cos`, the same bits on every system, so that a
+  replay of turning entities hashes alike everywhere (ADR-0025, ADR-0106).
+- `Transform` is saved as `{"position": [x, y], "rotation": r}`, and `Parent`
+  as `{"entity": id, "offset": [x, y], "rotation": r}`. A save of version 1,
+  written before either had a rotation, loads with every rotation 0, as a
+  member left out keeps its default; the save format's version stays 1
+  (ADR-0106). The world hash covers the rotation.
+- The facade's tests (`glue.rs`, `saves/tests.rs`, `app.rs`) check: an angle
+  interpolated across ±π takes the short way, both ways; a child at offset
+  (10, 0) of a parent turned by π/2 sits at (0, 10); a chain of three
+  parents, in every order they could be stored in; a sprite drawn turned by
+  its entity and its own rotation, and a child drawn turned with its parent
+  between ticks; the engine's version 1 save fixture,
+  `crates/engine/tests/saves/v1.ksav`, loaded with rotation 0, and turned
+  entities saved and loaded; and a hitch's frame of ticks of turning
+  parents that allocates nothing. The determinism test's walkers spin and
+  carry flags that turn with them (`docs/04-quality.md`).
 
 ### Saved timers
 

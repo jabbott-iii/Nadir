@@ -187,7 +187,9 @@ pub fn check_sized<T: std::fmt::Debug>(
 - The test, `crates/engine/tests/determinism.rs`, runs a game of its own
   built from the facade's public API (the sandbox is a binary crate): a
   player, 200 walkers on a grid of tiles, triggers and pickups, all from one
-  seeded `Pcg32`.
+  seeded `Pcg32`. The walkers spin as they walk, and every tenth carries a
+  flag that turns with it and swings, the first with a pennant on its flag
+  (M14.1): a replay of turning entities and their turned children.
 - Before each tick, and after the last, it hashes the world
   (`TypeRegistry::hash_world`: reflection, a byte form, FNV-1a 64), whole
   and by type. It compares the sequence with the stored one in
@@ -205,7 +207,10 @@ pub fn check_sized<T: std::fmt::Debug>(
   pacings.
 - Scope: the same build. One hash file serves Linux, Windows and macOS for
   the test's game, which keeps the rules of ADR-0025:
-  - no `sin`, `cos`, `atan2` or the like in tick systems;
+  - no `sin`, `cos`, `atan2` or the like of the platform's in tick systems:
+    nadir-core's own `math::sin_cos`, and `Vec2::rotate`, which turns by
+    it, give the same bits everywhere, and `nadir::parent_offsets` turns
+    children by them (ADR-0106);
   - no iteration of `FastHashMap` or `FastHashSet`, whose order is fixed
     per target only;
   - no state set by a zero's sign or a NaN's bits.

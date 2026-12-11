@@ -100,14 +100,14 @@ dev = ["nadir_engine/dev"]</code></pre>
 <table>
   <thead><tr><th>Stage</th><th>Engine system</th><th>What it does</th></tr></thead>
   <tbody>
-    <tr><td>tick <code>Input</code></td><td><code>nadir::snapshot</code></td><td>Keeps each entity's position from the start of the tick, for interpolation</td></tr>
+    <tr><td>tick <code>Input</code></td><td><code>nadir::snapshot</code></td><td>Keeps each entity's position and rotation from the start of the tick, for interpolation</td></tr>
     <tr><td>tick <code>Movement</code></td><td><code>nadir::movement</code></td><td>Moves each entity by its <code>Velocity</code>; one with a <code>Collider</code> slides along what it meets</td></tr>
-    <tr><td>tick <code>PostMovement</code></td><td><code>nadir::parent_offsets</code></td><td>Puts each entity with a <code>Parent</code> at its parent's position, plus its offset</td></tr>
+    <tr><td>tick <code>PostMovement</code></td><td><code>nadir::parent_offsets</code></td><td>Puts each entity with a <code>Parent</code> at its parent's position, plus its offset turned by the parent's rotation, and turns it with its parent</td></tr>
     <tr><td>tick <code>PostMovement</code></td><td><code>nadir::triggers</code></td><td>Sends <code>TriggerEnter</code> and <code>TriggerExit</code> events</td></tr>
     <tr><td>tick <code>PostMovement</code></td><td><code>nadir::navigation</code></td><td>Finds the paths asked of <code>Navigation</code>, within a budget a tick</td></tr>
     <tr><td>frame <code>Animate</code></td><td><code>nadir::animate</code></td><td>Advances each <code>Animator</code>, and mirrors the sprites that face left</td></tr>
     <tr><td>frame <code>Extract</code></td><td><code>nadir::sound</code></td><td>Plays each <code>AudioEmitter</code> at its entity, and the music of the area the listener is in</td></tr>
-    <tr><td>frame <code>Extract</code></td><td><code>nadir::extract_sprites</code></td><td>Draws each <code>Sprite</code>, between the last two ticks</td></tr>
+    <tr><td>frame <code>Extract</code></td><td><code>nadir::extract_sprites</code></td><td>Draws each <code>Sprite</code>, between the last two ticks, turned by its entity's rotation and its own</td></tr>
     <tr><td>frame <code>Extract</code></td><td><code>nadir::extract_level</code></td><td>Draws the current level's tile layers, with its background color</td></tr>
   </tbody>
 </table>
@@ -121,7 +121,7 @@ dev = ["nadir_engine/dev"]</code></pre>
 <p>Nadir keeps the game's state in a <code>World</code>, organized as an entity component system:</p>
 <ul>
   <li>An <strong>entity</strong> is an ID, a thing in the game, with no data of its own.</li>
-  <li>A <strong>component</strong> is data an entity has, such as a <code>Transform</code> (its position) or a <code>Sprite</code>. Any type is a component once it has <code>impl Component for MyType {}</code> and is registered with <code>world.register::&lt;MyType&gt;()</code>.</li>
+  <li>A <strong>component</strong> is data an entity has, such as a <code>Transform</code> (its position and rotation) or a <code>Sprite</code>. Any type is a component once it has <code>impl Component for MyType {}</code> and is registered with <code>world.register::&lt;MyType&gt;()</code>.</li>
   <li>A <strong>resource</strong> is a value the world holds one of, such as the score or the asset server.</li>
   <li>An <strong>event</strong> is a message one system sends and others read. <code>App::add_event::&lt;T&gt;()</code> adds its queue, the resource <code>Events&lt;T&gt;</code>. A tick system reads <code>tick_events()</code>, the tick's own; a frame system reads <code>frame_events()</code>, all those sent since the last frame.</li>
 </ul>
@@ -178,7 +178,8 @@ nadir-cook assets cooked</code></pre>
 <h2 id="sprites">Sprites, the camera, and animation</h2>
 <p>An entity with a <code>Transform</code> and a <code>Sprite</code> is drawn. Its position is the sprite's <em>pivot</em>, the middle of its bottom edge unless the sidecar sets another: its feet. Sprites are sorted by layer, higher in front, and within a layer they are <em>y-sorted</em>: drawn in the order of their pivots down the screen, so that a character lower on the screen covers one above it, as in a scene seen from above. <code>Sprite::new(texture, size)</code> shows a whole texture, and <code>Sprite::from_atlas</code> a frame of a cooked atlas.</p>
 <p>The world is drawn into an image of <code>Config::virtual_resolution</code> pixels, scaled up into the window by the largest whole factor that fits, with bars of <code>RenderFrame::clear</code>'s color around it, so pixel art stays sharp. The camera is the <code>RenderFrame</code>'s <code>camera</code>: a frame system in the <code>Camera</code> stage sets its <code>position</code>, the world point at the middle of the view. World space has +x to the right and +y down, in pixels, as tile editors have it.</p>
-<p>To move an entity at once, with nothing drawn on the way, write both its <code>Transform</code> and its <code>PrevTransform</code>, the position the engine interpolates from.</p>
+<p>A <code>Transform</code> holds a <code>rotation</code> too, in radians, clockwise on screen from +x. The sprite is drawn turned about its pivot by its entity's rotation plus its own <code>Sprite::rotation</code>, and between ticks it turns the short way round. A <code>Parent</code> puts a child at its parent's position plus an offset that turns with the parent, and turns the child with it: a turret at offset (10, 0) of a ship turned a quarter turn sits at (0, 10) from it. Colliders do not turn: a box stays aligned with the axes.</p>
+<p>To move an entity at once, with nothing drawn on the way, write both its <code>Transform</code> and its <code>PrevTransform</code>, the position and rotation the engine interpolates from.</p>
 <p>A <code>Clip</code> is a list of frames, each shown for a time, that loops or plays once. The resource <code>Clips</code> keeps them: <code>add_atlas</code> adds every clip of a cooked atlas, named after the sprite and the Aseprite tag. An <code>Animator</code> plays a clip on its entity's sprite. <code>Animator::play</code> does nothing if that clip is already playing, so a tick system can call it every tick. An entity whose <code>Facing</code> is <code>Left</code> has its sprite mirrored, and a clip that plays once sends <code>AnimationFinished</code> when it ends.</p>
 
 <h3 id="hero">A walking hero</h3>

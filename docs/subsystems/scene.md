@@ -137,7 +137,8 @@ pub trait FromValue: Reflect + Sized {
   checks a level's overrides too; the debug-build check of every prefab
   file at startup is deferred (ADR-0038).
 - **The engine's components** (the facade's, M4.4, ADR-0022):
-  - reflected: `Transform` as `{"position": [x, y]}`, `Velocity` as
+  - reflected: `Transform` as `{"position": [x, y], "rotation": r}` (the
+    rotation from M14.1, 0 when left out, ADR-0106), `Velocity` as
     `[x, y]` in pixels a second, `Player` as `{}`, `SaveId` (nadir-scene's
     since M9.4, which the facade re-exports) as an integer, and `Facing`
     (M4.6) as its variant's name;
@@ -163,8 +164,9 @@ pub trait FromValue: Reflect + Sized {
       transient, and a read one starts its clip (ADR-0024). A clip with no
       name is written as `null`, with a warning, and for a hash as its
       handle's index and generation;
-  - `Parent`, by hand, as `{"entity": <save id>, "offset": [x, y]}`
-    (M9.8, ADR-0078): its entity is read and written only through a
+  - `Parent`, by hand, as `{"entity": <save id>, "offset": [x, y],
+    "rotation": r}` (M9.8, ADR-0078; the rotation from M14.1, 0 when left
+    out, ADR-0106): its entity is read and written only through a
     context's save ids, so only a save can give one, never a prefab or a
     level;
   - never in data: `PrevTransform`, which the engine gives every drawn

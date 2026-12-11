@@ -20,11 +20,13 @@
 mod affine2;
 mod mat3;
 mod rect;
+mod trig;
 mod vec2;
 
 pub use affine2::Affine2;
 pub use mat3::Mat3;
 pub use rect::{IRect, Rect};
+pub use trig::sin_cos;
 pub use vec2::{IVec2, UVec2, Vec2};
 
 use std::f32::consts::{PI, TAU};

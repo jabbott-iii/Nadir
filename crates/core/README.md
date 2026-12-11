@@ -22,6 +22,8 @@ What is built:
 
 - `f32` vectors, rectangles and transforms (`Vec2`, `Rect`, `Affine2`,
   `Mat3`), and their integer forms (`IVec2`, `UVec2`, `IRect`);
+- `math::sin_cos`, a sine and cosine that give the same bits on every OS,
+  which `Vec2::rotate` turns by;
 - `Color` (8-bit sRGB) and `LinearColor`, with exact sRGB conversion and hex
   parsing;
 - `FixedClock`, which turns frames into fixed ticks plus an interpolation

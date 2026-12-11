@@ -7518,9 +7518,43 @@ the specs say what each task builds. Every new shader program is written
 in GLSL; M10.3 writes its MSL twin if it comes later, and the task writes
 it if M10.3 is ticked first (`.claude/rules/shaders.md`).
 
-- [ ] **M14.1 — facade: rotation in `Transform` and `Parent`**
+- [x] **M14.1 — facade: rotation in `Transform` and `Parent`**
   - Note (2026-12-11): the study's G1, planned at the user's request
     (ADR-0104).
+  - Note (2026-12-11, the user's choices): `Sprite::rotation` becomes an
+    offset from the entity's rotation, and `Transform` gets no scale.
+    `nadir::parent_offsets` turns offsets in the tick, where ADR-0025
+    allows no `sin` or `cos` of the platform's: nadir-core gains a
+    `sin_cos` of its own, from `+`, `-`, `*`, `/` and `floor` alone, so
+    that turned children hash alike on every system.
+  - Note (2026-12-11, x86_64 Linux, i7-11800H): `nadir_core::math::sin_cos`
+    works in `f64`: it subtracts whole quarter turns, with π/2 split in two
+    parts so that the subtraction is exact (Cody–Waite reduction), and sums
+    the Taylor series to the 14th power. Its tests hold its results within
+    one unit in the last place (ulp) of the exact values at the angles they
+    try, up to 2^22·π/2 in size, and pin 16 results bit for bit; of
+    4,000,002 angles checked outside the tests, every result was the
+    nearest `f32`. Past that size it is less exact, but still on the unit
+    circle. It takes about 23 ns a call, against 10 ns for std's `sin_cos`,
+    in a release build (measured).
+  - Note (2026-12-11): the version 1 save fixture,
+    `crates/engine/tests/saves/v1.ksav`, was written by `Saves::save` at
+    commit 8556768, before rotation: an entity at (3, 4), and a child at
+    offset (0, −8) from it.
+  - Note (2026-12-11): the determinism test's game now turns its walkers,
+    and some walkers carry a flag, one of them with a pennant, through
+    turned `Parent`s. `tests/determinism/hashes.txt` was blessed twice, as
+    ADR-0106 lists: for the hash's new member alone, which changed the
+    whole hash and the `Transform` column and nothing else, then for the
+    turning game. `replay.nrpl` did not change.
+  - Note (2026-12-11): the tests caught 16 of 16 bugs planted by hand, each
+    checked to apply and compile: 6 in `sin_cos` and 10 in the facade. One
+    change can't be caught on Linux: `Vec2::rotate` going back to std's
+    `sin_cos` passes every test here, the determinism hashes included, so
+    only those hashes on another system, if its `sin` and `cos` round
+    differently, would show it.
+  - Note (2026-12-11): colliders don't turn yet (M14.4). F4's collider
+    boxes and the inspector's sprite outline (F2) are drawn unturned.
   - Depends: M4.4, M4.7, M9.8
   - Decide first: whether `Sprite::rotation` stays absolute or becomes an
     offset from the entity's rotation (recommended: an offset); whether
@@ -7552,6 +7586,10 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
 
 - [ ] **M14.2 — collision: convex polygons and overlap queries**
   - Note (2026-12-11): the study's G2, first part (ADR-0104).
+  - Note (from M14.1): turn a polygon's points with `Vec2::rotate` or
+    `nadir_core::math::sin_cos`, which give the same bits on every system.
+    ADR-0025 bars std's `sin` and `cos` from the tick, because they round
+    differently from one system to another (ADR-0106).
   - Depends: M4.3, M4.8
   - Decide first: the most vertices a part may have (recommended: 16).
   - Do:
@@ -7593,6 +7631,11 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
 
 - [ ] **M14.4 — facade: polygon colliders in parts**
   - Note (2026-12-11): the study's G2, third part (ADR-0104).
+  - Note (from M14.1): `Transform::rotation` holds each entity's angle, a
+    child's included once `nadir::parent_offsets` has run (tick
+    `PostMovement`). `glue::drawn` gives an entity's position and angle as
+    drawn between ticks, parents included; F4's overlay already uses it to
+    place the boxes, which it draws unturned.
   - Depends: M14.1, M14.3, M5.11, M7.6
   - Decide first: how a hit names its part (recommended: the entity and a
     part number).
@@ -7662,6 +7705,11 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Note (2026-12-11): the game the user chose to pull in M14 to M19
     (ADR-0104). It takes the studies' mechanics, not their content: its
     own setting, names, art and maps.
+  - Note (from M14.1): nadir-core has no `atan2` of its own, and ADR-0025
+    bars std's from the tick. To turn a ship toward a target, take the
+    sign of the cross product of its heading and the direction to the
+    target, or first add an `atan2` that gives the same bits everywhere,
+    as `sin_cos` does (ADR-0106).
   - Depends: M14.4, M14.5, M14.6, M14.7
   - Decide first: the game's name and setting; where its assets live and
     how `cargo xtask cook` cooks them (recommended: `games/fleet/assets/`,
@@ -7784,6 +7832,9 @@ round each other; saved timers that schedule a game's work.
 
 - [ ] **M15.6 — collision and facade: steering and local avoidance**
   - Note (2026-12-11): the study's G7 (ADR-0104).
+  - Note (from M14.1): sample directions round the desired one with
+    `Vec2::rotate`, which gives the same bits on every system; nadir-core
+    has no `atan2` of its own, and ADR-0025 bars std's from the tick.
   - Depends: M9.5, M14.7
   - Do:
     - Pure functions in `nadir-collision`: seek, arrive, flee, orbit,

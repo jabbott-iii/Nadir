@@ -218,8 +218,12 @@ impl Vec2 {
     }
 
     /// Returns the vector rotated by `angle` radians, clockwise on screen.
+    ///
+    /// It gives the same bits on every system, as its sine and cosine come
+    /// from [`math::sin_cos`](crate::math::sin_cos), not the platform's
+    /// (ADR-0106).
     pub fn rotate(self, angle: f32) -> Self {
-        let (sin, cos) = angle.sin_cos();
+        let (sin, cos) = crate::math::sin_cos(angle);
         Self::new(self.x * cos - self.y * sin, self.x * sin + self.y * cos)
     }
 

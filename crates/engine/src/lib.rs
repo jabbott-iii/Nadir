@@ -122,13 +122,13 @@
 //!
 //! | Component | What it is |
 //! | :- | :- |
-//! | [`Transform`] | Where an entity is, in world pixels, +Y down |
+//! | [`Transform`] | Where an entity is, in world pixels, +Y down, and how far it is turned |
 //! | [`Velocity`] | How fast it moves, in pixels a second: the engine moves it each tick |
 //! | [`Collider`] | What it collides with, solid or a trigger |
-//! | [`Sprite`] | What it looks like, drawn at its `Transform` |
+//! | [`Sprite`] | What it looks like, drawn at its `Transform`, turned by it |
 //! | [`Animator`] | Plays a [`Clip`] on its `Sprite` |
 //! | [`Facing`] | Which way it faces: facing left mirrors its `Sprite` |
-//! | [`Parent`] | Puts it at another entity's position, plus an offset |
+//! | [`Parent`] | Puts it at another entity's position, plus an offset that turns with that entity, and turns it with it |
 //! | [`Player`] | A tag for the entity the player controls |
 //! | [`SaveId`] | Its id in saves, nadir-scene's (roadmap M9.4): [`Saves`] saves only the entities that have one |
 //! | [`PrevTransform`] | Where it was at the start of the last tick, for drawing between ticks: the engine keeps it |

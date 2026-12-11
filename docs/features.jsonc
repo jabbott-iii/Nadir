@@ -320,8 +320,9 @@
     {
       "name": "Rotation and polygon hit shapes",
       "area": "Simulation",
-      "summary": "Entities will turn: a rotation beside each position, drawn smoothly between ticks, with children such as turrets turning with their parent. Hit shapes will fit a turned outline: convex polygons, joined into parts for a concave hull, that overlap queries, casts, and sweeps test exactly, and that stop what moves.",
-      "tasks": ["M14.1", "M14.2", "M14.3", "M14.4"]
+      "summary": "Entities turn: each has a rotation beside its position, drawn turning the short way round between ticks, and a child such as a turret sits at an offset turned by its parent's rotation and turns with it, along chains of parents. The engine computes its own sine and cosine, so turning entities hash and replay alike on every system. Hit shapes will fit a turned outline: convex polygons, joined into parts for a concave hull, that overlap queries, casts, and sweeps test exactly, and that stop what moves.",
+      "tasks": ["M14.1", "M14.2", "M14.3", "M14.4"],
+      "ticked": ["M14.1"]
     },
     {
       "name": "Blend modes, particles, trails and shapes",

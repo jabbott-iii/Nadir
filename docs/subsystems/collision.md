@@ -180,6 +180,11 @@ The facade's systems drive the world each tick (ADR-0022):
 - A child's solid collider is in its parent's way when the child's layer is
   in the parent's mask, since the parent moves while the child is still
   where the last tick left it.
+- Colliders do not turn with their entity (M14.1, ADR-0106): the glue
+  reads a `Transform`'s position alone. A box stays aligned with the axes,
+  a circle needs no turning, and a collider's `offset` is not turned by
+  the entity's rotation. A child of a turned parent is still placed where
+  its turned offset puts it, so its collider goes there.
 
 ## Queries
 
@@ -293,7 +298,8 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
 
 Not built: M14.2, M14.3 and M14.4 will build them (ADR-0104). The
 reasoning is in `docs/space-fleet-games.md`, G2. Boxes and circles stay
-as they are, and boxes stay axis-aligned when their entity turns (M14.1):
+as they are, and boxes stay axis-aligned when their entity turns (M14.1,
+"The facade's glue"):
 movement keeps using them, and polygons are for exact hits, as a hull's
 outline with a circle round it for the first, cheap test.
 

@@ -185,6 +185,7 @@ fn a_game_saved_and_loaded_comes_back_over_its_level() {
         .with(Parent {
             entity: hero,
             offset: Vec2::new(0.0, -8.0),
+            rotation: 0.0,
         })
         .with(Transform::default())
         .id();
@@ -276,7 +277,8 @@ fn a_game_saved_and_loaded_comes_back_over_its_level() {
         world.read::<Parent>().get(child),
         Some(&Parent {
             entity: hero,
-            offset: Vec2::new(0.0, -8.0)
+            offset: Vec2::new(0.0, -8.0),
+            rotation: 0.0,
         })
     );
     // The broken stone stays broken; the pushed one is where it was pushed,
@@ -399,6 +401,7 @@ fn a_save_or_load_that_cannot_be_made_says_why_and_changes_nothing() {
         .with(Parent {
             entity: unsaved,
             offset: Vec2::ZERO,
+            rotation: 0.0,
         })
         .id();
     saves(&app).save("slot1");
@@ -671,4 +674,149 @@ fn what_a_save_names_as_its_level_is_quoted_short_when_no_level_has_that_name() 
             "{length}"
         );
     }
+}
+
+/// The engine's version 1 save fixture, `tests/saves/v1.ksav`: written by
+/// `Saves::save` at commit 8556768, of version 0.5.0, before entities
+/// turned (M14.1), so with no rotation in its `Transform` or its `Parent`.
+/// It holds a hero, a `Player` at (3, 4) facing left, of id 1, and a child
+/// of id 2 at offset (0, -8) from the hero, at (3, -4).
+fn version_1_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/saves/v1.ksav")
+}
+
+/// A folder of its own for the test `test`, emptied.
+fn folder_for(test: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("nadir-saves-{test}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).expect("make the test's folder");
+    folder
+}
+
+#[test]
+fn the_version_1_fixture_loads_with_every_rotation_0() {
+    let save = read_file(&version_1_fixture(), Limits::default()).expect("the fixture");
+    assert_eq!(save.header.version, 1);
+    assert_eq!(save.header.game_version, "0.5.0");
+    let folder = folder_for("v1_fixture");
+    fs::copy(version_1_fixture(), folder.join("v1.ksav")).expect("copy the fixture");
+    let mut app = App::new(Config::default());
+    saves(&app).set_folder(&folder);
+    saves(&app).load("v1");
+    app.update(TICK, &[]);
+    let hero = of_id(&app, 1).expect("the hero");
+    let child = of_id(&app, 2).expect("the child");
+    let world = app.world();
+    let transforms = world.read::<Transform>();
+    assert_eq!(
+        transforms.get(hero),
+        Some(&Transform {
+            position: Vec2::new(3.0, 4.0),
+            rotation: 0.0,
+        })
+    );
+    assert_eq!(
+        transforms.get(child),
+        Some(&Transform {
+            position: Vec2::new(3.0, -4.0),
+            rotation: 0.0,
+        })
+    );
+    assert_eq!(
+        world.read::<Parent>().get(child),
+        Some(&Parent {
+            entity: hero,
+            offset: Vec2::new(0.0, -8.0),
+            rotation: 0.0,
+        })
+    );
+    assert_eq!(world.read::<Facing>().get(hero), Some(&Facing::Left));
+    drop(transforms);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_turned_entity_and_its_turned_child_keep_their_rotations_through_a_save() {
+    let folder = folder_for("turned");
+    let mut app = App::new(Config::default());
+    saves(&app).set_folder(&folder);
+    let hero_id = app.world().resource_mut::<SaveIds>().assign();
+    let child_id = app.world().resource_mut::<SaveIds>().assign();
+    let turned_hero = Transform {
+        position: Vec2::new(3.0, 4.0),
+        rotation: 2.5,
+    };
+    let world = app.world_mut();
+    let hero = world
+        .spawn()
+        .with(hero_id)
+        .with(Player)
+        .with(turned_hero)
+        .id();
+    world
+        .spawn()
+        .with(child_id)
+        .with(Transform::default())
+        .with(Parent {
+            entity: hero,
+            offset: Vec2::new(0.0, -8.0),
+            rotation: -0.75,
+        });
+    // The tick places the child, then the save is written.
+    app.update(TICK, &[]);
+    let child = of_id(&app, child_id.0).expect("the child");
+    let turned_child = *app.world().read::<Transform>().get(child).expect("placed");
+    assert_eq!(turned_child.rotation, 2.5 - 0.75);
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    let save = read_file(&folder.join("slot1.ksav"), Limits::default()).expect("the save");
+    let written = |id: u64, component: &str| {
+        save.data
+            .entities
+            .iter()
+            .find(|entity| entity.id == id)
+            .and_then(|entity| {
+                entity
+                    .components
+                    .iter()
+                    .find(|(name, _)| name == component)
+                    .map(|(_, value)| value.clone())
+            })
+    };
+    // Written with the rotations, as numbers.
+    let rotation_of = |value: Option<Value>| {
+        value
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|members| members.iter().find(|(name, _)| name == "rotation"))
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        rotation_of(written(hero_id.0, "Transform")),
+        Some(Value::Float(2.5))
+    );
+    assert_eq!(
+        rotation_of(written(child_id.0, "Parent")),
+        Some(Value::Float(-0.75))
+    );
+
+    let world = app.world_mut();
+    world.despawn(hero);
+    world.despawn(child);
+    saves(&app).load("slot1");
+    app.update(TICK, &[]);
+    let hero = of_id(&app, hero_id.0).expect("the hero again");
+    let child = of_id(&app, child_id.0).expect("the child again");
+    let world = app.world();
+    assert_eq!(world.read::<Transform>().get(hero), Some(&turned_hero));
+    assert_eq!(world.read::<Transform>().get(child), Some(&turned_child));
+    assert_eq!(
+        world.read::<Parent>().get(child),
+        Some(&Parent {
+            entity: hero,
+            offset: Vec2::new(0.0, -8.0),
+            rotation: -0.75,
+        })
+    );
+    let _ = fs::remove_dir_all(&folder);
 }

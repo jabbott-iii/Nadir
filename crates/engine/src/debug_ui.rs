@@ -831,13 +831,8 @@ fn outlined(world: &World, entity: Entity, alpha: f32) -> Option<Rect> {
         )
     };
     if let Some(sprite) = world.read::<Sprite>().get(entity) {
-        let parented = if parents.contains(entity) {
-            crate::glue::root(&parents, entity)
-                .and_then(|(root, offset)| Some(drawn_at(root)? + offset))
-        } else {
-            None
-        };
-        if let Some(position) = parented.or_else(|| drawn_at(entity)) {
+        let place = crate::glue::drawn(&transforms, &previous, &parents, entity, alpha);
+        if let Some(position) = place.map(|place| place.position) {
             // Mirrored about its pivot, as it is drawn.
             let mut pivot = sprite.pivot;
             if sprite.flip.x {
@@ -2811,6 +2806,7 @@ mod tests {
             .with(Parent {
                 entity: root,
                 offset: Vec2::new(20.0, 0.0),
+                rotation: 0.0,
             })
             .with(Collider::trigger(Shape::Circle { radius: 4.0 }));
         app.update(TICK, &tap(Key::F4));

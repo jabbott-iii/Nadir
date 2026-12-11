@@ -15,12 +15,18 @@
 //! The engine's systems, which connect the components to the subsystems:
 //! interpolation, movement and collision, triggers, parents, animation and
 //! drawing.
+//!
+//! Turning a child's offset by its parent's rotation, in the tick, uses
+//! `Vec2::rotate`, whose sine and cosine are nadir-core's own and the same
+//! on every system, so that a replay of turning entities hashes alike
+//! everywhere (ADR-0025, ADR-0106).
 //! [`App::new`](crate::App::new) adds each first in its stage (ADR-0022).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nadir_core::Vec2;
 use nadir_core::log::warn;
+use nadir_core::math::angle_delta;
 use nadir_core::time::{Frame, Tick};
 use nadir_ecs::{Entity, Events, SparseSet, World};
 use nadir_render::RenderFrame;
@@ -94,20 +100,21 @@ pub(crate) fn movement(world: &World, tick: &Tick) {
 }
 
 /// `nadir::parent_offsets`, first in the tick's `PostMovement` stage: puts
-/// each entity with a [`Parent`] where its chain of parents puts it.
+/// each entity with a [`Parent`] where its chain of parents puts it, and
+/// turns it as far.
 pub(crate) fn parent_offsets(world: &World, _tick: &Tick) {
     let parents = world.read::<Parent>();
     let mut transforms = world.write::<Transform>();
     for (child, _) in parents.iter() {
-        let Some((root, offset)) = root(&parents, child) else {
+        let Some((root, from)) = root(&parents, child) else {
             continue;
         };
         // The root has no parent, so this loop never writes it.
-        let Some(&Transform { position }) = transforms.get(root) else {
+        let Some(&at) = transforms.get(root) else {
             continue;
         };
         if let Some(transform) = transforms.get_mut(child) {
-            transform.position = position + offset;
+            *transform = from.place(at);
         }
     }
 }
@@ -179,46 +186,102 @@ pub(crate) fn animate(world: &World, _frame: &Frame) {
 
 /// `nadir::extract_sprites`, first in the frame's `Extract` stage: draws
 /// every entity with a [`Sprite`] and a [`Transform`], the frame's `alpha`
-/// of the way from its [`PrevTransform`]. A child is drawn where its
-/// parent is drawn, plus its offset.
+/// of the way from its [`PrevTransform`], turned by its rotation plus the
+/// sprite's own. A child is drawn where its parent is drawn, by its offset
+/// and rotation ([`drawn`]).
 pub(crate) fn extract_sprites(world: &World, frame: &Frame) {
     let sprites = world.read::<Sprite>();
     let transforms = world.read::<Transform>();
     let previous = world.read::<PrevTransform>();
     let parents = world.read::<Parent>();
     let mut out = world.resource_mut::<RenderFrame>();
-    let drawn_at = |entity| {
-        let current = transforms.get(entity)?.position;
-        Some(previous.get(entity).map_or(current, |previous| {
-            previous.0.position.lerp(current, frame.alpha)
-        }))
-    };
     for (entity, sprite) in sprites.iter() {
-        let parented = if parents.contains(entity) {
-            root(&parents, entity).and_then(|(root, offset)| Some(drawn_at(root)? + offset))
-        } else {
-            None
-        };
-        if let Some(position) = parented.or_else(|| drawn_at(entity)) {
-            out.sprites.push(sprite.draw(position));
+        if let Some(place) = drawn(&transforms, &previous, &parents, entity, frame.alpha) {
+            let mut draw = sprite.draw(place.position);
+            draw.rotation += place.rotation;
+            out.sprites.push(draw);
+        }
+    }
+}
+
+/// Where `entity` is drawn, and how far turned, in a frame `alpha` of the
+/// way from the last tick to the next: [`between`] its [`PrevTransform`]
+/// and its [`Transform`], or, for a child, where its root is drawn, by the
+/// offsets and rotations of its chain of parents ([`root`]). A child whose
+/// chain cannot be followed, or whose root has no `Transform`, is drawn by
+/// its own. `None` for an entity with neither. The inspector's outline,
+/// under `dev`, places a sprite by it.
+pub(crate) fn drawn(
+    transforms: &SparseSet<Transform>,
+    previous: &SparseSet<PrevTransform>,
+    parents: &SparseSet<Parent>,
+    entity: Entity,
+    alpha: f32,
+) -> Option<Transform> {
+    let own = |entity| {
+        let current = *transforms.get(entity)?;
+        Some(
+            previous
+                .get(entity)
+                .map_or(current, |previous| between(previous.0, current, alpha)),
+        )
+    };
+    let parented = if parents.contains(entity) {
+        root(parents, entity).and_then(|(root, from)| Some(from.place(own(root)?)))
+    } else {
+        None
+    };
+    parented.or_else(|| own(entity))
+}
+
+/// `alpha` of the way from `from` to `to`: the position along the line,
+/// and the angle the short way round, `from + angle_delta(from, to) ×
+/// alpha`, so that a turn across ±π does not spin the long way.
+fn between(from: Transform, to: Transform, alpha: f32) -> Transform {
+    Transform {
+        position: from.position.lerp(to.position, alpha),
+        rotation: from.rotation + angle_delta(from.rotation, to.rotation) * alpha,
+    }
+}
+
+/// Where a child is from the entity its chain of parents ends at, its
+/// root: an offset in the root's frame, which turns with the root, and a
+/// rotation added to the root's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct FromRoot {
+    offset: Vec2,
+    rotation: f32,
+}
+
+impl FromRoot {
+    /// Where the child is, and how far it is turned, when its root is at
+    /// `root`.
+    pub(crate) fn place(self, root: Transform) -> Transform {
+        Transform {
+            position: root.position + self.offset.rotate(root.rotation),
+            rotation: root.rotation + self.rotation,
         }
     }
 }
 
 /// The entity that `child` goes with, the first up its chain of parents
-/// that has none, and the sum of the offsets on the way. `None`, after a
-/// warning the first time, if the chain is longer than [`MOST_PARENTS`]
-/// or loops. The inspector's outline, under `dev`, places a parented
-/// sprite by it, as this does.
-pub(crate) fn root(parents: &SparseSet<Parent>, child: Entity) -> Option<(Entity, Vec2)> {
+/// that has none, and where the child is from it. `None`, after a warning
+/// the first time, if the chain is longer than [`MOST_PARENTS`] or loops.
+pub(crate) fn root(parents: &SparseSet<Parent>, child: Entity) -> Option<(Entity, FromRoot)> {
     let mut at = child;
-    let mut offset = Vec2::ZERO;
+    let mut from = FromRoot::default();
     for _ in 0..=MOST_PARENTS {
         let Some(parent) = parents.get(at) else {
-            return Some((at, offset));
+            return Some((at, from));
         };
         at = parent.entity;
-        offset += parent.offset;
+        // Where the child was from the last entity, it now is from that
+        // entity's parent: turned by the step's rotation, then moved by
+        // its offset.
+        from = FromRoot {
+            offset: parent.offset + from.offset.rotate(parent.rotation),
+            rotation: parent.rotation + from.rotation,
+        };
     }
     if !WARNED_OF_CHAIN.swap(true, Ordering::Relaxed) {
         warn!(
@@ -233,6 +296,8 @@ pub(crate) fn root(parents: &SparseSet<Parent>, child: Entity) -> Option<(Entity
 mod tests {
     use std::num::NonZeroU32;
     use std::time::Duration;
+
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
     use nadir_assets::Handle;
     use nadir_collision::{LayerMask, Shape, TileGrid};
@@ -277,6 +342,27 @@ mod tests {
             .get(entity)
             .expect("it has a Transform")
             .position
+    }
+
+    fn rotation(app: &App, entity: Entity) -> f32 {
+        app.world()
+            .read::<Transform>()
+            .get(entity)
+            .expect("it has a Transform")
+            .rotation
+    }
+
+    /// A `Transform` at (`x`, `y`), turned by `rotation`.
+    fn turned(x: f32, y: f32, rotation: f32) -> Transform {
+        Transform {
+            position: Vec2::new(x, y),
+            rotation,
+        }
+    }
+
+    #[track_caller]
+    fn assert_turned(found: f32, expected: f32) {
+        assert!((found - expected).abs() < 1e-5, "{found}, not {expected}");
     }
 
     #[track_caller]
@@ -473,6 +559,7 @@ mod tests {
             world.spawn().with(at(20.0, 0.0)).with(child).with(Parent {
                 entity: parent,
                 offset: Vec2::new(20.0, 0.0),
+                rotation: 0.0,
             });
             app.update(TICK, &[]);
             position(&app, parent).x
@@ -618,6 +705,7 @@ mod tests {
             .with(Parent {
                 entity: parent,
                 offset: Vec2::new(20.0, 0.0),
+                rotation: 0.0,
             })
             .id();
         app.update(TICK, &[]);
@@ -646,10 +734,12 @@ mod tests {
             let to_hand = Parent {
                 entity: root,
                 offset: Vec2::new(5.0, 0.0),
+                rotation: 0.0,
             };
             let to_sword = Parent {
                 entity: hand,
                 offset: Vec2::new(0.0, 3.0),
+                rotation: 0.0,
             };
             {
                 let mut parents = world.write::<Parent>();
@@ -681,6 +771,7 @@ mod tests {
             let to = |entity| Parent {
                 entity,
                 offset: Vec2::ONE,
+                rotation: 0.0,
             };
             parents.insert(a, to(b));
             parents.insert(b, to(a));
@@ -705,6 +796,7 @@ mod tests {
                     Parent {
                         entity: above,
                         offset: Vec2::new(1.0, 0.0),
+                        rotation: 0.0,
                     },
                 );
                 above = child;
@@ -716,20 +808,94 @@ mod tests {
         assert_eq!(chain(9), 0.0, "too long: left where it was");
     }
 
+    #[test]
+    fn a_child_of_a_parent_turned_a_quarter_turn_sits_below_it_turned_too() {
+        let mut app = app();
+        let world = app.world_mut();
+        let parent = world.spawn().with(turned(0.0, 0.0, FRAC_PI_2)).id();
+        let child = world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(Parent {
+                entity: parent,
+                offset: Vec2::new(10.0, 0.0),
+                rotation: 0.25,
+            })
+            .id();
+        app.update(TICK, &[]);
+        // +Y is down, and a positive rotation clockwise: (10, 0) turns to
+        // (0, 10), below the parent.
+        assert_near(position(&app, child), Vec2::new(0.0, 10.0));
+        assert_eq!(rotation(&app, child), FRAC_PI_2 + 0.25);
+        assert_eq!(rotation(&app, parent), FRAC_PI_2, "the parent stays");
+    }
+
+    #[test]
+    fn a_chain_of_three_parents_turns_each_offset_by_the_rotations_above_it() {
+        // In every order the parents could be stored in.
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let mut app = app();
+            let world = app.world_mut();
+            // Moved to (101, 50) by the tick, before the parents' offsets.
+            let root = world
+                .spawn()
+                .with(turned(100.0, 50.0, FRAC_PI_2))
+                .with(per_tick(1.0))
+                .id();
+            let [a, b, c] = [(); 3].map(|()| world.spawn().with(at(0.0, 0.0)).id());
+            let links = [
+                (a, root, Vec2::new(10.0, 0.0), FRAC_PI_2),
+                (b, a, Vec2::new(5.0, 0.0), -FRAC_PI_2),
+                (c, b, Vec2::new(0.0, 2.0), 0.0),
+            ];
+            {
+                let mut parents = world.write::<Parent>();
+                for index in order {
+                    let (child, entity, offset, rotation) = links[index];
+                    parents.insert(
+                        child,
+                        Parent {
+                            entity,
+                            offset,
+                            rotation,
+                        },
+                    );
+                }
+            }
+            app.update(TICK, &[]);
+            // a: (10, 0) turned a quarter, from (101, 50), turned a half;
+            // b: (5, 0) turned a half, from a, turned a quarter; c: (0, 2)
+            // turned a quarter, from b.
+            assert_near(position(&app, a), Vec2::new(101.0, 60.0));
+            assert_turned(rotation(&app, a), PI);
+            assert_near(position(&app, b), Vec2::new(96.0, 60.0));
+            assert_turned(rotation(&app, b), FRAC_PI_2);
+            assert_near(position(&app, c), Vec2::new(94.0, 60.0));
+            assert_turned(rotation(&app, c), FRAC_PI_2);
+        }
+    }
+
     // -- interpolation and drawing ----------------------------------------------
 
-    /// Where each frame drew its sprites, in order.
+    /// Where each frame drew its sprites, in order, and how far turned.
     #[derive(Default)]
-    struct Drawn(Vec<Vec<Vec2>>);
+    struct Drawn(Vec<Vec<(Vec2, f32)>>);
 
     fn record_drawn(world: &World, _: &Frame) {
-        let positions = world
+        let places = world
             .resource::<RenderFrame>()
             .sprites
             .iter()
-            .map(|sprite| sprite.position)
+            .map(|sprite| (sprite.position, sprite.rotation))
             .collect();
-        world.resource_mut::<Drawn>().0.push(positions);
+        world.resource_mut::<Drawn>().0.push(places);
     }
 
     fn drawing_app() -> App {
@@ -741,12 +907,43 @@ mod tests {
     }
 
     fn last_drawn(app: &App) -> Vec<Vec2> {
+        last_places(app).into_iter().map(|(at, _)| at).collect()
+    }
+
+    /// How far the last frame turned its sprites, in order.
+    fn last_turns(app: &App) -> Vec<f32> {
+        last_places(app).into_iter().map(|(_, turn)| turn).collect()
+    }
+
+    fn last_places(app: &App) -> Vec<(Vec2, f32)> {
         app.world()
             .resource::<Drawn>()
             .0
             .last()
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The angle the test's system `turn_to` turns every entity without a
+    /// parent to, in each tick.
+    struct TurnTo(f32);
+
+    fn turn_to(world: &World, _: &Tick) {
+        let to = world.resource::<TurnTo>().0;
+        let parents = world.read::<Parent>();
+        for (entity, transform) in world.write::<Transform>().iter_mut() {
+            if !parents.contains(entity) {
+                transform.rotation = to;
+            }
+        }
+    }
+
+    fn turning_app(to: f32) -> App {
+        drawing_app().insert_resource(TurnTo(to)).add_fixed_system(
+            FixedStage::Gameplay,
+            "turn_to",
+            turn_to,
+        )
     }
 
     #[test]
@@ -809,6 +1006,7 @@ mod tests {
                 world.spawn().with(at(0.0, 0.0)).with(sprite).with(Parent {
                     entity: root,
                     offset: Vec2::ZERO,
+                    rotation: 0.0,
                 });
             }
             // Frames up to and past tick 1.
@@ -841,6 +1039,7 @@ mod tests {
             .with(Parent {
                 entity: parent,
                 offset: Vec2::new(0.0, -10.0),
+                rotation: 0.0,
             });
         // Before any tick has placed the child.
         app.update(5 * MS, &[]);
@@ -863,6 +1062,7 @@ mod tests {
             .with(Parent {
                 entity: root,
                 offset: Vec2::new(0.0, -10.0),
+                rotation: 0.0,
             });
         app.update(TICK, &[]);
         app.update(TICK, &[]);
@@ -870,6 +1070,87 @@ mod tests {
         app.update(5 * MS, &[]);
         assert_near(last_drawn(&app)[0], Vec2::new(7.8, -10.0));
         assert!(app.world().read::<PrevTransform>().contains(root));
+    }
+
+    #[test]
+    fn a_turn_across_half_a_turn_is_drawn_the_short_way_round() {
+        // From just short of +π to just past it, and back: 0.28 radians
+        // each way, not 6.
+        let short = TAU - 6.0;
+        for (from, to, way) in [(3.0, -3.0, short), (-3.0, 3.0, -short)] {
+            let mut app = turning_app(to);
+            app.world_mut()
+                .spawn()
+                .with(turned(0.0, 0.0, from))
+                .with(Sprite::new(texture(), Vec2::ONE));
+            // No tick yet: drawn as it is.
+            app.update(5 * MS, &[]);
+            assert_eq!(last_turns(&app), [from]);
+            // One tick, and 0.3 of the next: 0.3 of the short way.
+            app.update(TICK, &[]);
+            assert_turned(last_turns(&app)[0], from + way * 0.3);
+            assert_eq!(
+                app.world()
+                    .read::<PrevTransform>()
+                    .iter()
+                    .next()
+                    .map(|(_, it)| it.0),
+                Some(turned(0.0, 0.0, from)),
+                "it remembers the angle"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sprite_is_drawn_turned_by_its_entity_and_by_its_own_rotation() {
+        let mut app = drawing_app();
+        let world = app.world_mut();
+        let mut sprite = Sprite::new(texture(), Vec2::ONE);
+        sprite.rotation = 0.5;
+        let ship = world.spawn().with(turned(0.0, 0.0, 1.0)).with(sprite).id();
+        let mut turret = Sprite::new(texture(), Vec2::ONE);
+        turret.rotation = 0.25;
+        world.spawn().with(at(0.0, 0.0)).with(turret).with(Parent {
+            entity: ship,
+            offset: Vec2::new(4.0, 0.0),
+            rotation: 0.125,
+        });
+        app.update(TICK, &[]);
+        let turns = last_turns(&app);
+        assert_turned(turns[0], 1.0 + 0.5);
+        assert_turned(turns[1], 1.0 + 0.125 + 0.25);
+        // The turret's offset turns with the ship, not with the ship's
+        // sprite.
+        assert_near(last_drawn(&app)[1], Vec2::new(4.0, 0.0).rotate(1.0));
+    }
+
+    #[test]
+    fn a_child_is_drawn_turned_with_its_parent_between_ticks() {
+        let mut app = turning_app(FRAC_PI_2);
+        let world = app.world_mut();
+        let root = world.spawn().with(at(0.0, 0.0)).id();
+        world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(Sprite::new(texture(), Vec2::ONE))
+            .with(Parent {
+                entity: root,
+                offset: Vec2::new(10.0, 0.0),
+                rotation: 0.0,
+            });
+        app.update(5 * MS, &[]);
+        app.update(TICK, &[]);
+        // The tick turned the root a quarter turn, and the child to (0, 10);
+        // 0.3 of the way there, the child is drawn on the arc between.
+        let angle = FRAC_PI_2 * 0.3;
+        assert_near(
+            last_drawn(&app)[0],
+            Vec2::new(angle.cos(), angle.sin()) * 10.0,
+        );
+        assert_turned(last_turns(&app)[0], angle);
+        assert_near(position(&app, root), Vec2::ZERO);
+        let child = app.world().read::<Parent>().entities()[0];
+        assert_near(position(&app, child), Vec2::new(0.0, 10.0));
     }
 
     // -- animation ----------------------------------------------------------------

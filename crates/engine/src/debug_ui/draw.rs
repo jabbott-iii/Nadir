@@ -146,16 +146,6 @@ impl Overlays {
             let transforms = world.read::<Transform>();
             let previous = world.read::<PrevTransform>();
             let parents = world.read::<Parent>();
-            // Where the frame draws an entity: `alpha` of the way from the
-            // last tick's place, as `nadir::extract_sprites` does.
-            let drawn_at = |entity| {
-                let current = transforms.get(entity)?.position;
-                Some(
-                    previous
-                        .get(entity)
-                        .map_or(current, |last| last.0.position.lerp(current, alpha)),
-                )
-            };
             for (entity, collider) in world.read::<Collider>().iter() {
                 let collider = collider.0;
                 let (on, color) = match collider.kind {
@@ -165,15 +155,13 @@ impl Overlays {
                 if !on || !transforms.contains(entity) {
                     continue;
                 }
-                // A child where its root is drawn, with its offset, as its
-                // sprite would be: its own place is the root's at the tick.
-                let parented = if parents.contains(entity) {
-                    crate::glue::root(&parents, entity)
-                        .and_then(|(root, offset)| Some(drawn_at(root)? + offset))
-                } else {
-                    None
-                };
-                let Some(at) = parented.or_else(|| drawn_at(entity)) else {
+                // Where the frame draws the entity, `alpha` of the way from
+                // the last tick's place, as `nadir::extract_sprites` does: a
+                // child where its root is drawn, by its offset, as its
+                // sprite would be, since its own place is the root's at the
+                // tick. The box does not turn, as the collider does not.
+                let place = crate::glue::drawn(&transforms, &previous, &parents, entity, alpha);
+                let Some(at) = place.map(|place| place.position) else {
                     continue;
                 };
                 if !touches(collider.bounds(at), view) {

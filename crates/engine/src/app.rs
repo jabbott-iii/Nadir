@@ -548,7 +548,8 @@ impl EngineCore {
 ///   moves every entity with a [`Velocity`], sliding the ones with a
 ///   [`Collider`];
 /// - `nadir::parent_offsets` (tick `PostMovement`): puts each entity with
-///   a [`Parent`] where its parent is, plus its offset;
+///   a [`Parent`] where its parent is, plus its offset turned by the
+///   parent's rotation, and turns it with its parent;
 /// - `nadir::triggers` (tick `PostMovement`): sends [`TriggerEnter`] and
 ///   [`TriggerExit`];
 /// - `nadir::navigation` (tick `PostMovement`): forgets the paths of
@@ -563,7 +564,8 @@ impl EngineCore {
 ///   its entity, sends the track of the [`MusicArea`] the listener is in,
 ///   and calls [`Audio::update`](nadir_audio::Audio::update);
 /// - `nadir::extract_sprites` (frame `Extract`): draws every [`Sprite`]
-///   into the [`RenderFrame`], between the last two ticks;
+///   into the [`RenderFrame`], between the last two ticks, turned by its
+///   entity's rotation and its own;
 /// - `nadir::extract_level` (frame `Extract`): draws the tile layers of the
 ///   [`CurrentLevel`], with its background as the clear color.
 ///
@@ -3361,6 +3363,62 @@ mod tests {
         let allocated = nadir_platform::thread_alloc_counts().since(start);
         assert_eq!(app.world().resource::<TickStats>().ticks, 15);
         assert_eq!(allocated, nadir_platform::AllocCounts::default());
+    }
+
+    /// A hitch's frame of 15 ticks of a turning ship, with a turned turret
+    /// and a gun on the turret, all drawn, allocates nothing (M14.1).
+    #[cfg(feature = "dev")]
+    #[test]
+    fn a_frame_of_ticks_of_turning_parents_allocates_nothing() {
+        fn spin(world: &World, _: &Tick) {
+            let parents = world.read::<Parent>();
+            for (entity, transform) in world.write::<Transform>().iter_mut() {
+                if !parents.contains(entity) {
+                    transform.rotation += 0.1;
+                }
+            }
+        }
+        let mut app = app().add_fixed_system(FixedStage::Gameplay, "spin", spin);
+        let world = app.world_mut();
+        let ship = world
+            .spawn()
+            .with(Transform::at(Vec2::ZERO))
+            .with(Velocity(Vec2::ONE))
+            .with(Sprite::new(texture(), Vec2::ONE))
+            .id();
+        let turret = world
+            .spawn()
+            .with(Transform::default())
+            .with(Sprite::new(texture(), Vec2::ONE))
+            .with(Parent {
+                entity: ship,
+                offset: Vec2::new(8.0, 0.0),
+                rotation: 0.5,
+            })
+            .id();
+        let gun = world
+            .spawn()
+            .with(Transform::default())
+            .with(Sprite::new(texture(), Vec2::ONE))
+            .with(Parent {
+                entity: turret,
+                offset: Vec2::new(4.0, 0.0),
+                rotation: -0.25,
+            })
+            .id();
+        for _ in 0..5 {
+            app.update(TICK, &[]);
+        }
+        let start = nadir_platform::thread_alloc_counts();
+        app.update(Duration::from_secs(1), &[]);
+        let allocated = nadir_platform::thread_alloc_counts().since(start);
+        assert_eq!(app.world().resource::<TickStats>().ticks, 15);
+        assert_eq!(allocated, nadir_platform::AllocCounts::default());
+        // They turned: 20 ticks of 0.1, and the gun 0.25 less.
+        let transforms = app.world().read::<Transform>();
+        let turn = |entity| transforms.get(entity).map(|it| it.rotation);
+        assert!((turn(ship).expect("turned") - 2.0).abs() < 1e-4);
+        assert!((turn(gun).expect("turned") - 2.25).abs() < 1e-4);
     }
 
     /// [`App::offscreen`]: frames drawn with no window, for recordings

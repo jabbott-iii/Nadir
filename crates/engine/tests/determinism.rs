@@ -18,18 +18,21 @@
 //! whatever the frames.
 //!
 //! The game: a player steered by a `Move` action and dashing on `Dash`, 200
-//! walkers on a walled grid of tiles that turn now and then, a tenth of
-//! them triggers, and pickups that drop near the player and score when
-//! entered. Every random number comes from one seeded [`Pcg32`], at setup
-//! and then in fixed systems, in a fixed order.
+//! walkers on a walled grid of tiles that change course now and then and
+//! spin as they go, a tenth of them triggers, and pickups that drop near
+//! the player and score when entered. Every tenth walker carries a flag that
+//! turns with it and swings ([`Parent`]), and the first flag a pennant on
+//! it. Every random number comes from one seeded [`Pcg32`], at setup and
+//! then in fixed systems, in a fixed order.
 //!
 //! The game's own systems use `+`, `-`, `*`, `/` and casts to integers; the
 //! engine's tick systems add `sqrt`, `floor`, `ceil`, `abs`, `min`, `max`
-//! and `clamp`. All of them round exactly alike on every system, but a
-//! zero's sign or a NaN's bits from `min`, `max` or `clamp` may differ. The
-//! hash ignores them, so one `hashes.txt` serves Linux, Windows and macOS
-//! unless one changes a later value, which CI's runs on all three would
-//! show (ADR-0025).
+//! and `clamp`, and nadir-core's `sin_cos`, built from them, to turn the
+//! flags' offsets (ADR-0106). All of them round exactly alike on every
+//! system, but a zero's sign or a NaN's bits from `min`, `max` or `clamp`
+//! may differ. The hash ignores them, so one `hashes.txt` serves Linux,
+//! Windows and macOS unless one changes a later value, which CI's runs on
+//! all three would show (ADR-0025).
 //!
 //! The fixtures come from a live run of a scripted input, in frames of
 //! mixed lengths, which records its replay. To write them anew:
@@ -296,6 +299,26 @@ fn turn(world: &World, tick: &Tick) {
     }
 }
 
+/// Spins each walker by an angle of its own each tick, one way, the other
+/// or not at all, by up to 90 radians over the run: on past ±π, so that
+/// the flags' offsets turn by every angle, and large ones.
+fn spin(world: &World, _: &Tick) {
+    let walkers = world.read::<Walker>();
+    let mut transforms = world.write::<Transform>();
+    for (walker, &Walker(index)) in walkers.iter() {
+        if let Some(transform) = transforms.get_mut(walker) {
+            transform.rotation += (index % 7) as f32 * 0.05 - 0.15;
+        }
+    }
+}
+
+/// Swings each flag on its walker, and the pennant on its flag.
+fn swing(world: &World, _: &Tick) {
+    for (_, parent) in world.write::<Parent>().iter_mut() {
+        parent.rotation += 0.04;
+    }
+}
+
 /// Every 30 ticks, drops a pickup a tile or none from the player each
 /// way, but not on it, on a tile that is not solid.
 fn drop_pickups(world: &World, tick: &Tick) {
@@ -410,6 +433,8 @@ fn game(reversed: bool) -> App {
         .add_fixed_system(FixedStage::Input, "record", record)
         .add_fixed_system(FixedStage::Gameplay, "steer", steer)
         .add_fixed_system(FixedStage::Gameplay, "turn", turn)
+        .add_fixed_system(FixedStage::Gameplay, "spin", spin)
+        .add_fixed_system(FixedStage::Gameplay, "swing", swing)
         .add_fixed_system(FixedStage::Gameplay, "drop_pickups", drop_pickups)
         .add_fixed_system(FixedStage::PostMovement, "collect", collect);
 
@@ -460,6 +485,29 @@ fn game(reversed: bool) -> App {
                 .id()
         })
         .collect();
+    // Every tenth walker's flag, held out ahead of it and turned; the first
+    // flag's pennant, two parents from its walker. Neither collides.
+    let mut pennant = true;
+    for (&walker, &(index, feet, _)) in spawned.iter().zip(&walkers) {
+        if index % 10 != 5 {
+            continue;
+        }
+        let flag = Parent {
+            entity: walker,
+            offset: Vec2::new(6.0, -4.0),
+            rotation: 0.5,
+        };
+        let flag = world.spawn().with(Transform::at(feet)).with(flag).id();
+        if pennant {
+            let on_flag = Parent {
+                entity: flag,
+                offset: Vec2::new(0.0, -5.0),
+                rotation: -1.0,
+            };
+            world.spawn().with(Transform::at(feet)).with(on_flag);
+            pennant = false;
+        }
+    }
     // The colliders last, in the order asked: the order the walkers move
     // in. Every collider is on every layer, so walkers stop one another.
     let mut order: Vec<_> = spawned.iter().zip(&walkers).collect();

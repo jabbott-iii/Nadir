@@ -1181,7 +1181,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0025 — The facade plays replays a tick ahead in place of the live input; the world hash is FNV-1a of the reflected components; the determinism test runs a game of its own against one hash file for every system
 
-- **Status:** Accepted; ADR-0038 has the hash leave out what `nadir::animate` writes of every `Sprite`, through a context for a hash (M5.11)
+- **Status:** Accepted; ADR-0038 has the hash leave out what `nadir::animate` writes of every `Sprite`, through a context for a hash (M5.11); ADR-0106 lets tick systems turn by nadir-core's own `math::sin_cos`, the same bits on every system (M14.1)
 - **Date:** 2026-10-28
 - **Context:**
   - M4.7 asks for a headless run mode, input recording in the sandbox, a
@@ -10964,3 +10964,127 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     release and the studio on Lunaferra.
 - **Revisit when:** Lunaferra's crates.io release (ADR-0086) comes before
   M11.8 is done, or a game must ship with scripts in its first release.
+
+## ADR-0106 — Entities turn: `Transform` and `Parent` gain a rotation, `Sprite::rotation` is an offset from its entity's, and the tick turns by a `sin_cos` of nadir-core's own, the same bits on every system; saves stay at version 1
+
+- **Status:** Accepted: the user made the three choices below on
+  2026-12-11; the rest is the plan of M14.1, which the user approved that
+  day (ADR-0104).
+- **Date:** 2026-12-11
+- **Context:**
+  - M14.1 builds the space fleet study's G1 (`docs/space-fleet-games.md`):
+    `Transform { position, rotation }`, a `PrevTransform` that keeps the
+    angle, a `Parent` whose offset turns with its parent, and sprites drawn
+    turned. Its "Decide first" asked whether `Sprite::rotation` stays
+    absolute or becomes an offset from the entity's, and whether
+    `Transform` gets a scale.
+  - `nadir::parent_offsets` runs in the tick, and turning a child's offset
+    needs a sine and a cosine. ADR-0025 keeps one `hashes.txt` for Linux,
+    Windows and macOS by keeping the platform's `sin`, `cos` and `atan2`
+    out of tick systems: they call each system's math library, whose
+    results may differ in the last bit. The roadmap's plan did not say how
+    to turn offsets within that rule, so the user was asked on
+    2026-12-11.
+  - `Transform` and `Parent` are public in `nadir_engine`, which crates.io
+    gets, and both are saved. Reflection gives a member that a value
+    leaves out its default, and warns of a member its type does not have.
+- **Decision** (the user chose the first three on 2026-12-11):
+  - `Sprite::rotation` is an offset: a sprite is drawn turned by its
+    entity's rotation plus its own.
+  - `Transform` has no scale.
+  - nadir-core gains `math::sin_cos(angle: f32) -> (f32, f32)`, built in
+    `f64` from `+`, `-`, `*`, `/` and `floor` alone, which round alike on
+    every system, then rounded to `f32`: it takes away the nearest multiple
+    of π/2, by a π/2 split into a high part of 31 significant bits and the
+    rest (up to two more steps for angles past 2^22 × π/2), and sums the
+    Taylor series to the 13th and 14th powers. It is within one unit in the
+    last place for angles up to 2^22 × π/2 in size. `Vec2::rotate` turns by
+    it, and tick systems may use both; the platform's functions stay out
+    of them (ADR-0025).
+  - As M14.1 planned: `Transform { position, rotation }`, in radians,
+    clockwise on screen, never wrapped; `PrevTransform` keeps the angle,
+    and frames interpolate it the short way round, `prev +
+    angle_delta(prev, current) × alpha`. `Parent { entity, offset,
+    rotation }`: the offset is in the parent's frame, and the child's
+    rotation is its parent's plus its own, along chains of up to 8 steps,
+    as before. Frames draw a child where its root is drawn between ticks.
+  - Colliders do not turn: a box stays aligned with the axes, and a
+    collider's offset is not turned. M14.4 gives polygon colliders their
+    entity's rotation.
+  - Saves stay at version 1 of the format (`ksav::VERSION`). `Transform`
+    is saved as `{"position": [x, y], "rotation": r}` and `Parent` as
+    `{"entity": id, "offset": [x, y], "rotation": r}`; a value without a
+    `rotation`, as every save written before M14.1 has, gives 0. The file
+    and its payload keep their shape, and nothing needs migrating, so a
+    new version would change nothing that a reader does. An engine of
+    version 0.5.0 that reads a save written now warns of the unknown
+    member and loads it without its rotations. The engine's version 1
+    fixture, `crates/engine/tests/saves/v1.ksav`, which `Saves::save`
+    wrote at commit 8556768 before this change, loads with every rotation
+    0.
+  - The world hash covers the rotation, as it covers every reflected
+    member. The stored fixtures this changes, both in
+    `crates/engine/tests/determinism/`:
+    - `hashes.txt`, blessed twice. First with the test's game as it was:
+      the whole hash and the `Transform` column changed in all 601 rows,
+      as every `Transform` gained a member, and every other column stayed
+      the same, so the simulation's results had not changed. Then with
+      the game's walkers spinning and every tenth carrying a flag that
+      turns with it (21 entities with a `Parent`, a chain of two among
+      them), so that the stored hashes cover turning: `Transform` and
+      `Parent` changed, and `Collider` and `Pickup` from the first pickup
+      on, as the flags hold entity slots the pickups had; `Velocity`,
+      `Player`, `SaveId`, `Facing`, `Sprite`, `Animator`, `Score`,
+      `Dashing` and `Walker` did not.
+    - `replay.nrpl` is unchanged both times: the game's input is the same.
+  - The break in `nadir_engine`'s public API, which the 0.5 series allows
+    with this record: `Transform` and `Parent` each gain a public field,
+    so a struct literal of either stops compiling (`Transform::at` gives
+    rotation 0), and `Sprite::rotation` means an offset where it meant the
+    angle drawn. `Vec2::rotate` in nadir-core may give other last bits
+    than before on some systems; `math::sin_cos` is an addition.
+- **Consequences:**
+  - Good: a game keeps no heading of its own: children such as turrets
+    turn with their parent, and a turning entity is drawn turning smoothly
+    between ticks. A replay of turning entities hashes alike on every
+    system, which CI's runs of the determinism test on Linux, Windows and
+    macOS check, with `sin_cos`'s test of the bits of 16 angles. Old saves
+    load.
+  - Bad:
+    - Struct literals of `Transform` and `Parent` in games break.
+    - `sin_cos` took about 23 ns a call against 10 ns for the standard
+      library's, in a release build on an i7-11800H (a million calls, x86_64
+      Linux); an angle of 0 returns at once. Its `f64` inside is explicit,
+      as `core.md` asks of `f64` in hot paths.
+    - `Vec2::from_angle`, `Vec2::angle` and `Affine2`'s angles still call
+      the platform, so tick systems still may not use them; there is no
+      `atan2` of nadir-core's own.
+    - A sprite that must not turn with its entity, such as a shadow, needs
+      an entity of its own.
+    - Colliders don't turn until M14.4, and only polygons will.
+  - Follow-up: M14.2 to M14.4 turn polygons in the tick with `Vec2::rotate`;
+    M15.6's steering needs angles in the tick, so it turns by `sin_cos` and
+    finds headings without `atan2`, or adds one of nadir-core's own (notes
+    on those tasks). The inspector's outline of a sprite stays unturned.
+- **Alternatives considered:**
+  - `Sprite::rotation` absolute: each game copies the entity's angle into
+    its sprites, and loses the interpolation between ticks that G1 is for.
+  - A scale in `Transform`: neither study's games need one; it would reach
+    saves, the hash, the chains of parents (where a scale and a rotation
+    together can shear) and colliders.
+  - The platform's `sin` and `cos` in `nadir::parent_offsets`, narrowing
+    ADR-0025: a game whose parents turn would replay alike on one system
+    only, and the determinism test could not turn children against one
+    `hashes.txt`.
+  - A `sin_cos` in `f32` alone: within one unit in the last place takes
+    tuned polynomials and a three-part π/2; `f64` leaves a margin of about
+    10^6 over `f32`'s rounding with the plain Taylor series.
+  - Version 2 of the save format, with a migration that adds a rotation
+    of 0: the same result as reading a member left out, with a fixture and
+    a migration to keep.
+  - Turning colliders now: boxes would need to stay unturned for
+    move-and-slide anyway, and turned shapes are M14.2 to M14.4's polygons.
+- **Revisit when:** CI on Windows or macOS fails `sin_cos`'s test of bits
+  or the determinism test's hashes; a game needs a scale; or a profile
+  shows `nadir::parent_offsets` or `sin_cos` among a tick's costly
+  systems.

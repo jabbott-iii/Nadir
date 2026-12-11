@@ -235,12 +235,14 @@
 //!   iterate one (ADR-0025). [`hash::FxLikeHasher`]'s output may change
 //!   between versions of this crate: store [`hash::fnv1a64`] instead.
 //! - `+`, `-`, `*`, `/` and `sqrt` on `f32` round the same way on every
-//!   system. The functions that call `sin`, `cos` or `atan2`
-//!   ([`Vec2::from_angle`], [`Vec2::angle`], [`Vec2::rotate`],
-//!   [`Affine2::from_angle`], [`Affine2::from_scale_angle_translation`])
-//!   and the sRGB conversions, which call `powf`, may differ in the last
-//!   bit from one system to another. Nadir's own tick systems do not use
-//!   them, so that a replay hashes alike on every system (ADR-0025).
+//!   system, and so do [`math::sin_cos`], built from them, and
+//!   [`Vec2::rotate`], which turns by it (ADR-0106). The functions that
+//!   call the platform's `sin`, `cos` or `atan2` ([`Vec2::from_angle`],
+//!   [`Vec2::angle`], [`Affine2::from_angle`],
+//!   [`Affine2::from_scale_angle_translation`]) and the sRGB conversions,
+//!   which call `powf`, may differ in the last bit from one system to
+//!   another. Nadir's own tick systems do not use them, so that a replay
+//!   hashes alike on every system (ADR-0025).
 //!
 //! # Threads and allocation
 //!
