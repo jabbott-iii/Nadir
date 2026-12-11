@@ -13,9 +13,10 @@ coding agent. This section covers only what is specific to Claude Code.
 | `/add-ffi-binding <os> <api>` | Add OS bindings to `nadir-sys` and wrap them safely in `nadir-platform` or `nadir-gfx` |
 | `/record-decision <title>` | Append an ADR to `docs/decisions.md` |
 
-The rest come from [Doctrina](https://github.com/jabbott-iii/Doctrina)
-(commit `3afa240`), unchanged, and read the "Project details" of the rules
-below. Only you can start them:
+The rest come from [Doctrina](https://github.com/jabbott-iii/Doctrina),
+unchanged: the last three in the table from commit `d1320e9`, the others
+from `3afa240`. They read the "Project details" of the rules below. Only
+you can start them:
 
 | Skill | Use it to… |
 | :- | :- |
@@ -29,6 +30,9 @@ below. Only you can start them:
 | `/set-up-github [pieces]` | Write GitHub's files (CodeQL, Dependabot, `SECURITY.md`, templates); Nadir has most already |
 | `/build-language-packs [languages] [path]` | Translate user-facing text into nine languages; needs a localization system Nadir lacks |
 | `/build-course [description]` | Build a course; needs `teaching-materials.md`, which Nadir doesn't have |
+| `/add-roadmap-tasks [work \| backlog: <item> \| #<issue>]` | Plan new work as roadmap tasks or backlog items, with the specs, ADRs, and feature entries it changes; empty finds promised work that no task covers |
+| `/build-roadmap-and-docs [description \| piece]` | Build missing planning documents (overview, core documents, roadmap, ADRs, specs, feature list); Nadir has them all, so it reports that and stops |
+| `/apply-apache-license [pieces] [check]` | Check or update `LICENSE`, `NOTICE`, and the source headers; when it asks for the header's form, pick the full notice without an SPDX line, the only form `cargo xtask headers` accepts |
 
 **Rules** in `.claude/rules`. These four, from Doctrina, load in every
 session:
