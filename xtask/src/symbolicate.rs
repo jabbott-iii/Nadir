@@ -2301,10 +2301,18 @@ NADIR-SYMBOLICATE-END
     /// The lines of `out`, the report `text` symbolicated, are the report's
     /// with what was found added; and the frame of the function that
     /// captured the backtrace is followed by `function`, as the tool names
-    /// it, and this file.
-    fn assert_found_this_test(text: &str, found: usize, out: &[u8], function: &str) {
+    /// it, and this file. `why` is called only when nothing was found or
+    /// the frame lacks its file, and adds what the tool says of the frame
+    /// to the failure's message.
+    fn assert_found_this_test(
+        text: &str,
+        found: usize,
+        out: &[u8],
+        function: &str,
+        why: &dyn Fn() -> String,
+    ) {
         let out = String::from_utf8(out.to_vec()).expect("UTF-8");
-        assert!(found > 0, "{out}");
+        assert!(found > 0, "{out}\n{}", why());
         // Lines indented by `INDENT` alone were added, where std indents its
         // frames' files further.
         let added = |line: &str| {
@@ -2323,8 +2331,41 @@ NADIR-SYMBOLICATE-END
         let found = lines.get(frame + 1).expect("a line below the frame");
         assert!(
             added(found) && found.contains(function) && found.contains("symbolicate.rs:"),
-            "{found}"
+            "{found}\n{}",
+            why()
         );
+    }
+
+    /// What cdb says of the frame of [`report_of_this_test`] in `report`,
+    /// and of `program`'s symbols, for a failure's message: its symbol
+    /// options (`.symopt`, where `SYMOPT_LOAD_LINES` is `0x10`), how it
+    /// loaded the program's symbols (`!lmi`, whose load report says
+    /// whether it has their lines), and all that `ln` prints of the frame.
+    fn what_cdb_says_of_this_test(
+        run: &Cdb<'_>,
+        program: &Path,
+        image: Image,
+        text: &str,
+        report: &Report,
+    ) -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        let Some(address) = report
+            .offsets()
+            .into_iter()
+            .find(|&(line, _)| {
+                lines
+                    .get(line)
+                    .is_some_and(|line| line.contains("report_of_this_test"))
+            })
+            .and_then(|(_, offset)| image.base.checked_add(offset))
+        else {
+            return "the report has no frame of the test to ask cdb about".to_string();
+        };
+        let script = format!(".symopt\n!lmi {:#x}\nln {address:#x}\nq\n", image.base);
+        match run.run(program, &script) {
+            Ok(printed) => format!("what cdb says of the frame:\n{printed}"),
+            Err(why) => format!("cdb could not be asked about the frame: {why}"),
+        }
     }
 
     /// The test program is read as a crash report's program: on Linux with
@@ -2359,6 +2400,7 @@ NADIR-SYMBOLICATE-END
                     found,
                     &out,
                     "symbolicate::tests::report_of_this_test+0x",
+                    &|| what_cdb_says_of_this_test(&run, &exe, image, &text, &report),
                 );
                 fs::remove_dir_all(&work).expect("remove the test folder");
             }
@@ -2380,6 +2422,7 @@ NADIR-SYMBOLICATE-END
                     found,
                     &out,
                     "symbolicate::tests::report_of_this_test at ",
+                    &String::new,
                 );
             }
         }
