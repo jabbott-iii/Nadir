@@ -65,14 +65,21 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// Makes a FIFO at `path` with the `mkfifo` command, where the system
-    /// has it (Linux and macOS), and says whether it did; where it has not
-    /// (Windows), there is nothing to check.
+    /// Makes a FIFO at `path` with the `mkfifo` command, and says whether
+    /// one is there now: something that is not a regular file, a folder or
+    /// a link. Linux and macOS have the command. Windows has no FIFOs in its
+    /// file system, so there is nothing to check there: Git for Windows'
+    /// `mkfifo`, which may be on the `PATH`, succeeds but writes a shortcut
+    /// file, `<path>.lnk`, and leaves nothing at `path`.
     pub(crate) fn make_fifo(path: &Path) -> bool {
         Command::new("mkfifo")
             .arg(path)
             .status()
             .is_ok_and(|status| status.success())
+            && fs::symlink_metadata(path).is_ok_and(|metadata| {
+                let kind = metadata.file_type();
+                !kind.is_file() && !kind.is_dir() && !kind.is_symlink()
+            })
     }
 
     /// What `read` returns, run on a thread of its own, if it returns within

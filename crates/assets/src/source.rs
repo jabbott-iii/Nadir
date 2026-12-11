@@ -305,6 +305,23 @@ mod tests {
         AssetPath::new(path).expect("an asset path")
     }
 
+    /// Makes a FIFO at `path` with the `mkfifo` command, and says whether
+    /// one is there now: something that is not a regular file, a directory
+    /// or a link. Linux and macOS have the command. Windows has no FIFOs in
+    /// its file system, so there is nothing to check there: Git for
+    /// Windows' `mkfifo`, which may be on the `PATH`, succeeds but writes a
+    /// shortcut file, `<path>.lnk`, and leaves nothing at `path`.
+    fn make_fifo(path: &Path) -> bool {
+        Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .is_ok_and(|status| status.success())
+            && fs::symlink_metadata(path).is_ok_and(|metadata| {
+                let kind = metadata.file_type();
+                !kind.is_file() && !kind.is_dir() && !kind.is_symlink()
+            })
+    }
+
     #[test]
     fn a_loose_source_reads_files_below_its_root() {
         let dir = root("read");
@@ -336,18 +353,13 @@ mod tests {
     }
 
     /// A FIFO in a file's place is refused before it is opened: opening one
-    /// for reading waits until a program opens it for writing. `mkfifo`
-    /// makes it where the system has the command (Linux and macOS); where
-    /// it has not (Windows), there is nothing to check.
+    /// for reading waits until a program opens it for writing. `make_fifo`
+    /// makes it on Linux and macOS; on Windows, there is nothing to check.
     #[test]
     fn a_loose_source_refuses_a_fifo_without_waiting_for_a_writer() {
         let dir = root("fifo");
         let fifo = dir.join("notes/pipe.txt");
-        let made = Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .is_ok_and(|status| status.success());
-        if made {
+        if make_fifo(&fifo) {
             let source = LooseSource::new(&dir);
             let (send, receive) = mpsc::channel();
             thread::spawn(move || {
@@ -589,11 +601,7 @@ mod tests {
     fn a_fifo_in_the_pack_s_place_is_refused_without_waiting_for_a_writer() {
         let dir = root("pack_fifo");
         let fifo = dir.join(PackSource::FILE_NAME);
-        let made = Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .is_ok_and(|status| status.success());
-        if made {
+        if make_fifo(&fifo) {
             let (send, receive) = mpsc::channel();
             let opened = fifo.clone();
             thread::spawn(move || {

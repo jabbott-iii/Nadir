@@ -222,13 +222,21 @@ fn files_no_pipeline_cooks_are_listed_and_nothing_fails_for_them() {
     );
 }
 
-/// Makes a FIFO (a named pipe) at `path` with `mkfifo`, where the system
-/// has the command (Linux and macOS); false where it has not (Windows).
+/// Makes a FIFO (a named pipe) at `path` with `mkfifo`, and says whether
+/// one is there now: something that is not a regular file, a folder or a
+/// link. Linux and macOS have the command. Windows has no FIFOs in its file
+/// system, so there is nothing to check there: Git for Windows' `mkfifo`,
+/// which may be on the `PATH`, succeeds but writes a shortcut file,
+/// `<path>.lnk`, and leaves nothing at `path`.
 fn fifo(path: &Path) -> bool {
     Command::new("mkfifo")
         .arg(path)
         .status()
         .is_ok_and(|status| status.success())
+        && fs::symlink_metadata(path).is_ok_and(|metadata| {
+            let kind = metadata.file_type();
+            !kind.is_file() && !kind.is_dir() && !kind.is_symlink()
+        })
 }
 
 /// What `run` gives, run on a thread of its own, or a failed test if it
