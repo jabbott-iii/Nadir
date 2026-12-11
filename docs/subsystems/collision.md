@@ -289,6 +289,104 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
   with the props' cells solid, as the sandbox does. An agent wider than a
   cell does not fit every path A* finds.
 
+## Polygons
+
+Not built: M14.2, M14.3 and M14.4 will build them (ADR-0104). The
+reasoning is in `docs/space-fleet-games.md`, G2. Boxes and circles stay
+as they are, and boxes stay axis-aligned when their entity turns (M14.1):
+movement keeps using them, and polygons are for exact hits, as a hull's
+outline with a circle round it for the first, cheap test.
+
+```rust
+// Planned, not built.
+pub enum Shape { Aabb { half: Vec2 }, Circle { radius: f32 }, Polygon(ConvexPolygon) }
+pub struct ConvexPolygon { len: u8, points: [Vec2; 16] } // local space, fixed size
+impl ConvexPolygon {
+    pub fn new(points: &[Vec2]) -> Result<Self, ShapeError>;
+}
+```
+
+- `ConvexPolygon::new` will refuse fewer than 3 points, more than the
+  limit (16 proposed, M14.2 decides), a shape that isn't convex, and one
+  with no area, each with its own `ShapeError`.
+- A collider will have a rotation, which the facade gives from its
+  entity's `Transform`. At each rebuild the hash will store the box round
+  each turned polygon, turned once into a reused buffer, not once per
+  query (M14.2).
+- Overlap queries will use the separating axis test: two convex shapes
+  don't overlap exactly when a line along one of their edges' normals
+  separates them (M14.2).
+- `segment` and the sweeps will hit a polygon by casting against its
+  edges, and a circle against the polygon grown by the circle's radius
+  (its edges moved out, with circles at its corners); a hit will report
+  `t`, the point, the normal and the edge (M14.3).
+- Polygons will stop the boxes and circles that `move_and_slide` moves.
+  A polygon that moves while it turns isn't swept as it turns (M14.3).
+- In the facade, a concave outline will be several convex parts on one
+  entity, each its own collider with the entity's id and a part number,
+  and a hit will name both (M14.4).
+- The same `EPSILON`, the same order of results (by index, then part),
+  and the same bounds on rounding far from the origin as the other
+  shapes.
+
+## Steering
+
+Not built: M15.6 will build it (ADR-0104), from
+`docs/space-fleet-games.md`, G7. Agents follow paths and flow fields and
+slide along what they meet, but nothing makes moving agents keep clear of
+each other.
+
+- Pure functions over the queries, each giving a desired velocity: seek,
+  arrive (slowing inside a radius), flee, orbit, follow a path, and pursue,
+  which leads a moving target with `intercept_point(from, speed,
+  target_position, target_velocity)`.
+- Avoidance by sampling: 16 directions round the desired one, each scored
+  by the time until it would meet one of at most eight neighbors (found
+  by a `circle` query and moved on at their velocities) and by the danger
+  zones a game registers, each with a weight. The best wins, with ties
+  broken the same way every run.
+- In the facade, a `Steering` component and an engine system before
+  movement that writes `Velocity` for the entities that have one, with an
+  F4 overlay of desired against actual velocity.
+
+## Graphs
+
+Not built: M18.5 will build it (ADR-0104), from
+`docs/space-fleet-games.md`, G6: routes across a map of places joined by
+links, such as star systems, rooms or roads.
+
+```rust
+// Planned, not built.
+pub struct Graph { /* nodes with a position; directed edges with a cost and a mask */ }
+impl GraphPathfinder {
+    pub fn find(&mut self, graph: &Graph, from: NodeId, to: NodeId, allowed: u32,
+                limit: u32, out: &mut Vec<NodeId>) -> Option<u32>; // the path's cost
+}
+```
+
+- Costs will be whole numbers, as the grid's are, so lengths are exact
+  and every run finds the same path. The estimate will be the straight
+  distance times the cheapest cost per unit of distance, which never
+  overestimates; with no positions it is 0, which makes the search
+  Dijkstra's.
+- An edge whose mask has a bit outside `allowed` is closed; a cost
+  callback can change an edge's cost or close it for one search.
+- Ties break toward the lower index, and the node arena is reused, so a
+  warm search allocates nothing. `PathQueue` will take either kind of
+  search, so `Navigation` budgets graph searches too.
+
+## Far from the origin
+
+Not built: M19.6 will build it (ADR-0104), from
+`docs/space-fleet-games.md`, G22. Today `CollisionWorld::candidates`
+widens a query only by the drift, so a query can miss a collider by a
+rounding step, and past about 2^17 px from the origin by more than
+`EPSILON`. M19.6 will widen queries by a few `f32` steps of the moved
+collider's coordinates and of the widest collider in the hash, and this
+spec will say how far from the origin queries stay exact. Past that, a
+game gives each mode its own scale, such as a campaign map whose units
+aren't a battle's pixels, rather than one world.
+
 ## Invariants
 
 - A collider that starts overlapping no solid ends `move_and_slide`

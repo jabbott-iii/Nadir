@@ -251,6 +251,21 @@ Rules:
   GPU surface (ADR-0092), on which the facade draws each of them; on
   macOS it is a stand-in, which draws nothing until M2.7. See
   `docs/03-platforms.md`.
+- **Game speed** (not built: M18.1 and M18.2 will build it, ADR-0104;
+  `docs/space-fleet-games.md`, G3): games will get the speed that only
+  the development keys (F5–F7) change today.
+  - A `SimSpeed` resource will scale each frame's length before
+    `FixedClock::begin_frame`: 0 pauses the clock, 2 runs twice the ticks.
+    A tick stays 1/60 s, so a replay, which records input per tick, still
+    matches. A cap on ticks a frame (32 proposed) keeps a slow machine
+    responsive, and a `SimLag` resource tells the game when it can't
+    keep up.
+  - A `TimeScale` component will scale one entity's time in the engine's
+    movement and animation, for effects that slow one ship.
+  - `App::fast_forward(ticks, budget_per_frame)` (M18.2) will run ticks
+    with no frame stages and no drawing, spread over frames within a
+    budget, so a loading screen can show progress; N ticks fast-forwarded
+    give the same world hash as N ticks played live.
 
 ## Stages
 

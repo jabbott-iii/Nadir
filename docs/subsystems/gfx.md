@@ -28,7 +28,9 @@ See ADR-0004 and ADR-0005.
 - depth/stencil (2D ordering uses sort keys)
 - 3D textures and cubemaps
 - mipmaps (pixel art does not want them; smooth-scaled assets may get them
-  later)
+  later). M18.7 plans them for atlas groups drawn small, with linear
+  filtering, which the cook asks for per group (ADR-0104;
+  `assets-and-codecs.md`, "Atlas groups")
 - multiple render targets
 - bindless resources
 - threading (main thread only)

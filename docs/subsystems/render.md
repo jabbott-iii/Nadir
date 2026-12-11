@@ -50,9 +50,13 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
 - M7.11: the GPU's time over the two passes (ADR-0060), in "GPU timings"
   below: `Renderer::set_gpu_timing`, `gpu_times` and `GpuTimes`
 - Not built yet:
-  - debug draw and post
-  - the smooth-camera and native-resolution modes
+  - debug draw, and post-processing (M19.1, M19.2)
+  - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
+  - planned for the space fleet milestones (ADR-0104), each in a section
+    below: blend modes per sprite (M14.5), culling (M14.6), particles
+    (M15.2, M15.3), strips and vector shapes (M15.4), views inside the UI
+    (M16.5), and lighting (M19.3, M19.4)
 
 ```rust
 impl Renderer {
@@ -381,6 +385,15 @@ pub struct TileLayerDraw { pub tiles: Handle<TileLayer>, pub layer: u8, pub dept
   4. Optional smooth-camera mode: render with a one-pixel border and offset
      the upscale blit by the sub-pixel remainder, so slow pans don't stair-step.
 - **Smooth mode:** render at native resolution, with zoom as a float.
+  M18.6 will build it as the native-resolution mode (ADR-0104; G11 in
+  `docs/space-fleet-games.md`): the world drawn at the window's size, at
+  any positive zoom within limits the game sets, with unrotated sprites
+  not snapped, so a battle or a campaign map can zoom out past the
+  virtual resolution. It will add camera helpers: limits, smooth follow,
+  and zoom to fit a rectangle. M18.7 will add a filter per atlas group,
+  so painted art is filtered linearly beside sharp pixel art, and mipmaps
+  (smaller copies of a page, for drawing it small) for groups drawn small;
+  `assets-and-codecs.md`, "Atlas groups", says how the cook pads them.
 - `screen_to_world` and `world_to_screen` account for the letterbox and
   scale, for mouse aiming.
 - UI renders after the upscale, at native resolution. It has two choices:
@@ -645,6 +658,123 @@ impl UiSpace { new(scale, virtual_resolution, output_size), to_ui(screen), to_sc
   debug UI's white texel in the world's top layer, a virtual pixel wide,
   and texts (ADR-0064). A list of render's own would draw lines a screen
   pixel wide at any zoom, and outside `dev` too.
+- Planned: games get debug drawing of their own in M14.7 (`debug-tools.md`,
+  "Debug drawing for games"), drawn as M7.6's overlays are until M15.5
+  draws both with strips ("Strips and vector shapes").
+
+## Blend modes
+
+Not built: M14.5 will build them (ADR-0104), from
+`docs/space-fleet-games.md`, G8. `nadir-gfx` has `Opaque`, `Alpha`,
+`PremultipliedAlpha`, `Additive` and `Multiply`, but every sprite, glyph
+and UI quad is drawn with `Alpha`.
+
+- `SpriteDraw` and the UI's quads will carry a `SpriteBlend { Alpha,
+  Additive, Multiply }`, `Alpha` by default. Additive blending makes lasers,
+  glows and explosions add light; multiply makes shadows.
+- One sprite pipeline per mode, from the same shaders, so no new shader
+  source is needed. The sort order stays layer, then depth; a batch breaks
+  where the mode changes, as it does where the texture does, so effects
+  belong in a layer of their own.
+- Blending stays in linear space (`gfx.md`), so additive light sums
+  correctly.
+
+## Culling
+
+Not built: M14.6 will build it (ADR-0104), from
+`docs/space-fleet-games.md`, G12. Today the facade's extraction pushes
+every sprite each frame, and only tile chunks are culled to the view.
+
+- Extraction will skip a sprite whose bounds miss the camera's view grown
+  by the shake and a margin. The bounds come from its size, pivot and
+  rotation: the box round the turned quad. Texts, particles and strips
+  will get the same test.
+- The frame's stats will count what was culled. A spatial index for
+  sprites that never move waits for the backlog's ECS change detection.
+
+## Particles
+
+Not built: M15.2 and M15.3 will build them (ADR-0104), from
+`docs/space-fleet-games.md`, G9.
+
+- Particles are cosmetic: no entity each, never saved, not in the world
+  hash, and never read by gameplay. They will run in the `Animate` frame
+  stage with the frame's time step, on a random stream of their own, so
+  gameplay's random numbers don't change with the frame rate.
+- A `particles` module that knows nothing of entities (M15.2): a pool per
+  emitter with a fixed capacity, kept as arrays of positions, velocities,
+  ages, sizes, rotations and colors. Extraction packs them into sprite
+  instances; a whole emitter sorts as one, by its layer and depth, so an
+  emitter on one atlas page is one draw.
+- An `EmitterDef` cooked from `data/particles/*.jsonc` (M15.2,
+  `assets-and-codecs.md`, "Particle emitters").
+- In the facade (M15.3), a `ParticleEmitter` component that follows its
+  entity and its rotation, and `Particles::burst(def, position,
+  direction)` for one-off effects. A global cap, 20,000 proposed, which
+  M15.2 settles with its budget; a full pool refuses new particles and
+  counts them in the frame's stats.
+
+## Strips and vector shapes
+
+Not built: M15.4 and M15.5 will build them (ADR-0104), from
+`docs/space-fleet-games.md`, G10.
+
+- A strip in `RenderFrame` and in `UiList` (M15.4): points, each with a
+  width, a color and a `u` coordinate along the texture. The renderer
+  makes two vertices a point, with mitered joins up to a miter limit,
+  textured with an atlas region stretched or repeated along `u`, in any
+  blend mode. A run of strips with one texture and mode is one draw. It
+  needs a new program, `strip`.
+- Helpers built on strips: line, polyline, circle, arc, rectangle outline,
+  convex polygon fill, ring and sector.
+- A strip sorts by layer and depth, as a sprite does. Repeated points, zero
+  widths and NaN draw nothing.
+- In the facade (M15.5), a `Trail` component that keeps an entity's last
+  positions, one a tick, in a ring buffer, and draws them as a strip that
+  narrows and fades.
+
+## Views inside the UI
+
+Not built: M16.5 will build them (ADR-0104), from
+`docs/space-fleet-games.md`, G15: minimaps, radars, and a ship turning on
+a pedestal in a screen.
+
+- Extra views in `RenderFrame`, each with a camera, a size and a mask of
+  the sprite layers it draws. Each will draw into a pooled render target
+  before the UI pass, and the UI will show it as an image in a rectangle.
+- Each view is one more world pass, so there will be at most four. A map
+  of icons and lines is cheaper drawn as UI strips.
+
+## Post-processing
+
+Not built: M19.1 and M19.2 will build `RenderFrame::post` (ADR-0104),
+from `docs/space-fleet-games.md`, G13.
+
+- An ordered chain of full-screen passes between the world pass and the
+  blit, alternating between two render targets at the world's resolution.
+- M19.1: the fade, the tint and the color-grading table. M19.2: bloom
+  (the bright pixels kept, shrunk through smaller targets, blurred and
+  added back) and distortion (sprites drawn as offsets into a two-channel
+  target, which the composite pass reads to shift where it samples the
+  world).
+- Each pass is a fixed program the engine owns, set by the game in
+  `PostSettings`; a pass that is off costs nothing. Shaders written by a
+  game wait for a decision of their own, as each would need an MSL twin.
+
+## Lighting
+
+Not built: M19.3 and M19.4 will build it (ADR-0104), from
+`docs/space-fleet-games.md`, G14.
+
+- Normal maps (images that store which way each pixel's surface faces),
+  packed by the cook as a second set of atlas pages in the color pages'
+  layout (M19.3, `assets-and-codecs.md`, "Normal maps").
+- Point lights (a position, a radius, a color, an intensity) and
+  directional lights in `RenderFrame` (M19.4). The sprite shader shades
+  with a few lights a batch, chosen by distance, and turns each normal by
+  the sprite's rotation. M19.4 decides between shading with every light at
+  once (forward) and a separate buffer that collects light (deferred).
+- The pass list's "lights, later" in "Responsibilities" is this.
 
 ## Performance targets
 

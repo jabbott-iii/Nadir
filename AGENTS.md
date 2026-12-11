@@ -52,7 +52,7 @@ roadmap task is ticked: check before assuming.
 | The site (the demo page): `site/`, `xtask/src/site/`, `docs/features.jsonc`, `diagrams/`, `.github/workflows/pages.yml`, `crates/engine/examples/guide_*.rs` | `docs/04-quality.md` ("Demo page"), ADR-0029, ADR-0072, ADR-0088 |
 | Packaging, signing, crash reports | `docs/05-release.md` |
 | Releases: `.github/workflows/release.yml`, `.github/release/`, `tools/cook/Dockerfile`, `xtask` `dist` and `crates` | `docs/05-release.md` ("Engine releases"), ADR-0036 |
-| A game in the space fleet genre, or the engine gaps such games would pull in (rotation, polygon hit shapes, game UI, effects, time control, modes, data checks, mods) | `docs/space-fleet-games.md` |
+| A game in the space fleet genre, `games/fleet` (from M14.8), or the engine gaps such games would pull in (rotation, polygon hit shapes, game UI, effects, time control, modes, data checks, mods), which M14 to M21 plan (ADR-0104, ADR-0105) | `docs/space-fleet-games.md`, then the roadmap's M14 |
 | Why something is the way it is | `docs/decisions.md` |
 
 ## Non-negotiable rules

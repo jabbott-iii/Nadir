@@ -7,6 +7,11 @@ Breakdown". This note is a dated study, not a status record: what it calls built
 scheduled. Each engine gap becomes a roadmap task, with a decision record where it changes a
 design, only when the user schedules it.
 
+Note (2026-12-11): the user has since scheduled every gap and both libraries. The roadmap plans
+them in M14 to M19, with a small space fleet game, `games/fleet`, that pulls them in, and plans
+mods, made of Lunaferra files, in M20, after scripting (ADR-0104, ADR-0105). This note stays the
+study it was; the roadmap's tasks and the specs are the plan.
+
 ## Summary
 
 The two studies describe two games in one genre, and this note plans a single-player game of

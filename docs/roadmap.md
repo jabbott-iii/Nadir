@@ -6667,6 +6667,11 @@ by the batched sprite renderer.
     `TileLayer`, whose last member is a `uvec4` clock that Rust fills as
     `u32`s (`layer_uniform` in `crates/render/src/chunks.rs`): `uint4` in
     MSL. Its frame and tile arithmetic is unsigned.
+  - Note (2026-12-11, ADR-0104): the space fleet milestones add programs:
+    `strip` (M15.4), the post-processing passes (M19.1, M19.2) and the
+    lights (M19.4). Those that come before this task are GLSL only, and
+    this task writes their `.metal` sources too; one that comes after it
+    writes its own, with the parity test (`.claude/rules/shaders.md`).
   - Depends: M10.2
   - Do: write a `.metal` source for every program; extend the parity test
     to parse MSL attributes.
@@ -6709,7 +6714,11 @@ by the batched sprite renderer.
     compiles the facade again when it changes.
   - Note (ADR-0075): waits for M13.8, Lua scripting's last task, so that
     the first release can be scripted.
-  - Depends: M9.7, M13.8
+  - Note (2026-12-11, the user's choice of 2026-12-10, ADR-0105): no longer
+    waits for M13.8. The first release ships without scripting, which
+    comes after the space fleet milestones (M14 to M19) while Lunaferra
+    finishes; M21 releases scripting and mods.
+  - Depends: M9.7
   - Do: `xtask package <os>`:
     - Windows: manifest and resources via `rc.exe`
     - macOS: `.app` + `Info.plist` + `.icns` + universal binary via `lipo`
@@ -6865,6 +6874,9 @@ by the batched sprite renderer.
   - Verify: run the packaged binary with `--smoke-test` on each OS
 
 - [ ] **M11.5 — min-spec performance pass**
+  - Note (2026-12-11, ADR-0105): measures the budgets of what is built
+    when it runs. M21.1 measures every budget again after M20, the
+    scripting budget that M13.8 sets among them.
   - Depends: M9.7
   - Do: measure every budget in `docs/00-overview.md` on the recorded
     min-spec machine; fix the violations.
@@ -7474,6 +7486,838 @@ studio.
 
 ---
 
+## M14 — Ships that turn and hit exactly
+
+**Goal:** entities turn, and their children turn with them; hit shapes fit
+a turned outline; sprites can glow with additive blending; what the view
+misses is culled; games draw their own debug overlays. A small space fleet
+game, `games/fleet`, pulls each of these in.
+
+M14 to M19 plan the engine gaps of the space fleet study,
+`docs/space-fleet-games.md` (G1 to G22, and its two shared libraries, L1
+and L2), which the user asked for on 2026-12-10 and approved as planned
+here on 2026-12-11 (ADR-0104). The user chose on 2026-12-10:
+
+- a second game in the workspace, `games/fleet` (a working name), a small
+  single-player space fleet game that pulls these features in, as the
+  sandbox does the rest; each milestone ends with a task that uses its
+  features there (ADR-0104);
+- the optional gaps planned too: post-processing (G13), 2D lighting (G14)
+  and larger worlds (G22), and stats (L1) and rules (L2) as engine crates,
+  where the study had recommended writing them in a game first;
+- the data tables (G17) kept for the game's own data, while mods and every
+  other customization go through Lunaferra files (ADR-0105, M20);
+- these milestones after the studio (M12) in this file, with scripting
+  (M13) and mods (M20) after them, as both wait for Lunaferra, and the
+  first release (M11) no longer waiting for scripting (ADR-0105).
+
+Their tasks depend only on what they use, so `/next-task` reaches them
+while the release and the studio wait for macOS and a playtester (M9.7).
+The study gives each gap's reasoning, design, tests and open questions;
+the specs say what each task builds. Every new shader program is written
+in GLSL; M10.3 writes its MSL twin if it comes later, and the task writes
+it if M10.3 is ticked first (`.claude/rules/shaders.md`).
+
+- [ ] **M14.1 — facade: rotation in `Transform` and `Parent`**
+  - Note (2026-12-11): the study's G1, planned at the user's request
+    (ADR-0104).
+  - Depends: M4.4, M4.7, M9.8
+  - Decide first: whether `Sprite::rotation` stays absolute or becomes an
+    offset from the entity's rotation (recommended: an offset); whether
+    `Transform` gets a scale too (recommended: no, as neither study needs
+    one).
+  - Do:
+    - `Transform { position, rotation }`, `PrevTransform` with the angle,
+      and `Parent { entity, offset, rotation }` in
+      `crates/engine/src/components.rs`, as `docs/subsystems/ecs.md`,
+      "Rotation", describes.
+    - The extract stage interpolates the angle the short way round,
+      `prev + angle_delta(prev, current) * alpha`.
+    - `nadir::parent_offsets` turns a child's offset by its parent's
+      rotation and adds the rotations, along chains as deep as today's.
+    - A sprite is drawn turned by its entity's rotation and its own.
+    - Saves and replays: a version 1 save loads with every rotation 0;
+      the world hash covers the rotation; the stored replays and hashes
+      that change are updated, each listed in the ADR with the reason.
+    - `docs/subsystems/collision.md` says that boxes stay axis-aligned.
+    - An ADR: the break in `nadir_engine`'s public API, which the 0.5
+      series allows with a record, and the new meaning of saved data.
+  - Accept: an angle interpolated across ±π takes the short way; a child
+    at offset (10, 0) of a parent turned by π/2 sits at (0, 10); a chain
+    of three parents; the version 1 save fixture loads with rotation 0; a
+    replay of turning entities matches its live run; a steady tick
+    allocates nothing.
+  - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`;
+    `cargo xtask ci`
+
+- [ ] **M14.2 — collision: convex polygons and overlap queries**
+  - Note (2026-12-11): the study's G2, first part (ADR-0104).
+  - Depends: M4.3, M4.8
+  - Decide first: the most vertices a part may have (recommended: 16).
+  - Do:
+    - `Shape::Polygon(ConvexPolygon)`, a fixed-size shape in local space;
+      `ConvexPolygon::new` refuses fewer than 3 points, more than the
+      limit, a shape that isn't convex, and one with no area, each with
+      its own `ShapeError` (`collision.md`, "Polygons").
+    - A collider's rotation, given at each rebuild; the hash stores the
+      box round each turned polygon, turned once per rebuild into a
+      reused buffer, not once per query.
+    - Overlap queries against polygons by the separating axis test, with
+      the same `EPSILON`, the same order of results (by index, then
+      part), and the same bounds far from the origin as today.
+  - Accept: property tests against a brute-force check that samples
+    points, at rotations through a full turn; one test per refusal, with
+    the exact error; a steady rebuild and query allocate nothing; a
+    benchmark of 5,000 polygons beside `collision_hash_5k`.
+  - Verify: `cargo test -p nadir-collision`;
+    `cargo xtask bench collision_polygons`
+
+- [ ] **M14.3 — collision: casts and sweeps against polygons**
+  - Note (2026-12-11): the study's G2, second part (ADR-0104).
+  - Depends: M14.2
+  - Decide first: whether polygons may move under `move_and_slide` later
+    (recommended: no; they stop what moves, and a polygon that moves
+    while it turns isn't swept as it turns).
+  - Do:
+    - `segment` and the sweeps hit a polygon by casting against its
+      edges, and a circle against the polygon grown by the circle's
+      radius; a hit reports `t`, the point, the normal and the edge
+      (`collision.md`, "Polygons").
+    - Polygons stop the boxes and circles that `move_and_slide` moves.
+    - The spec says what is left out: sweeps of a polygon that turns.
+  - Accept: a fast sweep can't pass through a thin polygon; each edge and
+    corner gives its exact normal; property tests against a brute-force
+    cast; a steady sweep allocates nothing; `collision_slide_5k` within
+    its budget.
+  - Verify: `cargo test -p nadir-collision`; `cargo xtask bench collision`
+
+- [ ] **M14.4 — facade: polygon colliders in parts**
+  - Note (2026-12-11): the study's G2, third part (ADR-0104).
+  - Depends: M14.1, M14.3, M5.11, M7.6
+  - Decide first: how a hit names its part (recommended: the entity and a
+    part number).
+  - Do:
+    - The facade's `Collider` takes polygons, and a concave outline
+      becomes several convex parts on one entity, each with the entity's
+      id and a part number (`collision.md`, "Polygons").
+    - The collision glue gives each collider its entity's rotation
+      (M14.1); a hit reports the entity and the part.
+    - Prefabs give polygon colliders (`crates/engine/src/reflected.rs`).
+    - F4's collider overlay draws polygons, turned.
+  - Accept: a hit on a turned hull reports its part, and the inverse of
+    the hull's transform turns the hit point into the hull's own
+    coordinates (for an armor grid); a prefab with a polygon collider
+    loads; F4 draws it.
+  - Verify: `cargo test -p nadir_engine`; `cargo xtask ci`
+
+- [ ] **M14.5 — render and facade: blend modes per sprite**
+  - Note (2026-12-11): the study's G8 (ADR-0104).
+  - Depends: M3.5, M7.8
+  - Do:
+    - `Sprite::blend: SpriteBlend { Alpha, Additive, Multiply }`, `Alpha`
+      by default, for sprites, texts and UI quads (`render.md`, "Blend
+      modes").
+    - One sprite pipeline per mode from the same shaders; a batch breaks
+      where the mode changes, as it does where the texture changes.
+  - Accept: a golden scene of each mode over dark and light backgrounds;
+    the batch count when modes alternate; every other golden scene
+    unchanged.
+  - Verify: `cargo test -p nadir-render -p nadir_engine`;
+    `cargo xtask golden`
+
+- [ ] **M14.6 — facade: culling what the view misses**
+  - Note (2026-12-11): the study's G12 (ADR-0104).
+  - Depends: M14.1, M7.3
+  - Do:
+    - `nadir::extract_sprites` skips a sprite whose bounds, from its
+      size, pivot and rotation, miss the camera's view grown by its shake
+      and a margin; texts get the same test (`render.md`, "Culling").
+    - The frame's stats (F1) count what was culled.
+  - Accept: a sprite one pixel outside the view isn't submitted, and one
+    that overlaps its edge is; turned bounds; the culled count in the
+    stats; every golden scene unchanged; a benchmark of 50,000 sprites,
+    most of them off screen.
+  - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`;
+    `cargo xtask bench cull`
+
+- [ ] **M14.7 — facade and debug: debug drawing for games**
+  - Note (2026-12-11): the study's G21 (ADR-0104).
+  - Depends: M7.6
+  - Do:
+    - A `DebugDraw` resource with `dev` only: lines, arrows, circles,
+      arcs, rectangles and texts, each with a color and a lifetime of one
+      frame or a number of ticks, in world or screen space, over every
+      sprite (`debug-tools.md`, "Debug drawing for games").
+    - `App::add_debug_overlay(name)` adds a checkbox to F4; the game's
+      system draws only while it is ticked.
+    - Drawn as F4's overlays are, with thin sprites, until M15.5 moves it
+      onto strips.
+  - Accept: nothing is drawn while the box is off; lifetimes end on time;
+    a steady frame allocates nothing; the shipped game's tree doesn't
+    have it.
+  - Verify: `cargo test -p nadir_engine --features dev`;
+    `cargo xtask release-no-dev`
+
+- [ ] **M14.8 — fleet: the game, a ship flown by hand, and a first battle**
+  - Note (2026-12-11): the game the user chose to pull in M14 to M19
+    (ADR-0104). It takes the studies' mechanics, not their content: its
+    own setting, names, art and maps.
+  - Depends: M14.4, M14.5, M14.6, M14.7
+  - Decide first: the game's name and setting; where its assets live and
+    how `cargo xtask cook` cooks them (recommended: `games/fleet/assets/`,
+    with `cargo xtask cook --game fleet` into `target/cooked/fleet/`);
+    whether `cargo xtask ci` cooks and tests it and `cargo xtask
+    release-no-dev` checks it (recommended: yes to both).
+  - Do:
+    - `games/fleet`, package `fleet`, in layer 6, not published: its row
+      in the dependency matrix (`nadir_engine`, and `nadir-debug` behind
+      `dev`), and its line in `AGENTS.md`'s workspace map.
+    - Its sprites and sounds made by scripts, as the sandbox's are
+      (`games/sandbox/make_sprites.py`), and the cook's step for a second
+      game's assets.
+    - A ship flown by hand: thrust, a turn rate, a top speed, damping and
+      a heading on M14.1; turrets as children that turn with it; a hull
+      outline in polygon parts (M14.4); projectiles with no collider,
+      tested with sweeps; additive glows (M14.5); an overlay of desired
+      and actual headings (M14.7).
+    - A few AI ships that close in and fire, to fight.
+    - Tests with no window, as the sandbox's: flight, a hit on a hull
+      part, a replay that matches.
+  - Accept: `cargo run -p fleet` flies a ship that fights a few AI ships;
+    shots hit the hulls' outlines; the replay matches its live run;
+    `cargo xtask ci` passes with the game in it.
+  - Verify: `cargo xtask ci`; `cargo run -p fleet`, played (manual)
+
+**Exit criteria (M14):** in the fleet game, a ship flown by hand turns
+smoothly, its turrets turn with it, shots hit hull outlines exactly and
+glow, and F1 shows the sprites off screen culled.
+
+---
+
+## M15 — Effects, steering and timers
+
+**Goal:** particles, trails, beams and vector shapes; ships that steer
+round each other; saved timers that schedule a game's work.
+
+- [ ] **M15.1 — facade: saved timers**
+  - Note (2026-12-11): the study's G5 (ADR-0104). Stats (M17.5) and rules
+    (M18.8) expire their entries through it.
+  - Depends: M9.8
+  - Do: a `Timers` resource with `schedule_in`, `schedule_every` and
+    `cancel`, keyed by a reflected value of the game's; an engine system,
+    first in `Gameplay`, that turns due timers into `TimerFired` events;
+    timers saved, naming entities by `SaveId` (`ecs.md`, "Saved timers").
+  - Accept: timers fire by due tick, then by sequence; a cancel holds; a
+    repeating timer doesn't drift over 10^6 periods; a save and load in
+    the middle of a wait fires at the same tick; a timer for a despawned
+    entity is dropped; no allocation once warm; a benchmark of 100,000
+    timers.
+  - Verify: `cargo test -p nadir_engine`; `cargo xtask bench timers`
+
+- [ ] **M15.2 — render and cook: particle pools and emitter files**
+  - Note (2026-12-11): the study's G9, first part (ADR-0104).
+  - Depends: M14.5, M5.5
+  - Decide first: the cap on live particles (recommended: 20,000), and
+    whether particles count in the 10,000-sprite budget or get a budget
+    of their own in `docs/00-overview.md` (the user's to set).
+  - Do:
+    - A `particles` module in `nadir-render` that knows nothing of
+      entities: a pool per emitter with a fixed capacity, kept as arrays;
+      the update; packing into sprite instances, one sort key per emitter
+      (`render.md`, "Particles").
+    - `EmitterDef`, cooked from `data/particles/*.jsonc` and checked by
+      the cook: rates and bursts; ranges of lifetime, speed and spread;
+      drag and acceleration; size and color curves of up to eight keys;
+      the atlas clip; the blend mode; the layer
+      (`assets-and-codecs.md`, "Particle emitters").
+  - Accept: a pool allocates nothing after warm-up; an emitter makes
+    exactly its rate at a fixed step; curves evaluate exactly at their
+    keys; a malformed definition fails the cook with its file and field,
+    never a panic; a benchmark of 20,000 particles updated and packed.
+  - Verify: `cargo test -p nadir-render -p nadir-cook`;
+    `cargo xtask bench particles`; `cargo xtask cook`
+
+- [ ] **M15.3 — facade: particle emitters and bursts**
+  - Note (2026-12-11): the study's G9, second part (ADR-0104).
+  - Depends: M15.2, M14.1, M14.6, M5.8
+  - Do: a `ParticleEmitter` component that follows its entity and its
+    rotation; `Particles::burst(def, position, direction)`; particles run
+    in the `Animate` frame stage on a random stream of their own, are
+    never saved or hashed, and are culled as sprites are; a full pool
+    refuses new particles and counts them in F1's stats; definitions
+    reload while `cargo dev` runs (`render.md`, "Particles").
+  - Accept: a golden scene of a burst; gameplay's random numbers don't
+    change with the frame rate; a replay matches with emitters on; a full
+    pool's refusals are counted.
+  - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`
+
+- [ ] **M15.4 — render: strips and vector shapes**
+  - Note (2026-12-11): the study's G10, first part (ADR-0104).
+  - Depends: M14.5, M7.8
+  - Decide first: whether pixel-perfect mode snaps a strip's points to
+    whole virtual pixels.
+  - Do:
+    - Strips in `RenderFrame` and in `UiList`: points, each with a width,
+      a color and a `u` along the texture; mitered joins up to a limit;
+      an atlas region stretched or repeated; any blend mode; a run with
+      one texture and mode is one draw; a new `strip` program
+      (`render.md`, "Strips and vector shapes").
+    - Helpers on strips: line, polyline, circle, arc, rectangle outline,
+      convex fill, ring and sector.
+  - Accept: golden scenes of joins, thin lines at zoom 1, and arcs; no
+    allocation once warm; repeated points, zero widths and NaN drawn as
+    nothing, without a panic; the shader parity test passes.
+  - Verify: `cargo test -p nadir-render`; `cargo xtask golden`
+
+- [ ] **M15.5 — facade: trails, and debug drawing on strips**
+  - Note (2026-12-11): the study's G10, second part (ADR-0104).
+  - Depends: M15.4, M14.7
+  - Do: a `Trail` component that keeps an entity's last positions, one a
+    tick, in a ring buffer, drawn as a strip that narrows and fades;
+    `DebugDraw` (M14.7) and F4's overlays drawn with strips, a screen
+    pixel wide at any zoom (`debug-tools.md`, "Debug drawing for
+    games").
+  - Accept: a golden scene of a trail; a steady frame allocates nothing;
+    F4's overlays show what they showed.
+  - Verify: `cargo test -p nadir_engine --features dev`;
+    `cargo xtask golden`
+
+- [ ] **M15.6 — collision and facade: steering and local avoidance**
+  - Note (2026-12-11): the study's G7 (ADR-0104).
+  - Depends: M9.5, M14.7
+  - Do:
+    - Pure functions in `nadir-collision`: seek, arrive, flee, orbit,
+      follow a path and pursue, each giving a desired velocity;
+      `intercept_point` for leading a moving target; avoidance by
+      sampling 16 directions round the desired one, scored by the time
+      until meeting at most eight neighbors and by the danger zones a
+      game registers (`collision.md`, "Steering").
+    - A `Steering` component and an engine system before movement that
+      writes `Velocity` for the entities that have one, with an F4
+      overlay of desired against actual velocity and the danger zones.
+  - Accept: two agents head-on pass without overlapping; arrive stops
+    within its tolerance without overshooting; the intercept point hits
+    a target at constant velocity; the same input gives the same result;
+    a benchmark of 1,000 agents.
+  - Verify: `cargo test -p nadir-collision -p nadir_engine`;
+    `cargo xtask bench steering`
+
+- [ ] **M15.7 — fleet: effects, cooldowns and ships that steer**
+  - Note (2026-12-11): the fleet game pulls in M15 (ADR-0104).
+  - Depends: M14.8, M15.1, M15.3, M15.5, M15.6
+  - Do: engine trails, explosions, hits on shields, beams and shield
+    arcs; weapon cooldowns and respawns on timers; AI ships that hold
+    formation, circle a target and keep clear of each other; tests with
+    no window.
+  - Accept: a battle with effects and steering ships plays, and its
+    replay matches.
+  - Verify: `cargo xtask ci`; `cargo run -p fleet`, played (manual)
+
+**Exit criteria (M15):** a fleet battle shows trails, explosions, beams
+and shields; ships steer round each other; cooldowns and respawns run on
+saved timers.
+
+---
+
+## M16 — Game UI: screens, drag and drop, world views
+
+**Goal:** the menu kit grows into a UI toolkit for game screens: layout,
+widgets, scrolling, tooltips, modal windows, drag and drop, styles, and
+views of the world inside a panel.
+
+- [ ] **M16.1 — facade: the UI toolkit's layout and containers**
+  - Note (2026-12-11): the study's G16, first part (ADR-0104). It grows
+    the menu kit's immediate-mode model (ADR-0076).
+  - Depends: M9.2, M7.8
+  - Decide first: whether the toolkit stays in the facade's `menu`
+    module or becomes a crate of its own, `nadir-ui` at layer 3 over
+    `nadir-render` and `nadir-input` (an ADR either way); whether the
+    debug UI shares its code.
+  - Do:
+    - `docs/subsystems/ui.md`, in the specs' shape, with its row in
+      `AGENTS.md`'s "Read before working".
+    - Rows, columns, grids of fixed cells and overlays, with padding,
+      spacing, sizes, and anchors to the screen's edges or to a world
+      position through `world_to_screen`; each widget's last size kept by
+      its id, so layout is one pass a frame.
+    - Ids from a hash of the label path, explicit for list rows; focus
+      moving to the nearest widget in the pressed direction, scoped per
+      window.
+    - The menu kit's screens on the new layout, showing what they show
+      today.
+  - Accept: layout tests with exact rectangles; focus moves; the
+    sandbox's menus unchanged in their golden scenes; no allocation once
+    warm.
+  - Verify: `cargo test -p nadir_engine` (and the toolkit's crate, if it
+    has one); `cargo xtask golden`
+
+- [ ] **M16.2 — facade: the UI toolkit's widgets**
+  - Note (2026-12-11): the study's G16, second part (ADR-0104).
+  - Depends: M16.1, M7.9
+  - Do: panels framed by nine-slice sprites (corners kept, edges and
+    middle stretched), labels that wrap, rich text
+    with colors and inline icons, images, buttons, toggles, sliders,
+    progress bars, lists with selection, scroll areas clipped by
+    `UiView::clipped` and moved by the wheel, a drag or a pad, tabs, and
+    text fields on the text input mode (`ui.md`).
+  - Accept: a test per widget, scroll limits among them; a golden scene
+    of a reference screen; a screen of 500 widgets laid out and drawn,
+    with its time recorded in the task's notes; no allocation once warm.
+  - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`;
+    `cargo xtask bench ui`
+
+- [ ] **M16.3 — facade: drag and drop, tooltips, modal windows and menus**
+  - Note (2026-12-11): the study's G16, third part (ADR-0104).
+  - Depends: M16.2
+  - Do: drag and drop with a payload of a game type that each target
+    accepts or refuses, by pointer and by pad (confirm picks up, focus
+    moves, confirm drops); tooltips; modal dialogs; context menus. A
+    click that changes the game reaches it as an action or an event that
+    a replay records (`ui.md`).
+  - Accept: drag and drop by pointer and by pad; a refused drop returns
+    its payload; a modal holds focus; a replay of a session with drags
+    matches.
+  - Verify: `cargo test -p nadir_engine`
+
+- [ ] **M16.4 — facade and cook: UI styles**
+  - Note (2026-12-11): the study's G16, fourth part (ADR-0104).
+  - Depends: M16.2, M5.8
+  - Decide first: a UI budget for `docs/00-overview.md`, from M16.2's
+    measurement (the study proposes about 0.5 ms for 500 widgets; the
+    user's to set).
+  - Do: a `UiStyle` cooked from data (fonts, colors, frames, spacing),
+    checked by the cook, reloaded while `cargo dev` runs; the menu kit's
+    look as the default style (`ui.md`; `assets-and-codecs.md`, "UI
+    styles").
+  - Accept: a style change shows without a restart in `cargo dev`; a
+    malformed style fails the cook with its file and field; every golden
+    scene unchanged under the default style.
+  - Verify: `cargo test -p nadir_engine -p nadir-cook`;
+    `cargo xtask golden`; `cargo dev` with a style edited (manual)
+
+- [ ] **M16.5 — render and facade: world views inside the UI**
+  - Note (2026-12-11): the study's G15 (ADR-0104).
+  - Depends: M7.8, M14.6
+  - Do: extra views in `RenderFrame`, each with a camera, a size and a
+    mask of the sprite layers it draws, drawn into pooled render targets
+    before the UI pass and shown as an image in a rectangle; at most four
+    (`render.md`, "Views inside the UI").
+  - Accept: a golden scene with a view in a panel; views share pooled
+    targets; a view masked to one layer draws only that layer; each
+    view's GPU time in the profiler.
+  - Verify: `cargo test -p nadir-render -p nadir_engine`;
+    `cargo xtask golden`
+
+- [ ] **M16.6 — fleet: a refit screen, a cargo grid and a minimap**
+  - Note (2026-12-11): the fleet game pulls in M16 (ADR-0104).
+  - Depends: M15.7, M16.3, M16.4, M16.5
+  - Do: a refit screen where weapons are dragged into slots, by mouse and
+    by pad; a cargo grid; tooltips on items; a minimap of the battle;
+    bars over ships, anchored to their world positions.
+  - Accept: the screens work with the mouse and with a pad; a refit
+    changes the ship in battle; the replay matches.
+  - Verify: `cargo xtask ci`; `cargo run -p fleet`, played with the mouse
+    and a pad (manual)
+
+**Exit criteria (M16):** the fleet game's refit, cargo and map screens
+work with a mouse and with a pad, styled from cooked data.
+
+---
+
+## M17 — Data: checked tables, authored shapes and stats
+
+**Goal:** the game's data in CSV and JSONC tables that the cook checks
+against schemas; hit shapes and attachment points authored with sprites
+or traced from them; stats with modifiers.
+
+- [ ] **M17.1 — codec: the CSV reader and its fuzz target**
+  - Note (2026-12-11): the study's G17, first part (ADR-0104). The user
+    chose on 2026-12-10 to keep it for the game's own data; mods change data
+    through Lunaferra files (ADR-0105).
+  - Depends: M5.2
+  - Do: a CSV reader in `nadir-codec` for the cook only, as PNG and LDtk
+    are: RFC 4180 (quoted fields, doubled quotes, LF or CRLF), UTF-8, a
+    header row, and limits on rows, columns and cell size
+    (`assets-and-codecs.md`, "CSV subset"); a fuzz target, `csv`, with
+    seeds in `fuzz/corpus/csv/`, in the nightly workflow too.
+  - Accept: the RFC's examples, kept with their license beside them, as
+    ADR-0037 asks; a test at each limit and one past it; no input
+    panics.
+  - Verify: `cargo test -p nadir-codec`;
+    `cargo xtask fuzz-smoke --target csv`
+
+- [ ] **M17.2 — cook: table schemas and references**
+  - Note (2026-12-11): the study's G17, second part (ADR-0104).
+  - Depends: M17.1, M5.5, M5.15
+  - Do:
+    - A cook job that turns `data/<path>.csv` into a KBJ array of
+      records keyed by its header.
+    - `<table>.schema.jsonc` beside each table type: each field's type
+      (number, integer, boolean, string, enum, list, or a reference to
+      another table's id), range, whether it is required, and its
+      default; the cook checks every table, its ids' uniqueness, and
+      every reference, and reports the file, the row or line, and the
+      column (`assets-and-codecs.md`, "Table schemas").
+    - The incremental cache checks a table again when a table it
+      references changes.
+  - Accept: one test per schema error, with its exact message; a broken
+    reference fails the cook; the cache checks again after a referenced
+    table changes.
+  - Verify: `cargo test -p nadir-cook`; `cargo xtask cook`
+
+- [ ] **M17.3 — codec and cook: points and shapes with sprites**
+  - Note (2026-12-11): the study's G18, first part (ADR-0104).
+  - Depends: M5.4, M5.5, M14.4
+  - Do:
+    - The sidecar's `"points"` (a name, a position, an optional angle)
+      and `"shapes"` (named polygons and circles), in a frame's pixels
+      from the pivot, per frame or for the whole sheet; the Aseprite
+      reader's slices as named boxes and points (`assets-and-codecs.md`,
+      "Sidecar").
+    - The atlas file carries them, at a new version, with new fixtures
+      and fuzz seeds.
+    - The facade gives a sprite's points and shapes by name, and a
+      `Collider` made from a named shape.
+  - Accept: a sidecar's points and shapes reach the game; a slice
+    becomes a box and a point; a malformed sidecar fails with its place;
+    the version bump with its fixtures.
+  - Verify: `cargo test -p nadir-codec -p nadir-cook -p nadir_engine`;
+    `cargo xtask fuzz-smoke --target atlas`
+
+- [ ] **M17.4 — cook: shapes traced from a sprite**
+  - Note (2026-12-11): the study's G18, second part (ADR-0104).
+  - Depends: M17.3, M14.2
+  - Do: the cook traces a shape from a sprite's alpha when its sidecar
+    asks: marching squares, Douglas–Peucker simplification within a
+    tolerance, and a convex decomposition into M14.2's parts; kept in
+    the incremental cache; a shape in the sidecar replaces it
+    (`assets-and-codecs.md`, "Sidecar").
+  - Accept: traced squares, L shapes and rings give the expected parts
+    within the tolerance; every part is convex and within the vertex
+    limit, and together they cover the outline.
+  - Verify: `cargo test -p nadir-cook`; `cargo xtask cook`
+
+- [ ] **M17.5 — stats: stats and modifiers**
+  - Note (2026-12-11): the study's L1, an engine crate, the user's choice
+    on 2026-12-10 (ADR-0104).
+  - Depends: M15.1, M4.2
+  - Decide first: the crate's place (recommended: `crates/stats`,
+    package `nadir-stats`, over `nadir-core` alone, with the facade
+    reflecting its types), with an ADR; whether crates.io gets it.
+  - Do:
+    - A `StatBlock` per entity: a base per stat, and modifiers, each with
+      a source id, an operation (flat, percent added, multiplier, or a
+      stacking group with its own rule), a value, conditions as tag
+      masks, and an expiry tick through `Timers` (M15.1); a fixed order
+      of evaluation; caps per stat; only changed stats recalculated.
+    - Each stat's list of contributions, for tooltips and for a debug
+      window of stat sources.
+    - `docs/subsystems/stats.md`, the crate's rows in the layer table,
+      the dependency matrix and the workspace map, and what crates.io
+      needs if it gets it.
+  - Accept: the order of evaluation and each operation, with exact
+    values; caps; expiry at its tick; a stat's contributions add up to
+    it; saves round-trip; no allocation in a steady recalculation.
+  - Verify: `cargo test -p nadir-stats -p nadir_engine`;
+    `cargo xtask layers`
+
+- [ ] **M17.6 — fleet: hulls and weapons as checked tables**
+  - Note (2026-12-11): the fleet game pulls in M17 (ADR-0104).
+  - Depends: M16.6, M17.2, M17.4, M17.5
+  - Do: hulls, weapons and items in CSV tables with schemas; weapon
+    slots and engine points from sprites' points; hull outlines traced
+    or authored; ship stats with modifiers from refits and skills, shown
+    in tooltips; a test that loads every table through the game's own
+    loaders.
+  - Accept: a broken reference fails the cook; a refit's modifiers show
+    in the ship's stats and tooltips; the replay matches.
+  - Verify: `cargo xtask ci`; `cargo run -p fleet`, played (manual)
+
+**Exit criteria (M17):** the fleet game's hulls, weapons and items live
+in checked tables, with outlines and slots authored with their sprites,
+and its ships' stats show where each number comes from.
+
+---
+
+## M18 — Campaign: game speed, modes, routes and zoom
+
+**Goal:** a campaign map beside the battles: speed controls and
+fast-forward, game-defined modes with groups that sleep, routes on a
+graph, a camera that zooms out, and rules for encounters and dialog.
+
+- [ ] **M18.1 — facade: game speed and time per entity**
+  - Note (2026-12-11): the study's G3, first part (ADR-0104).
+  - Depends: M7.6, M4.7
+  - Decide first: whether the development keys (F5–F7) sit on
+    `SimSpeed` (recommended: yes); the cap on ticks a frame
+    (recommended: 32).
+  - Do: a `SimSpeed` resource that scales the frame's length before
+    `FixedClock::begin_frame`, ticks staying 1/60 s; a cap on ticks a
+    frame, and a `SimLag` resource when the game can't keep up; a
+    `TimeScale` component that the engine's movement and animation apply
+    (`01-architecture.md`, "The main loop").
+  - Accept: a speed of 2 runs twice the ticks for the same frames, and 0
+    runs none; the cap holds and `SimLag` reports it; a `TimeScale` of
+    0.5 halves the distance moved; a replay across speed changes
+    matches.
+  - Verify: `cargo test -p nadir_engine`
+
+- [ ] **M18.2 — facade and audio: fast-forward, and sound that pauses**
+  - Note (2026-12-11): the study's G3, second part (ADR-0104).
+  - Depends: M18.1, M6.6
+  - Decide first: which buses a pause holds (recommended: the effect
+    buses, with music and the UI playing on, as the game chooses).
+  - Do: `App::fast_forward(ticks, budget_per_frame)` runs ticks with no
+    frame stages, spread over frames within a budget, in a state of the
+    game's choosing; the mixer pauses and resumes buses (`audio.md`,
+    "Pausing with the game").
+  - Accept: a fast-forward of N ticks gives the same world hash as N
+    ticks played live; a pause holds the effect buses and lets music
+    play; a loading screen shows progress.
+  - Verify: `cargo test -p nadir_engine -p nadir-audio`
+
+- [ ] **M18.3 — scene and facade: game-defined modes**
+  - Note (2026-12-11): the study's G4, first part (ADR-0104).
+  - Depends: M9.1
+  - Do: a second state machine with the game's own enum, inside
+    `InGame`, under `GameState`'s rules: a change queued and made between
+    ticks; systems on entering, on leaving, or while in a mode;
+    transitions logged; `App::add_mode`; modes saved (`scene.md`,
+    "Modes").
+  - Accept: enter and leave systems run in order; a save made in a mode
+    loads into it; a replay across mode changes matches.
+  - Verify: `cargo test -p nadir-scene -p nadir_engine`
+
+- [ ] **M18.4 — facade: sleeping groups and additive levels**
+  - Note (2026-12-11): the study's G4, second part (ADR-0104).
+  - Depends: M18.3, M5.6, M9.8
+  - Decide first: groups or a second world (recommended: groups); how
+    many groups (recommended: a `u16`); what tile layers and the
+    collision grid do per group, of which a world has one today (an
+    ADR).
+  - Do: a `Group` component and a `Groups` resource that stop a group's
+    simulation, its drawing, or both, in every engine system (movement,
+    triggers, pathfinding, animation, extraction, sound emitters); a
+    stopped group's colliders leave the collision world until it wakes;
+    a query helper for game systems; `load_level_into(name, group)` and
+    `unload_group`; groups saved (`ecs.md`, "Groups").
+  - Accept: a sleeping group's entity doesn't move, isn't drawn,
+    triggers nothing, and wakes with its state intact; unloading a group
+    removes only its entities; a save in a battle loads into it.
+  - Verify: `cargo test -p nadir_engine`
+
+- [ ] **M18.5 — collision: pathfinding on a graph**
+  - Note (2026-12-11): the study's G6 (ADR-0104), placed here, where the
+    fleet game's campaign map uses it, rather than in the study's second
+    group.
+  - Depends: M9.5
+  - Do: `Graph` (nodes with positions; directed edges with whole-number
+    costs and masks); `GraphPathfinder::find`, with an estimate that
+    never overestimates, a cost callback per search, ties toward the
+    lower index, and a reused node arena; `PathQueue` over either kind
+    of search, so `Navigation` budgets graph searches too
+    (`collision.md`, "Graphs").
+  - Accept: the same costs as a plain Dijkstra search, as a reference, on
+    random graphs; one-way edges;
+    masks; an unreachable goal within the limit; equal costs resolved
+    the same way every run; no allocation when warm.
+  - Verify: `cargo test -p nadir-collision`;
+    `cargo xtask bench graph_path`
+
+- [ ] **M18.6 — render: the native-resolution camera and camera helpers**
+  - Note (2026-12-11): the study's G11, first part (ADR-0104). It builds
+    the smooth mode that `render.md` has planned since M3.3.
+  - Depends: M3.3, M14.6
+  - Decide first: which mode is the default (recommended: pixel-perfect
+    stays the default, as the overview's assumptions have it).
+  - Do: the world drawn at the window's size, at any positive zoom
+    within the game's limits, with unrotated sprites not snapped;
+    `screen_to_world` and `world_to_screen` agree in every mode; camera
+    limits, smooth follow, and zoom to fit a rectangle (`render.md`,
+    "Camera and resolution").
+  - Accept: a golden scene per mode at fractional zooms; mapping round
+    trips in each mode.
+  - Verify: `cargo test -p nadir-render -p nadir_engine`;
+    `cargo xtask golden`
+
+- [ ] **M18.7 — cook and gfx: linear filtering and mipmaps per atlas group**
+  - Note (2026-12-11): the study's G11, second part (ADR-0104).
+  - Depends: M18.6, M5.4
+  - Decide first: how many mip levels (recommended: two or three);
+    Metal's share of the work (M10).
+  - Do: a filter per atlas group in the cook's sidecar (`"filter":
+    "linear"`), so pixel art stays sharp beside painted art; mipmaps for
+    groups drawn small, each region padded by at least 2^levels pixels;
+    `nadir-gfx`'s mipmapped textures (`gfx.md`; `assets-and-codecs.md`,
+    "Atlas groups").
+  - Accept: a golden scene at one-quarter scale with no bleeding; pixel
+    art unchanged at whole zooms; the atlas file's version and fixtures,
+    if its layout changes.
+  - Verify: `cargo test -p nadir-gfx -p nadir-cook`;
+    `cargo xtask golden`; `cargo xtask cook`
+
+- [ ] **M18.8 — rules: rules, dialog and scoped memory**
+  - Note (2026-12-11): the study's L2, an engine crate, the user's choice
+    on 2026-12-10 (ADR-0104). M20.7 adds conditions and commands written in
+    Lunaferra.
+  - Depends: M17.2, M15.1
+  - Decide first: the crate's place (recommended: `crates/rules`,
+    package `nadir-rules`, over `nadir-core` alone, with the facade
+    joining it to tables, timers and saves), with an ADR; how conditions
+    are written in a table's cells.
+  - Do:
+    - Rule tables from M17.2's CSV or JSONC; matching by trigger, then
+      by the most specific conditions; commands as Rust functions
+      registered by name; memory at global, faction, entity and person
+      scopes, whose entries expire through `Timers`; tables reloaded
+      while `cargo dev` runs.
+    - `docs/subsystems/rules.md`, the crate's rows in the layer table,
+      the dependency matrix and the workspace map.
+  - Accept: the most specific rule wins, ties the same every run; an
+    entry expires at its tick; memory saves and loads; a rule naming a
+    command the game didn't register fails the load with the rule and
+    the name.
+  - Verify: `cargo test -p nadir-rules -p nadir_engine`;
+    `cargo xtask layers`
+
+- [ ] **M18.9 — fleet: a campaign map with routes, encounters and battles**
+  - Note (2026-12-11): the fleet game pulls in M18 (ADR-0104).
+  - Depends: M17.6, M18.2, M18.4, M18.5, M18.7, M18.8
+  - Do: a campaign map of star systems in a mode of its own, which zooms
+    out and in; speed buttons; routes on a graph; encounters that open a
+    dialog run by rules, then a battle in another mode while the map's
+    group sleeps; a new game that simulates its first days by
+    fast-forward.
+  - Accept: a trip across the map, an encounter, a battle and the way
+    back keep the map's state; a save in a battle loads into it; the
+    replay matches.
+  - Verify: `cargo xtask ci`; `cargo run -p fleet`, played (manual)
+
+**Exit criteria (M18):** the fleet game's campaign map runs at the
+player's chosen speed, zooms out and in, routes fleets across a graph,
+and opens dialogs and battles that return to the map as it was.
+
+---
+
+## M19 — Polish and limits: post-processing, lighting, saves, larger worlds
+
+**Goal:** bloom, fades and distortion; sprites lit by suns and
+explosions; saves that survive content changes; collision exact far from
+the origin.
+
+- [ ] **M19.1 — render: the post-processing chain, with fade, tint and grade**
+  - Note (2026-12-11): the study's G13, first part (ADR-0104). It builds
+    the `RenderFrame::post` that `render.md` has listed.
+  - Depends: M7.11
+  - Do: an ordered chain of full-screen passes between the world pass
+    and the blit, over two render targets at the world's resolution; a
+    fade, a tint and a color-grading table, each a fixed program the
+    engine owns, set in `PostSettings`; a pass that is off costs nothing
+    (`render.md`, "Post-processing").
+  - Accept: a golden scene per pass; no pass drawn when all are off;
+    targets reused; each pass's GPU time in the profiler.
+  - Verify: `cargo test -p nadir-render`; `cargo xtask golden`
+
+- [ ] **M19.2 — render: bloom and distortion**
+  - Note (2026-12-11): the study's G13, second part (ADR-0104).
+  - Depends: M19.1, M14.5
+  - Do: bloom (bright pixels kept, shrunk through smaller targets,
+    blurred and added back); distortion (sprites drawn as offsets into a
+    two-channel target that the composite pass reads) (`render.md`,
+    "Post-processing").
+  - Accept: a golden scene of each; targets pooled; GPU times recorded.
+  - Verify: `cargo test -p nadir-render`; `cargo xtask golden`
+
+- [ ] **M19.3 — cook: normal maps**
+  - Note (2026-12-11): the study's G14, first part (ADR-0104). It
+    promotes the backlog's "2D lighting pass" row, whose trigger was art
+    direction asking for it: the user chose on 2026-12-10 to plan it for the
+    fleet game.
+  - Depends: M5.4, M5.15
+  - Do: normal maps packed as a second set of atlas pages in the color
+    pages' layout, from `<name>.normal.png` beside the color image or
+    generated from the alpha channel and kept in the incremental cache
+    (`assets-and-codecs.md`, "Normal maps").
+  - Accept: generated normals of a known shape; the two sets of pages
+    share one layout; the atlas file's version and fixtures, if it
+    changes.
+  - Verify: `cargo test -p nadir-cook -p nadir-codec`; `cargo xtask cook`
+
+- [ ] **M19.4 — render: 2D lights**
+  - Note (2026-12-11): the study's G14, second part (ADR-0104).
+  - Depends: M19.3, M14.1
+  - Decide first: forward or deferred shading (recommended: forward);
+    how many lights a batch may have.
+  - Do: point and directional lights in `RenderFrame`; the sprite shader
+    shades with each batch's nearest lights, turning each normal by the
+    sprite's rotation (`render.md`, "Lighting").
+  - Accept: golden scenes of a lit, turned sprite; the cost per light in
+    the GPU timings; every unlit golden scene unchanged.
+  - Verify: `cargo test -p nadir-render`; `cargo xtask golden`
+
+- [ ] **M19.5 — scene and facade: saves that survive content changes**
+  - Note (2026-12-11): the study's G20, without its mods, which M20.6
+    adds (ADR-0104).
+  - Depends: M9.8
+  - Do: a policy for components and resources the game no longer knows:
+    `Error` (today's, the default), `KeepAside`, which keeps their raw
+    values and writes them back at the next save, or `Drop`, which logs
+    each type once; a reflected `CustomData` component of string keys
+    and values, whose shape M13.6's script state is to share
+    (`scene.md`, "Content that changes").
+  - Accept: the version 1 fixture still loads; each policy with an
+    unknown component; a `KeepAside` round trip keeps the bytes;
+    `CustomData` round-trips; a migration, fixture and fuzz seeds if the
+    save's layout changes.
+  - Verify: `cargo test -p nadir-scene -p nadir_engine`;
+    `cargo xtask fuzz-smoke --target ksav`
+
+- [ ] **M19.6 — collision: queries exact far from the origin**
+  - Note (2026-12-11): the study's G22 (ADR-0104). It promotes the
+    backlog's row on `CollisionWorld::candidates`, whose trigger
+    includes a level past 2^17 px from the origin, which the fleet
+    game's campaign map may reach. The row's cases, kept here:
+    - `CollisionWorld::candidates` widens a query only by the drift, so a
+      query can miss a collider by a rounding step. A moved collider
+      whose center rounds a step further than its move is missed by a
+      step anywhere: `nearest((9, 576.00006103515625), 0.0, ALL, None)`
+      misses a box of half (4, 64 - 2^-13 - 2^-14), offset (0, 2^-15),
+      rebuilt at (9, 512 + 2^-13) and moved to (9, 512 + 3 × 2^-14), and
+      finds it after a rebuild.
+    - Past about 2^17 px the miss exceeds `EPSILON`, which
+      `move_and_slide`'s sweeps add: `nearest((9, 268553.40625), 0.0,
+      ALL, None)` misses a box of half (2, 2.03125), offset (0, 0.015625),
+      rebuilt at (9, 268541.9375) and moved to (9, 268551.34375).
+    - Unmoved, a hashed solid whose half extent is 2^18 px or more is
+      missed in cells over 512 px. `move_and_slide`'s gather finds the
+      last two (ADR-0026).
+  - Depends: M4.8
+  - Do: widen a query by a few `f32` steps of the moved collider's
+    coordinates and of the widest collider in the hash; the spec says how
+    far from the origin queries are exact, and that a game gives each mode
+    its own scale rather than one world past that (`collision.md`, "Far
+    from the origin").
+  - Accept: the three cases in the note each find their collider; the
+    tolerance tests hold out to the new bound; `collision_hash_5k` within
+    its budget.
+  - Verify: `cargo test -p nadir-collision`; `cargo xtask bench collision`
+
+- [ ] **M19.7 — fleet: glow, light and a long campaign**
+  - Note (2026-12-11): the fleet game pulls in M19 (ADR-0104).
+  - Depends: M18.9, M19.2, M19.4, M19.5, M19.6
+  - Do: bloom on lasers and suns, a fade for jumps, distortion for
+    shockwaves; ships lit by their system's sun and by explosions; the
+    campaign map at its full size; a save from an earlier build of the
+    game that loads with a removed item kept aside.
+  - Accept: the effects show in play; the old save loads; the replay
+    matches.
+  - Verify: `cargo xtask ci`; `cargo run -p fleet`, played (manual)
+
+**Exit criteria (M19):** the fleet game glows and is lit, its campaign
+map runs at full size, and saves from its earlier builds load.
+
+---
+
 ## M13 — Scripting
 
 Games will write gameplay in scripts, run inside the engine by Lunaferra,
@@ -7495,6 +8339,13 @@ requirements, and M11.1 (packaging) waits for M13.8. ADR-0086, accepted
 the same day, asks Lunaferra for such a release on crates.io after its
 M4, before its JIT and its tools, so that this milestone need not wait
 for Lunaferra's last one.
+
+**Note (2026-12-11, the user's choice of 2026-12-10, ADR-0105):** the order
+the paragraph above gives has changed. The release (M11.1) no longer waits
+for this milestone, and its work comes after the space fleet milestones,
+M14 to M19, near the back while Lunaferra finishes, with M20's mods after
+it. M21 releases scripting and mods, and M21.1, not M11.5, measures the
+scripting budget on the min-spec machine.
 
 **Note (2026-11-24, the user's choice, ADR-0079):** the interpreter's work
 left this roadmap for Lunaferra's. M13.1 gave up its values and its lexer
@@ -7704,6 +8555,11 @@ builds read) decided, and hot reload runs only in development builds
     lists, the API gives `nil` where there is no value, an entity is
     true whether or not it is alive, and script state holds lists,
     tuples and sets, as the steps below now say.
+  - Note (2026-12-11, ADR-0104): M19.5 plans `CustomData`, a reflected
+    component of string keys and values for the state a game, its
+    scripts or a mod keep per entity (`docs/subsystems/scene.md`,
+    "Content that changes"). If M19.5 is ticked first, the script state
+    takes its shape; if not, M19.5 takes the shape this task records.
   - Depends: M13.5
   - Do:
     - Entities in Lua: values of their own type, made only by the
@@ -7777,6 +8633,9 @@ builds read) decided, and hot reload runs only in development builds
     (manual)
 
 - [ ] **M13.8 — sandbox: a behavior in Lua, and the scripting budget**
+  - Note (2026-12-11, ADR-0105): M21.1, not M11.5, measures the scripting
+    budget on the min-spec machine, as the release no longer waits for
+    this milestone.
   - Depends: M13.7
   - Do:
     - Move one of the sandbox's behaviors from Rust into a script, such
@@ -7801,7 +8660,192 @@ development builds.
 
 ---
 
-## Backlog (M14+, each needs a trigger or a decision)
+## M20 — Mods and customization in Lunaferra
+
+**Goal:** a shipped game loads players' mods, and every customization, a
+mod's manifest, its data changes and its hooks, is a Lunaferra file, run
+under the scripts' caps.
+
+**Note (2026-12-10, the user's choice, ADR-0105):** modding uses
+Lunaferra entirely, as scripting does: all customization goes through
+Lunaferra files. A mod may still bring art and sound, which the cook
+builds as it does the game's. ADR-0087 left mods' design to a record of
+their own, which M20.1 writes. This milestone promotes the backlog's
+"Mods" row, whose trigger was M13.8.
+
+- [ ] **M20.1 — assets: the mods decision record, and mounts in load order**
+  - Note (2026-12-11): the study's G19, first part (ADR-0105).
+  - Depends: M13.8, M19.5
+  - Decide first: ADR-0087's open points: which files a release build
+    reads from outside its pack, where mods live, what a mod may add or
+    replace, whether a mod's scripts get caps of their own beside
+    ADR-0075's, and whether mods become a goal in the overview.
+  - Do:
+    - The decision record, which revisits ADR-0041 (release builds read
+      only the pack) for mods.
+    - `nadir-assets`' file system as a stack: the base pack first, then
+      each enabled mod, as a pack or, in development, a loose folder, in
+      load order; a read takes the highest source that has the path; a
+      mod's paths can't leave it (`assets-and-codecs.md`, "Mounts").
+  - Accept: override order with three sources; a path that escapes is
+    refused; a damaged mod pack fails alone, with the mod named.
+  - Verify: `cargo test -p nadir-assets`;
+    `cargo xtask fuzz-smoke --target kpak`
+
+- [ ] **M20.2 — script and facade: a mod's manifest and the load order**
+  - Note (2026-12-11): the study's G19, second part (ADR-0105).
+  - Depends: M20.1, M13.6
+  - Do: the manifest, a Lunaferra file that returns a mod's id, name,
+    version, the game versions it supports, its dependencies with
+    version ranges, order hints and kind, read in a state with no API
+    under small caps; the load order, a topological sort with ties
+    broken by id; a missing dependency or a cycle fails with a message
+    that names the mods; the enabled mods kept in the settings file.
+  - Accept: one test per order rule and per error, with its exact
+    message; a manifest that loops or allocates without end stops at its
+    cap.
+  - Verify: `cargo test -p nadir-script -p nadir_engine`
+
+- [ ] **M20.3 — facade: a mod's hooks and data changes in Lunaferra**
+  - Note (2026-12-11): the study's G19, third part (ADR-0105).
+  - Depends: M20.2, M17.2
+  - Do: each mod's scripts as Lunaferra modules under the caps, each in
+    an environment of its own; hooks the engine calls in a fixed order:
+    on load, on new game, after generation, and on game load; an API
+    through which a mod adds, changes, replaces or removes records of the
+    game's tables (M17.2) and extends or replaces prefabs by name,
+    checked against the tables' schemas.
+  - Accept: each change (add, change, replace, remove) with exact
+    results; two mods changing one record apply in load order; a change
+    that breaks a schema or a reference fails with the mod, the table
+    and the field; a mod's error stops that mod alone.
+  - Verify: `cargo test -p nadir_engine`
+
+- [ ] **M20.4 — facade: priority registries**
+  - Note (2026-12-11): the study's G19, fourth part (ADR-0105).
+  - Depends: M20.3
+  - Do: a `Registry<K, V>` where providers, in Rust or in a mod's
+    scripts, register with a priority and the highest wins, ties broken
+    by load order, for what a game lets mods replace, such as an AI's
+    choices.
+  - Accept: the highest priority wins; ties go by load order; a mod
+    removed leaves the next provider.
+  - Verify: `cargo test -p nadir_engine`
+
+- [ ] **M20.5 — cook: building a mod**
+  - Note (2026-12-11): the study's G19, fifth part (ADR-0105).
+  - Depends: M20.2, M17.2
+  - Do: `nadir-cook` builds a mod's folder into a pack: its art and
+    sounds as the game's are, its Lunaferra files compiled to check
+    them, and its manifest read; a mod's paths under the cook's rules
+    (`assets-and-codecs.md`, "Mods").
+  - Accept: a mod with art, a manifest and scripts cooks into a pack the
+    game mounts; a script with a syntax error fails the cook with its
+    place.
+  - Verify: `cargo test -p nadir-cook`
+
+- [ ] **M20.6 — scene and facade: saves that record their mods**
+  - Note (2026-12-11): the study's G20, its mods part (ADR-0105).
+  - Depends: M20.2, M19.5
+  - Do: a save records its mods and their versions; a save loaded
+    without one of its mods warns and keeps that mod's data aside
+    (M19.5's `KeepAside`), so adding it back loses nothing (`scene.md`,
+    "Content that changes").
+  - Accept: a save whose mod is gone loads with a warning that names
+    it; adding the mod back restores its data; a migration, fixture and
+    fuzz seeds if the layout changes.
+  - Verify: `cargo test -p nadir-scene -p nadir_engine`
+
+- [ ] **M20.7 — facade: rule conditions and commands in Lunaferra**
+  - Note (2026-12-11): the study's L2, its script part (ADR-0105).
+  - Depends: M18.8, M13.6
+  - Do: rule conditions and commands as Lunaferra functions, from the
+    game's own scripts and from mods, beside the Rust ones; an error in
+    one stops that rule, logged with its traceback (`rules.md`).
+  - Accept: a condition and a command in Lunaferra; an error in one
+    stops that rule alone; a replay with them matches.
+  - Verify: `cargo test -p nadir_engine`
+
+- [ ] **M20.8 — fleet: a sample mod**
+  - Note (2026-12-11): the fleet game pulls in M20 (ADR-0105).
+  - Depends: M18.9, M20.3, M20.4, M20.5, M20.6, M20.7
+  - Do: a sample mod for the fleet game, all in Lunaferra files with art
+    of its own: a new hull and weapon, a changed table value, a dialog
+    rule and a hook after generation, loaded by a release build from the
+    mods folder.
+  - Accept: the release build plays with the mod on and off; a save made
+    with it loads without it, warns, and keeps its data.
+  - Verify: `cargo xtask ci`; the fleet game's release build played with
+    and without the mod (manual)
+
+**Exit criteria (M20):** a player drops a mod into the fleet game's mods
+folder, enables it, and plays with it; it runs within its caps, and saves
+made with it still load without it.
+
+---
+
+## M21 — The full release: scripting, mods and the space fleet features
+
+**Goal:** a release of everything since the first: the space fleet
+features, scripting and mods, measured, reviewed and documented as M11
+did for the first (ADR-0105).
+
+- [ ] **M21.1 — min-spec performance pass for the full engine**
+  - Note (2026-12-11): ADR-0105 moved the scripting budget's measurement
+    here from M11.5.
+  - Depends: M11.5, M19.7, M20.8
+  - Do: measure every budget in `docs/00-overview.md` on the min-spec
+    machine that M11.5 recorded, the budgets set since among them
+    (particles in M15.2, the UI in M16.4, scripting in M13.8), with the
+    fleet game's battles and campaign as well as the sandbox; fix the
+    violations.
+  - Accept: every budget is met, or its exception is recorded with an
+    ADR.
+  - Verify: measurement notes with numbers, per OS
+
+- [ ] **M21.2 — security pass for mods and the new formats**
+  - Note (2026-12-11): a second pass after M11.6's, for what M13 to M20
+    add (ADR-0105).
+  - Depends: M11.6, M20.8
+  - Do: review the limits of every loader added since M11.6 (CSV, table
+    schemas, emitter files, UI styles, the atlas file's points, shapes
+    and normal pages, saves' kept-aside data, mod packs and manifests);
+    put each new parser in the nightly fuzz workflow; treat a mod as
+    hostile input: its paths, its sizes, its scripts' caps, and the data
+    changes it makes.
+  - Accept: the review recorded in the task's notes; each limit tested
+    at itself and one past it; clean nightly runs of the new targets.
+  - Verify: `cargo xtask fuzz-smoke` for each new target; the nightly
+    workflow's logs
+
+- [ ] **M21.3 — documentation for modders and the new features**
+  - Note (2026-12-11): ADR-0105.
+  - Depends: M11.7, M20.8
+  - Do: a modder's guide (a mod's folder, its manifest, its hooks, the
+    data API, versions and load order) beside the player note; the
+    instructions page's guides for the new features; `cargo doc
+    --workspace --no-deps` with no warnings.
+  - Accept: the docs build cleanly; the guide's sample mod is M20.8's,
+    and it cooks.
+  - Verify: `cargo doc --workspace --no-deps`; `cargo xtask site`
+
+- [ ] **M21.4 — release-candidate dry run for the full release**
+  - Note (2026-12-11): ADR-0105.
+  - Depends: M21.1, M21.2, M21.3, M11.8, M12.7
+  - Decide first: whether the fleet game ships in the release, as a
+    second demo beside the sandbox's.
+  - Do: add steps for scripts and mods to the release checklist in
+    `docs/05-release.md`, and work through it.
+  - Accept: every checklist item is checked, with evidence linked.
+  - Verify: the completed checklist (human sign-off)
+
+**Exit criteria (M21):** CI produces signed packages for all three OSes
+from a tag, with scripting and mods, and the release checklist is
+complete for them.
+
+---
+
+## Backlog (each needs a trigger or a decision)
 
 | Item | Trigger / reason |
 | :- | :- |
@@ -7809,7 +8853,6 @@ development builds.
 | HID gamepads on Windows (DualSense, Switch Pro) | Player demand; Steam Input covers many Steam players meanwhile |
 | IME (`NSTextInputClient`, XIM preedit, Windows IMM): macOS types through a key press's `characters` only, with no input method, and no system shows a text being composed; on Linux and Windows a key that an input method takes still reaches gameplay and a UI as a key (M7.9, ADR-0057) | Localization into CJK languages, a name-entry feature, or a Mac whose dead keys do not compose through `characters` |
 | TrueType rasterizer in cook (glyf outlines → bitmap atlases) | Localization beyond the hand-made bitmap fonts |
-| 2D lighting pass (`light2d`) | Art direction asks for it |
 | Native PipeWire audio | ALSA-compatibility issues reported |
 | Typed text on Windows checked by hand in another language: Alt Gr characters on a German layout (`@` from AltGr+Q), and the keys still reported with Microsoft Pinyin on. Written and unit-tested in M1.5; left unchecked by the user's choice on 2026-12-04 | A player reports an Alt Gr character missing or wrong on Windows, or the IME row is scheduled |
 | Windows' sound following the default output device as it changes (`IMMNotificationClient`, ADR-0093): today a stream stays on the device it opened until that device is lost | A player reports that the sound stays on the old device after they change the default in Windows' settings |
@@ -7820,13 +8863,11 @@ development builds.
 | Native file watchers (inotify, FSEvents, `ReadDirectoryChangesW`) | Polling cost on large asset trees |
 | Play-in-editor tooling: the game running inside the studio's level editor, rather than as the demo it launches (M12) | After M12, if level iteration is the bottleneck |
 | Cargobay's integration with the engine (ADR-0087): a declaration file of the script API for Lunaferra's language server, written by the cook or by `nadir-script`; whether a development build lets Lunaferra's debug adapter attach to its scripts, over what channel, and who may connect; whether Cargobay plugins run the cook, the game and the console; and what Cargobay and the studio each do. A decision record of its own comes first | M13.6 (the script API) is ticked, and Lunaferra's language server (its M9) and Cargobay's LSP client (its M6.1) both work |
-| Mods: a release build reads only its pack (ADR-0041), so a player's mods have no way in. A decision record of its own (ADR-0087) settles which files a release build reads from outside its pack, where mods live and in what order they load, what a mod may add or replace, whether a mod's scripts get caps of their own beside ADR-0075's, and whether mods become a goal in the overview | M13.8 is ticked, so a mod's scripts have a scripting budget to run under; or a game asks for mods sooner |
 | ECS change detection | A profiled need (e.g. render extract of static sprites) |
 | Lock-free audio command queue | Measured `try_lock` contention |
 | Localization pipeline (string tables, plurals) | Before the first non-English release |
 | Per-cell tile shapes in `TileGrid` (half cells, corner triangles; M4.3 has full cells) | A level needs half-height ledges or diagonal walls |
 | Paths round props and for big agents: A* and flow fields see a grid's tiles only, so a game marks its props' cells solid in a grid of its own and gives it to `Navigation` (`set_grid`), as the sandbox does; a path a cell wide may not fit an agent wider than a cell (M9.5, ADR-0069). A nav grid the engine derives from the level's static solids, or a clearance per cell | Two games doing the marking by hand, props that move, or an agent wider than a cell |
-| `CollisionWorld::candidates` widens a query only by the drift, so a query can miss a collider by a rounding step. A moved collider whose center rounds a step further than its move is missed by a step anywhere: `nearest((9, 576.00006103515625), 0.0, ALL, None)` misses a box of half (4, 64 - 2^-13 - 2^-14), offset (0, 2^-15), rebuilt at (9, 512 + 2^-13) and moved to (9, 512 + 3 × 2^-14), and finds it after a rebuild. Past about 2^17 px the miss exceeds `EPSILON`, which `move_and_slide`'s sweeps add: `nearest((9, 268553.40625), 0.0, ALL, None)` misses a box of half (2, 2.03125), offset (0, 0.015625), rebuilt at (9, 268541.9375) and moved to (9, 268551.34375). Unmoved, a hashed solid whose half extent is 2^18 px or more is missed in cells over 512 px. `move_and_slide`'s gather finds the last two (ADR-0026) | A query at an exact edge that must not miss, such as picking; a level past 2^17 px from the origin; or solids that wide. The fix widens queries by a few f32 steps of the moved collider's coordinates and of the widest collider in the hash |
 | `inflate_10mb` times stored and fixed-Huffman blocks only: the workspace has no DEFLATE encoder, so the bench writes its own stream. The dynamic blocks that zlib writes for most PNG image data are not timed: their headers, and their codes longer than 9 bits, which the decoder reads a bit at a time. A stream of them needs a Huffman code builder in the bench, or an encoder | When cook times matter (M5.4), or inflate shows in a profile |
 | A determinism lint (clippy `disallowed-methods` or `xtask`): std `HashMap::new`/`HashSet::new`, `Instant::now`, `sin`/`cos`/`atan2` in tick systems; and `FxLikeHasher`'s rustdoc saying its order holds on one target only (ADR-0025) | A determinism regression that slipped past review, or CI disagreeing with the stored hashes |
 | Coverage guidance for the fuzzer, written in-house: the smoke fuzzer keeps no inputs for the code they reach, so it gets deep into a format only through its seeds, the checksums its targets repair, and chance. On stable Rust, the counters of `-C instrument-coverage`, or the callbacks of LLVM's SanitizerCoverage, are reached only through linker symbols and `unsafe`, whose home is the user's decision; about 2 to 4 weeks. `cargo fuzz`, policy item 29, was rejected on 2026-12-07 (ADR-0099) | A parser bug that the nightly runs could have found reaches a player, or is found by hand or by review |

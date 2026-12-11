@@ -318,10 +318,100 @@
       "ticked": ["M11.10", "M11.12"]
     },
     {
+      "name": "Rotation and polygon hit shapes",
+      "area": "Simulation",
+      "summary": "Entities will turn: a rotation beside each position, drawn smoothly between ticks, with children such as turrets turning with their parent. Hit shapes will fit a turned outline: convex polygons, joined into parts for a concave hull, that overlap queries, casts, and sweeps test exactly, and that stop what moves.",
+      "tasks": ["M14.1", "M14.2", "M14.3", "M14.4"]
+    },
+    {
+      "name": "Blend modes, particles, trails and shapes",
+      "area": "Graphics",
+      "summary": "Sprites will choose additive or multiply blending, so lasers and explosions add light and shadows darken. Particle emitters, defined in cooked data files, will make sparks, smoke, and engine trails without an entity each, and strips will draw trails, beams, arcs, rings, and other vector shapes in the world and in the UI.",
+      "tasks": ["M14.5", "M15.2", "M15.3", "M15.4", "M15.5"]
+    },
+    {
+      "name": "Large scenes: culling, free zoom and larger worlds",
+      "area": "Graphics",
+      "summary": "Sprites, texts, and effects outside the camera's view will be skipped before they are sorted and drawn. A native-resolution camera mode will zoom freely, with limits, smooth follow, and zoom to fit, beside the pixel-perfect mode; atlas groups will choose linear filtering and mipmaps for art drawn small. Collision queries will stay exact farther from the origin.",
+      "tasks": ["M14.6", "M18.6", "M18.7", "M19.6"]
+    },
+    {
+      "name": "Debug drawing for games",
+      "area": "Tools",
+      "summary": "Development builds will let a game draw lines, arrows, circles, arcs, rectangles, and text in the world, for a frame or a number of ticks, behind checkboxes it adds to the F4 debug drawing menu, such as an AI's desired and actual heading. Release builds will leave it out.",
+      "tasks": ["M14.7"]
+    },
+    {
+      "name": "Saved timers",
+      "area": "Simulation",
+      "summary": "Games will schedule work by tick, once or repeating, without drift: factories that finish, cooldowns, respawns, and entries that expire. Timers will pause and speed up with the game, be saved with it, and fire as events in a fixed order.",
+      "tasks": ["M15.1"]
+    },
+    {
+      "name": "Steering and graph routes",
+      "area": "Simulation",
+      "summary": "Agents will steer: seek, arrive, flee, orbit, follow a path, and pursue a moving target by leading it, while avoiding each other and the danger zones a game marks. Pathfinding will also work on graphs of places joined by links, such as star systems or rooms, with link costs and requirements, budgeted like the tile grid's searches.",
+      "tasks": ["M15.6", "M18.5"]
+    },
+    {
+      "name": "Game UI toolkit and world views",
+      "area": "Graphics",
+      "summary": "The menu kit will grow into a toolkit for game screens: rows, columns, grids, and anchors; panels, rich text, lists, scroll areas, tabs, text fields, tooltips, modal dialogs, and context menus; drag and drop by mouse and by gamepad; and styles from cooked data that reload while the game runs. Panels will be able to show a live view of the world, such as a minimap.",
+      "tasks": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5"]
+    },
+    {
+      "name": "Data tables and authored shapes",
+      "area": "Content",
+      "summary": "The cook will read a game's data from CSV tables as well as JSONC, check every table against a schema of its fields, types, ranges, and references to other tables, and fail with the file, row, and column. Sprites will carry named points and hit shapes, written beside them, read from Aseprite's slices, or traced from their outlines.",
+      "tasks": ["M17.1", "M17.2", "M17.3", "M17.4"]
+    },
+    {
+      "name": "Stats, rules and dialog",
+      "area": "Simulation",
+      "summary": "An engine crate will compute stats from a base and modifiers, with stacking rules, caps, expiry, and a list of where each number comes from. Another will run encounters and dialog from rule tables: the most specific rule for a trigger runs its commands, with a memory per scope whose entries expire. Conditions and commands will also be writable in Lunaferra.",
+      "tasks": ["M17.5", "M18.8", "M20.7"]
+    },
+    {
+      "name": "Game speed, modes and sleeping groups",
+      "area": "Simulation",
+      "summary": "Games will set their own speed, pause, slow one entity's time, and fast-forward many ticks behind a loading screen, with sound that pauses with the game. They will define modes of their own, such as a campaign map and a battle, and keep one mode's entities asleep, neither simulated nor drawn, while another runs.",
+      "tasks": ["M18.1", "M18.2", "M18.3", "M18.4"]
+    },
+    {
+      "name": "Post-processing and lighting",
+      "area": "Graphics",
+      "summary": "A chain of full-screen passes will add fades, tints, color grading, bloom, and distortion. Sprites will be lit by point and directional lights through normal maps that the cook packs or generates from a sprite's outline.",
+      "tasks": ["M19.1", "M19.2", "M19.3", "M19.4"]
+    },
+    {
+      "name": "Saves that survive content changes",
+      "area": "Content",
+      "summary": "A save will load after the game removes a kind of component, keeping its data aside or dropping it as the game chooses, instead of failing. Entities will carry custom data by key for state a game, its scripts, or its mods add.",
+      "tasks": ["M19.5"]
+    },
+    {
+      "name": "A space fleet game",
+      "area": "Release",
+      "summary": "A second, small game will pull the space fleet features in: a ship flown by hand that fights AI fleets, with effects and steering; refit and cargo screens; hulls and weapons in checked tables; a campaign map with speed controls, routes, encounters, and battles; lighting and post-processing; and a sample mod.",
+      "tasks": ["M14.8", "M15.7", "M16.6", "M17.6", "M18.9", "M19.7", "M20.8"]
+    },
+    {
       "name": "Scripting",
       "area": "Simulation",
       "summary": "Games will write gameplay in Lunaferra, a scripting language by Nadir's own author, derived from Lua 5.5 with Python's operators and indexes from 0. Its interpreter, in safe Rust, ships inside the game, so nothing needs installing. Scripts will run on entities each tick, reach their components through reflection, stay within a memory cap and an instruction budget, replay exactly, and hot reload in development builds.",
       "tasks": ["M13.1", "M13.5", "M13.6", "M13.7", "M13.8"]
+    },
+    {
+      "name": "Mods",
+      "area": "Content",
+      "summary": "Shipped games will load players' mods, written entirely in Lunaferra files with art and sound of their own: each mod mounted over the game's files in load order, with a manifest of its versions and dependencies, hooks the engine calls, and changes to the game's data tables and prefabs, under the scripts' memory and time caps. The cook will build mods, and saves will record the mods they were made with.",
+      "tasks": ["M20.1", "M20.2", "M20.3", "M20.4", "M20.5", "M20.6"]
+    },
+    {
+      "name": "The full release",
+      "area": "Release",
+      "summary": "A second release will carry scripting, mods, and the space fleet features: every budget measured again on the slowest machine the engine aims to run on, a security review of mods and the new file formats, a modder's guide, and a release-candidate dry run.",
+      "tasks": ["M21.1", "M21.2", "M21.3", "M21.4"]
     }
   ]
 }

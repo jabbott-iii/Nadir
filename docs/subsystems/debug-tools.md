@@ -598,7 +598,26 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
   once the log's level lets it through (`log level nadir debug`). The
   debug UI is made for the label if no window has made it.
 - **Not built:** sound pausing with the game (music and voices play on),
-  render's `DebugDrawList`, camera limits.
+  render's `DebugDrawList`, camera limits. M18.1 plans a game speed that
+  these keys may sit on, M18.2 sound that pauses with it, and M18.6
+  camera limits (ADR-0104).
+
+### Debug drawing for games
+
+Not built: M14.7 will build it, and M15.5 will draw it with strips
+(ADR-0104; `docs/space-fleet-games.md`, G21). F4's overlays are the
+engine's, with no public API, so a game tuning its AI can't draw what it
+sees.
+
+- A `DebugDraw` resource with `dev` only, compiled out of release builds,
+  which `cargo xtask release-no-dev` checks: lines, arrows, circles, arcs,
+  rectangles and texts, each with a color and a lifetime of one frame or a
+  number of ticks, in world or screen space, over every sprite.
+- `App::add_debug_overlay(name)` will add a checkbox to F4, and the game's
+  system draws only while it is ticked.
+- Until M15.5, it draws as F4's overlays do, with thin sprites a virtual
+  pixel wide; from M15.5, both draw with render's strips, a screen pixel
+  wide at any zoom (`render.md`, "Strips and vector shapes").
 
 ## Tools
 

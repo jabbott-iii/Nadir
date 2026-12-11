@@ -240,6 +240,56 @@ struct Entry<C> {
   `SparseSet<T>`. `Vec<ZST>` never allocates, so tags cost only the
   sparse/dense arrays.
 
+### Rotation
+
+Not built: M14.1 will build it (ADR-0104). The reasoning is in
+`docs/space-fleet-games.md`, G1.
+
+- `Transform` will hold a `rotation` in radians, clockwise on screen, beside
+  its position, and `PrevTransform` will keep the angle too. Frames will
+  interpolate the angle the short way round, `prev + angle_delta(prev,
+  current) * alpha`, so a turn across ±π doesn't spin the long way.
+- `Parent` will gain a `rotation`, added to its parent's, and its `offset`
+  will be in the parent's frame: `nadir::parent_offsets` will turn it by the
+  parent's rotation along the chain, so a child at offset (10, 0) of a
+  parent turned by π/2 sits at (0, 10), as +Y is down.
+- A sprite will be drawn turned by its entity's rotation and its own, as
+  M14.1 decides.
+- `Transform` is saved, and a save of version 1 will load with every
+  rotation 0. The world hash will cover the rotation.
+
+### Saved timers
+
+Not built: M15.1 will build it (ADR-0104), from `docs/space-fleet-games.md`,
+G5.
+
+- A `Timers` resource, a binary heap of `(due_tick, sequence, key)` where the
+  key is a reflected value of the game's, such as a kind and a `SaveId`, with
+  `schedule_in(ticks, key)`, `schedule_every(period, key)` and `cancel(key)`.
+- An engine system, first in `Gameplay`, will turn due timers into
+  `TimerFired` events, by due tick, then by sequence.
+- Timers will run on ticks, so they pause with the game and follow its speed
+  (M18.1). A repeating timer is due at its last due tick plus its period, so
+  it never drifts. Timers will be saved, naming entities by `SaveId`; a timer
+  whose entity is gone is dropped.
+
+### Groups
+
+Not built: M18.4 will build them (ADR-0104), from
+`docs/space-fleet-games.md`, G4.
+
+- A `Group(u16)` component, and a `Groups` resource that says, per group,
+  whether its entities simulate and whether they're drawn. A stopped group's
+  entities will be skipped by the engine's systems (movement, triggers,
+  pathfinding, animation, sprite extraction, sound emitters), and its
+  colliders will leave the collision world until it wakes, so a battle's
+  ships never meet the campaign map's.
+- `load_level_into(name, group)` will spawn a level's entities into a group
+  without removing the current level, and `unload_group` will remove them.
+  M18.4's decision record will settle what tile layers and the collision
+  grid do per group, as a world has one of each today.
+- Groups will be saved, so a save made in a battle loads into the battle.
+
 ## Invariants
 
 - `dense.len() == data.len()`, and `sparse[dense[i].index] == i` for all `i`

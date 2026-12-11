@@ -446,6 +446,27 @@ nadir-scene's functions are unchanged:
   `SaveFailed`, `LoadFailed` with `missing`), which the engine's
   `nadir::saves` sends in the next tick, to its readers and the frame's.
 
+### Content that changes
+
+Not built: M19.5 will build it, and M20.6 will add mods (ADR-0104,
+ADR-0105; `docs/space-fleet-games.md`, G20). Today a load is all or
+nothing: a component or resource the game doesn't know is an error, so a
+patch that removes an item type, or a player who removes a mod, breaks old
+saves.
+
+- A policy for components and resources the game no longer knows (M19.5):
+  `Error`, today's and the default; `KeepAside`, which keeps their raw
+  values beside the entity and writes them back at the next save, so that
+  removing content and adding it back loses nothing; or `Drop`, which logs
+  each type once.
+- A reflected `CustomData` component that maps string keys to values, for
+  state that a game, its scripts or a mod keep per entity (M19.5). The
+  script state that M13.6 designs is to share its shape.
+- A save will record its mods and their versions (M20.6), and a save loaded
+  without one of its mods warns and keeps that mod's data aside.
+- Rebuilding what isn't saved stays where M9.8 put it: systems that run on
+  entering `InGame`, which `Saves::loading` tells that a load is coming.
+
 ## Game states
 
 ```rust
@@ -520,6 +541,24 @@ As built in M9.1 (ADR-0067):
   tick the simulation decides, and the loading takes no tick, so a replay
   meets the same states at the same ticks with or without a window. One
   queued by a frame system is made at a frame boundary, which is not.
+
+### Modes
+
+Not built: M18.3 will build them (ADR-0104), from
+`docs/space-fleet-games.md`, G4. `GameState` is a fixed enum that a game
+can't extend, and a game with a campaign map and battles, or a world map
+and interiors, needs states of its own.
+
+- A second state machine over the game's own enum, run inside `InGame`, so
+  the engine's states keep their meaning. It follows `GameState`'s rules: a
+  change is queued and made between ticks; systems run on entering, on
+  leaving, or only while in a mode; transitions are logged; run conditions
+  stay plain functions, `fn(&World) -> bool`.
+- `App::add_mode(first)` will add it, and a `Modes<M>` resource holds the
+  mode and a queued change. The mode will be saved, so a save made in a
+  battle loads into the battle.
+- Groups that sleep while another mode runs are the facade's (`ecs.md`,
+  "Groups", M18.4).
 
 ## Tests
 

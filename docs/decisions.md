@@ -7205,7 +7205,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   `nadir-script`. Its "no random hash seed" gives way to a seed the
   engine sets from the game's seed (ADR-0080), and its leaving out of
   finalizers and weak tables to ADR-0081, which keeps both. ADR-0082
-  then makes the language Lunaferra's own, derived from Lua 5.5.
+  then makes the language Lunaferra's own, derived from Lua 5.5. Its
+  place before the first release gives way to ADR-0105, on 2026-12-11:
+  the first release ships without scripting, and M21 releases it.
 - **Date:** 2026-11-22
 - **Context:**
   - The user asked for Lua as the engine's scripting language, with its
@@ -10844,3 +10846,121 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - the `Asset` trait gains a way to say how large a decoded value is;
   - or a test or a game finds a wait of the main thread's that the gate
     holds for good.
+
+## ADR-0104 — A second game, `games/fleet`, pulls in the space fleet study's engine gaps, planned as M14 to M19 after the studio; stats and rules become engine crates
+
+- **Status:** Accepted: the user made the choices below on 2026-12-10,
+  and approved the plan on 2026-12-11.
+- **Date:** 2026-12-11
+- **Context:**
+  - `docs/space-fleet-games.md` (2026-12-10) studies two space fleet
+    games on Nadir, and lists 22 engine gaps (G1 to G22) and two shared
+    gameplay libraries: L1, stats and modifiers, and L2, rules, dialog
+    and scoped memory. It scheduled none of them.
+  - On 2026-12-10 the user asked for roadmap tasks from it, after the
+    studio's (M12), with scripting and mods near the back while
+    Lunaferra finishes.
+  - The overview's rule is that the game pulls features in, and a
+    subsystem isn't done until the sandbox uses it. The sandbox is a
+    top-down adventure that rotation, polygon hulls, steering, campaign
+    modes and zooming out don't fit.
+  - Asked that day, the user chose a small fleet game to pull the
+    features in; G17's data tables kept for the game's own data; the
+    optional gaps G13 (post-processing), G14 (2D lighting) and G22
+    (larger worlds) planned; and L1 and L2 as engine crates, where the
+    study had recommended writing them in a game first.
+- **Decision** (the user chose these on 2026-12-10):
+  - A second game, `games/fleet` (a working name): a small
+    single-player space fleet game in layer 6, not published, which
+    pulls in M14 to M19 as the sandbox pulls in the rest. It takes the
+    studies' mechanics, not their content.
+  - Six milestones after the studio in the roadmap, each ending with a
+    task in the fleet game: M14 (rotation, polygon hit shapes, blend
+    modes, culling, debug drawing for games), M15 (saved timers,
+    particles, strips, steering), M16 (the game UI toolkit and world
+    views), M17 (data tables, authored shapes, stats), M18 (game speed,
+    modes and groups, graph routes, the zooming camera, rules), and M19
+    (post-processing, lighting, saves that survive content changes,
+    larger worlds).
+  - Their tasks depend only on what they use, not on the studio's last
+    task, so they can be worked while the release and the studio wait
+    for macOS and a playtester (M9.7).
+  - L1 becomes `nadir-stats` (M17.5) and L2 `nadir-rules` (M18.8),
+    engine crates whose place each task settles in a record of its own.
+  - Data tables (G17) are for the game's own data; mods change data
+    through Lunaferra files (ADR-0105).
+- **Consequences:**
+  - Good: each gap has a game that uses it and checks it, as the
+    overview's rule asks; the specs and the features list plan them;
+    there is work to do while the release waits for macOS.
+  - Bad:
+    - 43 more tasks before scripting.
+    - Goal 3's estimate (35,000 to 45,000 lines of Rust at M11) no
+      longer describes the engine after M19.
+    - A second game to cook and test in CI.
+    - Every new shader program needs an MSL twin, from M10.3 or from
+      its own task (`.claude/rules/shaders.md`).
+  - Follow-up: M14.8 creates the game; each task's `Decide first`
+    lines; `/draw-diagrams` as the parts are built.
+- **Alternatives considered:**
+  - The sandbox pulls the features in: most of the gaps don't fit a
+    top-down adventure.
+  - Examples and tests only: relaxes the overview's rule that a game
+    pulls features in.
+  - L1 and L2 written in the fleet game first, as the study recommended:
+    the user chose engine crates.
+- **Revisit when:** the fleet game is dropped or moved to a repository of
+  its own; or a milestone's game task finds that the milestone built a
+  gap the game doesn't use.
+
+## ADR-0105 — The first release no longer waits for scripting; scripting (M13) and mods (M20), with all customization in Lunaferra files, come after the space fleet milestones, and M21 releases them
+
+- **Status:** Accepted: the user made the choices below on 2026-12-10,
+  and approved the plan on 2026-12-11.
+- **Date:** 2026-12-11
+- **Context:**
+  - ADR-0075 placed scripting (M13) before the first release: M11.1
+    (packaging) waited for M13.8. M13.1 waits for a Lunaferra release on
+    crates.io (ADR-0079, ADR-0086), whose date is still open, and the
+    studio (M12) waits for the release (ADR-0070).
+  - ADR-0087 made Cargobay the place to write a game's scripts and mods,
+    and left mods' design to a record of their own; the backlog's "Mods"
+    row waited for M13.8.
+  - On 2026-12-10 the user said that modding, like scripting, will use
+    Lunaferra entirely, and that all customization will go through
+    Lunaferra files, so both can stay near the back while Lunaferra
+    finishes; the user also invited changes to the release tasks. Asked
+    that day, the user chose to release first.
+- **Decision** (the user chose this on 2026-12-10):
+  - M11.1 waits for M9.7 alone: the first release ships without
+    scripting. This replaces ADR-0075's place before the first release;
+    the rest of ADR-0075 stands.
+  - The order of work: M11 (the first release), M12 (the studio), M14 to
+    M19 (ADR-0104), M13 (scripting), M20 (mods), M21 (the full release).
+    In the roadmap, M13 follows M19.
+  - Mods use Lunaferra entirely: a mod's manifest, its data changes and
+    its hooks are Lunaferra files, run under the scripts' caps; a mod may
+    bring art and sound, which the cook builds. M20 plans mods; its first
+    task writes the record ADR-0087 calls for, and settles whether mods
+    become a goal in the overview.
+  - M21 releases everything since the first release: a performance pass,
+    with the scripting budget that M13.8 had asked M11.5 to measure; a
+    security pass over mods and the new formats; a modder's guide; and a
+    dry run.
+- **Consequences:**
+  - Good: the first release and the studio don't wait for Lunaferra;
+    scripting and mods arrive together, on data formats that the space
+    fleet milestones have settled.
+  - Bad: the first release has no scripting, which ADR-0075 wanted; a
+    second round of release work (M21).
+  - Follow-up: dated notes on M11.1, M11.5, M13, M13.6 and M13.8;
+    ADR-0075's status line; the backlog's "Mods" row becomes M20.
+- **Alternatives considered:**
+  - The studio, then the space fleet milestones, then the release:
+    changes ADR-0070's order, with the studio after the release.
+  - One release at the very end: nothing ships until Lunaferra is ready
+    and every milestone is done.
+  - Keep the release waiting for scripting (ADR-0075): blocks the
+    release and the studio on Lunaferra.
+- **Revisit when:** Lunaferra's crates.io release (ADR-0086) comes before
+  M11.8 is done, or a game must ship with scripts in its first release.

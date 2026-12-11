@@ -910,6 +910,19 @@ their `TileInstance`s and `EntityInstance`s, and fields as
   `fuzz/corpus/ldtk/`; what it accepts must keep the promises above, which
   the target asserts.
 
+### CSV subset
+
+Not built: M17.1 will build it (ADR-0104; `docs/space-fleet-games.md`,
+G17), for the cook only, as PNG and LDtk are, so that designers can keep
+a game's balance numbers in spreadsheets.
+
+- RFC 4180: fields separated by commas, quoted fields that may hold
+  commas, line breaks and doubled quotes, and lines ended by LF or CRLF;
+  UTF-8; a header row that names the columns.
+- Limits on rows, columns and a cell's size, each refused one past the
+  limit with an error that names the line and column.
+- A fuzz target, `csv`, with seeds in `fuzz/corpus/csv/`.
+
 ### Level file reader (documented, tested)
 
 `level::parse(bytes, limits)` reads the cook's `levels/<name>.klvl`
@@ -1447,6 +1460,22 @@ pub trait Source: Send + Sync {
   case, so Windows/macOS (case-insensitive) and Linux (case-sensitive)
   behave the same.
 
+#### Mounts
+
+Not built: M20.1 will build them, with the decision record on mods that
+ADR-0087 calls for (ADR-0105; `docs/space-fleet-games.md`, G19). Mods are
+made entirely of Lunaferra files, with the art and sound the cook builds
+for them.
+
+- The file system will be a stack: the base pack first, then each enabled
+  mod, as a pack built by the same cook or, in development, a loose
+  folder, in load order. A read takes the highest source that has the
+  path.
+- A mod's paths can't leave it (asset paths have no `..`), and a damaged
+  mod pack fails alone, naming the mod.
+- Which files a release build reads from outside its pack, which ADR-0041
+  limits to the pack today, is the record's to settle.
+
 ### Pack file `.kpak` (version 1)
 
 Numbers are little-endian; ADR-0041 filled in what the TOC's and the
@@ -1719,6 +1748,18 @@ the frames are the export's. On an export, `"trim": false` keeps the
 frames as Aseprite cut them, trimmed by Aseprite if it was asked to. A
 font takes no sidecar.
 
+Planned (ADR-0104; `docs/space-fleet-games.md`, G18): M17.3 will add
+`"points"` (a name, a position and an optional angle, such as a weapon's
+slot or an engine's flame) and `"shapes"` (named polygons and circles, for
+hit shapes), in a frame's pixels from the pivot, for each frame or for the
+whole sheet, and read an Aseprite export's slices (named rectangles) as
+boxes and points. The atlas file will carry them, at a new version. M17.4
+will let a sidecar ask the cook to trace a shape from the sprite's alpha:
+marching squares follow the outline, Douglas–Peucker simplification drops
+the points within a tolerance, and a convex decomposition splits it into
+the parts that `collision.md`'s "Polygons" allow. A traced shape is kept
+in the incremental cache, and a shape the sidecar gives replaces it.
+
 ### Atlas groups
 
 - **Frames:** an image is one frame, or a sheet's cells row by row. An
@@ -1754,6 +1795,20 @@ font takes no sidecar.
 - **PNG warning:** once per file that has a color chunk other than `sRGB`
   (`gAMA`, `cHRM`, `iCCP`, `cICP`, `mDCV`, `cLLI`): the cook takes every
   PNG as sRGB.
+- **Filters and mipmaps** (planned, M18.7, ADR-0104): a group's sidecar
+  will choose its filter (`"filter": "linear"`), so that painted art is
+  filtered beside pixel art that stays sharp. A group drawn small will get
+  mipmaps (smaller copies of each page), and each region will be padded by
+  at least 2^levels pixels, so that the small levels don't bleed into a
+  neighbor. M18.7 decides how many levels.
+
+### Normal maps
+
+Not built: M19.3 will build them (ADR-0104; `docs/space-fleet-games.md`,
+G14), for `render.md`'s "Lighting". A group's normal maps will be a
+second set of pages in its color pages' layout: from `<name>.normal.png`
+beside a color image, or generated from the image's alpha channel and
+kept in the incremental cache.
 
 ### Atlas file `atlas/<group>.kbj` (version 2)
 
@@ -1916,6 +1971,43 @@ where the game loads it: the button prompts' table, `data/input/prompts.kbj`,
 by the facade's `ButtonPrompts` asset, which refuses a table that lacks a
 family's label for a button, trigger, or stick, or has a name it does not
 know (ADR-0074).
+
+### Table schemas
+
+Not built: M17.2 will build them (ADR-0104; `docs/space-fleet-games.md`,
+G17). A weapon that names a projectile that doesn't exist should fail the
+cook, not the game.
+
+- A job will turn each `data/<path>.csv` (`CSV subset`, above) into a KBJ
+  array of records, keyed by the header, at `data/<path>.kbj`.
+- A `<table>.schema.jsonc` beside a table type will give each field's
+  type (number, integer, boolean, string, enum, list, or a reference to
+  another table's id), its range, whether it's required, and its default.
+  The cook will check every table against its schema, its ids'
+  uniqueness, and every reference, and report the file, the row or line,
+  and the column. Schemas need none of the game's types, so the cook keeps
+  its place in the dependency matrix.
+- What the values mean is still checked where the game loads them; a test
+  in the game loads every table.
+- A table's check depends on the tables it references, so the incremental
+  cache will check it again when one of them changes.
+
+### Particle emitters
+
+Not built: M15.2 will build them (ADR-0104; `render.md`, "Particles").
+Each `data/particles/<name>.jsonc` will be an `EmitterDef`: its rate and
+bursts; ranges of lifetime, speed and spread; drag and acceleration; size
+and color over a particle's life as curves of up to eight keys; the atlas
+clip; the blend mode; and the layer. The cook will check it and report a
+malformed definition with its file and field. It reloads while
+`cargo dev` runs.
+
+### UI styles
+
+Not built: M16.4 will build them (ADR-0104; `docs/space-fleet-games.md`,
+G16). A `UiStyle` cooked from data will give the game UI toolkit's fonts,
+colors, frames and spacing, checked by the cook and reloaded while
+`cargo dev` runs. The menu kit's look will be the default style.
 
 ### LDtk levels
 
@@ -2101,6 +2193,14 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
   writes `OUT/game.kpak`, above, over whatever is there. The output folder and the source folder may not hold
   each other. Two outputs of one name, or of names that fold alike, are
   an error.
+
+### Mods
+
+Not built: M20.5 will build it (ADR-0105; `docs/space-fleet-games.md`,
+G19). The cook will build a mod's folder into a pack of its own: its art
+and sound as the game's are, its Lunaferra files compiled to check them,
+and its manifest read; a script that doesn't compile fails the cook with
+its place. A mod's paths follow the cook's rules.
 
 ### CLI
 
