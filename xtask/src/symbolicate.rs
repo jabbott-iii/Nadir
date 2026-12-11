@@ -1066,9 +1066,11 @@ fn frames_script(asked: &[(usize, u64)]) -> String {
 
 /// Reads what cdb printed for [`frames_script`] of `asked` frames: for each,
 /// the symbol nearest its address that `ln` printed after the frame's mark,
-/// or `None` where it found none.
+/// with the file and line it printed on the line before, or `None` where it
+/// found none.
 fn read_cdb_frames(text: &str, asked: usize) -> Result<Vec<Option<String>>, String> {
     let mut frames: Vec<Option<String>> = Vec::new();
+    let mut previous = "";
     for line in text.lines().map(str::trim_end) {
         if line == FRAME_MARK {
             frames.push(None);
@@ -1081,37 +1083,51 @@ fn read_cdb_frames(text: &str, asked: usize) -> Result<Vec<Option<String>>, Stri
             }
             return Ok(frames);
         } else if let Some(slot @ None) = frames.last_mut() {
-            *slot = nearest(line);
+            *slot = nearest(previous, line);
         }
+        previous = line;
     }
     Err(format!(
         "it did not reach the end of its script, `{END_MARK}`"
     ))
 }
 
-/// What a line of `ln` says of the symbol nearest an address, as `symbol at
-/// file:line`, or `symbol` where it has no line: `[C:\src\main.rs @ 120]
-/// (00007ff6`1a2b1200)   sandbox!sandbox::main+0x34   |
-/// (00007ff6`1a2b1300)   sandbox!next`, where the file and line come first
-/// when cdb has them. `None` for any other line.
-fn nearest(line: &str) -> Option<String> {
-    let line = line.trim_start();
-    let (source, rest) = match line.strip_prefix('[') {
-        Some(rest) => {
-            let (source, rest) = rest.split_once("] ")?;
-            (Some(source), rest)
-        }
-        None => (None, line),
-    };
-    let (_address, rest) = rest.trim_start().strip_prefix('(')?.split_once(')')?;
+/// What `ln` says of the symbol nearest an address, as `symbol at
+/// file:line`, or `symbol` where it has no line. `line` names the symbol,
+/// as `(00007ff6`1a2b1200)   sandbox!sandbox::main+0x34   |
+/// (00007ff6`1a2b1300)   sandbox!next`; `previous`, the line before it,
+/// names the file and line where cdb has them ([`ln_source`]). `None` where
+/// `line` names no symbol.
+fn nearest(previous: &str, line: &str) -> Option<String> {
+    let (_address, rest) = line.trim_start().strip_prefix('(')?.split_once(')')?;
     let symbol = rest.split('|').next()?.trim();
     if !symbol.contains('!') {
         return None;
     }
-    Some(match source.and_then(|source| source.rsplit_once(" @ ")) {
+    Some(match ln_source(previous) {
         Some((file, line)) => format!("{symbol} at {file}:{line}"),
         None => symbol.to_string(),
     })
+}
+
+/// The file and line that a line of `ln` names, `C:\src\main.rs(120)`, which
+/// cdb prints above the symbol, followed by how far past the start of the
+/// line's code the address is, `+0x4`, unless it is at the start. `None`
+/// for any other line.
+fn ln_source(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    let line = match line.rsplit_once("+0x") {
+        Some((source, offset))
+            if !offset.is_empty() && offset.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            source
+        }
+        _ => line,
+    };
+    // A folder's name may hold parentheses: the line's are the last.
+    let (file, number) = line.strip_suffix(')')?.rsplit_once('(')?;
+    let is_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    (!file.is_empty() && is_number).then_some((file, number))
 }
 
 /// The lines cdb printed for [`DUMP_SCRIPT`], between its marks, without
@@ -2125,31 +2141,62 @@ q
     }
 
     #[test]
-    fn ln_s_line_reads_as_the_symbol_and_its_file_and_line() {
+    fn ln_s_lines_read_as_the_symbol_and_its_file_and_line() {
+        let symbol = "(00000001`40001200)   sandbox!sandbox::debug_panic+0x34   \
+                      |  (00000001`40001300)   sandbox!sandbox::count_ticks";
+        let found = "sandbox!sandbox::debug_panic+0x34 at C:\\src\\main.rs:120";
+        assert_eq!(
+            nearest("C:\\src\\main.rs(120)+0x4", symbol),
+            Some(found.to_string())
+        );
+        // At the start of the line's code, cdb gives no offset into it.
+        assert_eq!(
+            nearest("C:\\src\\main.rs(120)", symbol),
+            Some(found.to_string())
+        );
+        // The line's number is in the last parentheses.
+        assert_eq!(
+            nearest("C:\\Program Files (x86)\\src\\main.rs(7)+0x1a", symbol),
+            Some(
+                "sandbox!sandbox::debug_panic+0x34 at C:\\Program Files (x86)\\src\\main.rs:7"
+                    .to_string()
+            )
+        );
         assert_eq!(
             nearest(
-                "[C:\\src\\main.rs @ 120] (00000001`40001200)   sandbox!sandbox::debug_panic+0x34   \
-                 |  (00000001`40001300)   sandbox!sandbox::count_ticks"
+                "0:000> ln 0x140001234",
+                "(00000001`40001200)   sandbox!main+0x34   |  (00000001`40001300)   sandbox!b"
             ),
-            Some("sandbox!sandbox::debug_panic+0x34 at C:\\src\\main.rs:120".to_string())
-        );
-        assert_eq!(
-            nearest("(00000001`40001200)   sandbox!main+0x34   |  (00000001`40001300)   sandbox!b"),
             Some("sandbox!main+0x34".to_string())
         );
-        assert_eq!(
-            nearest("  (00000001`40001200)   sandbox!main"),
-            Some("sandbox!main".to_string())
-        );
+        // A line before the symbol's that names no file and line leaves
+        // the symbol without them.
+        for previous in [
+            "",
+            "0:000> ln 0x140001234",
+            "    sandbox!main (void)",
+            "C:\\src\\main.rs",
+            "C:\\src\\main.rs()",
+            "C:\\src\\main.rs(12a)",
+            "(120)",
+            "C:\\src\\main.rs(120)+0x",
+            "C:\\src\\main.rs(120)+0xzz",
+        ] {
+            assert_eq!(
+                nearest(previous, "  (00000001`40001200)   sandbox!main"),
+                Some("sandbox!main".to_string()),
+                "{previous}"
+            );
+        }
         for line in [
             "0:000> ln 0x140001233",
             "Exact matches:",
             "    sandbox!main (void)",
             "(00000001`40001200)   no symbol here",
-            "[C:\\src\\main.rs @ 120]",
+            "C:\\src\\main.rs(120)+0x4",
             "",
         ] {
-            assert_eq!(nearest(line), None, "{line}");
+            assert_eq!(nearest("C:\\src\\main.rs(120)", line), None, "{line}");
         }
     }
 
@@ -2161,7 +2208,8 @@ Loading Dump File [C:\\symbols\\sandbox.exe]
 0:000> .echo NADIR-SYMBOLICATE-FRAME
 NADIR-SYMBOLICATE-FRAME
 0:000> ln 0x1400010cf
-[C:\\src\\main.rs @ 120] (00000001`400010a0)   sandbox!sandbox::debug_panic+0x2f   |  (00000001`40001100)   sandbox!b
+C:\\src\\main.rs(120)+0x4
+(00000001`400010a0)   sandbox!sandbox::debug_panic+0x2f   |  (00000001`40001100)   sandbox!b
 Exact matches:
 0:000> .echo NADIR-SYMBOLICATE-FRAME
 NADIR-SYMBOLICATE-FRAME  

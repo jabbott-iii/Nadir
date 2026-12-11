@@ -6794,6 +6794,20 @@ by the batched sprite renderer.
     and that report with the symbols `.zip` (manual). Also compare the
     sizes and offsets that `crates/sys/src/windows/dbghelp.rs` asserts
     with the SDK's `minidumpapiset.h`.
+  - Note (2026-12-10, the user's choice): on Windows CI, `symbolicate`'s
+    test of its own frames showed that cdb's `ln` prints the file and line
+    on a line of their own, above the symbol's line:
+    `D:\…\symbolicate.rs(2255)+0x4`, where `+0x4` is how far the address
+    is past the start of that line's code. `symbolicate` expected
+    `[file @ line]` in front of the symbol, a format written from
+    Microsoft's documentation (ADR-0098), so it gave the frame's function
+    without its file and line, and the test failed. It now reads only the
+    format cdb printed, and its tests of `ln` read lines in that shape. It
+    also reads the line without `+0x…`, which cdb is expected to print for
+    an address at the start of a line, though no run has shown it yet. Of
+    10 bugs planted by hand in the new reading, each applied and compiled,
+    the tests caught 10. `kn`'s frames, which it reads from a dump, have
+    not been checked against a run yet.
   - Note (2026-12-07): written as ADR-0098 describes, the user's choices
     of 2026-12-07 among them: the dump's comment is a report's head, it
     holds `MiniDumpNormal | MiniDumpFilterModulePaths`, the process ends
