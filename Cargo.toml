@@ -16,6 +16,7 @@ members = [
     "crates/debug",
     "crates/engine",
     "tools/cook",
+    "tools/studio",
     "xtask",
     "games/sandbox",
     "bench",

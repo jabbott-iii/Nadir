@@ -29,7 +29,11 @@ enum Event {
     Moved(Vec2),
     Button(bool),
     Wheel(Vec2),
-    Key { key: Key, pressed: bool },
+    Key {
+        key: Key,
+        pressed: bool,
+        repeat: bool,
+    },
     Text(char),
     FocusLost,
 }
@@ -100,6 +104,9 @@ pub(crate) struct Taken {
     /// The wheel's turn, in lines; +y is away from the user.
     pub(crate) wheel: Vec2,
     pub(crate) edits: Vec<Edit>,
+    /// The keys pressed, not repeated, each as an `Edit::Key`: for
+    /// shortcuts, which a key held down does not run again.
+    pub(crate) presses: Vec<Edit>,
 }
 
 /// The debug UI's input: the window's events, fed in their order, by the
@@ -160,8 +167,11 @@ impl DebugInput {
     /// A key went down, up, or repeated while held (`repeat`): a repeat is
     /// a press again, as editing wants.
     pub fn key(&mut self, key: Key, pressed: bool, repeat: bool) {
-        let _ = repeat;
-        self.push(Event::Key { key, pressed });
+        self.push(Event::Key {
+            key,
+            pressed,
+            repeat,
+        });
     }
 
     /// Text was typed. Control characters, a tab and newlines among them,
@@ -191,7 +201,7 @@ impl DebugInput {
             match event {
                 Event::Moved(position) => self.pointer = position,
                 Event::Button(pressed) => self.down = pressed,
-                Event::Key { key, pressed } => self.modifiers.set(key, pressed),
+                Event::Key { key, pressed, .. } => self.modifiers.set(key, pressed),
                 Event::FocusLost => {
                     self.down = false;
                     self.modifiers = Modifiers::default();
@@ -214,6 +224,7 @@ impl DebugInput {
         out.release = None;
         out.wheel = Vec2::ZERO;
         out.edits.clear();
+        out.presses.clear();
         while let Some(&event) = self.events.front() {
             // A frame ends at its release, and a press waits for the next
             // frame after a release or after text and keys, which go to the
@@ -243,14 +254,22 @@ impl DebugInput {
                     }
                 }
                 Event::Wheel(lines) => out.wheel += lines,
-                Event::Key { key, pressed } => {
+                Event::Key {
+                    key,
+                    pressed,
+                    repeat,
+                } => {
                     self.modifiers.set(key, pressed);
                     if pressed {
-                        out.edits.push(Edit::Key {
+                        let edit = Edit::Key {
                             key,
                             shift: self.modifiers.shift(),
                             command: self.modifiers.command(),
-                        });
+                        };
+                        out.edits.push(edit);
+                        if !repeat {
+                            out.presses.push(edit);
+                        }
                         if ends_frame(key) {
                             break;
                         }

@@ -111,6 +111,12 @@ const MATRIX: &[(&str, Allowed)] = &[
         "nadir-cook",
         Allowed::Only(&["nadir-core", "nadir-codec", "nadir-assets", "nadir-scene"]),
     ),
+    // The studio drives nadir-debug's UI itself, without the facade's `dev`
+    // feature (ADR-0108), and writes its file with our own JSON writer.
+    (
+        "nadir-studio",
+        Allowed::Only(&["nadir_engine", "nadir-debug", "nadir-codec", "nadir-core"]),
+    ),
     ("xtask", Allowed::Only(&["nadir-core", "nadir-codec"])),
     ("nadir-bench", Allowed::AnyWorkspaceCrate),
     // `nadir-debug` only behind the `dev` feature: `release-no-dev` checks
@@ -419,7 +425,7 @@ mod tests {
             })
             .collect();
         let documented = documented_matrix();
-        assert_eq!(documented.len(), 18, "{documented:?}");
+        assert_eq!(documented.len(), 19, "{documented:?}");
         assert_eq!(in_code, documented);
     }
 

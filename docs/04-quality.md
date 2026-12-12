@@ -121,6 +121,16 @@ pub fn check_sized<T: std::fmt::Debug>(
     are rotated sprites.
     `cargo xtask golden` runs `cargo test -p nadir_engine --features dev
     --lib -- golden::` for it, after the gfx and render scenes.
+  - The studio's scenes, from M12.1, draw through `App::offscreen` in its
+    unit tests, in `tools/studio/src/golden.rs`, at 800×480 and 1 pixel a
+    unit, in its theme and cooked fonts, on a fixed project path:
+    `studio_shell`, the shell at rest, and `studio_palette`, the command
+    palette open by Ctrl+Shift+P on the query `tog`, the first of its two
+    matches picked (ADR-0108). They draw nadir-debug's theme, which the
+    facade's `debug_window` draws at its defaults. `cargo xtask golden`
+    runs `cargo test -p nadir-studio --lib -- golden::` for them, last;
+    they need the studio's cooked fonts, which `cargo xtask cook` makes
+    and CI's `cargo xtask ci` makes before `cargo xtask golden`.
   - A scene is defined with the `scene!` macro, which names it after its
     test, and saves its pixels before its own checks can fail it.
 - Readback uses `glReadPixels` or Metal `getBytes`, flipped to a top-left
@@ -469,7 +479,7 @@ pub fn check_sized<T: std::fmt::Debug>(
 | :- | :- |
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets --all-features -- -D warnings` |
-| `cook` | `cargo run --release --package nadir-cook -- assets target/cooked`, as `cargo xtask cook` runs it: before `test`, since the sandbox's tests draw the cooked sprites, read the cooked level and prefabs, and load the cooked sounds (ADR-0033). It cooks the jobs (atlas groups, sounds, data files, LDtk projects) whose files changed, so it is quick when nothing did. nadir-cook's own test of the workspace's `assets/` (`tools/cook/tests/cook/workspace.rs`) cooks them apart, and checks each job, the sounds' among them, with nothing skipped and no warning |
+| `cook` | `cargo run --release --package nadir-cook -- assets target/cooked`, then the same from `tools/studio/assets` into `target/cooked-studio`, as `cargo xtask cook` runs them: before `test`, since the sandbox's tests draw the cooked sprites, read the cooked level and prefabs, and load the cooked sounds (ADR-0033), and the studio's golden scenes draw its cooked fonts (M12.1). It cooks the jobs (atlas groups, sounds, data files, LDtk projects) whose files changed, so it is quick when nothing did. nadir-cook's own test of the workspace's `assets/` (`tools/cook/tests/cook/workspace.rs`) cooks them apart, and checks each job, the sounds' among them, with nothing skipped and no warning |
 | `test` | `cargo test --workspace --all-features` |
 | `deps` | `cargo metadata --format-version 1`, parsed with `nadir-codec::json`; every package with a non-null `source` must appear in `xtask/deps-allowlist.txt` with its exact version. A path package from outside the workspace also fails (vendored code) |
 | `layers` | Same metadata; each workspace crate's dependencies (normal, dev and build) must be a subset of its row in the dependency matrix, and a workspace crate without a row fails. The matrix is a `const` table in `xtask` that mirrors `docs/01-architecture.md`; a unit test compares the two |

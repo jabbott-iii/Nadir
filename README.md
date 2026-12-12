@@ -56,7 +56,13 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   - debug tools in development builds (the `dev` feature): a debug UI of
     the game's own windows, and the engine's stats overlay (F1),
     inspector (F2), profiler with a Chrome trace (F3), debug drawing (F4),
-    console (the backtick) and time controls (F5 to F7).
+    console (the backtick) and time controls (F5 to F7);
+  - the studio's shell (`cargo run -p nadir-studio`), a desktop tool for
+    making a game, drawn with the debug UI in a theme of its own: a title
+    strip, a bar of its pages, side and bottom panels beside splitters, a
+    status bar and a command palette, which keep the window's size, the
+    panels shown and the last project across runs. Its pages are still
+    empty.
 - **On Windows and macOS,** everything builds and passes the tests. Windows
   draws, through OpenGL 3.3, plays sound, through WASAPI, and reads Xbox
   pads and pads that act as one, through XInput (roadmap task M8.2); on
@@ -78,8 +84,9 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   Each setting the file gets wrong falls back to its default alone, and
   what the file holds that the engine does not know is kept (roadmap task
   M9.3).
-- **Not built yet:** gamepads on macOS (roadmap task M8.3), and the Metal
-  backend (M10).
+- **Not built yet:** gamepads on macOS (roadmap task M8.3), the Metal
+  backend (M10), and the studio's pages: assets, levels, the demo and
+  tickets (M12.2 to M12.6).
 
 ## Build and run
 

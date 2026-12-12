@@ -69,8 +69,10 @@ const TOLERANCE: u8 = 2;
 const OUTLIER_SHARE: usize = 1000;
 
 /// The commands that draw the scenes: each crate's GL test binary, whose
-/// `golden` module holds its scenes (ADR-0017), and the facade's unit
-/// tests behind `dev`, where the debug UI is (ADR-0058).
+/// `golden` module holds its scenes (ADR-0017), the facade's unit tests
+/// behind `dev`, where the debug UI is (ADR-0058), and the studio's unit
+/// tests, which draw in its cooked fonts: `cargo xtask cook` first, as
+/// `cargo xtask ci` does.
 const SCENES: &[&[&str]] = &[
     &[
         "test",
@@ -102,6 +104,15 @@ const SCENES: &[&[&str]] = &[
         "nadir_engine",
         "--features",
         "dev",
+        "--lib",
+        "--",
+        "golden::",
+    ],
+    // The studio's shell, with and without the command palette (M12.1).
+    &[
+        "test",
+        "--package",
+        "nadir-studio",
         "--lib",
         "--",
         "golden::",

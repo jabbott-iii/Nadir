@@ -30,7 +30,7 @@ use nadir_core::profile_scope;
 use nadir_core::time::{FixedClock, Frame, Stopwatch};
 use nadir_ecs::{Component, FixedStage, FixedSystem, FrameStage, FrameSystem, Schedule, World};
 use nadir_gfx::{Device, PassTarget, RenderTargetId, TextureFormat};
-use nadir_input::{ActionKind, ActionMap, ActionSet, ActionState, Input, InputPlayer};
+use nadir_input::{ActionKind, ActionMap, ActionSet, ActionState, Input, InputPlayer, UiEvents};
 use nadir_platform::{
     AudioOutputConfig, AudioStream, Event, GamepadFamily, GamepadId, GamepadState, GpuSurface,
     ModalFrame, Platform, WindowConfig, open_audio, precise_sleep, show_error_dialog,
@@ -610,8 +610,11 @@ impl EngineCore {
 ///   `nadir::sound` plays
 /// - with [`App::play_replay`], [`Replay`], how far the replay got
 /// - [`WindowSize`](crate::WindowSize), the size of the window the frame is
-///   drawn at, and [`VirtualResolution`](crate::VirtualResolution), the
-///   virtual image's, from [`Config::virtual_resolution`]
+///   drawn at, [`ScaleFactor`](crate::ScaleFactor), its density, and
+///   [`VirtualResolution`](crate::VirtualResolution), the virtual image's,
+///   from [`Config::virtual_resolution`]
+/// - [`UiEvents`](nadir_input::UiEvents), the frame's window events, for a
+///   UI a frame system draws ([`App::update`])
 /// - [`DisplaySettings`](crate::DisplaySettings), fullscreen and vsync, as
 ///   [`Config`] opens the window, which [`App::run`] applies as they change
 /// - [`Volumes`], from [`Config::volumes`], which the buses follow
@@ -699,8 +702,9 @@ impl App {
     /// [`PrevTransform`] is the engine's own. Its resources include a
     /// [`PrefabLibrary`] with no prefabs, [`CollisionLayers`] with no names
     /// ([`App::collision_layers`]), [`SaveIds`](nadir_scene::SaveIds), which
-    /// gives out save ids from 1, and [`Saves`](crate::Saves), in no folder
-    /// until [`App::run`].
+    /// gives out save ids from 1, [`Saves`](crate::Saves), in no folder
+    /// until [`App::run`], and [`UiEvents`](nadir_input::UiEvents), which
+    /// [`App::update`] fills.
     ///
     /// It makes the mixer, of [`AudioConfig::default`], and sets each bus
     /// to [`Config::volumes`], which it puts in the [`Volumes`] resource.
@@ -715,6 +719,7 @@ impl App {
         };
         let mut world = World::new();
         world.insert_resource(Input::new());
+        world.insert_resource(UiEvents::new());
         world.insert_resource(Gamepads::default());
         #[cfg_attr(not(feature = "dev"), expect(unused_mut))]
         let mut server =
@@ -753,6 +758,7 @@ impl App {
         #[cfg(feature = "dev")]
         world.insert_resource(crate::hot_reload::Reloads::default());
         world.insert_resource(crate::WindowSize::default());
+        world.insert_resource(crate::ScaleFactor::default());
         world.insert_resource(crate::VirtualResolution(config.virtual_resolution));
         world.insert_resource(crate::DisplaySettings {
             fullscreen: config.fullscreen,
@@ -1327,6 +1333,13 @@ impl App {
     /// headless run finishes none: tick systems must not depend on whether
     /// an asset has loaded.
     ///
+    /// The frame's events go to [`Input`], and to the
+    /// [`UiEvents`](nadir_input::UiEvents) resource, cleared first, so that
+    /// a frame system can drive a UI of its own with them, as the studio
+    /// drives its debug UI (`nadir-debug`). They stay there until the next
+    /// call, in every build. A scale factor among them sets
+    /// [`ScaleFactor`](crate::ScaleFactor).
+    ///
     /// After the frame stages, each bus whose volume the [`Volumes`]
     /// resource changed moves to it over 50 ms.
     ///
@@ -1352,12 +1365,22 @@ impl App {
         self.mixer = None;
         {
             let mut input = self.world.resource_mut::<Input>();
+            let mut ui = self.world.resource_mut::<UiEvents>();
+            let mut scale = self.world.resource_mut::<crate::ScaleFactor>();
+            ui.clear();
             #[cfg(feature = "dev")]
             self.debug.start_frame(&mut input);
             for event in events {
                 #[cfg(feature = "dev")]
                 self.debug.handle(&mut input, event);
                 input.handle(event);
+                ui.handle(event);
+                if let Event::ScaleFactorChanged(factor) = *event
+                    && factor.is_finite()
+                    && factor > 0.0
+                {
+                    scale.0 = factor;
+                }
             }
         }
         // Between the last frame's stages and this frame's ticks: a
@@ -1578,6 +1601,12 @@ impl App {
         let title = self.config.title.clone();
         let mut platform =
             Platform::new(&self.config.window()).map_err(|error| fatal(&title, error.into()))?;
+        // The window's scale factor as it opens: Windows and macOS report it
+        // in their first events too, but X11 reads it once and never does.
+        let factor = platform.scale_factor();
+        if factor.is_finite() && factor > 0.0 {
+            self.world.resource_mut::<crate::ScaleFactor>().0 = factor;
+        }
         let graphics = match Device::new(platform.gpu_surface()) {
             Ok(mut device) => {
                 let caps = device.caps();
@@ -2664,6 +2693,68 @@ mod tests {
         app.update(Duration::ZERO, &[key(Key::D, false)]);
         app.update(20 * MS, &[]);
         assert!((x(&app) - SPEED).abs() < 1e-3, "it stops: {}", x(&app));
+    }
+
+    #[test]
+    fn a_frame_system_reads_the_frame_s_window_events_and_only_them() {
+        let log = shared();
+        let mut app = app().insert_resource(Rc::clone(&log)).add_frame_system(
+            FrameStage::Ui,
+            "ui",
+            |world, _| {
+                let events = world.resource::<UiEvents>().events().to_vec();
+                world
+                    .resource::<Shared>()
+                    .seen
+                    .borrow_mut()
+                    .push(format!("{events:?}"));
+            },
+        );
+        app.update(
+            Duration::ZERO,
+            &[
+                key(Key::D, true),
+                Event::Text('d'),
+                Event::Resized(nadir_core::UVec2::new(8, 8)),
+            ],
+        );
+        app.update(Duration::ZERO, &[]);
+        let ui = |events: &[nadir_input::UiEvent]| format!("{events:?}");
+        assert_eq!(
+            *log.seen.borrow(),
+            [
+                ui(&[
+                    nadir_input::UiEvent::Key {
+                        key: Key::D,
+                        pressed: true,
+                        repeat: false,
+                    },
+                    nadir_input::UiEvent::Text('d'),
+                ]),
+                ui(&[]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_scale_factor_follows_the_window_and_ignores_a_bad_one() {
+        let mut app = app();
+        let scale = |app: &App| app.world().resource::<crate::ScaleFactor>().0;
+        assert_eq!(scale(&app), 1.0);
+        app.update(Duration::ZERO, &[Event::ScaleFactorChanged(2.0)]);
+        assert_eq!(scale(&app), 2.0);
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            app.update(Duration::ZERO, &[Event::ScaleFactorChanged(bad)]);
+            assert_eq!(scale(&app), 2.0, "{bad}");
+        }
+        app.update(
+            Duration::ZERO,
+            &[
+                Event::ScaleFactorChanged(1.5),
+                Event::ScaleFactorChanged(1.25),
+            ],
+        );
+        assert_eq!(scale(&app), 1.25);
     }
 
     /// A pad's event: its left stick's x.

@@ -26,7 +26,7 @@ crates its row in the dependency matrix allows.
 
 | Layer | Crates |
 | :- | :- |
-| 6 — applications | `games/sandbox`, `tools/cook`, `xtask`, `bench` |
+| 6 — applications | `games/sandbox`, `tools/cook`, `tools/studio`, `xtask`, `bench` |
 | 5 — facade | `nadir` (App, main loop, components, ECS glue systems) |
 | 4 — tooling inside the engine | `debug` |
 | 3 — composed subsystems | `render`, `audio`, `scene` |
@@ -65,6 +65,7 @@ approves it.
 | `nadir-debug` | `core`, `codec`, `ecs`, `scene`, `render`, `input` |
 | `nadir_engine` (facade, `nadir` in code; ADR-0036, ADR-0039) | all crates above |
 | `nadir-cook` | `core`, `codec`, `assets`, `scene` |
+| `nadir-studio` (ADR-0108: it draws nadir-debug's UI without `dev`) | `nadir_engine`, `debug`, `codec`, `core` |
 | `xtask` | `core`, `codec` |
 | `nadir-bench` | any workspace crate |
 | `sandbox` | `nadir_engine`, `nadir-debug` (behind `dev` feature) |
@@ -79,6 +80,7 @@ approves it.
 ├── .cargo/config.toml        # aliases: xtask, dev; static C runtime on Windows MSVC (ADR-0036)
 ├── crates/{core,sys,platform,gfx,codec,ecs,input,render,audio,assets,collision,scene,debug,engine}/
 ├── tools/cook/
+├── tools/studio/             # the studio (M12), its fonts and their cooked sources
 ├── xtask/
 ├── bench/
 ├── games/sandbox/

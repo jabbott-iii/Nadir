@@ -48,6 +48,7 @@ roadmap task is ticked: check before assuming.
 | `crates/codec`, `crates/assets`, `tools/cook` | `docs/subsystems/assets-and-codecs.md` |
 | `crates/collision` | `docs/subsystems/collision.md` |
 | `crates/debug` | `docs/subsystems/debug-tools.md` |
+| `tools/studio` | `docs/subsystems/studio.md`, then the roadmap's M12 and ADR-0108 (the studio draws nadir-debug's UI itself, outside `dev`) |
 | Tests, CI, `xtask` | `docs/04-quality.md` |
 | The site (the demo page): `site/`, `xtask/src/site/`, `docs/features.jsonc`, `diagrams/`, `.github/workflows/pages.yml`, `crates/engine/examples/guide_*.rs` | `docs/04-quality.md` ("Demo page"), ADR-0029, ADR-0072, ADR-0088 |
 | Packaging, signing, crash reports | `docs/05-release.md` |
@@ -116,6 +117,7 @@ roadmap task is ticked: check before assuming.
 | `crates/debug` | `nadir-debug` | Immediate-mode debug UI, inspector, console, profiler, trace export (feature `dev`) | deny |
 | `crates/engine` | `nadir_engine` (`nadir` in code; ADR-0036, ADR-0039) | Facade: `App`, main loop, components, re-exports | deny |
 | `tools/cook` | `nadir-cook` | Offline asset pipeline (library + CLI) | deny |
+| `tools/studio` | `nadir-studio` | The studio, a desktop tool for making a game (M12): its shell, theme and fonts so far | deny |
 | `xtask` | `xtask` | Build automation: CI checks, goldens, packaging | deny |
 | `games/sandbox` | `sandbox` | The game that drives requirements | deny |
 | `bench` | `nadir-bench` | Own micro-benchmark harness and benches; the audio soak (`soak`) | deny |
@@ -136,12 +138,13 @@ roadmap task is ticked: check before assuming.
 | `cargo xtask features` | Fails if a ticked roadmap task belongs to no feature in `docs/features.jsonc`, or a feature's `ticked` is not what the roadmap ticks |
 | `cargo xtask golden [--bless] [--backend gl\|metal]` | Renders golden scenes offscreen and compares them to references |
 | `cargo xtask fuzz-smoke [--secs N] [--target T]` | Runs the dependency-free mutation fuzzer over every parser, or over one |
-| `cargo xtask cook [--force] [--watch]` | Cooks `assets/` into `target/cooked/`, skipping the jobs (atlas groups, sounds, data files, LDtk projects) whose files did not change, unless `--force`, and packs all its outputs into `target/cooked/game.kpak`, writing only the files whose bytes changed. `--watch` keeps cooking, with a cook built once, whenever a file in `assets/` changes, until stopped (ADR-0042) |
+| `cargo xtask cook [--force] [--watch]` | Cooks `assets/` into `target/cooked/`, skipping the jobs (atlas groups, sounds, data files, LDtk projects) whose files did not change, unless `--force`, and packs all its outputs into `target/cooked/game.kpak`, writing only the files whose bytes changed. Then it cooks the studio's fonts, `tools/studio/assets/`, into `target/cooked-studio/` the same way. `--watch` keeps cooking `assets/`, with a cook built once, whenever a file in it changes, until stopped (ADR-0042) |
 | `cargo xtask bench [filter]` | Runs the benchmark harness in release mode |
 | `cargo xtask soak --audio [--minutes N] [--silent]` | Plays 32 random voices and music through the audio device for `N` minutes (10), in release mode, and reports underruns, late callbacks, the mix's p99 and the memory; fails on an underrun, a late callback, a lost device or a sound not handed back. It plays sound: `--silent` gives the device silence, and `NADIR_ALSA_DEVICE=null` plays nothing on Linux (ADR-0052) |
 | `cargo xtask dist [--out DIR]` | Builds this machine's release files into `target/dist`: runs the laid-out programs, then packs the archive and, on Linux, the `.deb`s (needs `dpkg-dev`; ADR-0036), and keeps the programs' symbols: on Linux it ships the programs stripped by `objcopy`, keeping them as built in `nadir-<version>-<target>-symbols.tar.gz` (ADR-0096), and on Windows packs the programs and their PDBs into `nadir-<version>-<target>-symbols.zip` (ADR-0098) |
 | `cargo xtask symbolicate REPORT [--symbols DIR]` | Prints a crash report with each frame's function, file and line, from the report's symbols archive in `DIR` (`target/dist`): a Linux report's read by binutils' `addr2line` (ADR-0096); on Windows, a Windows report's, or a crash dump's comment and the stack of its thread that crashed, read by the Windows SDK's cdb (ADR-0098); refuses a macOS report, one with no load address, or a Windows one away from Windows, saying why |
 | `cargo xtask site [--out DIR]` | Builds the site into `target/site`, or a new, empty or earlier `DIR`: the home page, Features, Demos and Plans (captures, videos, the Linux download, the roadmap), Instructions, Architecture (every diagram of `diagrams/`, drawn as SVG), and the sitemap (needs EGL and GStreamer; ADR-0088) |
+| `cargo run -p nadir-studio [-- --project PATH]` | Runs the studio (opens a window) on a project folder, or on the last one. It draws in its cooked fonts: run `cargo xtask cook` first |
 | `cargo run -p sandbox` | Runs the sandbox game (opens a window, and on Linux the audio output). It draws the cooked sprites: run `cargo xtask cook` first, which `cargo xtask ci` also does, as the sandbox's tests need them too |
 | `cargo dev` | Runs the sandbox with its `dev` feature (an alias in `.cargo/config.toml`): a development build, which reads the loose cooked files, not the pack, reloads those that change, and render's shaders, while it runs (with `cargo xtask cook --watch` beside it), shows a missing asset's placeholder, and logs how often the frames allocate |
 | `make release VERSION=v<version> [DRY_RUN=1]` | For maintainers, never agents (rule 7): checks that HEAD is on `main` at that version, then tags it and pushes the tag, which starts the release workflow (`docs/05-release.md`) |

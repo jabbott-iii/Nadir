@@ -23,8 +23,8 @@ use nadir_render::{
 
 use crate::edit::Caret;
 use crate::id::{Id, split};
-use crate::input::{DebugInput, Taken};
-use crate::{Style, TextMetrics, Ui};
+use crate::input::{DebugInput, Edit, Taken};
+use crate::{LabelCase, Style, TextMetrics, TextStyle, Ui};
 
 /// The layer the debug UI draws in: the top one.
 const LAYER: u8 = u8::MAX;
@@ -123,11 +123,49 @@ struct Part {
     top: f32,
 }
 
-/// Where something is drawn and hit: a window, or the popup over them all.
+/// Where something is drawn and hit, from the back: an area, under every
+/// window, in the order the areas were called; a window; the overlay of a
+/// modal tool, such as the command palette; a tooltip, which takes no
+/// presses; and an open combo's list, over them all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layer {
+    Area(Id),
     Window(Id),
+    Overlay(Id),
+    Tip,
     Popup,
+}
+
+/// An area known: a region of the screen that stays where it is put.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AreaState {
+    pub(crate) id: Id,
+    /// Where it was drawn, which hit tests use the next frame.
+    pub(crate) hit: Rect,
+    pub(crate) scroll: f32,
+    /// The height of its content in the last frame it was drawn.
+    pub(crate) content: f32,
+    /// Drawn in the last finished frame, and when among the areas.
+    pub(crate) drawn: Option<u32>,
+    /// Drawn in this frame, and when.
+    pub(crate) shown: Option<u32>,
+}
+
+/// The overlay of a modal tool, which takes every press over `hit`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Overlay {
+    pub(crate) id: Id,
+    pub(crate) hit: Rect,
+    /// Drawn in the last finished frame.
+    pub(crate) drawn: bool,
+    /// Drawn in this frame.
+    pub(crate) shown: bool,
+}
+
+/// A font of a text style, and its measures.
+struct StyledFont {
+    font: Handle<Font>,
+    metrics: Box<dyn TextMetrics>,
 }
 
 /// A window known: one drawn, or one whose place was set.
@@ -221,6 +259,7 @@ pub(crate) enum Shape {
         start: u32,
         end: u32,
         color: Color,
+        style: TextStyle,
     },
     Line {
         from: Vec2,
@@ -265,9 +304,19 @@ pub struct DebugUi {
     pub(crate) style: Style,
     font: Handle<Font>,
     white: Handle<Texture>,
+    /// The region of `white` whose texels are white: all of it unless set.
+    white_uv: Rect,
+    /// The body's measures.
     pub(crate) metrics: Box<dyn TextMetrics>,
+    /// The fonts of the other text styles, by `TextStyle::index` less one:
+    /// a style with none is drawn in the body's.
+    styled: [Option<StyledFont>; 3],
     /// From back to front.
     windows: Vec<WindowState>,
+    pub(crate) areas: Vec<AreaState>,
+    /// The areas called this frame so far.
+    pub(crate) area_count: u32,
+    pub(crate) overlay: Option<Overlay>,
     pub(crate) active: Option<Active>,
     pub(crate) focus: Option<Focus>,
     /// The field the keyboard was taken from by another, which says so
@@ -296,9 +345,11 @@ pub struct DebugUi {
     press_layer: Option<Layer>,
     cmds: Vec<Cmd>,
     pub(crate) text: String,
-    scratch: String,
+    pub(crate) scratch: String,
     order: Vec<(u32, u32)>,
     pub(crate) values: Vec<f32>,
+    /// The command palette's items, ranked: each its score and index.
+    pub(crate) ranked: Vec<(i32, usize)>,
 }
 
 impl DebugUi {
@@ -314,8 +365,13 @@ impl DebugUi {
             style: Style::default(),
             font,
             white,
+            white_uv: Rect::new(Vec2::ZERO, Vec2::ONE),
             metrics: Box::new(metrics),
+            styled: [None, None, None],
             windows: Vec::new(),
+            areas: Vec::new(),
+            area_count: 0,
+            overlay: None,
             active: None,
             focus: None,
             lost: None,
@@ -341,14 +397,46 @@ impl DebugUi {
             scratch: String::new(),
             order: Vec::new(),
             values: Vec::new(),
+            ranked: Vec::new(),
         }
     }
 
     /// Draws with another font from the next frame: after the font was
-    /// reloaded, say.
+    /// reloaded, say. It is the body's ([`TextStyle::Body`]), which every
+    /// text style without a font of its own is drawn in.
     pub fn set_font(&mut self, font: Handle<Font>, metrics: impl TextMetrics + 'static) {
         self.font = font;
         self.metrics = Box::new(metrics);
+    }
+
+    /// Draws the texts of `style` in `font`, measured by `metrics`, from
+    /// the next frame. For [`TextStyle::Body`], it is
+    /// [`DebugUi::set_font`]. A style is centered in a row by its font's
+    /// line height, the body's setting the row's.
+    pub fn set_text_font(
+        &mut self,
+        style: TextStyle,
+        font: Handle<Font>,
+        metrics: impl TextMetrics + 'static,
+    ) {
+        match style.index().checked_sub(1) {
+            None => self.set_font(font, metrics),
+            Some(slot) => {
+                self.styled[slot] = Some(StyledFont {
+                    font,
+                    metrics: Box::new(metrics),
+                });
+            }
+        }
+    }
+
+    /// Draws its boxes with `uv`, a region of `white` whose texels are
+    /// white, in texture coordinates: a white image's frame in an atlas,
+    /// say, as a cooked game has one. [`DebugUi::new`] takes all of a
+    /// texture.
+    pub fn set_white(&mut self, white: Handle<Texture>, uv: Rect) {
+        self.white = white;
+        self.white_uv = uv;
     }
 
     /// Its look.
@@ -361,18 +449,19 @@ impl DebugUi {
         &mut self.style
     }
 
-    /// Whether the pointer is the debug UI's: over a window it drew in the
-    /// last frame, or holding one of its widgets. The game should then
-    /// leave the mouse alone. A press on a window is the debug UI's until
-    /// its release, wherever the pointer goes, and one that started outside
-    /// every window the game's, over a window or not.
+    /// Whether the pointer is the debug UI's: over a window, an area or the
+    /// command palette it drew in the last frame, or holding one of its
+    /// widgets. The game should then leave the mouse alone. A press on one
+    /// is the debug UI's until its release, wherever the pointer goes, and
+    /// one that started outside them all the game's, over one or not.
     pub fn wants_mouse(&self) -> bool {
         self.wants_mouse
     }
 
     /// Whether `at`, in the output's pixels as `nadir_input::Input::pointer`
-    /// gives them, is over a window or an open combo's list drawn in the
-    /// last frame, by the space that frame was laid out in.
+    /// gives them, is over a window, an area, the command palette or an
+    /// open combo's list drawn in the last frame, by the space that frame
+    /// was laid out in.
     ///
     /// [`DebugUi::wants_mouse`] is where the pointer was when the last frame
     /// ended. This is for an engine that feeds the game's input an event at
@@ -454,6 +543,13 @@ impl DebugUi {
         for window in &mut self.windows {
             window.shown = false;
         }
+        for area in &mut self.areas {
+            area.shown = None;
+        }
+        self.area_count = 0;
+        if let Some(overlay) = &mut self.overlay {
+            overlay.shown = false;
+        }
         if let Some(active) = &mut self.active {
             active.seen = false;
         }
@@ -492,16 +588,33 @@ impl DebugUi {
         Frame { ui: self }
     }
 
-    /// The window or popup at `at`, by the rects drawn in the last frame.
+    /// What is at `at`, by the rects drawn in the last frame: an open
+    /// combo's list, the overlay, a window from the front, or an area from
+    /// the last called.
     fn layer_at(&self, at: Vec2) -> Option<Layer> {
         if self.popup.is_some_and(|popup| popup.rect.contains(at)) {
             return Some(Layer::Popup);
         }
-        self.windows
+        if let Some(overlay) = self
+            .overlay
+            .filter(|overlay| overlay.drawn && overlay.hit.contains(at))
+        {
+            return Some(Layer::Overlay(overlay.id));
+        }
+        if let Some(window) = self
+            .windows
             .iter()
             .rev()
             .find(|window| window.drawn && window.hit.contains(at))
-            .map(|window| Layer::Window(window.id))
+        {
+            return Some(Layer::Window(window.id));
+        }
+        self.areas
+            .iter()
+            .filter(|area| area.hit.contains(at))
+            .filter_map(|area| area.drawn.map(|order| (order, area.id)))
+            .max_by_key(|&(order, _)| order)
+            .map(|(_, id)| Layer::Area(id))
     }
 
     fn bring_to_front(&mut self, id: Id) {
@@ -540,6 +653,60 @@ impl DebugUi {
     /// How wide `text` is in the font.
     pub(crate) fn width(&self, text: &str) -> f32 {
         self.metrics.caret_x(text, text.len())
+    }
+
+    /// The measures of `style`'s font.
+    pub(crate) fn metrics_of(&self, style: TextStyle) -> &dyn TextMetrics {
+        match style
+            .index()
+            .checked_sub(1)
+            .and_then(|slot| self.styled[slot].as_ref())
+        {
+            Some(styled) => &*styled.metrics,
+            None => &*self.metrics,
+        }
+    }
+
+    /// The font `style` is drawn in.
+    fn font_of(&self, style: TextStyle) -> Handle<Font> {
+        match style
+            .index()
+            .checked_sub(1)
+            .and_then(|slot| self.styled[slot].as_ref())
+        {
+            Some(styled) => styled.font,
+            None => self.font,
+        }
+    }
+
+    /// How wide `text` is in `style`'s font.
+    pub(crate) fn width_in(&self, style: TextStyle, text: &str) -> f32 {
+        self.metrics_of(style).caret_x(text, text.len())
+    }
+
+    /// How far down a text of `style` goes from a body's line, so that its
+    /// line is centered on the body's: 0 for the body, and for a style in
+    /// the body's font.
+    pub(crate) fn shift(&self, style: TextStyle) -> f32 {
+        ((self.metrics.line_height() - self.metrics_of(style).line_height()) * 0.5).floor()
+    }
+
+    /// Puts the text from `start` to `end` in the labels' case.
+    pub(crate) fn label_case(&mut self, (start, end): (u32, u32)) {
+        if self.style.label_case == LabelCase::Upper
+            && let Some(text) = self.text.get_mut(start as usize..end as usize)
+        {
+            text.make_ascii_uppercase();
+        }
+    }
+
+    /// Whether `key` went down this frame with exactly the modifiers of
+    /// `chord`, and not as a repeat.
+    pub(crate) fn chord_pressed(&self, chord: crate::Chord) -> bool {
+        self.input.presses.iter().any(|edit| {
+            matches!(*edit, Edit::Key { key, shift, command }
+                if key == chord.key && shift == chord.shift && command == chord.command)
+        })
     }
 
     /// Interacts with the widget `id` at `rect`, in `layer`, cut to `clip`.
@@ -598,14 +765,28 @@ impl DebugUi {
     }
 
     /// Records the text in `self.text` from `start` to `end`, its top-left
-    /// corner at `at`.
+    /// corner at `at`, in the body's font.
     pub(crate) fn text_at(
+        &mut self,
+        layer: Layer,
+        clip: Rect,
+        at: Vec2,
+        range: (u32, u32),
+        color: Color,
+    ) {
+        self.text_styled(layer, clip, at, range, color, TextStyle::Body);
+    }
+
+    /// Records the text in `self.text` from `start` to `end`, its top-left
+    /// corner at `at`, in `style`'s font.
+    pub(crate) fn text_styled(
         &mut self,
         layer: Layer,
         clip: Rect,
         at: Vec2,
         (start, end): (u32, u32),
         color: Color,
+        style: TextStyle,
     ) {
         self.push(
             layer,
@@ -615,8 +796,69 @@ impl DebugUi {
                 start,
                 end,
                 color,
+                style,
             },
         );
+    }
+
+    /// Records the four sides of `rect`, one unit thick, inside it, unless
+    /// `color` is transparent: all of it, if it is less than three units
+    /// across or down.
+    pub(crate) fn outline(&mut self, layer: Layer, clip: Rect, rect: Rect, color: Color) {
+        if color.a == 0 || !(rect.width() > 0.0 && rect.height() > 0.0) {
+            return;
+        }
+        if rect.width() < 3.0 || rect.height() < 3.0 {
+            self.rect(layer, clip, rect, color);
+            return;
+        }
+        let (min, max) = (rect.min, rect.max);
+        let sides = [
+            Rect::new(min, Vec2::new(max.x, min.y + 1.0)),
+            Rect::new(Vec2::new(min.x, max.y - 1.0), max),
+            Rect::new(
+                Vec2::new(min.x, min.y + 1.0),
+                Vec2::new(min.x + 1.0, max.y - 1.0),
+            ),
+            Rect::new(
+                Vec2::new(max.x - 1.0, min.y + 1.0),
+                Vec2::new(max.x, max.y - 1.0),
+            ),
+        ];
+        for side in sides {
+            self.rect(layer, clip, side, color);
+        }
+    }
+
+    /// Records bracket corners on `rect`, at its top-left and bottom-right,
+    /// each arm `arm` long and one unit thick, in `color`. An arm of 0 or
+    /// less draws nothing.
+    pub(crate) fn brackets(
+        &mut self,
+        layer: Layer,
+        clip: Rect,
+        rect: Rect,
+        arm: f32,
+        color: Color,
+    ) {
+        let arm = arm.min(rect.width()).min(rect.height());
+        // A NaN arm draws nothing too.
+        if arm.is_nan() || arm <= 0.0 || color.a == 0 {
+            return;
+        }
+        let (min, max) = (rect.min, rect.max);
+        let arms = [
+            Rect::from_min_size(min, Vec2::new(arm, 1.0)),
+            Rect::from_min_size(Vec2::new(min.x, min.y + 1.0), Vec2::new(1.0, arm - 1.0)),
+            Rect::new(Vec2::new(max.x - arm, max.y - 1.0), max),
+            Rect::new(
+                Vec2::new(max.x - 1.0, max.y - arm),
+                Vec2::new(max.x, max.y - 1.0),
+            ),
+        ];
+        for side in arms {
+            self.rect(layer, clip, side, color);
+        }
     }
 
     /// Records a line one unit thick.
@@ -648,12 +890,18 @@ impl DebugUi {
     /// Pushes the frame's shapes into `out`.
     fn emit(&mut self, out: &mut UiList) {
         self.order.clear();
+        // The areas at the back, in the order they were called, which the
+        // shapes' order keeps; the windows from back to front; then the
+        // overlay, the tooltip and the popup.
         let z = |layer: Layer, windows: &[WindowState]| match layer {
-            Layer::Popup => u32::MAX,
+            Layer::Area(_) => 0,
             Layer::Window(id) => windows
                 .iter()
                 .position(|window| window.id == id)
-                .map_or(0, |index| index as u32),
+                .map_or(1, |index| index as u32 + 1),
+            Layer::Overlay(_) => u32::MAX - 2,
+            Layer::Tip => u32::MAX - 1,
+            Layer::Popup => u32::MAX,
         };
         for (seq, cmd) in (0u32..).zip(&self.cmds) {
             self.order.push((z(cmd.layer, &self.windows), seq));
@@ -692,8 +940,9 @@ impl DebugUi {
                     start,
                     end,
                     color,
+                    style,
                 } => {
-                    let mut draw = TextDraw::new(self.font, at);
+                    let mut draw = TextDraw::new(self.font_of(style), at);
                     draw.layout.markup = false;
                     draw.color = color;
                     draw.layer = LAYER;
@@ -718,6 +967,7 @@ impl DebugUi {
     /// A box of the white texture, by its top-left corner.
     fn sprite(&self, at: Vec2, size: Vec2, color: Color) -> SpriteDraw {
         let mut sprite = SpriteDraw::new(self.white, at, size);
+        sprite.uv = self.white_uv;
         sprite.pivot = Vec2::ZERO;
         sprite.color = color;
         sprite.layer = LAYER;
@@ -740,13 +990,17 @@ impl DebugUi {
         for window in &mut self.windows {
             window.drawn = window.shown;
         }
+        for area in &mut self.areas {
+            area.drawn = area.shown;
+        }
+        if self.overlay.is_some_and(|overlay| !overlay.shown) {
+            self.overlay = None;
+        }
+        if let Some(overlay) = &mut self.overlay {
+            overlay.drawn = true;
+        }
         self.drawn_any = self.windows.iter().any(|window| window.drawn);
-        let pointer = self.pointer;
-        let over = self.popup.is_some_and(|popup| popup.rect.contains(pointer))
-            || self
-                .windows
-                .iter()
-                .any(|window| window.drawn && window.hit.contains(pointer));
+        let over = self.layer_at(self.pointer).is_some();
         // A press on a window keeps the mouse until its release, wherever
         // the pointer goes; one outside them all leaves it to the game.
         self.wants_mouse = match self.owner {
@@ -777,7 +1031,7 @@ pub struct WindowPlace<'a> {
 /// filled, then [`Frame::finish`] pushes what they draw. Dropped, it ends
 /// the frame: a frame not finished draws nothing, and its input is spent.
 pub struct Frame<'a> {
-    ui: &'a mut DebugUi,
+    pub(crate) ui: &'a mut DebugUi,
 }
 
 impl Frame<'_> {
@@ -820,6 +1074,7 @@ impl Frame<'_> {
             core.text.push_str(shown);
             (start, core.text.len() as u32)
         };
+        core.label_case(title_range);
         core.scratch = scratch;
         let style = core.style;
         let row = core.row_height();
@@ -929,8 +1184,18 @@ impl Frame<'_> {
         let mark_at =
             now.collapse.min + Vec2::new((row - core.width(core.text(mark))) * 0.5, style.padding);
         core.text_at(layer, now.collapse, mark_at, mark, style.text);
-        let title_at = Vec2::new(now.collapse.max.x, now.bar.min.y + style.padding);
-        core.text_at(layer, now.drag, title_at, title_range, style.text);
+        let title_at = Vec2::new(
+            now.collapse.max.x,
+            now.bar.min.y + style.padding + core.shift(TextStyle::Label),
+        );
+        core.text_styled(
+            layer,
+            now.drag,
+            title_at,
+            title_range,
+            style.text,
+            TextStyle::Label,
+        );
 
         let mut part = None;
         let mut next_y = 0.0;
@@ -960,6 +1225,8 @@ impl Frame<'_> {
             }
             core.rect(layer, now.rect, now.grip, style.dim);
         }
+        let edge = if collapsed { now.bar } else { now.rect };
+        core.outline(layer, edge, edge, style.line);
 
         let window = &mut core.windows[index];
         window.rect = place;

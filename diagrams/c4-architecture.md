@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph scope["Nadir"]
         game["Game built on Nadir<br/>the sandbox, linked with the nadir_engine facade"]
-        tools["Nadir's tools<br/>nadir-cook, the asset cook, and xtask, the build automation"]
+        tools["Nadir's tools<br/>nadir-cook, the asset cook; nadir-studio, the studio, its shell so far; and xtask, the build automation"]
     end
 
     aseprite["Aseprite<br/>sprite sheets: PNG and JSON exports"]
@@ -95,20 +95,25 @@ flowchart TB
 The programs of the workspace and the files that pass between them. The
 cook turns `assets/` into loose files and one pack, `game.kpak`; a game
 built with the `dev` feature reads the loose files, and one built without
-it reads the pack, or the loose files where there is no pack.
+it reads the pack, or the loose files where there is no pack. The cook
+also turns the studio's fonts, `tools/studio/assets/`, into
+`target/cooked-studio/`, which the studio reads (M12.1).
 
 ```mermaid
 flowchart LR
     developer(["Game developer"])
     gha["GitHub Actions<br/>workflows CI, Pages and Release"]
     os["OS and GPU driver<br/>window, events, OpenGL, sound"]
-    logs[("The user's folders<br/>nadir.log and the three runs' logs before, crash reports, and with dev, the debug UI's files")]
+    logs[("The user's folders<br/>nadir.log and the three runs' logs before, crash reports, with dev, the debug UI's files, and the studio's studio.json")]
 
     subgraph ws["Nadir workspace"]
         xtask["xtask<br/>Rust binary, run as cargo xtask: the checks, cook, golden, fuzz-smoke, bench, soak, site, dist"]
         cook["nadir-cook<br/>Rust library and CLI: nadir-cook [--force] SOURCE OUT"]
         game["Game executable: sandbox<br/>Rust binary on nadir_engine. cargo run -p sandbox, or cargo dev for the dev feature"]
         bench["nadir-bench<br/>Rust binaries: the benchmark harness and the audio soak"]
+        studio["Studio: nadir-studio<br/>Rust binary on nadir_engine and nadir-debug, its shell so far. cargo run -p nadir-studio"]
+        studio_src[("tools/studio/assets/<br/>the studio's fonts: BMFont files, their pages and licenses")]
+        studio_cooked[("target/cooked-studio/<br/>the studio's font files, their atlas, and game.kpak")]
         src[("assets/<br/>PNG images and sprite.jsonc sidecars, WAVs and sound.jsonc sidecars, Aseprite JSON, LDtk projects, data JSONC and prefabs")]
         loose[("target/cooked/ loose files<br/>atlas QOI pages, KBJ and font files, sounds, data KBJ, levels .klvl, the cache .cache.kbj")]
         pack[("target/cooked/game.kpak<br/>the pack: every cooked file, KLZ where that is smaller")]
@@ -118,11 +123,17 @@ flowchart LR
 
     developer -->|"runs"| xtask
     developer -->|"runs"| game
+    developer -->|"runs"| studio
     gha -->|"runs cargo xtask ci, golden, fuzz-smoke, site and dist"| xtask
     xtask -->|"cook: cargo run --release --package nadir-cook. With --watch: builds it once, runs it on each change"| cook
     cook -->|"reads"| src
     cook -->|"writes, skipping jobs and files that did not change"| loose
     cook -->|"packs every output into"| pack
+    cook -->|"reads the studio's fonts"| studio_src
+    cook -->|"writes them, and their pack"| studio_cooked
+    studio -->|"reads the pack"| studio_cooked
+    studio -->|"writes studio.json and its log"| logs
+    studio -->|"window, events, OpenGL"| os
     game -->|"with dev: reads the loose files"| loose
     game -->|"with dev: reloads those that change"| loose
     game -->|"without dev: reads the pack when it is there, else the loose files"| pack
@@ -137,7 +148,7 @@ flowchart LR
     classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
     classDef external fill:#8a8a8a,stroke:#6b6b6b,color:#ffffff
     class developer person
-    class xtask,cook,game,bench,src,loose,pack,dist,site container
+    class xtask,cook,game,bench,studio,src,loose,pack,dist,site,studio_src,studio_cooked container
     class gha,os,logs external
 ```
 

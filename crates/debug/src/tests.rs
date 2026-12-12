@@ -31,6 +31,8 @@ use crate::{DebugInput, DebugUi, Frame, Plot, Response, Ui};
 
 mod console;
 mod inspector;
+mod layout;
+mod palette;
 
 const SIZE: UVec2 = UVec2::new(400, 300);
 const WINDOW: Rect = Rect::new(Vec2::new(0.0, 0.0), Vec2::new(200.0, 150.0));

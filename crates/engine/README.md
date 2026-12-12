@@ -88,7 +88,11 @@ Built:
   changes a setting: fullscreen and vsync, the buses' volumes, the UI
   scale and language, the pads' deadzones, the bindings, and the log's
   levels, each falling back to its default alone, with what the file holds
-  that the engine does not know kept.
+  that the engine does not know kept;
+- in every build, for a tool's own UI, the frame's window events
+  (`nadir::input::UiEvents`), the window's size and scale factor
+  (`WindowSize`, `ScaleFactor`), and the user's folders (`user_dirs`):
+  what Nadir's studio draws nadir-debug's UI with, outside `dev`.
 
 Not built yet:
 

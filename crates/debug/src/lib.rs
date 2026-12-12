@@ -17,9 +17,11 @@
 //! ([`Profiler`]), an inspector of the world's entities ([`Inspector`]) and
 //! a console of commands ([`Console`]). The debug drawing and the time
 //! controls are the engine's, in nadir_engine's `dev` (roadmap M7.6).
-//! They are for development builds only: a
-//! game depends on this crate behind its `dev` feature, and
-//! `cargo xtask release-no-dev` checks that a release does not.
+//! In a game they are for development builds only: a game depends on this
+//! crate behind its `dev` feature, and `cargo xtask release-no-dev` checks
+//! that a release does not. A tool may draw the UI in a release build of
+//! its own, as Nadir's studio does, with a theme ([`Style`]) and the parts
+//! of a tool's window (see "The parts of a tool's window" below).
 //!
 //! # The debug UI
 //!
@@ -45,6 +47,22 @@
 //! - **Places:** each window's place is kept as data
 //!   ([`DebugUi::places`], [`DebugUi::set_place`]); the engine saves it.
 //! - **Text:** measured by [`TextMetrics`]: [`FontMetrics`] for a `Font`.
+//!   Each [`TextStyle`] may have a font of its own
+//!   ([`DebugUi::set_text_font`]); labels and eyebrows take the
+//!   [`LabelCase`] of the [`Style`].
+//!
+//! # The parts of a tool's window
+//!
+//! Beside windows, a [`Frame`] lays out what a tool such as Nadir's studio
+//! is made of. [`Frame::area`] fills a pane of the screen that stays where
+//! it is put, under every window; [`Frame::splitter`] says how far a
+//! divider between two panes was dragged ([`SplitterResponse`], along an
+//! [`Axis`]); [`Frame::chord`] whether a shortcut ([`Chord`]) was pressed;
+//! and [`Frame::palette`] shows a command palette ([`Palette`]) over the
+//! rest. In a [`Ui`], [`Ui::tabs`], [`Ui::tooltip`], [`Ui::heading`] and
+//! [`Ui::eyebrow`] are widgets, and [`Ui::hit`] and the `paint_` methods let
+//! the caller draw its own. The theme's defaults draw none of the borders,
+//! brackets or rings a tool's theme may give them.
 //!
 //! # The tools
 //!
@@ -121,7 +139,9 @@ mod edit;
 mod id;
 mod input;
 mod inspector;
+mod layout;
 mod metrics;
+mod palette;
 mod profiler;
 mod stats;
 mod style;
@@ -133,12 +153,14 @@ mod widgets;
 pub use console::{Args, CONSOLE_HISTORY, CONSOLE_LINES, Console, ConsoleError, ConsoleOut};
 pub use input::DebugInput;
 pub use inspector::{Inspector, InspectorResponse};
+pub use layout::{Axis, Chord, SplitterResponse};
 pub use metrics::{FontMetrics, TextMetrics};
+pub use palette::Palette;
 pub use profiler::{
     FrameTiming, GpuTiming, PROFILER_FRAMES, PROFILER_RECORDS, ProfiledFrame, Profiler,
     ProfilerResponse,
 };
 pub use stats::Stats;
-pub use style::Style;
+pub use style::{LabelCase, Style, TextStyle};
 pub use ui::{DebugUi, Frame, WindowPlace};
 pub use widgets::{Plot, PlotResponse, Response, Ui};

@@ -640,9 +640,10 @@ mod window_size;
 pub use nadir_core::{cli, log};
 #[cfg(feature = "dev")]
 pub use nadir_debug as debug;
+pub use nadir_gfx::GfxError;
 #[cfg(feature = "dev")]
 pub use nadir_platform::{AllocCounts, process_alloc_counts, thread_alloc_counts};
-pub use nadir_platform::{Event, GamepadFamily, GamepadId};
+pub use nadir_platform::{Event, GamepadFamily, GamepadId, PlatformError, UserDirs, user_dirs};
 pub use {
     nadir_assets as assets, nadir_audio as audio, nadir_collision as collision, nadir_ecs as ecs,
     nadir_input as input, nadir_render as render, nadir_scene as scene,
@@ -673,7 +674,7 @@ pub use saves::{SaveEvent, SavedLevel, Saves};
 pub use settings::UiSettings;
 pub use sound::AudioState;
 pub use tick_stats::TickStats;
-pub use window_size::{VirtualResolution, WindowSize};
+pub use window_size::{ScaleFactor, VirtualResolution, WindowSize};
 
 /// What most games use, for one `use nadir::prelude::*`.
 pub mod prelude {

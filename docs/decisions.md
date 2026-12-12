@@ -6599,7 +6599,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   a `diagnostics` feature; Saira and JetBrains Mono baked as bitmap
   fonts), and accepted it as written the same day; ADR-0097 keeps it
   built from Nadir's own code, and gives it Cargobay's IDE style in
-  place of its look
+  place of its look; ADR-0107 lets M12.1 start before M11 ends
 - **Date:** 2026-11-18
 - **Context:**
   - The user asked for a GUI in the style of jabbott.dev for asset
@@ -11088,3 +11088,171 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   or the determinism test's hashes; a game needs a scale; or a profile
   shows `nadir::parent_offsets` or `sin_cos` among a tick's costly
   systems.
+
+## ADR-0107 — The studio's first task, M12.1, no longer waits for the release-candidate dry run (M11.8); the studio's release, M12.7, still waits for M11.2
+
+- **Status:** Accepted: the user chose it on 2026-12-11
+- **Date:** 2026-12-11
+- **Context:**
+  - ADR-0070 (the studio, a development GUI) placed its milestone, M12,
+    after the first release, M11, so that the game ships first: M12.1
+    depends on M11.8, the release-candidate dry run, and every later
+    studio task depends on M12.1 but M12.4, which depends on M9.6 alone.
+    ADR-0105 (the first release no longer waits for scripting) kept that
+    order: M11, then M12.
+  - On 2026-12-11, M11.8 waits on seven unticked tasks, and none can be
+    finished on Linux alone: M11.1, M11.2, M11.4, M11.5 and M11.7 wait
+    for M9.7's playtester on each OS; M11.3 and M11.11 for checks on
+    Windows; and M11.6 for the nightly workflow's runs on GitHub.
+  - M12.1 builds the studio's crate, its window, its theme and fonts and
+    its shell. It uses what is built: the facade's window, nadir-debug's
+    UI, the font pipeline (M7.7) and `cargo xtask golden`. Nothing in M11
+    is among what it uses.
+  - The user asked for M12.1 that day, and, shown that M11.8 blocks it,
+    chose to lift the dependency.
+- **Decision** (the user chose this on 2026-12-11):
+  - M12.1 depends on nothing in M11. Its `Depends` line names the tasks
+    that built what it uses, all done: M7.7 (the cooked font file), M7.10
+    (the debug UI in the game) and M9.3 (the settings file, which keeps
+    what lasts across runs).
+  - M12.7, which makes the studio the core binary of a release, still
+    depends on M11.2 (signing and notarization), as before.
+  - The rest of ADR-0070 and ADR-0105 stands: the first release does not
+    wait for the studio, and the order of work they set holds where a
+    task waits on another.
+- **Consequences:**
+  - Good: M12.1 to M12.6 can be done while M11 waits for a playtester,
+    Windows, macOS and GitHub, and the studio's later tasks follow M12.1
+    by their own `Depends` lines.
+  - Bad: the studio's work comes before the first release in time, which
+    ADR-0070 chose against; anything M11's passes change (M11.5's
+    measurements, M11.6's security review) may reach code the studio
+    already uses, so those passes read the studio's code too once it
+    exists.
+  - Follow-up, in this change: M12.1's `Depends` line and a dated note
+    on it; ADR-0070's status line; the M14 opening's sentence on what
+    waits.
+- **Alternatives considered:**
+  - Keep M12.1 waiting for M11.8: nothing of the studio can be built
+    until a playtester, Windows, macOS and GitHub have done their checks.
+  - Start with M12.4 (the `diagnostics` feature), which waits for M9.6
+    alone: possible without a change, but leaves the studio's shell,
+    which every page needs, behind M11.
+  - Lift the dependency of the whole of M12, M12.7 included: the studio
+    would ship before the game's packages are signed, which M11.2
+    builds.
+- **Revisit when:** a task of M11 changes the facade's window, nadir-debug,
+  or the font pipeline in a way the studio must follow, or the user wants
+  the studio's work to stop until the first release.
+
+## ADR-0108 — The studio draws nadir-debug's UI itself, in every build: nadir-debug gains a theme of tokens and the shell's widgets, the facade gives every build the frame's window events and the scale factor, and the shipped game's tree still has no nadir-debug
+
+- **Status:** Accepted in part: the user chose on 2026-12-11 that the
+  studio drives nadir-debug itself, that the facade gains the `UiEvents`
+  resource and a `user_dirs` re-export, that the studio keeps the
+  window's size but not its position, and that the TrueType files are
+  committed in Nadir; Proposed: the `ScaleFactor` resource and the
+  `GfxError` re-export, added while building M12.1, which the user has
+  yet to review
+- **Date:** 2026-12-11
+- **Context:**
+  - ADR-0070 (the studio, a development GUI) and ADR-0097 (built from
+    Nadir's own code, in Cargobay's IDE style) left two designs to M12.1:
+    a theme for nadir-debug's UI whose default is the present look, and a
+    way to draw that UI outside `dev`.
+  - Before M12.1, only the facade drives nadir-debug: `App` holds a
+    `DebugUi` behind its `dev` feature, feeds it the window's events and
+    draws it over the game. `pub use nadir_debug as debug` exists only
+    under `dev`. `cargo xtask release-no-dev` checks that the sandbox's
+    tree has no nadir-debug without `dev`.
+  - nadir-debug itself has no `dev` feature: any crate may depend on it.
+    Its `DebugUi::frame` takes a `DebugInput` and an output size, and
+    `Frame::finish` writes into any `UiList`.
+  - A frame system sees the world, not the window's events. nadir-input
+    already has `UiEvents` (M7.9), a list of the events a UI reads, which
+    nothing in the facade filled.
+  - The window's size is a resource (`WindowSize`, physical pixels), but
+    its scale factor reached only the debug UI, under `dev`. On Linux,
+    X11 reads the scale once, from `Xft.dpi`, sizes the window by it, and
+    sends no event for it; Windows and macOS send one first.
+    `Config::window_size` is in logical pixels.
+- **Decision** (the user chose the first point, the facade's
+  `UiEvents` and `user_dirs`, and the window's size alone on
+  2026-12-11):
+  - **The studio drives nadir-debug itself.** It depends on nadir-debug
+    directly, without the facade's `dev`, and keeps its own `DebugUi` and
+    `DebugInput` in a resource. A frame system feeds the UI the frame's
+    `UiEvents`, draws the shell into `RenderFrame::ui`, and acts on what
+    was clicked. Its matrix row: the facade, nadir-debug, nadir-codec and
+    nadir-core. The sandbox's row and `release-no-dev` are unchanged, so
+    the shipped game's tree still has no nadir-debug.
+  - **The facade, in every build:** `App` inserts `UiEvents`, cleared and
+    filled with the window's events at the start of each frame, before
+    the systems run; and `ScaleFactor`, the window's scale factor, set
+    when the window opens and from each `ScaleFactorChanged` holding a
+    finite factor above 0. It re-exports `user_dirs` and `UserDirs`, for
+    a tool's own settings file, and `GfxError`, so that a tool's golden
+    test can skip where there is no offscreen context, as the facade's
+    does.
+  - **A theme of tokens:** `Style` gains Cargobay's roles: secondary,
+    muted and lit text; lines and strong lines; a row under the pointer
+    and a row picked; the popup, the shade, three states (`ok`, `busy`,
+    `error`); the bracket corners' arm, the accent rule's width, the focus
+    ring's width, the labels' case, and how far a button's, a tab's or a
+    tooltip's text is in from its sides. Text has four styles (body,
+    label, eyebrow, mono), each with its own font if one is set. Every
+    default leaves the debug UI as it was: no line, bracket or ring is
+    drawn at the defaults, a button keeps its width, and the facade's
+    golden image is unchanged.
+  - **The shell's widgets in nadir-debug:** areas (panes of the screen
+    without a title bar), splitters, tabs, tooltips, headings, eyebrows,
+    painting by hand, shortcuts of a key and its modifiers (chords), and
+    a command palette with ranked search. A debug window still draws over
+    every area.
+  - **The studio keeps the window's size**, in logical pixels, the panels
+    shown and the last project, in `studio.json` in its settings folder,
+    written whole through a file renamed over it. A file of a newer
+    version is read as the defaults and never written over. The window's
+    position is not kept: the backlog holds it.
+  - **The fonts:** Saira 1.101 and JetBrains Mono 2.304, TrueType, are
+    committed in `tools/studio/fonts/` with their SIL OFL 1.1 texts.
+    `tools/studio/make_fonts.py`, run by hand, bakes them with the
+    system's FreeType into the BMFont files in `tools/studio/assets/`,
+    which are committed too, with the licenses beside them; the cook
+    cooks them into `target/cooked-studio`. FreeType is a tool a person
+    runs, as LDtk and Aseprite are, not a dependency of the build.
+- **Consequences:**
+  - Good: the studio is a release build with the full UI, and a game
+    built without `dev` has no nadir-debug, as before. The theme leaves
+    every existing golden image unchanged. Any tool or game can read the
+    frame's events and the scale factor without `dev`.
+  - Good: the studio's state across runs is one small JSON file that a
+    person can read and edit.
+  - Bad: nadir-debug's public API grows (`Style`'s fields, `TextStyle`,
+    `LabelCase`, `Axis`, `Chord`, `SplitterResponse`, `Palette` and new
+    `Ui` and `Frame` methods), which a later change must keep or break
+    with a record. `Style` and the new enums are `#[non_exhaustive]`.
+  - Bad: every build of every game fills `UiEvents` each frame, a copy
+    of the frame's input events (at most 4,096, in memory reused from
+    frame to frame).
+  - Bad: the cook warns that the license texts beside the baked fonts
+    are not cooked; M12.7 puts the licenses in the release's notices.
+  - Follow-up: M12.7 ships the OFL texts in the release's notices; the
+    backlog holds the window's position; a game's menus may take the
+    theme's tokens later, which no task plans yet.
+- **Alternatives considered:**
+  - A `studio` feature of the facade that draws the debug UI in a
+    release build: the facade would own the studio's UI, and the shipped
+    game's check would have a second feature to keep out.
+  - A `dev` build of the studio: slower, and with the debug tools'
+    console and inspector, which the studio does not need.
+  - Reading the window's events through a system the facade gives the
+    studio alone: one more API where `UiEvents` already exists.
+  - The window's position kept too: X11 places a window as its window
+    manager decides, Wayland gives a client no position, and a monitor
+    unplugged may leave the window off every screen; the user chose the
+    size alone.
+- **Revisit when:** a game asks for the theme in its own menus; the
+  facade's debug UI and the studio's need the same state (a window's
+  place, the palette's commands) twice; or a build of the sandbox
+  without `dev` lists nadir-debug in its tree.

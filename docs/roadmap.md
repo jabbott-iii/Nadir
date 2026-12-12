@@ -7317,11 +7317,72 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     teal focus ring; status dots; jabbott.dev's backdrop behind an empty
     main area.
 
-- [ ] **M12.1 — studio: the crate, its window, theme and fonts**
+- [x] **M12.1 — studio: the crate, its window, theme and fonts**
   - Note (2026-12-06, the user's choice, ADR-0097): the theme takes
     Cargobay's values, and the shell Cargobay's layout in place of a
     sidebar of pages. The code stays Nadir's own.
-  - Depends: M11.8
+  - Note (2026-12-11, the user's choice, ADR-0107): no longer waits for
+    M11.8, the release-candidate dry run, which waits for a playtester,
+    Windows, macOS and GitHub; it depends on the tasks that built what it
+    uses. M12.7 still waits for M11.2.
+  - Note (2026-12-11, the user's choices, ADR-0108): the studio draws
+    nadir-debug's UI itself, without the facade's `dev` feature; the
+    facade gives every
+    build the frame's window events (`UiEvents`) and re-exports
+    `user_dirs`; the studio keeps the window's size but not its place,
+    which the backlog holds; the TrueType files are committed in
+    `tools/studio/fonts/`; and the task stays one task, touching
+    nadir-debug, the facade, the studio and xtask. The facade's
+    `ScaleFactor` resource and its `GfxError` re-export, added during
+    the task, wait for the user's review: ADR-0108 is Proposed for those
+    two.
+  - Note (2026-12-11): built as `docs/subsystems/studio.md` and "As built
+    (M12.1)" in `docs/subsystems/debug-tools.md` describe: nadir-debug's
+    theme (`Style`'s tokens, `TextStyle`, `LabelCase`), its areas,
+    splitters, chords, tabs, tooltips, headings, eyebrows and painting,
+    and its command palette; the `nadir-studio` library and program, its
+    shell in Cargobay's layout, and `studio.json`; and the cook of
+    `tools/studio/assets` into `target/cooked-studio`, by
+    `cargo xtask cook` and CI's `cook` check. `cargo xtask cook --watch`
+    watches `assets/` alone. The facade sets `ScaleFactor` as the window
+    opens, since X11 reports the factor once and sends no event for it.
+  - Note (2026-12-11): the fonts were baked by
+    `tools/studio/make_fonts.py` with the system's FreeType 2.13.2: Saira
+    1.101 and JetBrains Mono 2.304, at Cargobay's sizes, with no kerning
+    pairs (the fonts keep their kerning in GPOS tables, which FreeType's
+    kerning call does not read). The SIL OFL 1.1 texts are beside the
+    TrueType files and the baked ones, and the cook warns on each run that
+    it does not cook the two beside the baked fonts. No release holds the
+    studio yet, so the release's notices are left to M12.7.
+  - Note (2026-12-11): `cargo xtask ci` and `cargo xtask golden` passed
+    on Linux with Mesa's llvmpipe; the 16 golden images before this task,
+    `debug_window` among them, are unchanged. `studio_shell` and
+    `studio_palette` were blessed after the session looked at them; a
+    person should look at them before they are committed. The studio was
+    run on XWayland under COSMIC and driven through X11 by the session,
+    which looked at its captures; no person watched it. It opened in the
+    theme, its palette, shortcuts, page icons and splitters worked,
+    Ctrl+Q quit, and a second run reopened the last project with the
+    bottom panel still hidden. Windows, where the studio should draw as
+    the sandbox does, was not run; macOS has no OpenGL context yet
+    (M2.7).
+  - Note (2026-12-11): the tests caught 22 of 23 bugs planted by hand,
+    each checked to apply and compile: 9 in nadir-debug, 11 in the
+    studio, 2 in the facade's `UiEvents` and `ScaleFactor`, and 1 in
+    xtask's cook. Two outline and bracket bugs, and an off-by-one beside
+    them, were caught only after the tests gained a check of each. The
+    one missed cannot change what the studio does: a click on the shown
+    page's icon with the side panel hidden asks to show that page, and a
+    toggle in its place shows the panel on the same page.
+  - Note (2026-12-11): left out of the look until a task needs each:
+    jabbott.dev's backdrop behind an empty main area (the panels and the
+    status bar are the solid colors that Cargobay's translucent ones make
+    over its background), the buttons' four kinds and their glow, and an
+    ellipsis for a path too long for the side panel, which is cut at the
+    panel's edge. The UI draws at the window's scale factor, or the
+    settings' UI scale, so at a factor of 1.5 or 2 the fonts, baked for
+    1, are scaled.
+  - Depends: M7.7, M7.10, M9.3
   - Do:
     - `tools/studio`, package `nadir-studio`, in layer 6, with its row in
       the dependency matrix (the facade, nadir-debug, nadir-codec,
@@ -7464,6 +7525,10 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     --target ticket`; a ticket filed from the sandbox's demo (manual)
 
 - [ ] **M12.7 — the studio in the release**
+  - Note (from M12.1, 2026-12-11): put the SIL OFL 1.1 texts of Saira and
+    JetBrains Mono, from `tools/studio/fonts/`, in the release's notices
+    when the studio first ships in one. M12.1's `Do` asked for it, but no
+    release held the studio then (ADR-0108).
   - Depends: M12.3, M12.6, M11.2
   - Do:
     - Make `nadir-studio` the core binary of a release: in the archives
@@ -7512,7 +7577,7 @@ here on 2026-12-11 (ADR-0104). The user chose on 2026-12-10:
   first release (M11) no longer waiting for scripting (ADR-0105).
 
 Their tasks depend only on what they use, so `/next-task` reaches them
-while the release and the studio wait for macOS and a playtester (M9.7).
+while the release waits for macOS and a playtester (M9.7).
 The study gives each gap's reasoning, design, tests and open questions;
 the specs say what each task builds. Every new shader program is written
 in GLSL; M10.3 writes its MSL twin if it comes later, and the task writes
@@ -8905,6 +8970,7 @@ complete for them.
 | IME (`NSTextInputClient`, XIM preedit, Windows IMM): macOS types through a key press's `characters` only, with no input method, and no system shows a text being composed; on Linux and Windows a key that an input method takes still reaches gameplay and a UI as a key (M7.9, ADR-0057) | Localization into CJK languages, a name-entry feature, or a Mac whose dead keys do not compose through `characters` |
 | TrueType rasterizer in cook (glyf outlines → bitmap atlases) | Localization beyond the hand-made bitmap fonts |
 | Native PipeWire audio | ALSA-compatibility issues reported |
+| The studio's window reopened where it was left: `studio.json` keeps the window's size, the panels shown and the last project, and the window manager places the window (M12.1, ADR-0108). nadir-platform reads and sets no window's position on X11 or macOS; X11's window managers may move a window as they choose, Wayland gives a client no position, and a position kept must be checked against the monitors still plugged in | A user reports the studio reopening on the wrong monitor, or far from where they left it |
 | Typed text on Windows checked by hand in another language: Alt Gr characters on a German layout (`@` from AltGr+Q), and the keys still reported with Microsoft Pinyin on. Written and unit-tested in M1.5; left unchecked by the user's choice on 2026-12-04 | A player reports an Alt Gr character missing or wrong on Windows, or the IME row is scheduled |
 | Windows' sound following the default output device as it changes (`IMMNotificationClient`, ADR-0093): today a stream stays on the device it opened until that device is lost | A player reports that the sound stays on the old device after they change the default in Windows' settings |
 | A level's music, ambience and camera bounds: the cook maps an LDtk level's own fields to the level file's `music`, `ambience` and `camera`, which it writes none of yet (it drops a level's fields with a warning, ADR-0038); `load_level` loads the music and the ambience with `load_now_in` in `Scope::Level` and plays them, the ambience looped on `Bus::Ambience`, and `unload_level` stops them. The task decides how a level's music and its `MusicArea`s share the music (ADR-0051) | A game that needs music, ambience or camera bounds of each level |

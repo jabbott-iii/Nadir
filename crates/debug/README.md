@@ -11,7 +11,9 @@ third-party crates. Games use it through
 which re-exports it as `nadir::debug`, feeds it the window's events, draws
 it over the game, holds the game's input off while it has the pointer or
 the keyboard, and saves its windows' places; depend on it directly to use
-it on its own. It is for development builds: keep it out of releases.
+it on its own. A game uses it in development builds only: keep it out of
+the game's releases. A tool may draw its UI in a release build of its
+own, as Nadir's studio does.
 
 ## Status
 
@@ -38,9 +40,16 @@ Built:
 - a console: a command line, with history and Tab completion, under a log
   of what its commands print and the records the caller adds; commands
   registered by a usage that names their arguments, which it checks before
-  handing the command back to run.
+  handing the command back to run;
+- a theme: `Style`'s colors, sizes and case, as tokens whose defaults are
+  the look above, and four text styles (body, label, eyebrow, mono), each
+  in a font of its own if one is set;
+- what a tool's window is made of: areas (panes of the screen with no
+  title bar, which scroll), splitters, tabs, tooltips, headings and
+  eyebrows, painting by hand, shortcuts of a key and its modifiers, and a
+  command palette that finds an item by the letters typed.
 
-Not yet: tooltips, a scroll area inside a window, copy and paste. The
+Not yet: a scroll area inside a window, copy and paste. The
 debug drawing (F4) and the time controls (F5 to F7) are nadir_engine's,
 under its `dev` feature (ADR-0064).
 

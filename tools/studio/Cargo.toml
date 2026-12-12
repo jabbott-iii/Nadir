@@ -1,0 +1,19 @@
+[package]
+name = "nadir-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The studio of the Nadir engine: a desktop tool for making a game with it."
+publish = false
+
+[dependencies]
+nadir.workspace = true
+# The studio's file, written with our own JSON writer.
+nadir-codec.workspace = true
+nadir-core.workspace = true
+# The studio draws nadir-debug's UI itself, in a release build too
+# (ADR-0108): it does not take the facade's `dev` feature.
+nadir-debug.workspace = true
+
+[lints]
+workspace = true

@@ -14,7 +14,7 @@
 
 //! [`WindowSize`] and [`VirtualResolution`]: the size the frame is drawn
 //! at, and the size of the image the world is drawn into, which map the
-//! pointer to a UI's units.
+//! pointer to a UI's units; and [`ScaleFactor`], the window's density.
 
 use nadir_core::UVec2;
 
@@ -42,3 +42,23 @@ pub struct WindowSize(pub UVec2);
 /// game that inserts another changes only what systems read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VirtualResolution(pub UVec2);
+
+/// How many physical pixels one logical pixel covers, as the window last
+/// said: 1.0 on a standard display, 2.0 on one of twice the density. A
+/// resource of every build.
+///
+/// [`App::run`](crate::App::run) sets it from the window as it opens, and
+/// [`App::update`](crate::App::update) from each
+/// [`Event::ScaleFactorChanged`](nadir_platform::Event::ScaleFactorChanged)
+/// after: each only to a finite factor above 0. It is 1.0 until then, as in
+/// [`App::offscreen`](crate::App::offscreen), which has no window. With [`WindowSize`], a tool sizes its UI by it, or keeps the
+/// window's size in logical pixels, which
+/// [`Config::window_size`](crate::Config::window_size) takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaleFactor(pub f32);
+
+impl Default for ScaleFactor {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}

@@ -318,6 +318,13 @@
       "ticked": ["M11.10", "M11.12"]
     },
     {
+      "name": "The studio",
+      "area": "Tools",
+      "summary": "Nadir Studio, a desktop program for making a game, opens in a window of its own, drawn with the debug UI in a dark theme with a teal accent and in the Saira and JetBrains Mono typefaces, baked to bitmap fonts: a title strip, a bar of icons for its pages, a side panel and a bottom panel of tabs, each beside a splitter that drags, a status bar, and a command palette, on Ctrl+Shift+P or F1, that finds a command by the letters typed. Shortcuts show its pages and hide its panels, and it keeps the window's size, the panels shown, and the last project from one run to the next. Its pages are still empty, and a game's release build holds none of it. It will open a game's project and list its assets with previews and the state of each cook job, edit LDtk levels and save them for LDtk to open, launch the game's demo build with its diagnostics and show its log and reports live, file bug tickets with a screenshot and a replay, and ship in the engine's releases.",
+      "tasks": ["M12.1", "M12.2", "M12.3", "M12.4", "M12.5", "M12.6", "M12.7"],
+      "ticked": ["M12.1"]
+    },
+    {
       "name": "Rotation and polygon hit shapes",
       "area": "Simulation",
       "summary": "Entities turn: each has a rotation beside its position, drawn turning the short way round between ticks, and a child such as a turret sits at an offset turned by its parent's rotation and turns with it, along chains of parents. The engine computes its own sine and cosine, so turning entities hash and replay alike on every system. Hit shapes will fit a turned outline: convex polygons, joined into parts for a concave hull, that overlap queries, casts, and sweeps test exactly, and that stop what moves.",

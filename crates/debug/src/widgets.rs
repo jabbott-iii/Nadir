@@ -21,6 +21,7 @@ use std::ops::RangeInclusive;
 use nadir_core::hash::fnv1a64;
 use nadir_core::{Color, Key, Rect, Vec2};
 
+use crate::TextStyle;
 use crate::edit::{Caret, apply};
 use crate::id::{Id, split};
 use crate::input::Edit;
@@ -31,6 +32,12 @@ const SCOPE: u64 = 0x7363_6f70_655f_6964;
 
 /// A plot's height unless it says another.
 const DEFAULT_PLOT_HEIGHT: f32 = 30.0;
+
+/// How far a tooltip is from what it is about.
+const TOOLTIP_GAP: f32 = 4.0;
+
+/// How thick the rule under the tab picked is.
+const TAB_RULE: f32 = 2.0;
 
 /// What a widget did this frame.
 #[non_exhaustive]
@@ -131,6 +138,9 @@ pub struct Ui<'a> {
     indent: f32,
     y: f32,
     row: Option<Row>,
+    /// The last widget's rect, and whether the pointer was over it: what a
+    /// tooltip is about.
+    last: Option<(Rect, bool)>,
 }
 
 impl<'a> Ui<'a> {
@@ -153,6 +163,7 @@ impl<'a> Ui<'a> {
             indent: 0.0,
             y,
             row: None,
+            last: None,
         }
     }
 
@@ -249,6 +260,226 @@ impl<'a> Ui<'a> {
         self.core.focus_next = true;
     }
 
+    /// The rect its widgets are cut to: a window's view, an area's rect.
+    pub fn bounds(&self) -> Rect {
+        self.clip
+    }
+
+    /// Takes a row `height` high across the width left, or a place
+    /// `width` wide in a row of [`Ui::horizontal`], and gives its rect: for
+    /// what a caller draws there itself.
+    pub fn space(&mut self, width: Option<f32>, height: f32) -> Rect {
+        self.allocate(width, height.max(0.0))
+    }
+
+    /// The height of a line of `style`'s font.
+    pub fn line_height(&self, style: TextStyle) -> f32 {
+        self.core.metrics_of(style).line_height()
+    }
+
+    /// The height of a row: a line of the body's font, and the style's
+    /// padding above and below it.
+    pub fn row_height(&self) -> f32 {
+        self.core.row_height()
+    }
+
+    /// How wide `text` is in `style`'s font, as [`Ui::paint_text`] draws
+    /// it: a label's or an eyebrow's in the labels' case.
+    pub fn text_width(&mut self, style: TextStyle, text: impl fmt::Display) -> f32 {
+        let range = self.core.format(text);
+        if matches!(style, TextStyle::Label | TextStyle::Eyebrow) {
+            self.core.label_case(range);
+        }
+        let width = self.core.width_in(style, self.core.text(range));
+        // Measured, not drawn: the frame's text need not keep it.
+        self.core.text.truncate(range.0 as usize);
+        width
+    }
+
+    /// Draws a box at `rect`, cut to [`Ui::bounds`].
+    pub fn paint_rect(&mut self, rect: Rect, color: Color) {
+        self.fill(rect, color);
+    }
+
+    /// Draws the edges of `rect`, one unit thick, inside it, unless `color`
+    /// is transparent.
+    pub fn paint_outline(&mut self, rect: Rect, color: Color) {
+        self.core.outline(self.layer, self.clip, rect, color);
+    }
+
+    /// Draws bracket corners on `rect` in the accent, at its top-left and
+    /// bottom-right, each arm `arm` long.
+    pub fn paint_brackets(&mut self, rect: Rect, arm: f32) {
+        let color = self.core.style.accent;
+        self.core.brackets(self.layer, self.clip, rect, arm, color);
+    }
+
+    /// Draws a line one unit thick from `from` to `to`: a box one unit wide
+    /// when it is across or down, which keeps it on the pixels.
+    pub fn paint_line(&mut self, from: Vec2, to: Vec2, color: Color) {
+        if from.x == to.x || from.y == to.y {
+            let rect = Rect::new(from.min(to), from.max(to) + Vec2::ONE);
+            self.fill(rect, color);
+        } else {
+            self.core.line(self.layer, self.clip, from, to, color);
+        }
+    }
+
+    /// Draws `text` with its top-left corner at `at`, in `style`'s font, a
+    /// label's or an eyebrow's in the labels' case, cut to
+    /// [`Ui::bounds`]; and gives its width.
+    pub fn paint_text(
+        &mut self,
+        at: Vec2,
+        style: TextStyle,
+        color: Color,
+        text: impl fmt::Display,
+    ) -> f32 {
+        let range = self.core.format(text);
+        if matches!(style, TextStyle::Label | TextStyle::Eyebrow) {
+            self.core.label_case(range);
+        }
+        let width = self.core.width_in(style, self.core.text(range));
+        self.core
+            .text_styled(self.layer, self.clip, at, range, color, style);
+        width
+    }
+
+    /// A region at `rect` that takes the pointer as a widget does, with
+    /// the identity of `key` in this scope: for a widget the caller draws
+    /// itself. It draws nothing.
+    pub fn hit(&mut self, key: impl fmt::Display, rect: Rect) -> Response {
+        let (id, _) = self.labeled(key);
+        self.interact(id, rect).into()
+    }
+
+    /// A tooltip of `text` for the last widget, or [`Ui::hit`], while the
+    /// pointer is over it: a box of the style's `popup`, with a `line`
+    /// border, under it or, near the screen's bottom, above it, over
+    /// everything but an open combo's list.
+    pub fn tooltip(&mut self, text: impl fmt::Display) {
+        let Some((anchor, true)) = self.last else {
+            return;
+        };
+        let style = self.core.style;
+        let range = self.core.format(text);
+        let size = Vec2::new(
+            self.core.width(self.core.text(range)) + 2.0 * style.inset,
+            self.core.metrics.line_height() + 2.0 * style.padding,
+        );
+        let screen = self.core.space.size;
+        let below = anchor.max.y + TOOLTIP_GAP;
+        let y = if below + size.y > screen.y {
+            anchor.min.y - TOOLTIP_GAP - size.y
+        } else {
+            below
+        };
+        let x = anchor.min.x.min(screen.x - size.x).max(0.0);
+        let rect = Rect::from_min_size(Vec2::new(x, y.max(0.0)), size);
+        let whole = Rect::new(Vec2::ZERO, screen);
+        self.core.rect(Layer::Tip, whole, rect, style.popup);
+        self.core.outline(Layer::Tip, whole, rect, style.line);
+        let at = rect.min + Vec2::new(style.inset, style.padding);
+        self.core.text_at(Layer::Tip, whole, at, range, style.text);
+    }
+
+    /// A strip of tabs across the row, `labels` from the left, the one
+    /// `selected` picked: a click picks another (`changed`). The response
+    /// is the strip's, hovered while any tab is.
+    ///
+    /// Each tab is a label ([`TextStyle::Label`], in the labels' case), the
+    /// style's `inset` from its sides; the one picked is in `text`, over a
+    /// rule in the accent, and the others in `text_secondary`; one under
+    /// the pointer has the `row_hover` wash and its text in `text_hot`. A
+    /// `line` runs under the strip. Each tab's identity is its label's.
+    pub fn tabs(&mut self, selected: &mut usize, labels: &[&str]) -> Response {
+        let style = self.core.style;
+        let height = self.core.row_height() + 2.0 * style.padding;
+        let strip = self.allocate(None, height);
+        let mut response = Response::default();
+        let mut x = strip.min.x;
+        for (index, label) in labels.iter().enumerate() {
+            let (id, shown) = self.labeled_as(label, TextStyle::Label);
+            let width =
+                self.core.width_in(TextStyle::Label, self.core.text(shown)) + 2.0 * style.inset;
+            let tab = Rect::from_min_size(Vec2::new(x, strip.min.y), Vec2::new(width, height));
+            x += width;
+            let interaction = self.interact(id, tab);
+            response.hovered |= interaction.hovered;
+            response.active |= interaction.held;
+            if interaction.clicked && *selected != index {
+                *selected = index;
+                response.changed = true;
+            }
+            response.clicked |= interaction.clicked;
+            let picked = *selected == index;
+            if interaction.hovered || interaction.held {
+                self.fill(tab, style.row_hover);
+            }
+            let color = if interaction.hovered {
+                style.text_hot
+            } else if picked {
+                style.text
+            } else {
+                style.text_secondary
+            };
+            let top = (strip.min.y
+                + (height - self.core.metrics_of(TextStyle::Label).line_height()) * 0.5)
+                .floor();
+            self.write_styled(
+                Vec2::new(tab.min.x + style.inset, top),
+                shown,
+                color,
+                tab,
+                TextStyle::Label,
+            );
+            if picked {
+                let rule = Rect::new(Vec2::new(tab.min.x, tab.max.y - TAB_RULE), tab.max);
+                self.fill(rule, style.accent);
+            }
+        }
+        if style.line.a > 0 {
+            let under = Rect::new(Vec2::new(strip.min.x, strip.max.y - 1.0), strip.max);
+            self.fill(under, style.line);
+        }
+        self.last = Some((strip, response.hovered));
+        response
+    }
+
+    /// A section title: a label ([`TextStyle::Label`], in the labels'
+    /// case) in `text`, after a rule in the accent the style's `rule` wide.
+    pub fn heading(&mut self, text: impl fmt::Display) {
+        let style = self.core.style;
+        let height = self.core.row_height();
+        let rect = self.allocate(None, height);
+        let rule = Rect::from_min_size(rect.min, Vec2::new(style.rule.max(0.0), height));
+        if style.rule > 0.0 {
+            self.fill(rule, style.accent);
+        }
+        let range = self.core.format(text);
+        self.core.label_case(range);
+        let at = Vec2::new(
+            rule.max.x + style.inset,
+            rect.min.y + style.padding + self.core.shift(TextStyle::Label),
+        );
+        self.write_styled(at, range, style.text, rect, TextStyle::Label);
+    }
+
+    /// An eyebrow, the small label over a group: [`TextStyle::Eyebrow`], in
+    /// the labels' case, in `text_muted`.
+    pub fn eyebrow(&mut self, text: impl fmt::Display) {
+        let style = self.core.style;
+        let height = self.core.row_height();
+        let rect = self.allocate(None, height);
+        let range = self.core.format(text);
+        self.core.label_case(range);
+        let at = Vec2::new(
+            rect.min.x,
+            rect.min.y + style.padding + self.core.shift(TextStyle::Eyebrow),
+        );
+        self.write_styled(at, range, style.text_muted, rect, TextStyle::Eyebrow);
+    }
+
     /// A line of text.
     pub fn label(&mut self, text: impl fmt::Display) {
         let color = self.core.style.text;
@@ -278,17 +509,36 @@ impl<'a> Ui<'a> {
 
     /// A button, as wide as its text. Clicked when the button goes down on
     /// it and up over it.
+    ///
+    /// Its text is a label ([`TextStyle::Label`], in the labels' case),
+    /// the style's `inset` from its sides. In a theme with a
+    /// `line_strong`, it has that border, and with a `bracket`, bracket
+    /// corners in the accent, half as long until the pointer is over it.
     pub fn button(&mut self, text: impl fmt::Display) -> Response {
-        let (id, shown) = self.labeled(text);
-        let padding = self.core.style.padding;
-        let width = self.core.width(self.core.text(shown)) + 4.0 * padding;
+        let (id, shown) = self.labeled_as(text, TextStyle::Label);
+        let style = self.core.style;
+        let width = self.core.width_in(TextStyle::Label, self.core.text(shown)) + 2.0 * style.inset;
         let height = self.core.row_height();
         let rect = self.allocate(Some(width), height);
         let interaction = self.interact(id, rect);
         let color = self.state_color(interaction);
         self.fill(rect, color);
-        let at = rect.min + Vec2::new(2.0 * padding, padding);
-        self.write(at, shown, self.core.style.text, rect);
+        self.core
+            .outline(self.layer, self.clip, rect, style.line_strong);
+        let lit = interaction.hovered || interaction.held;
+        let arm = if lit {
+            style.bracket
+        } else {
+            (style.bracket * 0.5).floor()
+        };
+        self.core
+            .brackets(self.layer, self.clip, rect, arm, style.accent);
+        let at = rect.min
+            + Vec2::new(
+                style.inset,
+                style.padding + self.core.shift(TextStyle::Label),
+            );
+        self.write_styled(at, shown, style.text, rect, TextStyle::Label);
         interaction.into()
     }
 
@@ -473,9 +723,12 @@ impl<'a> Ui<'a> {
         let interaction = self.interact(id, control);
         let mut response = Response::from(interaction);
         let style = self.core.style;
+        // The text clears the focus ring, focused or not, so that it does
+        // not move as the field takes the keyboard.
+        let side = style.padding + style.focus_ring.max(0.0);
         let inner = Rect::new(
-            control.min + Vec2::new(style.padding, 0.0),
-            control.max - Vec2::new(style.padding, 0.0),
+            control.min + Vec2::new(side, 0.0),
+            control.max - Vec2::new(side, 0.0),
         );
         let core = &mut *self.core;
         // The keyboard taken by another field since this one last ran.
@@ -554,6 +807,16 @@ impl<'a> Ui<'a> {
             self.state_color(interaction)
         };
         self.fill(control, color);
+        if focused {
+            for ring in 0..style.focus_ring.max(0.0) as u32 {
+                let ring = ring as f32;
+                let edge = Rect::new(
+                    control.min + Vec2::splat(ring),
+                    control.max - Vec2::splat(ring),
+                );
+                self.core.outline(self.layer, self.clip, edge, style.accent);
+            }
+        }
         let field = self.clip.intersection(inner);
         let focus = self.core.focus.filter(|_| focused);
         let scroll = focus.map_or(0.0, |focus| focus.scroll);
@@ -868,6 +1131,16 @@ impl<'a> Ui<'a> {
         (id, (start, start + shown.len() as u32))
     }
 
+    /// Formats a widget's text, as [`Ui::labeled`], what it shows in the
+    /// labels' case if `style` is a label's or an eyebrow's.
+    fn labeled_as(&mut self, text: impl fmt::Display, style: TextStyle) -> (Id, (u32, u32)) {
+        let (id, shown) = self.labeled(text);
+        if matches!(style, TextStyle::Label | TextStyle::Eyebrow) {
+            self.core.label_case(shown);
+        }
+        (id, shown)
+    }
+
     /// The rect of the next widget, `width` wide or the row's width, and
     /// `height` high, and moves the layout past it.
     fn allocate(&mut self, width: Option<f32>, height: f32) -> Rect {
@@ -913,7 +1186,9 @@ impl<'a> Ui<'a> {
     }
 
     fn interact(&mut self, id: Id, rect: Rect) -> Interaction {
-        self.core.interact(self.layer, self.clip, id, rect)
+        let interaction = self.core.interact(self.layer, self.clip, id, rect);
+        self.last = Some((rect, interaction.hovered));
+        interaction
     }
 
     /// The color of a control in `interaction`'s state.
@@ -934,8 +1209,22 @@ impl<'a> Ui<'a> {
 
     /// Writes the text `range` at `at`, cut to `within` and the clip.
     fn write(&mut self, at: Vec2, range: (u32, u32), color: Color, within: Rect) {
+        self.write_styled(at, range, color, within, TextStyle::Body);
+    }
+
+    /// Writes the text `range` at `at` in `style`'s font, cut to `within`
+    /// and the clip.
+    fn write_styled(
+        &mut self,
+        at: Vec2,
+        range: (u32, u32),
+        color: Color,
+        within: Rect,
+        style: TextStyle,
+    ) {
         if let Some(clip) = self.clip.intersection(within) {
-            self.core.text_at(self.layer, clip, at, range, color);
+            self.core
+                .text_styled(self.layer, clip, at, range, color, style);
         }
     }
 

@@ -112,7 +112,7 @@ fn run(mut args: Args, root: &Path, out: &mut dyn Write) -> Result<bool, Error> 
             if watching {
                 return watch::command(force, root, out);
             }
-            cargo::run(root, &cook_command(force))?;
+            cook(root, force)?;
             return Ok(true);
         }
         _ => {}
@@ -187,16 +187,33 @@ fn soak_command(mut args: Args) -> Result<Vec<String>, Error> {
     Ok(command)
 }
 
-/// The cargo arguments behind `cargo xtask cook [--force]`: the cook tool,
-/// built in release mode, from `assets/` into `target/cooked/`, both below
-/// the workspace root, where cargo runs.
+/// The cargo arguments behind the game's half of `cargo xtask cook
+/// [--force]`: the cook tool, built in release mode, from `assets/` into
+/// `target/cooked/`, both below the workspace root, where cargo runs.
 fn cook_command(force: bool) -> Vec<&'static str> {
+    cook_from(force, "assets", "target/cooked")
+}
+
+/// The cargo arguments behind the studio's half of `cargo xtask cook
+/// [--force]`: the cook tool from `tools/studio/assets/`, the studio's
+/// fonts, into `target/cooked-studio/` (roadmap M12.1).
+fn studio_cook_command(force: bool) -> Vec<&'static str> {
+    cook_from(force, "tools/studio/assets", "target/cooked-studio")
+}
+
+fn cook_from(force: bool, from: &'static str, into: &'static str) -> Vec<&'static str> {
     let mut command = vec!["run", "--release", "--package", "nadir-cook", "--"];
     if force {
         command.push("--force");
     }
-    command.extend(["assets", "target/cooked"]);
+    command.extend([from, into]);
     command
+}
+
+/// Cooks the game's assets, then the studio's, as `cargo xtask cook` does.
+fn cook(root: &Path, force: bool) -> Result<(), Error> {
+    cargo::run(root, &cook_command(force))?;
+    cargo::run(root, &studio_cook_command(force))
 }
 
 /// The workspace root: the directory above this crate's manifest.
@@ -475,6 +492,31 @@ mod tests {
                 "--force",
                 "assets",
                 "target/cooked"
+            ]
+        );
+        assert_eq!(
+            studio_cook_command(true),
+            [
+                "run",
+                "--release",
+                "--package",
+                "nadir-cook",
+                "--",
+                "--force",
+                "tools/studio/assets",
+                "target/cooked-studio"
+            ]
+        );
+        assert_eq!(
+            studio_cook_command(false),
+            [
+                "run",
+                "--release",
+                "--package",
+                "nadir-cook",
+                "--",
+                "tools/studio/assets",
+                "target/cooked-studio"
             ]
         );
         assert_eq!(

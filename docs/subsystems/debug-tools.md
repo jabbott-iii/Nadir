@@ -1,7 +1,10 @@
-# Subsystem: `nadir-debug` (feature `dev` only)
+# Subsystem: `nadir-debug` (in games, feature `dev` only)
 
 In-game developer tools, built entirely on our own renderer, bitmap font and
-input. None of it ships: `cargo xtask release-no-dev` verifies that.
+input. None of it ships in a game: `cargo xtask release-no-dev` verifies
+that. The studio, a tool, draws its immediate-mode UI in a release build of
+its own (M12.1, ADR-0108: the studio drives the UI itself, with no facade
+`dev`).
 
 ## Immediate-mode UI
 
@@ -183,6 +186,88 @@ pub struct WindowSize(pub UVec2);   // a resource: the window's inside, physical
   opened (M11.10), is a warning; a window not whole in it is left out;
   other members are ignored.
 - **The golden:** `debug_window`, the facade's (`docs/04-quality.md`).
+
+### As built (M12.1): the theme, and the studio's shell
+
+The studio (`docs/subsystems/studio.md`) draws this UI itself, in its
+release build: it depends on nadir-debug, keeps a `DebugUi` and a
+`DebugInput` of its own, feeds them the frame's `UiEvents`, and draws into
+`RenderFrame::ui` (ADR-0108). A game built without `dev` still has no
+nadir-debug in its tree. For the studio, the UI gained a theme and the
+widgets of a tool's window; the debug tools use neither, and look as they
+did.
+
+```rust
+pub struct Style { /* M7.2's fields, and: */ inset, text_secondary, text_muted, text_hot,
+                   line, line_strong, row_hover, row_selected, popup, shade, ok, busy, error,
+                   bracket, rule, focus_ring, label_case }          // non_exhaustive
+pub enum TextStyle { Body, Label, Eyebrow, Mono }                  // non_exhaustive
+pub enum LabelCase { AsWritten, Upper }                            // non_exhaustive
+impl DebugUi {
+    pub fn set_text_font(&mut self, style: TextStyle, font: Handle<Font>,
+                         metrics: impl TextMetrics + 'static);
+    pub fn set_white(&mut self, white: Handle<Texture>, uv: Rect);
+}
+impl Frame<'_> {
+    pub fn area(&mut self, key: impl Display, rect: Rect, inset: f32, add: impl FnOnce(&mut Ui<'_>));
+    pub fn splitter(&mut self, key: impl Display, rect: Rect, axis: Axis) -> SplitterResponse;
+    pub fn palette(&mut self, palette: &mut Palette, items: &[&str]) -> Option<usize>;
+    pub fn chord(&self, chord: Chord) -> bool;
+    pub fn pointer(&self) -> Vec2;
+    pub fn screen(&self) -> Vec2;
+}
+impl Ui<'_> {   // and: bounds, space, line_height, row_height, text_width,
+                // paint_rect, paint_outline, paint_brackets, paint_line, paint_text
+    pub fn hit(&mut self, key: impl Display, rect: Rect) -> Response;
+    pub fn tooltip(&mut self, text: impl Display);
+    pub fn tabs(&mut self, selected: &mut usize, labels: &[&str]) -> Response;
+    pub fn heading(&mut self, text: impl Display);
+    pub fn eyebrow(&mut self, text: impl Display);
+}
+pub struct Chord;     // Chord::key(key), Chord::command(key), Chord::command_shift(key)
+pub struct Palette;   // new, open, close, is_open, query
+```
+
+- **The theme:** `Style`'s new fields are the roles of Cargobay's theme
+  (ADR-0097): text in three more strengths, lines, rows under the pointer
+  and picked, the popup and the shade under it, three states, the bracket
+  corners' arm, the accent rule's width, the focus ring's width (a
+  field's text sits that much further in), the labels' case, and `inset`,
+  how far the text of a button, a tab or a tooltip is in from its sides.
+  The defaults keep the debug UI's look: `line`, `line_strong` and the
+  brackets draw nothing, the ring is 0 wide, labels keep their case, and
+  `inset` is twice `padding`, as a button's text was. The facade's golden
+  image is unchanged.
+- **Text styles:** body, label, eyebrow and mono. A style drawn in a font
+  of its own (`set_text_font`) is centered on the row by its line height;
+  one without is drawn in the body's font. Labels and eyebrows take the
+  labels' case. A window's title is a label.
+- **Boxes** are drawn from the white image's region `set_white` gives,
+  for an atlas's white sprite; by default, all of the texture.
+- **Areas:** panes of the screen with no title bar, under every window,
+  each over the areas called before it. An area takes the presses over
+  it as a window does, and scrolls with the wheel when its content is
+  taller than it, with a thumb in `dim`.
+- **Splitters:** an area of their own, a 1-unit `line` along their middle,
+  a 2-unit bar in `row_selected` under the pointer and the accent held.
+  They say how far the pointer moved along their axis while held; the
+  caller moves the panes.
+- **Chords:** a key that went down this frame, not as a repeat, with
+  exactly the chord's modifiers; Command is Control or Super, without Alt.
+  `DebugInput` keeps the presses that are not repeats for them.
+- **Tabs, tooltips, headings and eyebrows:** a strip of labels with the
+  picked one over a 2-unit accent rule; a tooltip under the widget
+  before it, or above it near the screen's bottom, while the pointer is
+  over that widget; a label after an accent rule `rule` wide; a muted
+  label.
+- **The command palette:** over every area and window and under a shade
+  that takes every press, a search field at the top middle of the screen
+  (480 units wide at most) and at most ten items under it. An item
+  matches when the query's letters are in it in order, case aside; it
+  ranks higher for each letter at a word's start and for each right
+  after the one before, and the letters matched are lit. Up and Down
+  pick, Enter or a click runs one and closes it, Escape or a press
+  outside closes it.
 
 ### As built (M7.3): the stats overlay and the profiler
 
@@ -687,3 +772,14 @@ nadir-debug's `Console::register(usage, help, command)`.
   nesting are correct.
 - **Golden:** a fixed debug window layout, so we notice visual regressions
   in the tools.
+- **Theme and shell (M12.1):** `tests/layout.rs` checks areas (their
+  inset, presses, order under windows, scrolling), splitters on both
+  axes, chords, tabs, tooltips, headings and eyebrows in the labels'
+  case, that the default theme draws no border, bracket or ring, a
+  themed button's border and brackets, an outline under three units
+  across drawn as one fill, brackets held inside a rect shorter than
+  their arm, a themed field's ring and its text's place, text styles in
+  their own fonts, and the white region;
+  `tests/palette.rs` checks the palette's ranking, keys, clicks, closing
+  and limits. The studio's golden scenes draw the theme
+  (`docs/subsystems/studio.md`).
