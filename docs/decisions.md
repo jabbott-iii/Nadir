@@ -11147,13 +11147,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0108 — The studio draws nadir-debug's UI itself, in every build: nadir-debug gains a theme of tokens and the shell's widgets, the facade gives every build the frame's window events and the scale factor, and the shipped game's tree still has no nadir-debug
 
-- **Status:** Accepted in part: the user chose on 2026-12-11 that the
-  studio drives nadir-debug itself, that the facade gains the `UiEvents`
+- **Status:** Accepted: the user chose on 2026-12-11 that the studio
+  drives nadir-debug itself, that the facade gains the `UiEvents`
   resource and a `user_dirs` re-export, that the studio keeps the
   window's size but not its position, and that the TrueType files are
-  committed in Nadir; Proposed: the `ScaleFactor` resource and the
-  `GfxError` re-export, added while building M12.1, which the user has
-  yet to review
+  committed in Nadir; on the same day, after reviewing M12.1, the user
+  accepted the `ScaleFactor` resource and the `GfxError` re-export,
+  added while building it
 - **Date:** 2026-12-11
 - **Context:**
   - ADR-0070 (the studio, a development GUI) and ADR-0097 (built from

@@ -7333,9 +7333,9 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     which the backlog holds; the TrueType files are committed in
     `tools/studio/fonts/`; and the task stays one task, touching
     nadir-debug, the facade, the studio and xtask. The facade's
-    `ScaleFactor` resource and its `GfxError` re-export, added during
-    the task, wait for the user's review: ADR-0108 is Proposed for those
-    two.
+    `ScaleFactor` resource and its `GfxError` re-export were added
+    during the task, and the user accepted them after reviewing it, so
+    ADR-0108 is Accepted in full.
   - Note (2026-12-11): built as `docs/subsystems/studio.md` and "As built
     (M12.1)" in `docs/subsystems/debug-tools.md` describe: nadir-debug's
     theme (`Style`'s tokens, `TextStyle`, `LabelCase`), its areas,
