@@ -56,10 +56,12 @@ mod parse;
 mod write;
 
 use std::fmt;
+use std::ops::Range;
 
 use crate::reading::quoted;
 
 pub use parse::parse;
+pub(crate) use parse::parse_spans;
 pub use write::{to_string_compact, to_string_pretty};
 
 /// A JSON value.
@@ -266,6 +268,19 @@ pub(crate) const VALUE_BYTES: usize = size_of::<Value>();
 
 /// What a member of an object takes in a tree, its key's bytes aside.
 pub(crate) const MEMBER_BYTES: usize = size_of::<(String, Value)>();
+
+/// Where a value is in the text it was parsed from ([`parse_spans`]), for
+/// the LDtk writer, which writes an edit into the text as read
+/// (ADR-0111).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Span {
+    /// The byte offsets of its first character and of the byte after its
+    /// last. Both are character boundaries of the text.
+    pub(crate) range: Range<usize>,
+    /// The spans of an array's items, or of an object's members' values,
+    /// in order; empty for any other value.
+    pub(crate) items: Vec<Span>,
+}
 
 /// The bytes of a tree counted so far, against a limit: the JSON parser,
 /// and the KBJ decoder and encoder, count [`VALUE_BYTES`] for the top

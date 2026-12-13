@@ -43,7 +43,7 @@ Every decoder:
 | `aseprite` | Aseprite's `--format json-array` sprite sheet data | — | ✓ | no (cook only) | Frames, sheet, tags expanded to clips (ADR-0035). See subset below |
 | `atlas` | The cook's atlas file, version 2, below | — | ✓ | yes | KBJ, then checked strictly; read by render's `Atlas` asset (ADR-0033, ADR-0035). See below |
 | `font` | The cook's font file, version 1, below | — | ✓ | yes | KBJ, then checked strictly; the cook reads back what it writes (M7.7, ADR-0053), and render's `Font` asset reads it (M7.1, ADR-0054). See below |
-| `ldtk` | LDtk 1.5.3's project `.ldtk` and level `.ldtkl` JSON | — | ✓ | no (cook only) | The members the cook uses, checked against the project's definitions (ADR-0038). See subset below |
+| `ldtk` | LDtk 1.5.3's project `.ldtk` and level `.ldtkl` JSON | ✓ | ✓ | no (cook only; the studio writes) | The members the cook uses, checked against the project's definitions (ADR-0038). `Writer` writes a level back with its edits, into the text as read (M12.10, ADR-0111). See subset and writer below |
 | `level` | The cook's level file, version 2, below | — | ✓ | yes | KBJ, then checked strictly (ADR-0038). See below |
 | `prefab` | The prefab file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (ADR-0038). See below |
 | `kpak` | The pack file, version 1, below | — | ✓ | yes | Header, TOC and string table checked strictly; each entry's CRC before its KLZ (ADR-0041). See below |
@@ -309,6 +309,12 @@ pub enum Value {
   start at 1, and columns count characters, not bytes.
 - **Not preserved:** comments and layout are lost when a document is parsed
   and written back. Member order is kept.
+- **Where each value is:** `parse_spans`, inside the crate, parses as
+  `parse` does and also returns each value's byte range in the text, and
+  its items' or members' ranges, for the LDtk writer, which replaces the
+  text of a value and keeps the rest (M12.10, ADR-0111). It accepts
+  exactly what `parse` accepts: the ranges are not counted against
+  `max_decoded_bytes`.
 - **Vectors:** `crates/codec/tests/json/`.
 - **Fuzz target:** `json`, with seeds in `fuzz/corpus/json/`.
 
@@ -892,6 +898,9 @@ their `TileInstance`s and `EntityInstance`s, and fields as
   A tile (`gridTiles`, `autoLayerTiles`) is of the layer's tile set
   (`__tilesetDefUid`), which a layer with tiles must have; its `f` 0 to 3;
   its `a` 0 to 1. An entity's `defUid` is a definition the project has.
+  A layer's own offset, `pxOffsetX` and `pxOffsetY` (`own_offset`, which
+  the writer needs for a level's size), is a whole number that fits an
+  `i32`, and 0 when left out.
   Two tiles in one cell are kept, in the order they are drawn: the cook
   refuses them (below, "LDtk levels").
 - **Level files:** one level, with its layers, checked against the
@@ -909,6 +918,161 @@ their `TileInstance`s and `EntityInstance`s, and fields as
   level file of the seed `external.ldtk`, with seeds in
   `fuzz/corpus/ldtk/`; what it accepts must keep the promises above, which
   the target asserts.
+
+### LDtk writer (documented, tested)
+
+`ldtk::Writer` writes a level of an LDtk project back with its edits, for
+the studio's level editor (M12.3). It replaces, in the text of the file as
+read, only the text of the values an edit changed, so that a file written
+with no edit is the same bytes, and a saved file differs from the one read
+by the edit alone: LDtk's layout, the members neither LDtk nor the cook
+reads, and the digits of each number stay as they were. Built in M12.10
+as described here (ADR-0111):
+
+```rust
+impl Writer {
+    /// Reads a project as `parse_project` does, and keeps its text.
+    pub fn new(text: &str, limits: Limits) -> Result<Writer, CodecError>;
+    /// The project, as `parse_project` reads it.
+    pub fn project(&self) -> &Project;
+    /// A new entity of a definition, as LDtk places one in `layer`.
+    pub fn entity(&self, layer: &LayerInstance, definition: i64, iid: &str,
+                  px: [i32; 2]) -> Result<EntityInstance, CodecError>;
+    /// A level made `width` × `height` pixels, as LDtk resizes one.
+    pub fn resize(&self, level: &Level, width: u32, height: u32)
+                  -> Result<Level, CodecError>;
+    /// The level written with its edits: into the project's text, or
+    /// into `level_file`'s for a level saved apart, its size into the
+    /// project's too.
+    pub fn write(&self, level: &Level, level_file: Option<&str>)
+                 -> Result<Written, CodecError>;
+}
+
+#[non_exhaustive]
+pub struct Written { pub project: String, pub level_file: Option<String> }
+```
+
+**Why this way.** nadir-codec's JSON parser keeps values, not text: a
+project parsed and written whole takes another layout, and a number keeps
+its value but not its digits (`0.50` comes back as `0.5`). The sandbox's
+`assets/levels/field.ldtk` is 3,360 lines in LDtk's own layout, which
+the first save would rewrite. So the parser records where each value is
+(`parse_spans`, in the JSON section above), and the writer compares the
+level it is given with the level the file holds, value by value. Where
+they differ, it replaces that value's text, and it refuses any edit it
+does not write rather than lose it. The cost: the writer computes LDtk's
+derived members by hand, from LDtk 1.5.3's source, and must follow LDtk
+if they change.
+
+**What LDtk reads.** On load, LDtk 1.5.3 reads an entity's `iid`,
+`defUid`, `px`, `width`, `height` and `fieldInstances`, and a field's
+value only from `realEditorValues`. It reads no member whose name starts
+with `__`, and computes them all again when it saves. The writer writes,
+for each edit, the members LDtk reads, and the `__` members this crate's
+reader reads, as LDtk computes them:
+
+| Edit | What the writer writes |
+| :- | :- |
+| An IntGrid's cells | `intGridCsv`, on one line with no space, as LDtk does: one value a cell, each 0 or one of the layer's values |
+| A tile layer's tiles placed by hand: added, removed, reordered | `gridTiles`. A tile as read keeps its text. A new one is written as LDtk writes one: `{ "px": [32,0], "src": [2,19], "f": 0, "t": 7, "d": [2], "a": 1 }`, with `d` its cell, `cx + cy × cells across`, and `src` its corner in the image, `padding + column × (tile size + spacing)` (`TilesetDef::tile_source`, `TileInstance::new`) |
+| An entity moved | `px`, its cell `__grid`, and its place in the world, `__worldX` and `__worldY`, where it has them |
+| An entity deleted | its text, and one separator of the list beside it |
+| An entity added (`Writer::entity`) | one line, its members in LDtk's order, with `__worldX` and `__worldY` in a world laid out freely or as a GridVania (`worldLayout` `Free` or `GridVania`) |
+| A field's value | `__value`, which the cook reads, and `realEditorValues`, which LDtk reads: `[{ "id": "V_Int", "params": [3] }]`, with `V_Float`, `V_Bool` or `V_String`, and `[null]` for null |
+| A level's size (`Writer::resize`) | the level's `pxWid` and `pxHei`, and the project's too for a level saved apart; each layer's `__cWid` and `__cHei`; an IntGrid's cells; each tile's `d`; the entities left |
+
+LDtk's rules that the writer follows:
+
+- **Cells across and down:** `ceil((level size − the layer's own offset)
+  / cell size)`, as LDtk counts them when a level is resized. A layer
+  offset by a whole cell or more is refused: LDtk would move it.
+- **An entity's cell:** its place, less one on an axis where its pivot is
+  1, over the cell size, rounded toward zero, as Haxe's `Std.int` rounds:
+  a marker at `[-24, -1]` with its pivot at its top-left corner is in
+  cell `[-1, 0]`. Its place in the world is its place plus its level's.
+- **A field not set** (`realEditorValues` `[]`) has the `__value` LDtk
+  exports: its definition's default (`defaultOverride`); with none, `null`
+  if it may be null (`canBeNull`), or else its type's zero (`0`, `0.0`,
+  `false`, `""`). An enum with no default is `null`, and a file path is
+  `null` whatever its default, since LDtk gives a file path none.
+  `Writer::entity` gives each field of a new entity this value, with
+  `realEditorValues` `[]`.
+- **A resize** keeps a level's top-left corner where it is. Cells and
+  tiles outside the new size are dropped, and new cells are 0. An entity
+  whose place is outside the level is dropped, unless its definition lets
+  it be out of bounds (`allowOutOfBounds`).
+
+**What it refuses**, each with `CodecError::Ldtk { at, kind }` naming the
+member, in the level as written, and nothing written:
+
+- a level the project does not have (`NoSuchLevel`); a level saved apart
+  written without its level file (`SavedApart`), one kept in its project
+  written with one (`NotSavedApart`), or another level's file
+  (`WrongLevelFile`);
+- an edit it does not write (`NotEditable`): a level's name, uid, place,
+  color, path or fields; a layer's members; an entity's name, definition,
+  pivot or size; cells across or down that a size does not give;
+- an edit to a layer that LDtk's auto-layer rules make tiles of or read
+  the cells of, or that holds tiles they made (`AutoRules`), whose tiles
+  LDtk would not make again. `Writer::new` reads the rules leniently, and
+  a rule it cannot read counts as one. A level with such a layer is not
+  resized;
+- a size of 0 (`OutOfRange`), or of more cells than `max_entries`
+  (`TooManyCells`); a layer of other cells than a size gives it
+  (`CellCount`);
+- cells: other than one a cell (`WrongLength`), or a value the layer does
+  not define (`NoSuchIntGridValue`);
+- tiles: one the set lacks (`NoSuchTile`), flipped past 3 (`OutOfRange`),
+  not opaque (`NotOpaque`), off the layer's grid (`OffGrid`), or of
+  another corner than its tile's (`WrongSource`); tiles in a layer of no
+  tile set (`TilesWithoutTileset`);
+- entities: in a layer that is not an entities layer
+  (`NotAnEntityLayer`); of no definition (`NoSuchEntity`); of an `iid`
+  that the file, or a level file's project, already has
+  (`DuplicateIid`); of another name, pivot, size or fields than their
+  definition's (`NotEditable`);
+- field values: of a field the entity's definition does not have
+  (`NoSuchField`); of a type it does not write (`UnsupportedField`): it
+  writes `Int`, `Float`, `Bool`, `String`, `Multilines`, `FilePath`, and
+  local and external enums, and none of them as arrays, and no `Color`,
+  `Point`, `EntityRef` or `Tile`; of another type (`WrongType`); an `Int`
+  past an `i32` (`OutOfRange`); `null` where the field may not be null
+  (`NotNullable`); a value its enum does not have (`UnknownValue`); and a
+  string with a backslash, a quote or a control character, a line break
+  among them (`EscapedString`), since LDtk escapes `realEditorValues`'
+  strings twice, a quirk not yet checked against LDtk itself.
+
+**What it leaves to LDtk.** Members that neither LDtk nor the cook reads
+are left as read: a level's `__neighbours` and `__bgPos`, and the
+project's `toc`, which LDtk computes again when it saves. `write` does
+not check that an entity is inside its level: `resize` drops those LDtk
+would. A writer keeps the text it was made from: to write a level again,
+make a writer of the text written.
+
+**Invariants:**
+
+1. A writer is made of every project `parse_project` reads, and its
+   `project()` is what `parse_project` reads.
+2. A level, or a level file, written with no edit is the same bytes.
+3. An edit written reads back through the reader as made, but for a
+   moved entity's cell, which is the one LDtk gives its place.
+4. The text outside the values an edit changed is kept, byte for byte.
+5. An edit the writer refuses names where and why, and writes nothing.
+
+**Tests:** `crates/codec/tests/ldtk_writer.rs` (invariants 2 to 5), on
+`writer.ldtk` and `writer_apart.ldtk`, which
+`crates/codec/tests/ldtk/make_vectors.py` writes in LDtk's layout: a
+GridVania world, entities with a field of each type the writer writes,
+with defaults, one out of bounds, a tile set with spacing and padding, a
+layer of cells of 8 offset by less than a cell, and the same project
+saving its level apart in a world laid out in a line, with no world
+places. It also writes back the reader's vectors and the sandbox's
+`assets/levels/field.ldtk`. **Fuzz target:** `ldtk` (invariants 1 to 3,
+and 5 as an LDtk error, never a panic), on every input that reads as a
+project or as a level file of the seed `external.ldtk`: it writes each
+level back with no edit, then with each kind of edit alone (a resize, a
+cell, a tile removed and one added, an entity moved, deleted, given
+another whole number, and added).
 
 ### CSV subset
 

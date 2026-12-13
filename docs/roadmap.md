@@ -7643,25 +7643,92 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
   - Verify: `cargo test -p nadir-studio`; `cargo run -p nadir-studio --
     --project .` with the sandbox (manual)
 
+- [x] **M12.10 — codec and xtask: the LDtk writer**
+  - Note (2026-12-13, the user's choices, ADR-0111): split from M12.3,
+    which would have touched nadir-codec, xtask, the studio and
+    nadir-debug. This task takes M12.3's LDtk writer, its round trip and
+    its fuzz check; the user chose the round trip byte for byte, the
+    values of the fields that LDtk's definitions declare, and refusing to
+    edit the IntGrid of auto-layer rules.
+  - Note (2026-12-13): built as ADR-0111 and the spec's "LDtk writer"
+    say: `ldtk::Writer` (`new`, `project`, `entity`, `resize`, `write`,
+    which returns `Written`), over `json::parse_spans`, inside the crate.
+    The reader now reads a layer's own offset, `pxOffsetX` and
+    `pxOffsetY`, as `LayerInstance::own_offset` (0 when left out; an
+    `i32` when there), which a level's size needs; `ldtk::ErrorKind` has
+    15 kinds more, for the writer's refusals; `TilesetDef::tile_source`
+    and `TileInstance::new` place a tile as LDtk does. A level with a
+    layer that auto-layer rules make tiles of or read is not resized.
+  - Note (2026-12-13): fixtures `writer.ldtk`, `writer_apart.ldtk` and
+    `writer_apart/0000-Cave.ldtkl`, from `make_vectors.py` in LDtk's
+    layout; both projects are `ldtk` seeds too (4 projects and 2 level
+    files). `tests/ldtk_writer.rs` has 27 tests, and writes back the
+    vectors and the sandbox's `field.ldtk` byte for byte. Of 20 bugs
+    planted by hand in the writer, each applied and compiled, the tests
+    caught 19; the one missed, the separator of an IntGrid list that was
+    empty and gets cells, now has a test that catches it. The tests found
+    a bug: a level made fewer rows sent its layers with no tiles to the
+    tiles' path, which refused them. `cargo xtask fuzz-smoke --target
+    ldtk` on the final code: 266,857 inputs in 60 s, the slowest 7.5 ms,
+    no finding.
+  - Depends: M5.10
+  - Do:
+    - `ldtk::Writer` in nadir-codec, beside the reader: a project, read
+      as `ldtk::parse_project` reads it, whose levels are written back
+      with their edits into the project's text or their level file's,
+      replacing only the text of what changed (ADR-0111;
+      `docs/subsystems/assets-and-codecs.md`, "LDtk writer"). The edits:
+      a tile layer's tiles, an IntGrid's cells, entities placed, moved
+      and deleted, the values of their fields, and a level's size; with
+      the members LDtk reads, and the `__` members the reader reads, as
+      LDtk 1.5.3 computes them (`ldtk::VERSION`).
+    - The JSON parser records where each value is in its text, for the
+      writer.
+    - The `ldtk` fuzz target checks that each input that reads is
+      written back unchanged with no edit, and that an edit of it reads
+      back as made.
+  - Accept: a project and a level file read and written with no edit are
+    the same bytes; each edit reads back through the reader as made, with
+    LDtk's own members beside it; each edit the writer refuses names
+    where and why; the reader and writer agree on every fuzz input that
+    reads; fixtures beside the tests.
+  - Verify: `cargo test -p nadir-codec`; `cargo xtask fuzz-smoke --target
+    ldtk`
+
 - [ ] **M12.3 — studio: editing LDtk levels**
-  - Depends: M12.2
+  - Note (2026-12-13, the user's choices, ADR-0111): split. M12.10 takes
+    the LDtk writer, its round trip and its fuzz check, and this task now
+    waits for it. Reloading a saved level into a running demo moves to
+    M12.5, which launches the demo; until then, the cook the studio runs
+    cooks the saved level again, and a `cargo dev` game reloads it
+    (M5.8). The user chose too: the studio edits the values of the fields
+    an entity's LDtk definition declares, and places only entities of the
+    project's definitions, leaving new definitions to LDtk; and it does
+    not edit an IntGrid layer with auto-layer rules, or one that an
+    auto-layer with rules reads, which LDtk edits.
+  - Depends: M12.2, M12.10
+  - Note (from M12.10): make a `Writer` of each file's text as it is now
+    for each save, and new entities with `Writer::entity`, a level's size
+    with `Writer::resize`. The writer refuses, naming where: string
+    values with a backslash, a quote or a line break (a `Multilines`
+    field keeps one line); fields of arrays, colors, points, entity
+    references and tiles; and any resize of a level with a layer of
+    auto-layer rules. `write` does not check that an entity is inside its
+    level.
   - Note: ADR-0070 replaces ADR-0012's "no custom level editor": the
     studio edits LDtk projects, which LDtk still opens.
   - Do:
-    - An LDtk writer beside nadir-codec's reader, which only the cook
-      uses now: what the studio does not edit, unknown fields included, is
-      written back as it was read, and the supported LDtk version is
-      pinned.
-    - Editing: tile layers (paint, erase, fill, pick), the IntGrid that
-      the collision grid comes from, entities (place, move, delete, their
-      fields through the prefab registry), a level's size; undo and redo;
-      saving recooks the level and reloads it into a running demo.
+    - Editing, written through M12.10's writer: tile layers (paint,
+      erase, fill, pick), the IntGrid that the collision grid comes from,
+      entities (place, move, delete, the values of their fields beside
+      the prefab's own through the prefab registry), a level's size; undo
+      and redo; saving writes the files, which the studio's cook cooks
+      again.
   - Accept: the sandbox's field opens, is edited and saved, LDtk opens the
-    saved file, and the cooked level shows the change in the game; a
-    project read and written with no edit is unchanged; the reader and
-    writer agree on every fuzz input that reads; fixtures beside the tests.
-  - Verify: `cargo test -p nadir-codec`; `cargo xtask fuzz-smoke --target
-    ldtk`; an edit opened in LDtk (manual)
+    saved file, and the cooked level shows the change in the game (a
+    `cargo dev` sandbox reloads it).
+  - Verify: `cargo test -p nadir-studio`; an edit opened in LDtk, and
+    seen in a running `cargo dev` (manual)
 
 - [ ] **M12.4 — engine: the `diagnostics` feature and its report channel**
   - Depends: M9.6
@@ -7693,6 +7760,9 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     diagnostics`
 
 - [ ] **M12.5 — studio: launching the demo and its live log**
+  - Note (2026-12-13, the user's choice, ADR-0111): from M12.3, a level
+    saved in the studio reloads into the demo it launched, as a
+    `cargo dev` game reloads a level whose cooked file changes (M5.8).
   - Depends: M12.2, M12.4
   - Do:
     - Build the project's demo (`--release --features diagnostics`) where
@@ -7704,9 +7774,11 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
       studio reaches the running demo; metrics as graphs; a demo that
       exits or crashes reported with its code and M9.6's crash report.
     - Each run's records saved as a session in the project.
+    - A level saved in the studio (M12.3) reloads into the running demo.
   - Accept: the sandbox's demo launches from the studio and its records
     arrive live; a category switched off stops arriving; a demo killed is
-    reported; a saved session reopens.
+    reported; a saved session reopens; a level edited and saved in the
+    studio shows its change in the running demo.
   - Verify: `cargo test -p nadir-studio` (with a stand-in child
     process); the sandbox's demo launched and stopped (manual, Linux)
   - ⏳ needs Windows and macOS: launching, the pipes and a crash, by hand

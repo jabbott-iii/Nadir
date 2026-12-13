@@ -1,0 +1,206 @@
+{
+	"__header__": { "fileType": "LDtk Project JSON", "app": "LDtk", "doc": "https://ldtk.io/json", "schema": "https://ldtk.io/files/JSON_SCHEMA.json", "appAuthor": "Sebastien 'deepnight' Benard", "appVersion": "1.5.3", "url": "https://ldtk.io" },
+	"identifier": "Cave",
+	"iid": "8e1b2c30-0190-11ef-0af0-000000064af0",
+	"uid": 0,
+	"worldX": -1,
+	"worldY": -1,
+	"worldDepth": 0,
+	"pxWid": 64,
+	"pxHei": 48,
+	"__bgColor": "#2E2A33",
+	"bgColor": null,
+	"useAutoIdentifier": true,
+	"bgRelPath": null,
+	"bgPos": null,
+	"bgPivotX": 0.5,
+	"bgPivotY": 0.5,
+	"__smartColor": "#ADADB5",
+	"__bgPos": null,
+	"externalRelPath": null,
+	"fieldInstances": [],
+	"layerInstances": [
+		{
+			"__identifier": "Entities",
+			"__type": "Entities",
+			"__cWid": 4,
+			"__cHei": 3,
+			"__gridSize": 16,
+			"__opacity": 1,
+			"__pxTotalOffsetX": 0,
+			"__pxTotalOffsetY": 0,
+			"__tilesetDefUid": null,
+			"__tilesetRelPath": null,
+			"iid": "8e1b2c30-019a-11ef-0b36-000000067336",
+			"levelId": 0,
+			"layerDefUid": 10,
+			"pxOffsetX": 0,
+			"pxOffsetY": 0,
+			"visible": true,
+			"optionalRules": [],
+			"intGridCsv": [],
+			"autoLayerTiles": [],
+			"seed": 1234977,
+			"overrideTilesetUid": null,
+			"gridTiles": [],
+			"entityInstances": [
+				{
+					"__identifier": "Hero",
+					"__grid": [1,1],
+					"__pivot": [0.5,1],
+					"__tags": ["player"],
+					"__tile": { "tilesetUid": 1, "x": 2, "y": 2, "w": 16, "h": 16 },
+					"__smartColor": "#E04040",
+					"iid": "8e1b2c30-0191-11ef-0af7-000000064ef7",
+					"width": 16,
+					"height": 16,
+					"defUid": 20,
+					"px": [24,32],
+					"fieldInstances": [
+						{
+							"__identifier": "Health",
+							"__type": "Int",
+							"__value": 5,
+							"__tile": null,
+							"defUid": 40,
+							"realEditorValues": [
+								{ "id": "V_Int", "params": [5] }
+							]
+						},
+						{
+							"__identifier": "Speed",
+							"__type": "Float",
+							"__value": 1.5,
+							"__tile": null,
+							"defUid": 41,
+							"realEditorValues": [
+								{ "id": "V_Float", "params": [1.5] }
+							]
+						},
+						{ "__identifier": "Brave", "__type": "Bool", "__value": true, "__tile": null, "defUid": 42, "realEditorValues": [] },
+						{
+							"__identifier": "Name",
+							"__type": "String",
+							"__value": "Ada",
+							"__tile": null,
+							"defUid": 43,
+							"realEditorValues": [
+								{ "id": "V_String", "params": ["Ada"] }
+							]
+						},
+						{ "__identifier": "Motto", "__type": "Multilines", "__value": "", "__tile": null, "defUid": 44, "realEditorValues": [] },
+						{ "__identifier": "Script", "__type": "FilePath", "__value": null, "__tile": null, "defUid": 45, "realEditorValues": [] },
+						{
+							"__identifier": "Kind",
+							"__type": "LocalEnum.Kind",
+							"__value": "Pine",
+							"__tile": null,
+							"defUid": 46,
+							"realEditorValues": [
+								{ "id": "V_String", "params": ["Pine"] }
+							]
+						},
+						{ "__identifier": "Mood", "__type": "ExternEnum.Mood", "__value": null, "__tile": null, "defUid": 47, "realEditorValues": [] }
+					]
+				},
+				{ "__identifier": "Marker", "__grid": [0,0], "__pivot": [0,0], "__tags": [], "__tile": null, "__smartColor": "#FFCC00", "iid": "8e1b2c30-0192-11ef-0afe-0000000652fe", "width": 8, "height": 8, "defUid": 21, "px": [-8,8], "fieldInstances": [] },
+				{
+					"__identifier": "Door",
+					"__grid": [2,2],
+					"__pivot": [1,1],
+					"__tags": [],
+					"__tile": null,
+					"__smartColor": "#806040",
+					"iid": "8e1b2c30-0193-11ef-0b05-000000065705",
+					"width": 16,
+					"height": 32,
+					"defUid": 22,
+					"px": [48,48],
+					"fieldInstances": [
+						{
+							"__identifier": "Locked",
+							"__type": "Bool",
+							"__value": true,
+							"__tile": null,
+							"defUid": 48,
+							"realEditorValues": [
+								{ "id": "V_Bool", "params": [true] }
+							]
+						},
+						{
+							"__identifier": "Keys",
+							"__type": "Array<String>",
+							"__value": ["Gold"],
+							"__tile": null,
+							"defUid": 49,
+							"realEditorValues": [
+								{ "id": "V_String", "params": ["Gold"] }
+							]
+						}
+					]
+				},
+				{ "__identifier": "Marker", "__grid": [3,2], "__pivot": [0,0], "__tags": [], "__tile": null, "__smartColor": "#FFCC00", "iid": "8e1b2c30-0194-11ef-0b0c-000000065b0c", "width": 8, "height": 8, "defUid": 21, "px": [56,40], "fieldInstances": [] }
+			]
+		},
+		{ "__identifier": "Walls", "__type": "IntGrid", "__cWid": 4, "__cHei": 3, "__gridSize": 16, "__opacity": 1, "__pxTotalOffsetX": 0, "__pxTotalOffsetY": 0, "__tilesetDefUid": null, "__tilesetRelPath": null, "iid": "8e1b2c30-019b-11ef-0b3d-00000006773d", "levelId": 0, "layerDefUid": 11, "pxOffsetX": 0, "pxOffsetY": 0, "visible": true, "optionalRules": [], "intGridCsv": [1,1,1,1,1,0,2,1,1,0,0,1], "autoLayerTiles": [], "seed": 1234978, "overrideTilesetUid": null, "gridTiles": [], "entityInstances": [] },
+		{
+			"__identifier": "Ground",
+			"__type": "Tiles",
+			"__cWid": 4,
+			"__cHei": 3,
+			"__gridSize": 16,
+			"__opacity": 1,
+			"__pxTotalOffsetX": 0,
+			"__pxTotalOffsetY": 0,
+			"__tilesetDefUid": 1,
+			"__tilesetRelPath": "../sprites/padded.png",
+			"iid": "8e1b2c30-019c-11ef-0b44-000000067b44",
+			"levelId": 0,
+			"layerDefUid": 12,
+			"pxOffsetX": 0,
+			"pxOffsetY": 0,
+			"visible": true,
+			"optionalRules": [],
+			"intGridCsv": [],
+			"autoLayerTiles": [],
+			"seed": 1234979,
+			"overrideTilesetUid": null,
+			"gridTiles": [
+				{ "px": [0,0], "src": [2,2], "f": 0, "t": 0, "d": [0], "a": 1 },
+				{ "px": [0,0], "src": [19,19], "f": 0, "t": 8, "d": [0], "a": 1 },
+				{ "px": [16,16], "src": [53,2], "f": 1, "t": 3, "d": [5], "a": 1 },
+				{ "px": [48,32], "src": [104,36], "f": 0, "t": 20, "d": [11], "a": 1 }
+			],
+			"entityInstances": []
+		},
+		{
+			"__identifier": "Decor",
+			"__type": "Tiles",
+			"__cWid": 8,
+			"__cHei": 7,
+			"__gridSize": 8,
+			"__opacity": 1,
+			"__pxTotalOffsetX": 4,
+			"__pxTotalOffsetY": -4,
+			"__tilesetDefUid": 1,
+			"__tilesetRelPath": "../sprites/padded.png",
+			"iid": "8e1b2c30-019d-11ef-0b4b-000000067f4b",
+			"levelId": 0,
+			"layerDefUid": 13,
+			"pxOffsetX": 4,
+			"pxOffsetY": -4,
+			"visible": true,
+			"optionalRules": [],
+			"intGridCsv": [],
+			"autoLayerTiles": [],
+			"seed": 1234980,
+			"overrideTilesetUid": null,
+			"gridTiles": [
+				{ "px": [8,0], "src": [19,2], "f": 0, "t": 1, "d": [1], "a": 1 },
+				{ "px": [56,48], "src": [36,2], "f": 0, "t": 2, "d": [55], "a": 1 }
+			],
+			"entityInstances": []
+		}
+	],
+	"__neighbours": []
+}

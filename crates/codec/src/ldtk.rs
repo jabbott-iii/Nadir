@@ -75,6 +75,11 @@
 //! Field values are kept as JSON values beside their type's name: what the
 //! cook makes of them is its business (ADR-0038).
 //!
+//! [`Writer`] writes a project's levels back with their edits: their size,
+//! their tiles and IntGrid cells, and their entities' places and field
+//! values, each written into the file's text as read, so that what is not
+//! edited stays as it was, byte for byte (ADR-0111).
+//!
 //! A problem after the JSON is a [`CodecError::Ldtk`], which names where it
 //! is as a member path, such as `levels[0].layerInstances[2].gridTiles[5].t`;
 //! the JSON's own errors keep their line and column.
@@ -84,6 +89,10 @@ use std::fmt;
 use crate::json::{self, Value};
 use crate::reading::{list_for, quoted};
 use crate::{CodecError, Limits};
+
+mod write;
+
+pub use write::{Writer, Written};
 
 /// The LDtk version whose files [`parse_project`] reads, and the one a
 /// refused project is to be saved with. Any 1.5.x `jsonVersion` is read.
@@ -187,6 +196,22 @@ impl TilesetDef {
     /// How many tiles it has: `columns` × `rows`.
     pub fn tile_count(&self) -> u64 {
         u64::from(self.columns) * u64::from(self.rows)
+    }
+
+    /// The top-left corner of `tile` in the image, in pixels, as LDtk
+    /// writes a placed tile's `src`: `padding` plus the tile's column, or
+    /// row, times `tile_size` and `spacing`. `None` for a tile the set does
+    /// not have, or one whose corner does not fit an `i32`.
+    pub fn tile_source(&self, tile: u32) -> Option<[i32; 2]> {
+        if u64::from(tile) >= self.tile_count() {
+            return None;
+        }
+        let step = i64::from(self.tile_size) + i64::from(self.spacing);
+        let corner = |index: u32| {
+            let pixels = i64::from(self.padding) + i64::from(index) * step;
+            i32::try_from(pixels).ok()
+        };
+        Some([corner(tile % self.columns)?, corner(tile / self.columns)?])
     }
 }
 
@@ -311,6 +336,10 @@ pub struct LayerInstance {
     /// Its offset in pixels, its definition's and its own together
     /// (`__pxTotalOffsetX`, `__pxTotalOffsetY`).
     pub offset: [i32; 2],
+    /// Its own offset in pixels, without its definition's (`pxOffsetX`,
+    /// `pxOffsetY`): 0 when left out, as LDtk reads it. With the level's
+    /// size, it gives the layer's cells.
+    pub own_offset: [i32; 2],
     /// Its tile set, if it has one (`__tilesetDefUid`): one the project
     /// defines.
     pub tileset: Option<i64>,
@@ -343,6 +372,25 @@ pub struct TileInstance {
     pub flip: u8,
     /// Its opacity, 0 to 1 (`a`).
     pub alpha: f32,
+}
+
+impl TileInstance {
+    /// `tile` of `tileset`, placed with its top-left corner at `px` in its
+    /// layer and flipped by `flip`, opaque, as LDtk places a tile by hand.
+    /// `None` for a tile the set does not have, or a flip other than 0 to
+    /// 3.
+    pub fn new(tileset: &TilesetDef, tile: u32, px: [i32; 2], flip: u8) -> Option<Self> {
+        if flip > 3 {
+            return None;
+        }
+        Some(Self {
+            tile,
+            px,
+            src: tileset.tile_source(tile)?,
+            flip,
+            alpha: 1.0,
+        })
+    }
 }
 
 /// An entity placed in a layer (`entityInstances[]`).
@@ -470,12 +518,76 @@ pub enum ErrorKind {
     ExternalMismatch,
     /// An `.ldtkl` file has no layers.
     NoLayers,
-    /// An `.ldtkl` file's level is not one the project saves apart.
+    /// An `.ldtkl` file's level is not one the project saves apart; or the
+    /// level a [`Writer`] is given is not one of the project's.
     NoSuchLevel {
         /// The level's `iid`, whole; the error's text quotes its first 64
         /// characters.
         iid: String,
     },
+    /// An edit that [`Writer`] does not make: it writes only a level's
+    /// size, its tiles and IntGrid cells, and its entities' places and
+    /// field values.
+    NotEditable,
+    /// An edit to a layer whose tiles LDtk's auto-layer rules make, or
+    /// whose cells they read: LDtk would keep its tiles as they were.
+    AutoRules,
+    /// A layer's cells across and down are not those its level's size
+    /// gives it.
+    CellCount {
+        /// The cells across.
+        columns: u32,
+        /// The cells down.
+        rows: u32,
+    },
+    /// A tile to write is not on a cell of its layer.
+    OffGrid,
+    /// A tile to write has another place in its tile set's image than its
+    /// tile's.
+    WrongSource {
+        /// The tile's place, in pixels.
+        expected: [i32; 2],
+    },
+    /// A tile to write is not opaque, as LDtk places a tile by hand.
+    NotOpaque,
+    /// A new entity's `iid` is another instance's in the project or the
+    /// level file, or another new entity's.
+    DuplicateIid {
+        /// The iid, whole; the error's text quotes its first 64
+        /// characters.
+        iid: String,
+    },
+    /// An entity's field names a field definition its entity's definition
+    /// does not have.
+    NoSuchField {
+        /// The uid.
+        uid: i64,
+    },
+    /// A field of a type whose value [`Writer`] does not write: those the
+    /// cook reads (`Int`, `Float`, `Bool`, `String`, `Multilines`,
+    /// `FilePath` and enums) are written, and no list.
+    UnsupportedField {
+        /// The field's type, as LDtk names it, whole; the error's text
+        /// quotes its first 64 characters.
+        kind: String,
+    },
+    /// A field that may not be `null` is given `null`.
+    NotNullable,
+    /// A string with a backslash, a quote or a control character, which
+    /// LDtk escapes its own way in a field's editor values.
+    EscapedString,
+    /// A level saved apart is written without its level file.
+    SavedApart,
+    /// A level kept in its project is written with a level file.
+    NotSavedApart,
+    /// A level file is not the file of the level to write.
+    WrongLevelFile {
+        /// The iid of the level the file holds, whole; the error's text
+        /// quotes its first 64 characters.
+        iid: String,
+    },
+    /// An entity is placed in a layer that is not an entities layer.
+    NotAnEntityLayer,
 }
 
 impl fmt::Display for ErrorKind {
@@ -519,6 +631,59 @@ impl fmt::Display for ErrorKind {
                     quoted(iid)
                 )
             }
+            Self::NotEditable => write!(
+                f,
+                "the writer does not change it: it writes a level's size, its tiles and IntGrid \
+                 cells, and its entities' places and field values"
+            ),
+            Self::AutoRules => write!(
+                f,
+                "LDtk's auto-layer rules make tiles of this layer or from its cells: edit it in LDtk"
+            ),
+            Self::CellCount { columns, rows } => write!(
+                f,
+                "the layer has {columns} × {rows} cells at its level's size"
+            ),
+            Self::OffGrid => write!(f, "the tile is not on a cell of its layer"),
+            Self::WrongSource { expected: [x, y] } => {
+                write!(f, "the tile is at [{x}, {y}] in its tile set's image")
+            }
+            Self::NotOpaque => write!(
+                f,
+                "a tile is placed opaque, as LDtk places one by hand: its `a` is 1"
+            ),
+            Self::DuplicateIid { iid } => write!(
+                f,
+                "another instance of the project has the iid {:?}",
+                quoted(iid)
+            ),
+            Self::NoSuchField { uid } => {
+                write!(f, "the entity's definition has no field of uid {uid}")
+            }
+            Self::UnsupportedField { kind } => write!(
+                f,
+                "the writer writes no value of a field of type {:?}",
+                quoted(kind)
+            ),
+            Self::NotNullable => write!(f, "the field may not be null"),
+            Self::EscapedString => write!(
+                f,
+                "a string with a backslash, a quote or a control character is not written: LDtk \
+                 escapes it its own way"
+            ),
+            Self::SavedApart => {
+                write!(f, "the level is saved apart: write it with its level file")
+            }
+            Self::NotSavedApart => {
+                write!(
+                    f,
+                    "the level is in its project: write it with no level file"
+                )
+            }
+            Self::WrongLevelFile { iid } => {
+                write!(f, "the level file holds the level of iid {:?}", quoted(iid))
+            }
+            Self::NotAnEntityLayer => write!(f, "an entity is placed in an entities layer"),
         }
     }
 }
@@ -591,9 +756,13 @@ impl<'p> LevelReader<'p> {
     /// [`CodecError::Ldtk`], naming where, if it is not one of the
     /// project's levels saved apart, with its layers.
     pub fn parse(&self, text: &str, limits: Limits) -> Result<Level, CodecError> {
-        let value = json::parse(text, limits)?;
+        self.read(&json::parse(text, limits)?, limits)
+    }
+
+    /// Reads a level file's JSON, as [`LevelReader::parse`] does.
+    fn read(&self, value: &Value, limits: Limits) -> Result<Level, CodecError> {
         let root = At::Root;
-        let level = level(&value, &root, &self.defs, limits, false)?;
+        let level = level(value, &root, &self.defs, limits, false)?;
         if level.layers.is_none() {
             return Err(At::Member(&root, "layerInstances").error(ErrorKind::NoLayers));
         }
@@ -698,6 +867,14 @@ impl<'v, 'a> Object<'v, 'a> {
     fn signed(&self, name: &'static str) -> Result<i32, CodecError> {
         let number = self.whole(name, i64::from(i32::MIN), i64::from(i32::MAX))?;
         Ok(i32::try_from(number).expect("whole checked the range"))
+    }
+
+    /// A whole number that fits an `i32`, or 0 when it is left out.
+    fn optional_signed(&self, name: &'static str) -> Result<i32, CodecError> {
+        match self.get(name) {
+            None => Ok(0),
+            Some(_) => self.signed(name),
+        }
     }
 
     /// A uid: a whole number, or `null`, or nothing at all.
@@ -1225,6 +1402,10 @@ fn layer(
         offset: [
             members.signed("__pxTotalOffsetX")?,
             members.signed("__pxTotalOffsetY")?,
+        ],
+        own_offset: [
+            members.optional_signed("pxOffsetX")?,
+            members.optional_signed("pxOffsetY")?,
         ],
         tileset: tileset_uid,
         visible: members.boolean("visible")?,

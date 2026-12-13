@@ -498,16 +498,22 @@ fn parse_aseprite(input: &[u8]) {
     );
 }
 
+/// The seed `external.ldtk`, which saves its two levels apart.
+const EXTERNAL_LDTK: &str = include_str!("../../fuzz/corpus/ldtk/external.ldtk");
+
 /// The project the `ldtk` target reads its inputs against as level files:
-/// the seed `external.ldtk`, which saves its two levels apart.
+/// the seed `external.ldtk`.
 fn ldtk_project() -> &'static ldtk::Project {
-    static PROJECT: OnceLock<ldtk::Project> = OnceLock::new();
-    PROJECT.get_or_init(|| {
-        ldtk::parse_project(
-            include_str!("../../fuzz/corpus/ldtk/external.ldtk"),
-            Limits::default(),
-        )
-        .expect("the seed external.ldtk is a project the reader takes")
+    ldtk_writer().project()
+}
+
+/// The writer of [`ldtk_project`], which writes the target's level files
+/// back (ADR-0111).
+fn ldtk_writer() -> &'static ldtk::Writer {
+    static WRITER: OnceLock<ldtk::Writer> = OnceLock::new();
+    WRITER.get_or_init(|| {
+        ldtk::Writer::new(EXTERNAL_LDTK, Limits::default())
+            .expect("the seed external.ldtk is a project the writer opens")
     })
 }
 
@@ -520,6 +526,12 @@ fn ldtk_project() -> &'static ldtk::Project {
 /// fills with values it defines; each tile of its layer's tile set, flipped
 /// 0 to 3 and from 0 to 1 opaque; each entity of a definition the project
 /// has.
+///
+/// The writer (ADR-0111) must agree: it opens each project the reader
+/// reads, as the same project; it writes each level the reader reads, with
+/// no edit, as its text, byte for byte; and each edit of
+/// [`ldtk_edits`] it writes reads back as made, while one it refuses is an
+/// LDtk error.
 fn parse_ldtk(input: &[u8]) {
     // The reader takes text. Bytes that are not UTF-8 become U+FFFD, so
     // that every input reaches it.
@@ -574,6 +586,7 @@ fn parse_ldtk(input: &[u8]) {
             );
             check_ldtk_level(&project, level, limits);
         }
+        check_ldtk_writer(&text, &project, limits);
     }
     let project = ldtk_project();
     if let Ok(level) = ldtk::parse_level(&text, project, limits) {
@@ -586,7 +599,175 @@ fn parse_ldtk(input: &[u8]) {
             "a level file of a level the project does not save apart"
         );
         check_ldtk_level(project, &level, limits);
+        check_ldtk_level_file_writer(&text, &level, limits);
     }
+}
+
+/// The writer's promises of [`parse_ldtk`] for `project`, read from `text`.
+fn check_ldtk_writer(text: &str, project: &ldtk::Project, limits: Limits) {
+    let writer = ldtk::Writer::new(text, limits)
+        .expect("a project the reader reads, which the writer does not open");
+    assert!(
+        writer.project() == project,
+        "the writer reads another project"
+    );
+    for (index, level) in project.levels.iter().enumerate() {
+        if level.layers.is_none() {
+            // Saved apart: written with its level file.
+            continue;
+        }
+        let written = writer
+            .write(level, None)
+            .expect("a level with no edit, which the writer refuses");
+        assert!(
+            written.project == text && written.level_file.is_none(),
+            "a level with no edit, written otherwise than read"
+        );
+        for edited in ldtk_edits(&writer, level) {
+            let written = match writer.write(&edited, None) {
+                Ok(written) => written,
+                Err(error) => {
+                    assert!(
+                        matches!(error, CodecError::Ldtk { .. }),
+                        "an edit refused as other than LDtk's: {error}"
+                    );
+                    continue;
+                }
+            };
+            let read = ldtk::parse_project(&written.project, limits)
+                .expect("an edit written, which the reader refuses");
+            assert!(
+                read.levels.len() == project.levels.len()
+                    && read.levels.iter().zip(&project.levels).enumerate().all(
+                        |(other, (read, known))| {
+                            if other == index {
+                                *read == edited
+                            } else {
+                                read == known
+                            }
+                        }
+                    ),
+                "an edit written, which reads back otherwise than made"
+            );
+        }
+    }
+}
+
+/// The writer's promises of [`parse_ldtk`] for a level file, `text`, of
+/// [`ldtk_project`].
+fn check_ldtk_level_file_writer(text: &str, level: &ldtk::Level, limits: Limits) {
+    let writer = ldtk_writer();
+    let written = writer
+        .write(level, Some(text))
+        .expect("a level file with no edit, which the writer refuses");
+    assert!(
+        written.project == EXTERNAL_LDTK && written.level_file.as_deref() == Some(text),
+        "a level file with no edit, written otherwise than read"
+    );
+    for edited in ldtk_edits(writer, level) {
+        let written = match writer.write(&edited, Some(text)) {
+            Ok(written) => written,
+            Err(error) => {
+                assert!(
+                    matches!(error, CodecError::Ldtk { .. }),
+                    "an edit refused as other than LDtk's: {error}"
+                );
+                continue;
+            }
+        };
+        let project = ldtk::parse_project(&written.project, limits)
+            .expect("a level file's edit written, whose project the reader refuses");
+        let file = written.level_file.expect("a level file written");
+        let read = ldtk::parse_level(&file, &project, limits)
+            .expect("a level file's edit written, which the reader refuses");
+        assert!(
+            read == edited,
+            "a level file's edit written, which reads back otherwise than made"
+        );
+    }
+}
+
+/// Edits of `level`, of `writer`'s project, of each kind the studio makes
+/// (ADR-0111), each alone: the level resized, by [`ldtk::Writer::resize`];
+/// an IntGrid's first cell; a tile layer's last tile removed, and a tile
+/// added at its top-left corner; an entities layer's first entity moved a
+/// cell right and down, with the cell LDtk gives it, deleted, and its first
+/// whole number made one more; and an entity of the project's first
+/// definition added, by [`ldtk::Writer::entity`].
+fn ldtk_edits(writer: &ldtk::Writer, level: &ldtk::Level) -> Vec<ldtk::Level> {
+    let project = writer.project();
+    let mut edits = Vec::new();
+    let width = level.width.saturating_add(16);
+    if let Ok(resized) = writer.resize(level, width, (level.height / 2).max(1)) {
+        edits.push(resized);
+    }
+    let layers = level.layers.as_deref().unwrap_or_default();
+    for (index, layer) in layers.iter().enumerate() {
+        let mut edit = |change: &dyn Fn(&mut ldtk::LayerInstance)| {
+            let mut edited = level.clone();
+            let layers = edited.layers.as_mut().expect("a level with its layers");
+            change(&mut layers[index]);
+            edits.push(edited);
+        };
+        let Some(definition) = project.layer(layer.layer_def) else {
+            continue;
+        };
+        if layer.kind == ldtk::LayerKind::IntGrid
+            && let (Some(&cell), Some(value)) =
+                (layer.int_grid.first(), definition.int_grid_values.first())
+        {
+            let value = if cell == 0 { value.value } else { 0 };
+            edit(&|layer| layer.int_grid[0] = value);
+        }
+        if layer.kind == ldtk::LayerKind::Tiles {
+            if !layer.grid_tiles.is_empty() {
+                edit(&|layer| _ = layer.grid_tiles.pop());
+            }
+            let tileset = layer.tileset.and_then(|uid| project.tileset(uid));
+            if let Some(tile) = tileset.and_then(|set| ldtk::TileInstance::new(set, 0, [0, 0], 1)) {
+                edit(&|layer| layer.grid_tiles.push(tile));
+            }
+        }
+        if layer.kind != ldtk::LayerKind::Entities {
+            continue;
+        }
+        if let Some(first) = layer.entities.first() {
+            let step = i32::try_from(definition.grid_size).unwrap_or(i32::MAX);
+            let px = first.px.map(|place| place.saturating_add(step));
+            // LDtk's cell: the place, less one where the pivot is 1, over
+            // the cell size, rounded toward zero.
+            let pivot = project
+                .entity(first.entity_def)
+                .map_or([0.0; 2], |entity| entity.pivot);
+            let cell = [0, 1].map(|axis| {
+                let place = i64::from(px[axis]) - i64::from(pivot[axis] == 1.0);
+                i32::try_from(place / i64::from(definition.grid_size)).unwrap_or(first.cell[axis])
+            });
+            edit(&|layer| {
+                layer.entities[0].px = px;
+                layer.entities[0].cell = cell;
+            });
+            edit(&|layer| _ = layer.entities.remove(0));
+            if let Some(field) = first
+                .fields
+                .iter()
+                .position(|field| matches!(field.value, json::Value::Int(_)))
+            {
+                edit(&|layer| {
+                    let value = &mut layer.entities[0].fields[field].value;
+                    if let json::Value::Int(number) = value {
+                        *number = number.wrapping_add(1);
+                    }
+                });
+            }
+        }
+        if let Some(entity) = project.entities.first()
+            && let Ok(made) = writer.entity(layer, entity.uid, "fuzz-new-entity", [0, 0])
+        {
+            edit(&|layer| layer.entities.push(made.clone()));
+        }
+    }
+    edits
 }
 
 /// The promises of [`parse_ldtk`] that a level of `project` keeps.
@@ -2780,8 +2961,9 @@ mod tests {
             }
         }
         // A project that keeps its level inside it, the one that saves them
-        // apart, and both its level files.
-        assert_eq!((projects, levels), (2, 2));
+        // apart, and both its level files; and the writer's two projects
+        // (ADR-0111), whose level file is not one of these.
+        assert_eq!((projects, levels), (4, 2));
     }
 
     #[test]

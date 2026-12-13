@@ -11469,3 +11469,106 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   changes how it chooses between a pack and loose files; or the studio
   runs the game's set-up (M12.5's demo), which could make a prefab's
   components as the game does.
+
+## ADR-0111 — M12.3 split: the LDtk writer is M12.10, and writes back only the text of what was edited; the studio edits the values of fields that LDtk's definitions declare, and leaves layers with auto-layer rules to LDtk; reloading a level into the demo moves to M12.5
+
+- **Status:** Accepted: the user chose the split, the round trip byte for
+  byte, field values only, and refusing layers with auto-layer rules on
+  2026-12-13
+- **Date:** 2026-12-13
+- **Context:**
+  - Roadmap task M12.3 asked for an LDtk writer beside nadir-codec's
+    reader, which writes back as read what the studio does not edit; the
+    editing itself (tiles, the IntGrid, entities and their fields through
+    the prefab registry, a level's size, undo and redo); and saving that
+    recooks the level and reloads it into a running demo. Its acceptance
+    had a project read and written with no edit "unchanged", and the
+    reader and writer agreeing on every fuzz input that reads.
+  - Scoping it found that it would change nadir-codec (the writer), xtask
+    (the `ldtk` fuzz target, which xtask runs), the studio, and most
+    likely nadir-debug (drawing on a canvas and dragging over it).
+    `CLAUDE.md` asks to stop when a task spreads past three crates, as
+    ADR-0109 did for M12.2.
+  - The studio launches no demo before M12.5, which needs M12.4's
+    `diagnostics` feature. A development build of a game (`cargo dev`)
+    already reloads a level whose cooked file changes (M5.8), and the
+    studio runs the project's cook with `--watch` (M12.9).
+  - The sandbox's `assets/levels/field.ldtk` is 3,360 lines in LDtk's
+    own layout: tabs, one tile a line, the IntGrid's cells on one line.
+    nadir-codec's JSON parser keeps values, not text: written back, the
+    whole file takes another layout, and a number keeps its value but not
+    its digits (`0.50` comes back as `0.5`).
+  - LDtk 1.5.3's source, read at its tag `v1.5.3` on 2026-12-13
+    (`src/electron.renderer/data/`): on load, LDtk reads an entity's
+    `iid`, `defUid`, `px`, `width`, `height` and `fieldInstances`, and a
+    field's value only from `realEditorValues` (`{"id": "V_Int",
+    "params": [3]}`, and `V_Float`, `V_Bool`, `V_String`); it reads no
+    member whose name starts with `__`, and computes them all again when
+    it saves. A layer has `ceil((pxWid − pxOffsetX) / gridSize)` cells
+    across, and a hand-placed tile's `d` is `[cx + cy × cells across]`.
+    LDtk trusts a project's saved `autoLayerTiles` when it opens it, and
+    makes them again only when their IntGrid or a rule is edited in LDtk.
+- **Decision** (the user chose each point on 2026-12-13; the last two
+  points follow from them):
+  - **The split.** M12.10 (nadir-codec, xtask): the LDtk writer, its
+    round trip, and the fuzz check that the reader and writer agree.
+    M12.3 (the studio, with what nadir-debug needs) keeps the editor and
+    saving, and waits for M12.10. Reloading a saved level into a demo
+    that the studio launched moves to M12.5; until then, the cook that
+    the studio runs cooks the saved level again, and a `cargo dev` game
+    reloads it.
+  - **Byte for byte.** The writer replaces, in the file's text as read,
+    only the text of what an edit changed: a project or level file read
+    and written with no edit is the same bytes, and a saved file's
+    difference shows the edit alone. The JSON parser records where each
+    value is in its text, for the writer, inside nadir-codec.
+  - **Field values only.** The studio edits the values of the fields
+    that an entity's LDtk definition declares (`Component__field`, the
+    overrides the cook reads), and places only entities of the
+    project's definitions. Adding a definition, of a field or of an
+    entity, stays in LDtk.
+  - **Auto-layers stay LDtk's.** The writer refuses an edit to the cells
+    of an IntGrid layer whose definition has auto-layer rules, or that an
+    auto-layer with rules reads, and to the tiles of an auto-layer, since
+    it cannot apply LDtk's rules and LDtk would trust the stale tiles.
+  - **What the writer writes:** for each edit, the members LDtk reads,
+    and the `__` members that nadir-codec's reader reads, as LDtk 1.5.3
+    computes them; a field's value in both its `__value` and its
+    `realEditorValues`.
+- **Consequences:**
+  - Good: M12.10 touches two crates and M12.3 two or three; the writer
+    is checked by tests and fuzzing on Linux before the studio uses it.
+  - Good: unknown members, LDtk's layout and the digits of each number
+    are kept, so a level saved by the studio differs from the one read by
+    the edit alone.
+  - Bad: the writer keeps LDtk's derived `__` members right by hand, from
+    LDtk's source, and must follow them if LDtk changes; LDtk's own
+    members that neither LDtk nor the cook reads (a level's
+    `__neighbours` and `__bgPos`, the project's `toc`) are left as read
+    until LDtk saves the project again.
+  - Bad: LDtk escapes a string in `realEditorValues` twice, a quirk not
+    yet checked against LDtk itself, so the writer refuses a string value
+    with a backslash, a quote or a control character, a line break
+    among them.
+  - Bad: a project whose definitions need a new field or entity, or an
+    IntGrid with rules, is edited in LDtk for that part.
+  - Follow-up: M12.3 builds the editor on the writer, and its manual
+    check opens a saved file in LDtk; M12.5 reloads a saved level into
+    the demo it launched.
+- **Alternatives considered:**
+  - M12.3 as one task across four crates: one long change, and a
+    criterion (the demo's reload) that only M12.5 can meet.
+  - A file that keeps the same JSON value, written whole in a layout like
+    LDtk's: simpler, but the first save rewrites the layout of the whole
+    file, and numbers lose their digits.
+  - Adding field and entity definitions in the studio: new definitions
+    with uids from the project's `nextUid`, and LDtk's defaults for each
+    of their members, for overrides that LDtk already makes.
+  - Editing an IntGrid that has rules, with LDtk's tiles left stale and
+    a warning; or LDtk's rules written again in the studio, a rule engine
+    of its own.
+- **Revisit when:** LDtk ships a version whose files the writer cannot
+  round-trip (ADR-0070); a field's string value needs a backslash, a
+  quote or a line break (check LDtk's escaping against LDtk); a game
+  needs field or entity definitions made in the studio; or a project
+  needs an IntGrid with auto-layer rules edited in the studio.

@@ -17,7 +17,7 @@
 //! The parser only ever stops at ASCII bytes, so every position it slices
 //! the text at is a character boundary.
 
-use super::{Budget, ErrorKind, MEMBER_BYTES, VALUE_BYTES, Value};
+use super::{Budget, ErrorKind, MEMBER_BYTES, Span, VALUE_BYTES, Value};
 use crate::{CodecError, Limits};
 
 /// Objects up to this many members are checked for duplicate keys as each
@@ -37,6 +37,28 @@ const SMALL_OBJECT: usize = 16;
 /// its values take, as [`Limits::max_decoded_bytes`] counts them. It never
 /// panics, whatever the text.
 pub fn parse(text: &str, limits: Limits) -> Result<Value, CodecError> {
+    parse_with(text, limits, false).map(|(value, _)| value)
+}
+
+/// Parses as [`parse`] does, and also returns where each value is in the
+/// text, for the LDtk writer, which writes edits into the text as read
+/// (ADR-0111).
+///
+/// The spans are not counted against [`Limits::max_decoded_bytes`], so
+/// that this accepts exactly what [`parse`] accepts. Each value has one,
+/// and none is larger than a value and its share of its container's
+/// list, so they take no more memory than about the values do.
+///
+/// # Errors
+///
+/// As [`parse`].
+pub(crate) fn parse_spans(text: &str, limits: Limits) -> Result<(Value, Span), CodecError> {
+    parse_with(text, limits, true)
+}
+
+/// Parses `text`, keeping the items of each span only when `spans` is
+/// set.
+fn parse_with(text: &str, limits: Limits, spans: bool) -> Result<(Value, Span), CodecError> {
     let mut parser = Parser {
         text,
         bytes: text.as_bytes(),
@@ -44,15 +66,16 @@ pub fn parse(text: &str, limits: Limits) -> Result<Value, CodecError> {
         limits,
         budget: Budget::new(limits.max_decoded_bytes),
         key_offsets: Vec::new(),
+        spans,
     };
     if text.starts_with(BYTE_ORDER_MARK) {
         parser.pos = BYTE_ORDER_MARK.len_utf8();
     }
     parser.take(parser.pos, 1, VALUE_BYTES)?;
-    let value = parser.value(0)?;
+    let parsed = parser.value(0)?;
     parser.skip_trivia()?;
     match parser.peek() {
-        None => Ok(value),
+        None => Ok(parsed),
         Some(_) => Err(parser.unexpected(parser.pos, "the end of the text")),
     }
 }
@@ -70,6 +93,8 @@ struct Parser<'a> {
     /// Where each key of every object currently being parsed starts. Used
     /// to report the position of a duplicate key in a large object.
     key_offsets: Vec<usize>,
+    /// Whether each container's span keeps its items' spans.
+    spans: bool,
 }
 
 impl Parser<'_> {
@@ -146,14 +171,27 @@ impl Parser<'_> {
         }
     }
 
-    /// Parses one value. `depth` is the number of arrays and objects that
-    /// enclose it.
-    fn value(&mut self, depth: u32) -> Result<Value, CodecError> {
+    /// Parses one value, and where it is. `depth` is the number of arrays
+    /// and objects that enclose it.
+    fn value(&mut self, depth: u32) -> Result<(Value, Span), CodecError> {
         self.skip_trivia()?;
+        let start = self.pos;
+        let (value, items) = match self.peek() {
+            Some(b'[') => self.array(depth)?,
+            Some(b'{') => self.object(depth)?,
+            _ => (self.scalar()?, Vec::new()),
+        };
+        let span = Span {
+            range: start..self.pos,
+            items,
+        };
+        Ok((value, span))
+    }
+
+    /// Parses a value that is not an array or an object.
+    fn scalar(&mut self) -> Result<Value, CodecError> {
         match self.peek() {
             Some(b'"') => self.string().map(Value::String),
-            Some(b'[') => self.array(depth),
-            Some(b'{') => self.object(depth),
             Some(b'-' | b'0'..=b'9') => self.number(),
             Some(b'n') => self.literal("null", Value::Null),
             Some(b't') => self.literal("true", Value::Bool(true)),
@@ -208,10 +246,12 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn array(&mut self, depth: u32) -> Result<Value, CodecError> {
+    /// Parses an array, and its items' spans when they are kept.
+    fn array(&mut self, depth: u32) -> Result<(Value, Vec<Span>), CodecError> {
         self.check_depth(depth)?;
         self.pos += 1; // `[`
         let mut items = Vec::new();
+        let mut spans = Vec::new();
         loop {
             self.skip_trivia()?;
             if self.peek() == Some(b']') {
@@ -230,17 +270,24 @@ impl Parser<'_> {
             }
             self.check_room(items.len())?;
             self.take(self.pos, 1, VALUE_BYTES)?;
-            items.push(self.value(depth + 1)?);
+            let (item, span) = self.value(depth + 1)?;
+            items.push(item);
+            if self.spans {
+                spans.push(span);
+            }
         }
         self.pos += 1; // `]`
-        Ok(Value::Array(items))
+        Ok((Value::Array(items), spans))
     }
 
-    fn object(&mut self, depth: u32) -> Result<Value, CodecError> {
+    /// Parses an object, and its members' values' spans when they are
+    /// kept.
+    fn object(&mut self, depth: u32) -> Result<(Value, Vec<Span>), CodecError> {
         self.check_depth(depth)?;
         self.pos += 1; // `{`
         let first_key = self.key_offsets.len();
         let mut members: Vec<(String, Value)> = Vec::new();
+        let mut spans = Vec::new();
         loop {
             self.skip_trivia()?;
             if self.peek() == Some(b'}') {
@@ -268,15 +315,18 @@ impl Parser<'_> {
             self.key_offsets.push(key_at);
             self.skip_trivia()?;
             self.expect(b':', "`:` after the key")?;
-            let value = self.value(depth + 1)?;
+            let (value, span) = self.value(depth + 1)?;
             members.push((key, value));
+            if self.spans {
+                spans.push(span);
+            }
         }
         self.pos += 1; // `}`
         if members.len() > SMALL_OBJECT {
             self.reject_duplicate_keys(&members, first_key)?;
         }
         self.key_offsets.truncate(first_key);
-        Ok(Value::Object(members))
+        Ok((Value::Object(members), spans))
     }
 
     /// The duplicate-key check for large objects: sort the keys and look
@@ -1298,5 +1348,99 @@ mod tests {
             error.to_string(),
             "JSON error at line 2, column 8: the text ends where a value was expected"
         );
+    }
+
+    /// Checks that `span` is where `value` is in `text`: the text at its
+    /// range parses to the value, and so on for each item or member.
+    fn check_span(text: &str, value: &Value, span: &Span) {
+        let at = text.get(span.range.clone()).expect("a span on boundaries");
+        assert_eq!(&ok(at), value, "{at:?} is not where {value:?} is");
+        match value {
+            Value::Array(items) => {
+                assert_eq!(items.len(), span.items.len(), "an item's span missing");
+                for (item, item_span) in items.iter().zip(&span.items) {
+                    check_span(text, item, item_span);
+                }
+            }
+            Value::Object(members) => {
+                assert_eq!(members.len(), span.items.len(), "a member's span missing");
+                for ((_, member), member_span) in members.iter().zip(&span.items) {
+                    check_span(text, member, member_span);
+                }
+            }
+            _ => assert!(span.items.is_empty(), "a scalar with items"),
+        }
+    }
+
+    #[test]
+    fn spans_are_where_each_value_and_each_of_its_items_is() {
+        let texts = [
+            "0",
+            "  -1.5e3  ",
+            "\"é€😀 \\u00e9\"",
+            "[]",
+            "{}",
+            "[1, [2, [3, []]], {\"a\": {}}]",
+            "\u{feff}{ \"a\": [1,2,3,], // a comment\n \"b\" : /* another */ null, \"c\": \"x\" }",
+            "{\n\t\"levels\": [\n\t\t{ \"px\": [16,720], \"t\": 13, \"a\": 1 }\n\t]\n}\n",
+        ];
+        for text in texts {
+            let (value, span) = parse_spans(text, Limits::default()).expect("a value");
+            assert_eq!(value, ok(text), "{text:?} parsed alike");
+            check_span(text, &value, &span);
+        }
+        // The top value's span leaves out the byte-order mark and the
+        // whitespace around the value.
+        let (_, span) = parse_spans("\u{feff} [1] ", Limits::default()).expect("a value");
+        assert_eq!((span.range, span.items.len()), (4..7, 1));
+        assert_eq!(span.items[0].range, 5..6);
+    }
+
+    #[test]
+    fn values_parsed_without_spans_keep_no_items() {
+        // `parse` drops the spans; the parser keeps no items without them.
+        let mut parser = Parser {
+            text: "[1, {\"a\": 2}]",
+            bytes: b"[1, {\"a\": 2}]",
+            pos: 0,
+            limits: Limits::default(),
+            budget: Budget::new(Limits::default().max_decoded_bytes),
+            key_offsets: Vec::new(),
+            spans: false,
+        };
+        let (_, span) = parser.value(0).expect("a value");
+        assert_eq!(
+            span,
+            Span {
+                range: 0..13,
+                items: Vec::new()
+            }
+        );
+    }
+
+    #[test]
+    fn spans_refuse_what_parse_refuses_in_the_same_place() {
+        let tight = Limits {
+            max_depth: 2,
+            max_entries: 2,
+            max_string_bytes: 4,
+            max_decoded_bytes: 4 * VALUE_BYTES,
+            ..Limits::default()
+        };
+        let texts = [
+            "",
+            "[1 2]",
+            "{\"a\": 1, \"a\": 2}",
+            "[[[1]]]",
+            "[1, 2, 3]",
+            "\"12345\"",
+            "[1, 2, [3]]",
+            "[1] x",
+        ];
+        for text in texts {
+            let refused = parse(text, tight).expect_err("refused");
+            let spans = parse_spans(text, tight).expect_err("refused with spans too");
+            assert_eq!(spans, refused, "{text:?}");
+        }
     }
 }

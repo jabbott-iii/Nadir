@@ -58,7 +58,10 @@ Formats only the cook reads:
 - **Aseprite** sprite sheet data (`--format json-array`), its tags expanded
   into clips.
 - **BMFont** fonts, in the text format.
-- **LDtk 1.5.3** projects and level files, which the cook reads.
+- **LDtk 1.5.3** projects and level files, which the cook reads. Their
+  levels are written back with edits too (`ldtk::Writer`), for the
+  studio's level editor (roadmap M12.3): only the text of what was
+  edited changes, so LDtk's layout and every other member stay as read.
 - **WAV** sounds (PCM of 16 and 24 bits, float of 32, mono or stereo),
   which the cook cooks to the sound file or QOA.
 
