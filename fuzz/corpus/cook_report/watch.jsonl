@@ -1,0 +1,26 @@
+{"type":"report","version":1,"cook":"nadir-cook 0.5.0"}
+{"type":"start","run":"cook"}
+{"type":"job","name":"atlas/fonts","kind":"atlas","state":"fresh","inputs":[{"path":"fonts/body.fnt","role":"font"},{"path":"fonts/body_0.png","role":"page"}]}
+{"type":"job","name":"atlas/sprites","kind":"atlas","state":"cooked","inputs":[{"path":"sprites/atlas.jsonc","role":"group"},{"path":"sprites/Gem.json","role":"export"},{"path":"sprites/Gem.png","role":"sheet"},{"path":"sprites/rock.png","role":"image"},{"path":"sprites/rock.sprite.jsonc","role":"sidecar"}]}
+{"type":"job","name":"audio/music/field","kind":"sound","state":"fresh","inputs":[{"path":"audio/music/field.wav","role":"music"}]}
+{"type":"job","name":"audio/sfx/gem","kind":"sound","state":"cooked","inputs":[{"path":"audio/sfx/gem.sound.jsonc","role":"sidecar"},{"path":"audio/sfx/gem.wav","role":"sound"}]}
+{"type":"job","name":"data/input/actions","kind":"data","state":"fresh","inputs":[{"path":"data/input/actions.jsonc","role":"data"}]}
+{"type":"job","name":"data/prefabs/gem","kind":"data","state":"fresh","inputs":[{"path":"data/prefabs/gem.jsonc","role":"prefab"}]}
+{"type":"job","name":"ldtk/levels/field","kind":"levels","state":"cooked","inputs":[{"path":"data/prefabs/gem.jsonc","role":"prefab"},{"path":"levels/field.ldtk","role":"project"},{"path":"levels/field/Field.ldtkl","role":"level"},{"path":"tiles/ground.png","role":"tileset"},{"path":"tiles/ground.sprite.jsonc","role":"sidecar"}]}
+{"type":"skipped","path":"Read Me.txt","reason":"no pipeline cooks it"}
+{"type":"warning","message":"`sprites/rock.png` has gAMA chunks, which the cook ignores"}
+{"type":"end","ok":true}
+{"type":"start","run":"cook"}
+{"type":"failed","path":"data/prefabs/gem.jsonc","message":"`data/prefabs/gem.jsonc`: JSON error at line 4, column 3: a \"string\" of 2 × 2\tand a \\"}
+{"type":"job","name":"atlas/fonts","kind":"atlas","state":"fresh","inputs":[{"path":"fonts/body.fnt","role":"font"},{"path":"fonts/body_0.png","role":"page"}]}
+{"type":"job","name":"atlas/sprites","kind":"atlas","state":"fresh","inputs":[{"path":"sprites/atlas.jsonc","role":"group"},{"path":"sprites/Gem.json","role":"export"},{"path":"sprites/Gem.png","role":"sheet"},{"path":"sprites/rock.png","role":"image"},{"path":"sprites/rock.sprite.jsonc","role":"sidecar"}]}
+{"type":"job","name":"audio/music/field","kind":"sound","state":"fresh","inputs":[{"path":"audio/music/field.wav","role":"music"}]}
+{"type":"job","name":"audio/sfx/gem","kind":"sound","state":"fresh","inputs":[{"path":"audio/sfx/gem.sound.jsonc","role":"sidecar"},{"path":"audio/sfx/gem.wav","role":"sound"}]}
+{"type":"job","name":"data/input/actions","kind":"data","state":"stale","inputs":[{"path":"data/input/actions.jsonc","role":"data"}]}
+{"type":"job","name":"data/prefabs/gem","kind":"data","state":"failed","inputs":[{"path":"data/prefabs/gem.jsonc","role":"prefab"}]}
+{"type":"job","name":"ldtk/levels/field","kind":"levels","state":"stale","inputs":[{"path":"data/prefabs/gem.jsonc","role":"prefab"},{"path":"levels/field.ldtk","role":"project"},{"path":"levels/field/Field.ldtkl","role":"level"},{"path":"tiles/ground.png","role":"tileset"},{"path":"tiles/ground.sprite.jsonc","role":"sidecar"}]}
+{"type":"skipped","path":"Read Me.txt","reason":"no pipeline cooks it"}
+{"type":"end","ok":false}
+{"type":"start","run":"check"}
+{"type":"failed","path":null,"message":"the output folder `target/cooked` and the source folder `assets` must not hold each other"}
+{"type":"end","ok":false}

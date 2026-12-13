@@ -1,0 +1,12 @@
+{"type":"report","version":2,"cook":"nadir-cook 9.0.0"}
+{"type":"report","version":0,"cook":"nadir-cook 0.5.0"}
+{"type":"start","run":"bake"}
+{"type":"job","name":"atlas/sprites","kind":"atlas","state":"fresh","inputs":[{"path":"../secret.png","role":"image"}]}
+{"type":"job","name":"atlas/sprites","kind":"atlas","state":"fresh","inputs":[{"path":"sprites/a.png","role":"texture"}]}
+{"type":"skipped","path":"C:/Windows/notes.txt","reason":"no pipeline cooks it yet"}
+{"type":"skipped","path":"notes\\a.txt","reason":"no pipeline cooks it yet","extra":1}
+{"type":"failed","path":"sprites/","message":"wrong"}
+{"type":"warning"}
+{"type":"end","ok":"yes"}
+["type","end"]
+{"type":"end","ok":true,"type":"end"}

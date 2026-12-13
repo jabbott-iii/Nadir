@@ -8,7 +8,8 @@ layout of Cargobay, the user's own integrated development environment
 (IDE), with none of Cargobay's code (ADR-0097). It draws nadir-debug's
 immediate-mode UI itself, in a release build, so a shipped game still has
 no nadir-debug (ADR-0108). Today it is its shell (M12.1); its pages fill in
-from M12.2.
+from M12.9, which runs the cook as a process and reads its report
+(M12.8, ADR-0109).
 
 ## Why the studio drives the debug UI itself
 

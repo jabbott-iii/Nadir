@@ -16,6 +16,8 @@
 //! it refuses.
 
 mod aseprite;
+mod check;
+mod cli;
 mod common;
 mod data;
 mod fonts;

@@ -12,52 +12,40 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `cargo xtask cook --watch [--force]` (ADR-0042): cooks `assets/` into
-//! `target/cooked/` again whenever a file in it changes, for a game that
-//! reloads what changed.
+//! `nadir-cook --watch` (ADR-0042, ADR-0109): cooks the source folder
+//! again whenever a file in it changes, for a game that reloads what
+//! changed. Before M12.8 this was `cargo xtask cook --watch`, which ran
+//! the cook's executable for each cook; now the cook watches by itself,
+//! and cooks in its own process.
 //!
-//! 1. Builds `nadir-cook` in release once, and runs that executable for
-//!    every cook, so that no cook waits on cargo. A change to the cook's
-//!    own code needs the watch started again.
-//! 2. Cooks, with `--force` if asked: the first cook alone is forced.
-//! 3. Every [`INTERVAL`], looks at what the cook's walk sees below
-//!    `assets/`: files, folders and links, which are not followed, with
-//!    names starting with `.` left out. A file or a link is known by its
-//!    time of change and its length, compared for equality, since a time
-//!    can go back (a checkout, a copy that keeps times). Something that
-//!    cannot be read is marked so, and the next look tells; only
-//!    `assets/` itself must be read.
-//! 4. Once something changed since the last cook, and nothing more by the
-//!    next look, cooks again, and says how long it took and how long since
-//!    the change was seen. A cook that fails is printed, and the watch goes
-//!    on: the next change cooks again.
+//! 1. Looks at what the cook's walk sees below the source folder, then
+//!    cooks: with `--force` if asked, which forces the first cook alone.
+//! 2. Every [`INTERVAL`], looks again: at files, folders and links, which
+//!    are not followed, with names starting with `.` left out. A file or a
+//!    link is known by its time of change and its length, compared for
+//!    equality, since a time can go back (a checkout, a copy that keeps
+//!    times). Something that cannot be read is marked so, and the next
+//!    look tells; only the source folder itself must be read.
+//! 3. Once something changed since the last cook, and nothing more by the
+//!    next look, cooks again. A cook that fails does not stop the watch:
+//!    the next change cooks again.
 //!
-//! It runs until stopped, with Ctrl+C. That leaves no output half written:
-//! the cook writes each through a file it then renames.
+//! It runs until stopped, with Ctrl+C, or until the source folder cannot
+//! be read or what it prints cannot be written. Stopping leaves no output
+//! half written: the cook writes each through a file it then renames.
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::error::Error;
-use crate::{cargo, site};
+use nadir_cook::CookError;
 
 /// How often the source folder is looked at.
 pub(crate) const INTERVAL: Duration = Duration::from_millis(100);
-
-/// The cargo arguments that build the cook.
-const BUILD: &[&str] = &[
-    "build",
-    "--release",
-    "--package",
-    "nadir-cook",
-    "--message-format",
-    "json-render-diagnostics",
-];
 
 /// What a path below the folder watched is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,80 +72,39 @@ type Stamp = (Kind, Option<SystemTime>, u64);
 /// What is below a folder, by path.
 pub(crate) type Snapshot = BTreeMap<PathBuf, Stamp>;
 
-/// Runs `cargo xtask cook --watch` on the workspace at `root`, until
-/// stopped ([module docs](self)).
+/// Why a watch stopped.
+#[derive(Debug)]
+pub(crate) enum Stop {
+    /// The source folder could not be read.
+    Look(CookError),
+    /// What a cook printed could not be written.
+    Write(io::Error),
+}
+
+/// Watches `source`, calling `cook` for each cook, until stopped
+/// ([module docs](self)). `cook` gets when the change it cooks was first
+/// seen: `None` for the first cook, which no change started.
 ///
 /// # Errors
 ///
-/// The cook cannot be built or run, or `assets/` cannot be read. A cook
-/// that runs and fails is not an error.
-pub(crate) fn command(force: bool, root: &Path, out: &mut dyn Write) -> Result<bool, Error> {
-    let source = root.join("assets");
-    say(out, "cook --watch: building nadir-cook in release")?;
-    let messages = cargo::capture(root, BUILD)?;
-    let cook =
-        site::executable(&messages, "nadir-cook").ok_or_else(|| Error::UnexpectedOutput {
-            command: cargo::display(BUILD),
-            detail: "no executable named `nadir-cook` among the artifacts".to_string(),
-        })?;
+/// [`Stop::Look`] when `source` cannot be read, and [`Stop::Write`] when
+/// `cook` fails, which it does only when it cannot write what it says. A
+/// cook that fails is not an error.
+pub(crate) fn run(
+    source: &Path,
+    mut cook: impl FnMut(Option<Instant>) -> io::Result<()>,
+) -> Result<Infallible, Stop> {
     // What the first cook sees is taken before it runs, so that a change
     // made while it runs cooks again.
-    let mut watch = Watch::new(snapshot(&source)?);
-    cook_once(&cook, root, force, None, out)?;
-    say(
-        out,
-        &format!(
-            "cook --watch: watching {} every {} ms; Ctrl+C stops",
-            source.display(),
-            INTERVAL.as_millis()
-        ),
-    )?;
+    let mut watch = Watch::new(snapshot(source).map_err(Stop::Look)?);
+    cook(None).map_err(Stop::Write)?;
     loop {
         thread::sleep(INTERVAL);
-        if let Some(seen) = watch.poll(snapshot(&source)?, Instant::now()) {
-            cook_once(&cook, root, false, Some(seen), out)?;
+        let files = snapshot(source).map_err(Stop::Look)?;
+        if let Some(seen) = watch.poll(files, Instant::now()) {
+            cook(Some(seen)).map_err(Stop::Write)?;
         }
     }
-}
-
-/// Runs the executable `cook` on the workspace's `assets/` and
-/// `target/cooked/`, which prints to the terminal, then says how it went,
-/// with how long since the change it cooks was `seen`.
-fn cook_once(
-    cook: &Path,
-    root: &Path,
-    force: bool,
-    seen: Option<Instant>,
-    out: &mut dyn Write,
-) -> Result<(), Error> {
-    let mut command = Command::new(cook);
-    command.current_dir(root);
-    if force {
-        command.arg("--force");
-    }
-    command.args(["assets", "target/cooked"]);
-    let started = Instant::now();
-    let result = site::run(&mut command);
-    let took = started.elapsed().as_secs_f64();
-    let line = match (result, seen) {
-        (Ok(()), None) => format!("cook --watch: cooked in {took:.2} s"),
-        (Ok(()), Some(seen)) => format!(
-            "cook --watch: cooked in {took:.2} s, {:.2} s after the change was seen",
-            seen.elapsed().as_secs_f64()
-        ),
-        (Err(error @ Error::CommandFailed { .. }), _) => {
-            format!("cook --watch: {error}; watching still")
-        }
-        (Err(error), _) => return Err(error),
-    };
-    say(out, &line)
-}
-
-/// Writes `line` to `out` at once, before a cook prints to the terminal.
-fn say(out: &mut dyn Write, line: &str) -> Result<(), Error> {
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(Error::Output)
 }
 
 /// What the cook's walk sees below `folder`: files, folders, and links,
@@ -168,14 +115,20 @@ fn say(out: &mut dyn Write, line: &str) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// `folder` itself cannot be read.
-pub(crate) fn snapshot(folder: &Path) -> Result<Snapshot, Error> {
+/// [`CookError::Io`] when `folder` itself cannot be read.
+pub(crate) fn snapshot(folder: &Path) -> Result<Snapshot, CookError> {
     let mut seen = Snapshot::new();
     let mut folders = vec![folder.to_path_buf()];
     while let Some(dir) = folders.pop() {
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
-            Err(source) if dir == folder => return Err(Error::Read { path: dir, source }),
+            Err(error) if dir == folder => {
+                return Err(CookError::Io {
+                    path: dir,
+                    action: "read",
+                    kind: error.kind(),
+                });
+            }
             Err(error) => {
                 unread(&mut seen, dir, &error);
                 continue;
@@ -324,7 +277,7 @@ mod tests {
 
     #[test]
     fn a_look_sees_what_the_cook_s_walk_sees() {
-        let dir = std::env::temp_dir().join(format!("nadir-xtask-watch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nadir-cook-watch-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sprites")).unwrap();
         fs::create_dir_all(dir.join(".git")).unwrap();
@@ -394,10 +347,15 @@ mod tests {
         assert_eq!(snapshot(&dir).unwrap(), second);
 
         // A folder that is not there cannot be watched.
-        assert!(matches!(
-            snapshot(&dir.join("none")),
-            Err(Error::Read { .. })
-        ));
+        let none = dir.join("none");
+        assert_eq!(
+            snapshot(&none),
+            Err(CookError::Io {
+                path: none.clone(),
+                action: "read",
+                kind: ErrorKind::NotFound,
+            })
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

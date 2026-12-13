@@ -3618,6 +3618,10 @@ by the batched sprite renderer.
     polling times of change would reload a whole group for one sprite, and
     the level for a prefab edit that leaves it the same; and an atlas job
     writes `atlas/<group>.kbj` before the pages it names.
+  - Note (2026-12-13, from M12.8, ADR-0109): the watch moved into the
+    cook, `nadir-cook --watch` (`tools/cook/src/watch.rs`), which cooks in
+    its own process on each change; `cargo xtask cook --watch` runs it,
+    and `xtask/src/watch.rs` is gone.
   - Depends: M5.14
   - Do:
     - ADR-0042; this split in the roadmap and in `docs/features.jsonc`;
@@ -7414,25 +7418,110 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
   - Verify: `cargo xtask ci`; `cargo xtask golden`; `cargo run -p
     nadir-studio`, looked at (manual)
 
-- [ ] **M12.2 — studio: projects and assets**
-  - Depends: M12.1
+- [x] **M12.8 — codec, cook and xtask: the cook's report, `--check` and `--watch`**
+  - Note: built as ADR-0109 describes. nadir-codec's `cook_report`,
+    version 1: seven records (`report`, `start`, `job`, `skipped`,
+    `warning`, `failed`, `end`), four kinds, four states and 14 roles, a
+    line of at most 16 MiB, and paths that `cook_report::is_path` takes.
+    nadir-cook: `check`; `JobState` (fresh, cooked, stale);
+    `JobReport::kind` and `inputs`; `CookError::file`; the command's
+    `--check`, `--report` and `--watch` (`tools/cook/src/main.rs`,
+    `records.rs`, and `watch.rs`, moved from `xtask/src/watch.rs` with its
+    two tests).
+  - Note: a job whose name, or a file it reads, is not a path the report
+    takes (a data file named `x..jsonc` makes the job `data/x.`) is a
+    warning in the report in place of its `job` line, and so is a file not
+    cooked whose name is not one, in place of its `skipped` line.
+  - Note: the watch cooks a file as it is when two looks in a row, 100 ms
+    apart, see it the same, so a save that stalls that long halfway is
+    cooked half written, which can fail, and cooked again once whole
+    (ADR-0042's design). The first run of the command's tests after a
+    build, under memory and disk pressure, hit it once, and a writer that
+    truncates, waits 0.5 s and writes reproduces it: a failed run, then a
+    good one. The tests replace a file by a rename, as many editors save.
+  - Note: verified on 2026-12-13 on Linux (x86_64, Mesa's llvmpipe):
+    `cargo test -p nadir-codec -p nadir-cook -p xtask --all-features`
+    passed; `cargo xtask fuzz-smoke --target cook_report` tried 1,317,679
+    inputs in 60 s, with no finding; `cargo xtask cook` cooked, and
+    `nadir-cook --check` then found all 19 of the sandbox's jobs up to
+    date; `cargo xtask cook --watch`, with `data/prefabs/gem.jsonc` edited
+    and put back, cooked the prefab and the field 0.12 s after the edit was
+    seen and 0.13 s after it was put back, and stopped on SIGINT, as with
+    Ctrl+C; `cargo xtask ci` passed. Planted bugs: the tests caught
+    16 of 16.
+  - Split from M12.2 on 2026-12-13, the user's choice (ADR-0109): the
+    cook's side of M12.2's job states, which the studio reads in M12.9. It
+    touches nadir-codec, nadir-cook and xtask; the user moved the studio's
+    Cook tab to M12.9 the same day, to keep it to three crates.
+  - Depends: M5.15
+  - Do:
+    - nadir-codec: `cook_report`, the report's format, version 1: a line
+      of JSON for each record (the report's version; a run's start; a
+      job's name, kind, state and source files with their roles; a file
+      not cooked; a warning; a failure's file and message; a run's end),
+      its writer, and its reader, which checks each line as untrusted
+      input; `docs/subsystems/assets-and-codecs.md`.
+    - nadir-cook: `check`, a run that writes nothing and says which jobs
+      are stale; `JobReport`'s state, kind and inputs; the options
+      `--report`, `--check` and `--watch`, which moves from xtask with its
+      tests; a failed cook in a report followed by a check, the job that
+      reads the failure's file marked failed.
+    - xtask: `cargo xtask cook --watch` runs `nadir-cook --watch`; the
+      fuzz target `cook_report`, with seeds, in CI's smoke and the nightly
+      workflow.
+  - Accept: a report of the sandbox's assets names every job with its
+    source files and their roles; a check writes nothing and says which
+    jobs are stale; a failed cook's report names the failure's file and
+    message, the job that reads it, and the other jobs' states; the
+    watch's report has a run for each change; every line the cook writes
+    reads back as the record written, and malformed lines are refused;
+    hand-made lines beside the tests, and a fuzz target.
+  - Verify: `cargo test -p nadir-codec -p nadir-cook -p xtask
+    --all-features`; `cargo xtask fuzz-smoke --target cook_report`;
+    `cargo xtask cook`; `cargo xtask cook --watch`, run with a source
+    edited and put back (manual); `cargo xtask ci`
+
+- [ ] **M12.9 — studio: a project, its cook and its assets**
+  - Split from M12.2 on 2026-12-13, the user's choice (ADR-0109): the
+    project, the cook's job states, the asset list, importing and broken
+    references; the user moved the Cook tab here from M12.8 the same day.
+  - Depends: M12.1, M12.8
   - Do:
     - Open a game's project: its `assets/`, its cooked output and its
       package, through a file browser of the studio's own (Linux has no
       native file dialog without a third-party library).
+    - Run `nadir-cook --watch --report` on the project as a child
+      process, read its report (`nadir_codec::cook_report`), and show each
+      job's state (up to date, stale, failed with its file and message)
+      in the Cook tab and the status bar; restart it for another project,
+      and stop it as the studio quits.
     - Assets by kind (sprites and Aseprite exports, tile sets, sounds,
-      music, fonts, prefabs, data files, LDtk projects), with previews: a
-      texture, a clip playing, a sound through the mixer, a prefab's fields
-      through reflection.
-    - Each cook job's state (up to date, stale, failed with its file and
-      message), from running `nadir-cook` and its `--watch` as processes.
+      music, fonts, prefabs, data files, LDtk projects), from the report's
+      jobs, their inputs' roles and the files not cooked.
     - Import a file into `assets/` under the cook's path rules (lowercase,
-      `/`, no `..`, no names that collide by case), and list broken
-      references: a prefab, level or data file naming an asset that does
-      not exist.
-  - Accept: the sandbox's project opens, every asset listed and
-    previewed; a cook failure shows its file and message; an imported PNG
-    is cooked into the atlas; a planted broken reference is listed.
+      `/`, no `..`, no names that collide by case).
+    - Broken references, by the engine's own fields: a prefab's `Sprite`
+      atlas and sprite, its `Animator` clip, and the prefab an LDtk entity
+      names, each checked against the cooked output.
+  - Accept: the sandbox's project opens, every asset listed by kind; a
+    cook failure shows its file and message; an imported PNG is cooked
+    into the atlas; a planted broken reference is listed.
+  - Verify: `cargo test -p nadir-studio`; `cargo run -p nadir-studio --
+    --project .` with the sandbox (manual)
+
+- [ ] **M12.2 — studio: previews of a project's assets**
+  - Note (2026-12-13, the user's choice, ADR-0109): split in three, as it
+    would have touched the studio, nadir-cook, nadir-codec, xtask,
+    nadir-debug and the facade. M12.8 takes the cook's report, `--check`
+    and `--watch`; M12.9 the project, the cook's job states, the asset
+    list, importing and broken references. This task keeps the previews,
+    under a new title (it was "studio: projects and assets"), and now
+    waits for both.
+  - Depends: M12.1, M12.8, M12.9
+  - Do:
+    - Previews of the assets M12.9 lists: a texture, a clip playing, a
+      sound through the mixer, a prefab's fields through reflection.
+  - Accept: every asset of the sandbox's project is previewed.
   - Verify: `cargo test -p nadir-studio`; `cargo run -p nadir-studio --
     --project .` with the sandbox (manual)
 

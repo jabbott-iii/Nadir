@@ -154,6 +154,31 @@ pub enum CookError {
 }
 
 impl CookError {
+    /// The file below the source folder that the error is about, as the
+    /// error names it (as found, or lowercased, as each variant's field
+    /// says): the first of two, when it names two. `None` for an error
+    /// about a folder, the output, or a file it names by its full path
+    /// ([`CookError::Io`], [`CookError::Overlap`],
+    /// [`CookError::OutputCollision`], [`CookError::Encode`]).
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            Self::BadPath { path, .. }
+            | Self::Link { path }
+            | Self::ImageAtRoot { path }
+            | Self::OrphanSidecar { path }
+            | Self::Config { path, .. }
+            | Self::Layout { path, .. }
+            | Self::Decode { path, .. }
+            | Self::Claimed { path, .. }
+            | Self::TooBig { path, .. } => Some(path),
+            Self::CaseCollision { first, .. } | Self::SpriteNameTaken { first, .. } => Some(first),
+            Self::Io { .. }
+            | Self::Overlap { .. }
+            | Self::OutputCollision { .. }
+            | Self::Encode { .. } => None,
+        }
+    }
+
     pub(crate) fn io(path: impl Into<PathBuf>, action: &'static str, error: &io::Error) -> Self {
         Self::Io {
             path: path.into(),

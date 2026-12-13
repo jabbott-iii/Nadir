@@ -1,0 +1,5 @@
+{ "version": 1, "cook": "a cook of another's", "type": "report", }
+{"run": "cook", /* members in any order */ "type": "start"}
+{"inputs": [{"role": "tileset", "path": "tiles/ground.png"}, {"role": "level", "path": "levels/field/Field.ldtkl"},], "state": "cooked", "kind": "levels", "name": "ldtk/levels/field", "type": "job"}
+{"type": "failed", "message": "could not read `assets`: permission denied", "path": null} // no file
+{"ok": false, "type": "end"}

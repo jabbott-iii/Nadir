@@ -204,7 +204,7 @@ fn sources(root: &Path, edit: impl FnOnce(&mut Value)) {
 
 /// The same project, saving its level apart: `levels/meadow.ldtk`, and the
 /// level in `levels/meadow/0000-Meadow.ldtkl`, with `edit` made to it.
-fn sources_apart(root: &Path, edit: impl FnOnce(&mut Value)) {
+pub(crate) fn sources_apart(root: &Path, edit: impl FnOnce(&mut Value)) {
     sources(root, |_| {});
     let mut project = parse(&project_text(MEADOW, true));
     *at(&mut project, "levels[0].layerInstances") = Value::Null;

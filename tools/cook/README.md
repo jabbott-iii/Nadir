@@ -22,7 +22,10 @@ The cook reads PNG images with their sidecars, Aseprite exports, BMFont
 fonts, WAV sounds with theirs, LDtk 1.5.3 projects and JSONC data, and
 keeps a cache so that the next cook does only what changed. It reads back
 each font file it writes with nadir-codec's reader (roadmap M7.7), which
-nadir-render's `Font` asset reads them with (M7.1).
+nadir-render's `Font` asset reads them with (M7.1). It can check which
+jobs a cook would cook without writing anything, cook again whenever a
+file changes, and write what it did as a report for another program
+(M12.8), which Nadir's studio will read (M12.9).
 
 ## Install
 
@@ -41,10 +44,14 @@ folder, `target/cooked`, which it makes if needed. Neither folder may hold
 the other.
 
 ```text
-Usage: nadir-cook [--force] SOURCE OUT
+Usage: nadir-cook [--force] [--check | --watch] [--report] SOURCE OUT
 
 Options:
   --force    Cook every job, whatever the cache in OUT says
+  --check    Say which jobs a cook would cook, and write nothing
+  --watch    Cook again whenever a file below SOURCE changes, until stopped
+  --report   Write the cook's report, a JSON object a line, in place of
+             lines for people
   --help     Show this
   --version  Show the version
 ```
@@ -66,6 +73,36 @@ files it did not cook with why, go to standard error.
 It exits with 0 when the cook is done, 1 when it failed, with the error on
 standard error, and 2 when the command line was not understood or an
 argument is not valid Unicode.
+
+- **`--check`** writes nothing, not even the output folder, and prints
+  each job as `stale` or `up to date`, as a cook would decide. It reads
+  every source file and makes the checks a cook makes before its jobs, so
+  it fails where those fail, but a file that only its job's cooking
+  refuses, such as a data file that is not JSON, leaves that job stale.
+  It exits with 0 whatever it finds stale.
+- **`--watch`** cooks, then looks below the source folder every 100 ms,
+  and cooks again once a change has held still for one look, printing
+  how long each cook took. A cook that fails is printed, and the watch
+  goes on. `--force` forces the first cook alone. It runs until stopped,
+  with Ctrl+C, which leaves no output half written. It does not go with
+  `--check`.
+- **`--report`** writes, on standard output and nothing on standard error,
+  the cook's report: one JSON object a line, in a format with a version,
+  which nadir-codec's `cook_report` reads and writes. A line names the
+  report's version, then each run, a cook or a check, gives its start,
+  each job with its state and the files it reads, the files not cooked,
+  the warnings, a failure, and its end; a watch writes a run for each
+  cook. A cook that fails is followed by a check, which gives the other
+  jobs' states, and the job that reads the failing file is `failed`:
+
+  ```text
+  {"type":"report","version":1,"cook":"nadir-cook 0.5.0"}
+  {"type":"start","run":"cook"}
+  {"type":"failed","path":"data/items.jsonc","message":"`data/items.jsonc`: JSON error at line 1, column 7: …"}
+  {"type":"job","name":"atlas/sprites","kind":"atlas","state":"fresh","inputs":[{"path":"sprites/rock.png","role":"image"}]}
+  {"type":"job","name":"data/items","kind":"data","state":"failed","inputs":[{"path":"data/items.jsonc","role":"data"}]}
+  {"type":"end","ok":false}
+  ```
 
 ## What it cooks
 
@@ -209,12 +246,12 @@ nadir-cook = "0.5"
 ```
 
 `nadir_cook::cook` does what the command does, and gives a report in
-place of printing one:
+place of printing one; `nadir_cook::check` does what `--check` does:
 
 ```rust,no_run
 use std::path::Path;
 
-use nadir_cook::{Options, cook};
+use nadir_cook::{JobState, Options, cook};
 
 fn main() -> Result<(), nadir_cook::CookError> {
     let options = Options {
@@ -224,7 +261,12 @@ fn main() -> Result<(), nadir_cook::CookError> {
     };
     let report = cook(Path::new("assets"), Path::new("target/cooked"), &options)?;
     for job in &report.jobs {
-        let done = if job.cooked { "cooked" } else { "up to date" };
+        let done = match job.state {
+            JobState::Cooked => "cooked",
+            JobState::Fresh => "up to date",
+            // Only `check`, which writes nothing, finds a job stale.
+            JobState::Stale => "stale",
+        };
         println!("{}: {done}", job.name);
     }
     for warning in &report.warnings {

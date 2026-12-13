@@ -43,7 +43,7 @@ const OPAQUE: [u8; 4] = [255, 255, 255, 255];
 /// The glyphs of [`FONT`], out of order as a generator may write them: a
 /// `B` on page 1, a space with no rectangle, an `A` whose 3 × 5 pixels sit
 /// a pixel in from its rectangle's corner, a `C` of clear pixels, and a `?`.
-const FONT: &str = r#"info face="Tiny" size=8 unicode=1 charset=""
+pub(crate) const FONT: &str = r#"info face="Tiny" size=8 unicode=1 charset=""
 common lineHeight=9 base=7 scaleW=32 scaleH=32 pages=2 packed=0 alphaChnl=0 redChnl=4 greenChnl=4 blueChnl=4
 page id=0 file="tiny_0.png"
 page id=1 file="Tiny_1.png"
@@ -59,7 +59,8 @@ kerning first=65 second=86 amount=-2
 kerning first=65 second=66 amount=1
 "#;
 
-fn tiny(source: &Path, font: &str) {
+/// The font `fonts/tiny.fnt`, as `font` says, and its two pages.
+pub(crate) fn tiny(source: &Path, font: &str) {
     write(source, "fonts/tiny.fnt", font);
     write(
         source,

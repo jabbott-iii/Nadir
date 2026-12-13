@@ -17,8 +17,9 @@
 //!
 //! It is the cook of [Nadir](https://github.com/jabbott-iii/Nadir). The
 //! `nadir-cook` command is its command-line interface,
-//! `nadir-cook [--force] SOURCE OUT`, and in Nadir's workspace
-//! `cargo xtask cook` runs that on `assets/` and `target/cooked/`. A game
+//! `nadir-cook [--force] [--check | --watch] [--report] SOURCE OUT`, and in
+//! Nadir's workspace `cargo xtask cook` runs that on `assets/` and
+//! `target/cooked/`. A game
 //! does not link this crate: it loads what the cook wrote, from the folder
 //! that `nadir_engine`'s `Config::assets` names. Embed the library to cook
 //! from a tool, an editor or a build step of your own.
@@ -64,9 +65,13 @@
 //! - [`cook`] takes the source folder, the output folder and the
 //!   [`Options`]: whether to [force](Options::force) every job, and the
 //!   [cooker](Options::cooker) that the cache records.
-//! - It gives a [`Report`]: each job, a [`JobReport`] with what it made
-//!   ([`Counts`]) when it was cooked; the files not cooked, with why; and
-//!   the warnings.
+//! - It gives a [`Report`]: each job, a [`JobReport`] with its kind, its
+//!   [state](JobState), the source files it reads, each with its role, and
+//!   what it made ([`Counts`]) when it was cooked; the files not cooked,
+//!   with why; and the warnings.
+//! - [`check`] takes the same, writes nothing, and gives the [`Report`] of
+//!   which jobs a [`cook`] would cook: each [`JobState::Fresh`] or
+//!   [`JobState::Stale`].
 //! - Or a [`CookError`], saying which file is wrong, or could not be read
 //!   or written.
 //!
@@ -79,7 +84,7 @@
 //! use std::fs;
 //!
 //! use nadir_codec::{Limits, json, kbj};
-//! use nadir_cook::{CookError, Counts, Options, cook};
+//! use nadir_cook::{CookError, Counts, JobState, Options, cook};
 //!
 //! let root = std::env::temp_dir().join(format!("nadir-cook-doc-{}", std::process::id()));
 //! # let _ = fs::remove_dir_all(&root);
@@ -102,7 +107,7 @@
 //!
 //! // Nothing changed, so nothing is cooked.
 //! let again = cook(&source, &out, &options)?;
-//! assert!(!again.jobs[0].cooked);
+//! assert_eq!(again.jobs[0].state, JobState::Fresh);
 //!
 //! // The output folder may not be in the source folder.
 //! let error = cook(&source, &source.join("cooked"), &options).unwrap_err();
@@ -169,6 +174,7 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use nadir_assets::AssetPath;
+use nadir_codec::cook_report::{Input, Kind, Role};
 use nadir_codec::ldtk::{self, ImageExport};
 use nadir_codec::{Limits, aseprite, bmfont, json, kbj, png, prefab};
 use nadir_core::hash::fnv1a64;
@@ -226,19 +232,37 @@ pub struct Options {
     pub cooker: String,
 }
 
-/// What a job did.
+/// What a job did, or, in a [`check`], would do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobReport {
     /// Its name: `atlas/<group>` for an atlas group, `audio/<path>` for a
     /// sound, `data/<path>` for a data file, `ldtk/<path>` for an LDtk
     /// project (each without its extension).
     pub name: String,
-    /// Whether it was cooked; otherwise its files were up to date.
-    pub cooked: bool,
-    /// How many files it wrote, or left as they were.
+    /// What it makes.
+    pub kind: Kind,
+    /// How the run left it.
+    pub state: JobState,
+    /// How many files it wrote, or left as they were; none when it is
+    /// stale.
     pub files: usize,
     /// What it made, when it was cooked.
     pub counts: Option<Counts>,
+    /// The source files it reads, each as found, with what it reads it
+    /// as, in the order of their asset paths.
+    pub inputs: Vec<Input>,
+}
+
+/// How a run left a job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JobState {
+    /// Up to date: the cache says the same cooker cooked the same source
+    /// files into the outputs still there, so they were left as they were.
+    Fresh,
+    /// Cooked by a [`cook`].
+    Cooked,
+    /// Not up to date, and found so by a [`check`], which cooks nothing.
+    Stale,
 }
 
 /// What a cooked job made.
@@ -302,6 +326,43 @@ pub struct Report {
 struct Read {
     bytes: Vec<u8>,
     hash: u64,
+}
+
+/// The source files a job reads: each by its asset path, with its hash,
+/// which the cache keeps, and as the report names it.
+#[derive(Default)]
+struct Inputs(BTreeMap<String, (u64, Input)>);
+
+impl Inputs {
+    /// Adds `file`, of `hash`, which the job reads as `role`.
+    fn add(&mut self, file: &Source, hash: u64, role: Role) {
+        let input = Input {
+            path: file.found.clone(),
+            role,
+        };
+        self.0.insert(file.path.clone(), (hash, input));
+    }
+
+    /// Each file's asset path and hash, in path order, as the cache keeps
+    /// them.
+    fn hashes(&self) -> Hashes {
+        self.0
+            .iter()
+            .map(|(path, &(hash, _))| (path.clone(), hash))
+            .collect()
+    }
+
+    /// Each file as the report names it, in the order of the asset paths.
+    fn report(&self) -> Vec<Input> {
+        self.0.values().map(|(_, input)| input.clone()).collect()
+    }
+}
+
+/// Whether a run cooks, or only checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Cook,
+    Check,
 }
 
 /// The most bytes the cook reads of a file: as many as a WAV's samples may
@@ -457,8 +518,8 @@ struct ProjectFile<'p> {
     /// Their images' bytes, by path, each read once for its hash and its
     /// size, however many tile sets take it.
     pngs: BTreeMap<String, Vec<u8>>,
-    /// Every file its job reads, with its hash, by path.
-    inputs: Hashes,
+    /// Every file its job reads.
+    inputs: Inputs,
 }
 
 /// A tile set that a project's levels draw, and its image.
@@ -552,6 +613,31 @@ enum Made<'p> {
 /// next cook writes anew. Two paths of one hash in the pack are a
 /// [`CookError::OutputCollision`].
 pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, CookError> {
+    run(source, out, options, Mode::Cook)
+}
+
+/// Checks which jobs a [`cook`] of the files below `source` into `out`
+/// would cook, and writes nothing: each job of the [`Report`] is
+/// [`JobState::Fresh`], when the cook would leave it as it is, or
+/// [`JobState::Stale`]. With [`Options::force`], every job is stale. It
+/// reads every source file, and each fresh job's outputs, as a cook does,
+/// and runs the same checks of what they say before the jobs, but cooks
+/// nothing: so a file that only its job's cooking refuses, such as a data
+/// file that is not JSON, makes its job stale, not an error.
+///
+/// An output folder that is not there makes every job stale, and is not
+/// made.
+///
+/// # Errors
+///
+/// A [`CookError`], as [`cook`] gives it before it cooks the jobs.
+pub fn check(source: &Path, out: &Path, options: &Options) -> Result<Report, CookError> {
+    run(source, out, options, Mode::Check)
+}
+
+/// Cooks, or checks, the files below `source` into `out`, as [`cook`] and
+/// [`check`] say.
+fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Report, CookError> {
     let source = fs::canonicalize(source).map_err(|error| CookError::io(source, "open", &error))?;
     let resolved = resolve(out)?;
     if resolved.starts_with(&source) || source.starts_with(&resolved) {
@@ -781,13 +867,28 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     projects.sort_by(|a, b| stem(&a.file.path).cmp(stem(&b.file.path)));
     let prefab_names: BTreeSet<String> = prefabs.keys().cloned().collect();
 
-    fs::create_dir_all(&resolved).map_err(|error| CookError::io(&resolved, "create", &error))?;
-    let out =
-        fs::canonicalize(&resolved).map_err(|error| CookError::io(&resolved, "open", &error))?;
+    let out = match mode {
+        Mode::Cook => {
+            fs::create_dir_all(&resolved)
+                .map_err(|error| CookError::io(&resolved, "create", &error))?;
+            fs::canonicalize(&resolved).map_err(|error| CookError::io(&resolved, "open", &error))?
+        }
+        // An output folder that is not there holds no cache, and is not
+        // made: every job is stale.
+        Mode::Check => match fs::canonicalize(&resolved) {
+            Ok(out) => out,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => resolved.clone(),
+            Err(error) => return Err(CookError::io(&resolved, "open", &error)),
+        },
+    };
     let previous = match read_output(&out, CACHE) {
         Ok(bytes) => Cache::read(&bytes).unwrap_or_else(|why| {
+            let then = match mode {
+                Mode::Cook => "every job is cooked again",
+                Mode::Check => "every job is stale",
+            };
             report.warnings.push(format!(
-                "the cache `{CACHE}` cannot be used, so every job is cooked again: {why}"
+                "the cache `{CACHE}` cannot be used, so {then}: {why}"
             ));
             Cache::default()
         }),
@@ -805,46 +906,64 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
         // Each file is read once: its hash and what is cooked come from the
         // same bytes. The PNGs: its images, its exports' sheets and its
         // fonts' pages, each taken by one at most.
-        let mut inputs: Hashes = Vec::new();
+        let mut inputs = Inputs::default();
         let mut pngs: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
         let read_pngs = group
             .images
             .iter()
-            .map(|&(image, _)| image)
-            .chain(group.exports.iter().map(|&index| exports[index].sheet))
+            .map(|&(image, _)| (image, Role::Image))
+            .chain(
+                group
+                    .exports
+                    .iter()
+                    .map(|&index| (exports[index].sheet, Role::Sheet)),
+            )
             .chain(
                 group
                     .fonts
                     .iter()
-                    .flat_map(|&index| fonts[index].pages.iter().copied()),
+                    .flat_map(|&index| fonts[index].pages.iter().map(|&page| (page, Role::Page))),
             );
-        for image in read_pngs {
+        for (image, role) in read_pngs {
             let bytes = read(&source, &image.found)?;
-            inputs.push((image.path.clone(), fnv1a64(&bytes)));
+            inputs.add(image, fnv1a64(&bytes), role);
             pngs.insert(&image.path, bytes);
         }
         // The files read before: sidecars, exports, fonts, settings.
         let others = group
             .images
             .iter()
-            .filter_map(|&(_, sidecar)| sidecar)
+            .filter_map(|&(_, sidecar)| Some((sidecar?, Role::Sidecar)))
             .chain(group.exports.iter().flat_map(|&index| {
-                std::iter::once(exports[index].file).chain(exports[index].sidecar)
+                let export = &exports[index];
+                std::iter::once((export.file, Role::Export))
+                    .chain(export.sidecar.map(|sidecar| (sidecar, Role::Sidecar)))
             }))
-            .chain(group.fonts.iter().map(|&index| fonts[index].file))
-            .chain(&group.configs);
-        for file in others {
-            inputs.push((file.path.clone(), reads[&file.path].hash));
+            .chain(
+                group
+                    .fonts
+                    .iter()
+                    .map(|&index| (fonts[index].file, Role::Font)),
+            )
+            .chain(group.configs.iter().map(|config| (config, Role::Group)));
+        for (file, role) in others {
+            inputs.add(file, reads[&file.path].hash, role);
         }
-        inputs.sort();
-        if let Some(kept) = kept(&previous, &job, &inputs, &out, fresh) {
+        let hashes = inputs.hashes();
+        if let Some(kept) = kept(&previous, &job, &hashes, &out, fresh) {
             report.jobs.push(JobReport {
                 name: job.clone(),
-                cooked: false,
+                kind: Kind::Atlas,
+                state: JobState::Fresh,
                 files: kept.outputs.len(),
                 counts: None,
+                inputs: inputs.report(),
             });
             cache.jobs.insert(job, kept.clone());
+            continue;
+        }
+        if mode == Mode::Check {
+            report.jobs.push(stale(job, Kind::Atlas, &inputs));
             continue;
         }
 
@@ -898,7 +1017,8 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
             .collect();
         report.jobs.push(JobReport {
             name: job.clone(),
-            cooked: true,
+            kind: Kind::Atlas,
+            state: JobState::Cooked,
             files: outputs.len(),
             counts: Some(Counts::Atlas {
                 sprites: cooked.sprites,
@@ -906,8 +1026,15 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
                 clips: cooked.clips,
                 fonts: cooked.fonts,
             }),
+            inputs: inputs.report(),
         });
-        cache.jobs.insert(job, Job { inputs, outputs });
+        cache.jobs.insert(
+            job,
+            Job {
+                inputs: hashes,
+                outputs,
+            },
+        );
     }
 
     // Each sound: a WAV below `audio/`, written as PCM16 or QOA at its path.
@@ -920,24 +1047,36 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     {
         let output = sound::output(&job, settings.encoding);
         let bytes = read(&source, &file.found)?;
-        let mut inputs = vec![(file.path.clone(), fnv1a64(&bytes))];
+        let mut inputs = Inputs::default();
+        let role = if sound::is_music(&file.path, settings.encoding) {
+            Role::Music
+        } else {
+            Role::Sound
+        };
+        inputs.add(file, fnv1a64(&bytes), role);
         if let Some(sidecar) = sidecar {
             // Read with the sidecars, before the jobs.
             let hash = reads
                 .get(&sidecar.path)
                 .expect("a sound's sidecar is read before the jobs")
                 .hash;
-            inputs.push((sidecar.path.clone(), hash));
+            inputs.add(sidecar, hash, Role::Sidecar);
         }
-        inputs.sort();
-        if let Some(kept) = kept(&previous, &job, &inputs, &out, fresh) {
+        let hashes = inputs.hashes();
+        if let Some(kept) = kept(&previous, &job, &hashes, &out, fresh) {
             report.jobs.push(JobReport {
                 name: job.clone(),
-                cooked: false,
+                kind: Kind::Sound,
+                state: JobState::Fresh,
                 files: kept.outputs.len(),
                 counts: None,
+                inputs: inputs.report(),
             });
             cache.jobs.insert(job, kept.clone());
+            continue;
+        }
+        if mode == Mode::Check {
+            report.jobs.push(stale(job, Kind::Sound, &inputs));
             continue;
         }
         let cooked = sound::cook(&file.path, &file.found, &bytes, &settings, &output)?;
@@ -946,18 +1085,20 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
         report.warnings.extend(cooked.warnings);
         report.jobs.push(JobReport {
             name: job.clone(),
-            cooked: true,
+            kind: Kind::Sound,
+            state: JobState::Cooked,
             files: 1,
             counts: Some(Counts::Sound {
                 encoding: settings.encoding,
                 frames: cooked.frames,
                 sample_rate: settings.rate,
             }),
+            inputs: inputs.report(),
         });
         cache.jobs.insert(
             job,
             Job {
-                inputs,
+                inputs: hashes,
                 outputs: vec![(output, fnv1a64(&cooked.file))],
             },
         );
@@ -967,15 +1108,28 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     for (job, file) in data {
         let output = format!("{job}.kbj");
         let bytes = read(&source, &file.found)?;
-        let inputs = vec![(file.path.clone(), fnv1a64(&bytes))];
-        if let Some(kept) = kept(&previous, &job, &inputs, &out, fresh) {
+        let mut inputs = Inputs::default();
+        let role = if prefab_name(&file.path).is_some() {
+            Role::Prefab
+        } else {
+            Role::Data
+        };
+        inputs.add(file, fnv1a64(&bytes), role);
+        let hashes = inputs.hashes();
+        if let Some(kept) = kept(&previous, &job, &hashes, &out, fresh) {
             report.jobs.push(JobReport {
                 name: job.clone(),
-                cooked: false,
+                kind: Kind::Data,
+                state: JobState::Fresh,
                 files: kept.outputs.len(),
                 counts: None,
+                inputs: inputs.report(),
             });
             cache.jobs.insert(job, kept.clone());
+            continue;
+        }
+        if mode == Mode::Check {
+            report.jobs.push(stale(job, Kind::Data, &inputs));
             continue;
         }
         let value = json::parse(utf8(&bytes, file)?, Limits::default()).map_err(|error| {
@@ -1007,14 +1161,16 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
         write(&out, &output, &encoded)?;
         report.jobs.push(JobReport {
             name: job.clone(),
-            cooked: true,
+            kind: Kind::Data,
+            state: JobState::Cooked,
             files: 1,
             counts: Some(Counts::Data),
+            inputs: inputs.report(),
         });
         cache.jobs.insert(
             job,
             Job {
-                inputs,
+                inputs: hashes,
                 outputs: vec![(output, fnv1a64(&encoded))],
             },
         );
@@ -1023,14 +1179,21 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
     // Each LDtk project: its levels, each written as a level file.
     for project in &projects {
         let job = format!("{LDTK}/{}", stem(&project.file.path));
-        if let Some(kept) = kept(&previous, &job, &project.inputs, &out, fresh) {
+        let hashes = project.inputs.hashes();
+        if let Some(kept) = kept(&previous, &job, &hashes, &out, fresh) {
             report.jobs.push(JobReport {
                 name: job.clone(),
-                cooked: false,
+                kind: Kind::Levels,
+                state: JobState::Fresh,
                 files: kept.outputs.len(),
                 counts: None,
+                inputs: project.inputs.report(),
             });
             cache.jobs.insert(job, kept.clone());
+            continue;
+        }
+        if mode == Mode::Check {
+            report.jobs.push(stale(job, Kind::Levels, &project.inputs));
             continue;
         }
         let mut sizes: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
@@ -1063,20 +1226,25 @@ pub fn cook(source: &Path, out: &Path, options: &Options) -> Result<Report, Cook
         }
         report.jobs.push(JobReport {
             name: job.clone(),
-            cooked: true,
+            kind: Kind::Levels,
+            state: JobState::Cooked,
             files: outputs.len(),
             counts: Some(Counts::Levels {
                 levels: cooked.files.len(),
                 entities: cooked.entities,
             }),
+            inputs: project.inputs.report(),
         });
         cache.jobs.insert(
             job,
             Job {
-                inputs: project.inputs.clone(),
+                inputs: hashes,
                 outputs,
             },
         );
+    }
+    if mode == Mode::Check {
+        return Ok(report);
     }
 
     let written: BTreeSet<String> = cache
@@ -1124,6 +1292,18 @@ fn kept<'c>(
                 read_output(out, path).is_ok_and(|bytes| fnv1a64(&bytes) == *hash)
             })
     })
+}
+
+/// The report of the job `name`, of `kind`, which a check found stale.
+fn stale(name: String, kind: Kind, inputs: &Inputs) -> JobReport {
+    JobReport {
+        name,
+        kind,
+        state: JobState::Stale,
+        files: 0,
+        counts: None,
+        inputs: inputs.report(),
+    }
 }
 
 /// The files of the atlas group `group`'s job in the order they are
@@ -1298,8 +1478,8 @@ fn projects<'p>(
                 ));
             }
         }
-        let mut inputs: BTreeMap<String, u64> = BTreeMap::new();
-        inputs.insert(file.path.clone(), reads[&file.path].hash);
+        let mut inputs = Inputs::default();
+        inputs.add(file, reads[&file.path].hash, Role::Project);
 
         // The project's definitions indexed once, for all its level files.
         let reader = ldtk::LevelReader::new(&project);
@@ -1362,7 +1542,7 @@ fn projects<'p>(
                         return Err(fault(level_file, "", reason));
                     }
                     let read = take(found.source, reads, level_file)?;
-                    inputs.insert(level_file.path.clone(), read.hash);
+                    inputs.add(level_file, read.hash, Role::Level);
                     let level = reader
                         .parse(utf8(&read.bytes, level_file)?, Limits::default())
                         .map_err(|error| CookError::Decode {
@@ -1470,11 +1650,15 @@ fn projects<'p>(
                 .unwrap_or_else(|| here.to_string());
             if !pngs.contains_key(&image.path) {
                 let png = read(found.source, &image.found)?;
-                inputs.insert(image.path.clone(), fnv1a64(&png));
+                inputs.add(image, fnv1a64(&png), Role::Tileset);
                 pngs.insert(image.path.clone(), png);
             }
-            for file in sidecar.iter().chain(found.configs.get(here)) {
-                inputs.insert(file.path.clone(), reads[&file.path].hash);
+            let settings = sidecar
+                .iter()
+                .map(|sidecar| (sidecar, Role::Sidecar))
+                .chain(found.configs.get(here).map(|config| (config, Role::Group)));
+            for (file, role) in settings {
+                inputs.add(file, reads[&file.path].hash, role);
             }
             images.push(TileImage {
                 uid,
@@ -1497,7 +1681,7 @@ fn projects<'p>(
         for name in &spawned {
             if let Some(prefab) = found.prefabs.get(name) {
                 let hash = take(found.source, reads, prefab)?.hash;
-                inputs.insert(prefab.path.clone(), hash);
+                inputs.add(prefab, hash, Role::Prefab);
             }
         }
 
@@ -1507,7 +1691,7 @@ fn projects<'p>(
             levels,
             images,
             pngs,
-            inputs: inputs.into_iter().collect(),
+            inputs,
         });
     }
     for level_file in &plan.ldtk_levels {

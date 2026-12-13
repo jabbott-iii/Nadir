@@ -16,7 +16,7 @@
 //! WAV, the sound file (KPCM) and a resampler, KLZ block compression,
 //! JSON(C), binary JSON (KBJ), BMFont, Aseprite's sprite sheet data, LDtk's
 //! projects, the cook's atlas, font, level and prefab files, the pack
-//! file, the save file, and the settings file.
+//! file, the save file, the settings file, and the cook's report.
 //!
 //! # Where it fits
 //!
@@ -85,6 +85,16 @@
 //! | [`bmfont`] | BMFont fonts in the text format | [`bmfont::parse`] |
 //! | [`ldtk`] | LDtk 1.5.3 projects (`.ldtk`) and level files (`.ldtkl`) | [`ldtk::parse_project`], [`ldtk::parse_level`] |
 //! | [`wav`] | WAV sounds: PCM of 16 and 24 bits, float of 32, mono or stereo, to `f32` samples | [`wav::decode`] |
+//!
+//! Between Nadir's own tools:
+//!
+//! | Module | What it reads | Functions |
+//! | :- | :- | :- |
+//! | [`cook_report`] | The cook's report, the lines `nadir-cook --report` writes: each run's jobs, with their state and source files, the files not cooked, the warnings and a failure | [`cook_report::read`], [`cook_report::write`] |
+//!
+//! The cook writes its report (roadmap M12.8), and the studio will read it
+//! from another process, which is why the reader checks each line as
+//! untrusted input (M12.9).
 //!
 //! [`json`] reads JSON (RFC 8259) with the JSONC extensions, `//` and
 //! `/* */` comments and trailing commas, into a [`json::Value`]
@@ -233,6 +243,7 @@ pub mod adler32;
 pub mod aseprite;
 pub mod atlas;
 pub mod bmfont;
+pub mod cook_report;
 mod error;
 pub mod font;
 pub mod inflate;

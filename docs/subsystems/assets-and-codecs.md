@@ -1241,6 +1241,83 @@ read and written over itself is the same text.
   it keeps without knowing, and is written again as the same text. A run
   of 120 s with the default seed tried 18,760,640 inputs (M9.3).
 
+### The cook's report (documented, tested)
+
+`nadir_codec::cook_report` is the format that `nadir-cook --report` writes
+in place of its lines for people, and that the studio will read to show
+each cook job's state (M12.9). Built in M12.8 as described here
+(ADR-0109). It is one JSON object a line (a format often called JSON
+Lines): the cook writes each line when it has something to say, and a
+reader can act on each line as it comes, which a watching cook needs.
+`write(&record)` makes a line, and `read(line, limits)` checks one and
+reads it back.
+
+```text
+{"type":"report","version":1,"cook":"nadir-cook 0.5.0"}
+{"type":"start","run":"cook"}
+{"type":"failed","path":"data/prefabs/Gem.jsonc","message":"`data/prefabs/gem.jsonc`: JSON error at line 4, column 3: …"}
+{"type":"job","name":"atlas/sprites","kind":"atlas","state":"fresh","inputs":[{"path":"sprites/Gem.png","role":"image"}]}
+{"type":"job","name":"data/prefabs/gem","kind":"data","state":"failed","inputs":[{"path":"data/prefabs/Gem.jsonc","role":"prefab"}]}
+{"type":"skipped","path":"Read Me.txt","reason":"no pipeline cooks it yet"}
+{"type":"end","ok":false}
+```
+
+- **The records:** one `report` line first, with the format's `version`
+  (1) and the `cook` that wrote it. Then each run, a cook or a check, is
+  a `start` (`run`: `cook` or `check`), at most one `failed` (`path`, a
+  path or `null`, and `message`), its jobs, the files it did not cook
+  (`skipped`: `path` and `reason`), its warnings (`warning`: `message`),
+  and an `end` (`ok`: whether it succeeded). A watching cook writes a run
+  for each change, under the one `report` line.
+- **A job** is its `name` (`atlas/<group>`, `audio/<path>`,
+  `data/<path>`, `ldtk/<path>`), its `kind` (`atlas`, `sound`, `data`,
+  `levels`), its `state` (`fresh`: up to date; `cooked`; `stale`: a check
+  found it not up to date; `failed`: it reads the file the run failed
+  on), and its `inputs`: each source file it reads, as found, with its
+  `role`: `image`, `sheet` (an Aseprite export's), `export`, `font`,
+  `page` (a font's), `sidecar`, `group` (a folder's `atlas.jsonc`),
+  `sound`, `music`, `data`, `prefab`, `project`, `level` (an LDtk level
+  file) or `tileset`.
+- **Paths:** each `path`, and each job's name, is below the cook's source
+  folder, with `/` between its parts, none of them empty or ending in `.`
+  or a space (which Windows drops, so `.. ` would be `..`), and none
+  holding a `\`, a `:` or a control character (`cook_report::is_path`).
+  Joined to the source folder, such a path stays inside it on every
+  system. Asset paths are all such paths; a file the cook does not cook
+  may have any name, and one the report cannot hold is given as a
+  `warning` in place of its `skipped` line.
+- **The writer** writes compact JSON, `type` first and the members in the
+  order above, so the same record always gives the same line. It refuses
+  what the reader would refuse: a version of 0 or newer than its own, and
+  a path that `is_path` refuses.
+- **The reader** takes the subset below, and refuses anything else with
+  `CodecError::CookReport`, naming the member (`inputs[2].role`) and what
+  is wrong:
+  - a line of at most 16 MiB (`cook_report::MAX_LINE_BYTES`), checked
+    before it is parsed, ending in `\n`, `\r\n` or neither;
+  - JSON within the `Limits` given, by the JSON reader above, so JSONC's
+    comments and trailing commas are taken too, and members in any order;
+  - one object, whose `type` names a record, with each of the record's
+    members and no other, each of its type, and each name one of those
+    above;
+  - a `version` from 1 to `cook_report::VERSION`: a newer one is
+    `NewerVersion`, so a reader stops rather than misread a format that
+    changed, and one below 1 is `BadVersion`.
+- **Test vectors:** `crates/codec/tests/cook_report/watch.jsonl`, written
+  by hand and read by `crates/codec/tests/cook_report.rs`: a watch of
+  three runs, a cook, a cook that failed and a check that failed, with
+  every record, kind, state and role, a message with quotes, a tab and a
+  backslash, and a `failed` with no path. The tests check each line
+  against `write`'s, and each refusal by its member and kind.
+- **Fuzz target:** `cook_report`, with seeds in `fuzz/corpus/cook_report/`:
+  that watch, a check's run in `\r\n` lines, a run in JSONC with members
+  out of order, and lines the reader refuses, one for each reason. It
+  reads each line of the input, and the whole input as one, and asserts
+  what the studio will rely on: every path and job's name one that
+  `is_path` takes, the version in range, and each record written back as
+  one line that reads as the same record and is written again the same.
+  A run of 60 s with the default seed tried 1,317,679 inputs (M12.8).
+
 ## `nadir-assets`
 
 ### Handles and storage
@@ -1522,18 +1599,23 @@ Built in four tasks (ADR-0042): M5.15, the cook's side, M5.16
 (nadir-assets), M5.17 (nadir-render) and M5.8, the game's side, in the
 facade (ADR-0043).
 
-- **The cook's side** (M5.15): `cargo xtask cook --watch [--force]` builds
-  `nadir-cook` in release once and cooks, `--force` for that first cook
-  alone. It then looks below `assets/` every 100 ms at what the cook's
-  walk sees: files, folders, and links, not followed, with names starting
-  with `.` left out; a file or a link by its time of change and its
-  length, compared for equality. What cannot be read is marked so, and
-  the next look tells; only `assets/` itself must be read. Once
-  something changed, and nothing more by the next look, it runs the built
-  cook again, and prints how long the cook took and how long since the
-  change was seen. A cook that fails is printed, and the watch goes on. A
-  change to the cook's own code needs the watch started again. The engine
-  never links the cook tool, which keeps the layering clean.
+- **The cook's side** (M5.15; moved into the cook in M12.8, ADR-0109):
+  `nadir-cook --watch [--force] SOURCE OUT` cooks, `--force` for that
+  first cook alone, and `cargo xtask cook --watch [--force]` runs it,
+  built in release, on `assets/` and `target/cooked/`. It then looks below
+  the source folder every 100 ms at what the cook's walk sees: files,
+  folders, and links, not followed, with names starting with `.` left
+  out; a file or a link by its time of change and its length, compared
+  for equality. What cannot be read is marked so, and the next look
+  tells; only the source folder itself must be read. Once something
+  changed, and nothing more by the next look, it cooks again in its own
+  process, and prints how long the cook took and how long since the
+  change was seen; with `--report`, each cook is a run of the report. A
+  cook that fails is printed, and the watch goes on. A file still being
+  written when two looks in a row see it is cooked as it was, which can
+  fail, and is cooked again once it changes. A change to the cook's own
+  code needs the watch started again. The engine never links the cook
+  tool, which keeps the layering clean.
 - **What the cook writes:** an output only when its bytes change, and an
   atlas group's pages before the atlas file and the fonts' files that name
   them (below, "Incremental cache"), so that a game watching times
@@ -2204,16 +2286,32 @@ its place. A mod's paths follow the cook's rules.
 
 ### CLI
 
-- `nadir-cook [--force] SOURCE OUT`: exit 0, 1 for a failed cook, 2 for a
-  command line not understood, or with an argument that is not valid
-  Unicode. It prints each job, cooked (an atlas group's sprites, pages,
-  clips and fonts; a sound's encoding, length and rate, as `PCM16, 0.25 s
-  at 48000 Hz`; a project's levels and their entities) or up to date,
-  then the pack's files and size, read from its header, and warns on
-  standard error.
+- `nadir-cook [--force] [--check | --watch] [--report] SOURCE OUT`: exit
+  0, 1 for a failed run, 2 for a command line not understood, or with an
+  argument that is not valid Unicode. It prints each job, cooked (an
+  atlas group's sprites, pages, clips and fonts; a sound's encoding,
+  length and rate, as `PCM16, 0.25 s at 48000 Hz`; a project's levels and
+  their entities) or up to date, then the pack's files and size, read
+  from its header, and warns on standard error.
+- `--check` (M12.8) writes nothing, not even the output folder, and
+  prints each job `stale` or `up to date`, as a cook would decide by the
+  same cache (above): the library's `check`. It reads every source file,
+  and runs the checks a cook runs before its jobs, so it fails where they
+  do; a file that only a job's cooking refuses, such as a data file that
+  is not JSON, leaves that job stale. It exits 0 whatever it finds stale.
+- `--report` (M12.8) writes the cook's report (above, "The cook's
+  report") on standard output, and nothing on standard error. A cook that
+  fails, which stops at its first error, is followed by a check: its
+  records give the other jobs' states, and the first stale job, in the
+  cook's order, that reads the file the error names is `failed`. A failure
+  in the checks before the jobs fails the check too, so such a run gives
+  no jobs.
+- `--watch` (M12.8; above, "Hot reload (dev)") cooks again whenever a file
+  below `SOURCE` changes, until stopped; it does not go with `--check`.
 - `cargo xtask cook [--force]` runs it, built in release mode, on
-  `assets/` and `target/cooked/`; with `--watch`, it cooks again whenever
-  they change (above, "Hot reload (dev)").
+  `assets/` and `target/cooked/`, then on the studio's fonts; `cargo xtask
+  cook --watch [--force]` runs `nadir-cook --watch` on `assets/` and
+  `target/cooked/`.
 
 ### Determinism
 

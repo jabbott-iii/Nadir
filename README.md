@@ -52,7 +52,10 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   - an offline cook that packs PNG images, Aseprite exports and bitmap fonts
     into atlases, and turns LDtk levels into level files, which the game
     loads whole, with their prefabs; and puts all it cooks in one pack
-    file, `game.kpak`, which release builds read;
+    file, `game.kpak`, which release builds read. It can also say which
+    jobs are stale without writing anything (`--check`), cook each change
+    as the assets are edited (`--watch`), and write what it does as lines
+    of JSON for another program to read (`--report`);
   - debug tools in development builds (the `dev` feature): a debug UI of
     the game's own windows, and the engine's stats overlay (F1),
     inspector (F2), profiler with a Chrome trace (F3), debug drawing (F4),
@@ -85,8 +88,8 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   what the file holds that the engine does not know is kept (roadmap task
   M9.3).
 - **Not built yet:** gamepads on macOS (roadmap task M8.3), the Metal
-  backend (M10), and the studio's pages: assets, levels, the demo and
-  tickets (M12.2 to M12.6).
+  backend (M10), and the studio's pages: the project and its cook (M12.9),
+  then assets, levels, the demo and tickets (M12.2 to M12.6).
 
 ## Build and run
 

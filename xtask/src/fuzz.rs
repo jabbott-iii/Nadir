@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use nadir_codec::inflate::ErrorKind as InflateError;
 use nadir_codec::{
-    CodecError, Limits, adler32, aseprite, atlas, bmfont, font, inflate, json, kbj, klz, kpak,
-    kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings, wav,
+    CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, font, inflate, json, kbj,
+    klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings, wav,
 };
 use nadir_core::cli::Args;
 use nadir_core::hash::{crc32, fnv1a64};
@@ -132,6 +132,10 @@ const TARGETS: &[Target] = &[
     Target {
         name: "settings",
         run: read_settings,
+    },
+    Target {
+        name: "cook_report",
+        run: read_cook_report,
     },
 ];
 
@@ -857,6 +861,66 @@ fn settings_defaults() -> &'static settings::Settings {
             targets: Vec::new(),
         },
     })
+}
+
+/// The `cook_report` target: `nadir_codec::cook_report::read` over each
+/// line of the input, and over the whole input as one line, and what it
+/// promises the studio, which joins the paths it reads to a project's
+/// folder (ADR-0109):
+///
+/// - each path, and each job's name, is one that `is_path` takes, and a
+///   version is from 1 to `VERSION`;
+/// - written, a record reads back as the same record, and is written
+///   again as the same line.
+fn read_cook_report(input: &[u8]) {
+    let text = String::from_utf8_lossy(input);
+    for line in text.split('\n').chain([text.as_ref()]) {
+        check_cook_record(line);
+    }
+}
+
+/// [`read_cook_report`]'s promises for one line.
+fn check_cook_record(line: &str) {
+    use cook_report::{Record, is_path};
+
+    let limits = Limits::default();
+    let Ok(record) = cook_report::read(line, limits) else {
+        return;
+    };
+    match &record {
+        Record::Report { version, .. } => assert!(
+            (1..=cook_report::VERSION).contains(version),
+            "version {version} read"
+        ),
+        Record::Job(job) => {
+            assert!(is_path(&job.name), "a job named {:?}", job.name);
+            for input in &job.inputs {
+                assert!(is_path(&input.path), "an input at {:?}", input.path);
+            }
+        }
+        Record::Skipped { path, .. }
+        | Record::Failed {
+            path: Some(path), ..
+        } => assert!(is_path(path), "a path {path:?}"),
+        _ => {}
+    }
+    let written = match cook_report::write(&record) {
+        Ok(written) => written,
+        Err(error) => panic!("a record read is not written: {error}"),
+    };
+    assert!(
+        written.ends_with('\n') && !written[..written.len() - 1].contains('\n'),
+        "not one line: {written:?}"
+    );
+    let again = match cook_report::read(&written, limits) {
+        Ok(again) => again,
+        Err(error) => panic!("the line written does not read back: {error}"),
+    };
+    assert!(again == record, "read back as another record");
+    assert!(
+        cook_report::write(&again).is_ok_and(|line| line == written),
+        "written again as another line"
+    );
 }
 
 /// The `settings` target: `nadir_codec::settings::read` over
@@ -2830,6 +2894,34 @@ mod tests {
                 .iter()
                 .any(|file| file.glyphs.iter().any(|glyph| glyph.frame.is_none()))
         );
+    }
+
+    #[test]
+    fn the_cook_report_seeds_are_lines_read_or_refused_as_named() {
+        // `refused.jsonl` holds lines the reader refuses, each for its own
+        // reason; every other seed's lines all read.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fuzz/corpus/cook_report");
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["check.jsonl", "jsonc.jsonl", "refused.jsonl", "watch.jsonl"]
+        );
+        for name in names {
+            let text = fs::read_to_string(dir.join(&name)).unwrap();
+            for line in text.lines() {
+                let read = cook_report::read(line, Limits::default());
+                assert_eq!(
+                    read.is_ok(),
+                    name != "refused.jsonl",
+                    "{name}: {line}: {read:?}"
+                );
+            }
+            read_cook_report(text.as_bytes());
+        }
     }
 
     #[test]

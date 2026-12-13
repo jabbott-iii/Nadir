@@ -287,13 +287,16 @@ pub fn check_sized<T: std::fmt::Debug>(
 - The exit status is 0 for a clean run and 1 if there is a finding.
 - Every parser in `nadir-codec`, `nadir-assets` and the save loader registers
   a fuzz target, and so does the settings loader: `settings`, nadir-codec's
-  reader of `settings.jsonc` (M9.3, ADR-0077).
+  reader of `settings.jsonc` (M9.3, ADR-0077); and the reader of the cook's
+  report, `cook_report`, which the studio will read from the cook's
+  process (M12.8, ADR-0109).
   - A target may do more than call its parser. One whose format carries
     checksums repairs a copy of each input, so that mutations get past
     them (`png`, `kpak`, `ksav`). One that can check its own answers asserts them, so that
     a wrong answer is a finding too (`inflate`, `klz`, `kbj`, `kpcm`, `ksav`), and so does
     one whose reader makes promises its users rely on (`atlas`, `font`,
-    `aseprite`, `ldtk`, `level`, `prefab`, `kpak`, `ksav`, `settings`). See
+    `aseprite`, `ldtk`, `level`, `prefab`, `kpak`, `ksav`, `settings`,
+    `cook_report`). See
     `docs/subsystems/assets-and-codecs.md`. The save loader's is `ksav`
     (M9.4), nadir-codec's reader of the save file.
 - Coverage-guided fuzzing with `cargo fuzz` (policy item 29) was rejected

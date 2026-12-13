@@ -71,7 +71,8 @@ const TAGS: &str = r#"[ { "name": "squish", "from": 0, "to": 2, "direction": "pi
                         { "name": "pop", "from": 1, "to": 1, "direction": "forward", "repeat": "2" },
                         { "name": "idle", "from": 0, "to": 0, "direction": "reverse" } ]"#;
 
-fn slime(source: &Path) {
+/// An export, `anim/slime.json`, its sheet, and an image beside them.
+pub(crate) fn slime(source: &Path) {
     write(source, "anim/slime.png", png(24, 8, &sheet(), &[]));
     write(source, "anim/slime.json", export("Slime.png", TAGS));
     write(source, "anim/rock.png", plain(4, 4, [90, 90, 100, 255]));

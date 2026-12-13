@@ -38,7 +38,6 @@ mod release_no_dev;
 mod site;
 mod symbolicate;
 mod unsafe_audit;
-mod watch;
 mod workflows;
 
 use std::fmt::Write as _;
@@ -110,7 +109,8 @@ fn run(mut args: Args, root: &Path, out: &mut dyn Write) -> Result<bool, Error> 
                 )));
             }
             if watching {
-                return watch::command(force, root, out);
+                cargo::run(root, &watch_command(force))?;
+                return Ok(true);
             }
             cook(root, force)?;
             return Ok(true);
@@ -199,6 +199,26 @@ fn cook_command(force: bool) -> Vec<&'static str> {
 /// fonts, into `target/cooked-studio/` (roadmap M12.1).
 fn studio_cook_command(force: bool) -> Vec<&'static str> {
     cook_from(force, "tools/studio/assets", "target/cooked-studio")
+}
+
+/// The cargo arguments behind `cargo xtask cook --watch [--force]`: the
+/// cook tool, built in release mode, cooking `assets/` into
+/// `target/cooked/`, then again whenever a file in `assets/` changes,
+/// until stopped (ADR-0042, ADR-0109).
+fn watch_command(force: bool) -> Vec<&'static str> {
+    let mut command = vec![
+        "run",
+        "--release",
+        "--package",
+        "nadir-cook",
+        "--",
+        "--watch",
+    ];
+    if force {
+        command.push("--force");
+    }
+    command.extend(["assets", "target/cooked"]);
+    command
 }
 
 fn cook_from(force: bool, from: &'static str, into: &'static str) -> Vec<&'static str> {
@@ -389,7 +409,7 @@ mod tests {
         assert_eq!(
             usage_error(&["fuzz-smoke", "--target", "nope"]),
             "unknown fuzz target `nope`; the targets are: json, qoi, inflate, png, klz, kbj, bmfont, wav, \
-             atlas, aseprite, ldtk, level, prefab, kpak, qoa, kpcm, font, ksav, settings"
+             atlas, aseprite, ldtk, level, prefab, kpak, qoa, kpcm, font, ksav, settings, cook_report"
         );
         assert_eq!(
             usage_error(&["fuzz-smoke", "--secs"]),
@@ -517,6 +537,33 @@ mod tests {
                 "--",
                 "tools/studio/assets",
                 "target/cooked-studio"
+            ]
+        );
+        assert_eq!(
+            watch_command(false),
+            [
+                "run",
+                "--release",
+                "--package",
+                "nadir-cook",
+                "--",
+                "--watch",
+                "assets",
+                "target/cooked"
+            ]
+        );
+        assert_eq!(
+            watch_command(true),
+            [
+                "run",
+                "--release",
+                "--package",
+                "nadir-cook",
+                "--",
+                "--watch",
+                "--force",
+                "assets",
+                "target/cooked"
             ]
         );
         assert_eq!(

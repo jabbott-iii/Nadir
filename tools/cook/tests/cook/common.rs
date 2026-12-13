@@ -24,7 +24,7 @@ use nadir_codec::adler32;
 use nadir_codec::json::Value;
 use nadir_codec::qoi::{self, Image};
 use nadir_codec::{Limits, atlas, kbj, kpak};
-use nadir_cook::{CACHE, CookError, Options, PACK, Report};
+use nadir_cook::{CACHE, CookError, JobState, Options, PACK, Report};
 use nadir_core::hash::crc32;
 
 /// A WAV of `data`, as a format `tag` (1 integers, 3 floats) of `channels`
@@ -273,7 +273,7 @@ pub(crate) fn jobs(report: &Report) -> Vec<(String, bool)> {
     report
         .jobs
         .iter()
-        .map(|job| (job.name.clone(), job.cooked))
+        .map(|job| (job.name.clone(), job.state == JobState::Cooked))
         .collect()
 }
 

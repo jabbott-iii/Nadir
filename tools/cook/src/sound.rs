@@ -26,6 +26,13 @@ use crate::{CookError, SoundEncoding};
 /// say otherwise.
 pub(crate) const MUSIC_FOLDER: &str = "audio/music/";
 
+/// Whether the sound at `path`, an asset path, cooked as `encoding`, is
+/// music: QOA below [`MUSIC_FOLDER`], which the game's `Music` holds
+/// compressed and decodes as it plays.
+pub(crate) fn is_music(path: &str, encoding: SoundEncoding) -> bool {
+    encoding == SoundEncoding::Qoa && path.starts_with(MUSIC_FOLDER)
+}
+
 /// The rate sounds are cooked to, unless their sidecars say otherwise: the
 /// one the engine's audio output opens at, and the one the game's `Sound`
 /// converts a sound at another rate to as it loads, if it ends in quiet.
@@ -197,7 +204,7 @@ pub(crate) fn cook(
     // 512 MiB of `f32` samples is about 52 MiB, far below the 256 MiB the
     // game's `Music` reads. The game's `Sound` holds every sample as an
     // `f32`.
-    let music = settings.encoding == SoundEncoding::Qoa && path.starts_with(MUSIC_FOLDER);
+    let music = is_music(path, settings.encoding);
     if !music && !fits_the_game(out_frames * channels as u64) {
         return Err(config(format!(
             "as a sound, it would take the game more than {} MiB, 4 bytes a sample: {TOO_LONG}",

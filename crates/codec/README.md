@@ -62,6 +62,14 @@ Formats only the cook reads:
 - **WAV** sounds (PCM of 16 and 24 bits, float of 32, mono or stereo),
   which the cook cooks to the sound file or QOA.
 
+Between Nadir's own tools:
+
+- **The cook's report**, the lines that `nadir-cook --report` writes, one
+  JSON object a line: each run's jobs, with their state and the source
+  files they read, the files not cooked, the warnings and a failure. The
+  cook writes it, and the studio will read it (roadmap M12.9), so the
+  reader checks each line, its paths included, as untrusted input.
+
 **JSON** (RFC 8259) with the JSONC extensions, comments and trailing
 commas, is read and written: the cook reads its data files and sidecars
 with it, and KBJ holds the same value tree.

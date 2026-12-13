@@ -3297,7 +3297,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0042 — M5.8 split into four tasks; `cook --watch` in xtask runs a cook built once; the cook rewrites only outputs that changed; reload in nadir-assets and nadir-render, started by the facade under `dev`
 
-- **Status:** Accepted: the split, and M5.8's demonstration run by the session, which the user chose on 2026-11-03; proposed with them, for review: the rest
+- **Status:** Accepted: the split, and M5.8's demonstration run by the session, which the user chose on 2026-11-03; proposed with them, for review: the rest; ADR-0109 moves `cook --watch` into `nadir-cook`, which cooks in its own process on each change
 - **Date:** 2026-11-03
 - **Context:**
   - Roadmap task M5.8 ("hot reload") asks for `cargo xtask cook --watch`,
@@ -11256,3 +11256,103 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   facade's debug UI and the studio's need the same state (a window's
   place, the palette's commands) twice; or a build of the sandbox
   without `dev` lists nadir-debug in its tree.
+
+## ADR-0109 — M12.2 split in three; the cook reports its jobs as lines of a JSON format of our own, checks without writing and watches by itself; the studio lists assets from that report and checks the engine's own fields for broken references
+
+- **Status:** Accepted: the user chose the split, the report, the asset
+  list from the report, and the engine's fields on 2026-12-13, and the
+  same day moved the studio's Cook tab from M12.8 to M12.9; the report's
+  records, members and names below were written in M12.8, for the user
+  to review
+- **Date:** 2026-12-13
+- **Context:**
+  - Roadmap task M12.2 asked the studio for a game's project opened
+    through a folder browser of its own; its assets by kind, with
+    previews; each cook job's state (up to date, stale, or failed with
+    its file and message), "from running `nadir-cook` and its `--watch`
+    as processes"; importing a file; and the list of broken references.
+  - ADR-0070 (the studio, a development GUI) has the studio run the cook
+    as a process, linking neither the game nor the cook.
+  - Before M12.8, `nadir-cook` printed lines for people (`cook: <job>: up
+    to date`), stopped at its first error, and had no `--watch`:
+    `cargo xtask cook --watch` built it once and ran it for each change
+    (ADR-0042, M5.15). Its library's `JobReport` said only whether a job
+    was cooked.
+  - Scoping M12.2 found it would change the studio, nadir-cook,
+    nadir-codec (a format the studio reads, and whose fuzz target xtask
+    runs, while xtask links only nadir-core and nadir-codec), xtask,
+    nadir-debug (an image in the UI, for previews) and the facade (the
+    studio's assets server reading a project's cooked files). `CLAUDE.md`
+    asks to stop when a task spreads past three crates.
+- **Decision** (the user chose each point on 2026-12-13):
+  - **The split.** M12.8 (nadir-codec, nadir-cook, xtask): the cook's
+    report, `--check` and `--watch`. M12.9 (the studio): a project opened
+    through a folder browser, the cook run as a process with each job's
+    state in the Cook tab and the status bar, assets listed by kind,
+    importing a file, and broken references. M12.2 keeps the previews (a
+    texture, a clip playing, a sound through the mixer, a prefab's
+    fields) and waits for both.
+  - **The report.** `nadir-cook --report` writes, in place of its lines
+    for people, one JSON object a line, of a format of our own,
+    `nadir_codec::cook_report`, version 1, which the cook writes and the
+    studio reads: the report's first line (its version and the cook's);
+    then, for each run, its start (a cook or a check), each job (its
+    name, kind, state, and its source files, each with its role), the
+    files not cooked with why, the warnings, a failure's file and
+    message, and its end. nadir-codec checks each line as untrusted
+    input, its paths included, and xtask fuzzes the reader.
+  - **`--check`:** a run that writes nothing and says which jobs are up
+    to date and which are stale, by the cache, as a cook would decide.
+  - **A failed cook in a report** is followed by a check, whose jobs it
+    reports, the job that reads the failure's file marked failed: the
+    cook still stops at its first error, and a check gives the other
+    jobs' states without cooking.
+  - **`--watch`** moves from xtask into nadir-cook, which cooks in its
+    own process on each change, as ADR-0042 describes the watch; with
+    `--report`, each cook is a run of the report. `cargo xtask cook
+    --watch` runs `nadir-cook --watch`.
+  - **The asset list** (M12.9) comes from the report's jobs, their
+    inputs' roles, and the files not cooked, so the cook's rules stay in
+    one place.
+  - **Broken references** (M12.9) are the engine's own fields: a
+    prefab's `Sprite` atlas and sprite, its `Animator` clip, and the
+    prefab an LDtk entity names, each checked against the cooked output.
+  - **nadir-cook's API:** `JobReport::cooked` becomes `state`, a
+    `JobState` (fresh, cooked or stale), and `JobReport` gains its
+    `kind` and its `inputs`; `check` joins `cook`. Before 1.0 a break is
+    allowed with its record (`AGENTS.md`, rule 6): this is that record.
+- **Consequences:**
+  - Good: each of the three tasks touches at most three crates; M12.8
+    is checked from the command line alone, before the studio reads it.
+  - Good: the studio reads a contract with a version, not lines meant
+    for people, and a newer report is refused, not misread.
+  - Good: the watch no longer starts a process for each cook.
+  - Bad: nadir-cook's `JobReport` breaks code that builds one or reads
+    `cooked`; nadir-codec's API grows by a module.
+  - Bad: a failed cook in a report reads every file twice; a failure in
+    the checks that come before the jobs (a sidecar, a sprite's name
+    taken twice) leaves no job states, since the check fails the same
+    way.
+  - Bad: a game's own components that name assets are not checked for
+    broken references.
+  - Follow-up: M12.9 reads the report and runs the watch; M12.2 the
+    previews.
+- **Alternatives considered:**
+  - M12.2 as one task across the studio, nadir-cook, nadir-codec,
+    nadir-debug and the facade, as M12.1 spread over four: one long
+    change to review.
+  - The studio parsing the cook's lines for people and watching by
+    itself: no contract, no stale state, and no `--watch` of the cook's.
+  - The report's reader in the studio: xtask could not fuzz it, as it
+    may not link the studio.
+  - The studio sorting assets by its own rules, or linking the cook's
+    library: the rules in two places, or against ADR-0070.
+  - Any string that looks like an asset path counted as a reference:
+    false positives in a game's data.
+  - A cook that goes on past a failed job: each job's state from one
+    run, but a larger change to the cook, whose checks across jobs (a
+    sprite's name, an output's path) assume every job is known.
+- **Revisit when:** the studio needs a job's state that the report does
+  not give (a job cooking now, its counts, its time); the cook goes on
+  past a failed job; or a game's component that names assets needs the
+  broken references checked.

@@ -22,9 +22,10 @@
 use std::fs;
 use std::path::Path;
 
+use nadir_codec::cook_report::{Kind, Role};
 use nadir_codec::json::Value;
 use nadir_codec::{Limits, atlas, kpcm, level, pcm, png, prefab, qoa, wav};
-use nadir_cook::{Counts, SoundEncoding};
+use nadir_cook::{Counts, JobState, SoundEncoding};
 
 use crate::common::{
     clips, cook, dir, files, frame_pixels, frames, int, kbj, qoi as read_qoi, round_trip, sprite,
@@ -345,7 +346,7 @@ fn the_sandbox_s_sprites_cook_to_their_sources_pixels() {
     let first = files(&out);
     let again = cook(assets(), &out).expect("a cook");
     assert!(
-        again.jobs.iter().all(|job| !job.cooked),
+        again.jobs.iter().all(|job| job.state == JobState::Fresh),
         "a job was cooked again"
     );
     assert!(again.warnings.is_empty(), "{:?}", again.warnings);
@@ -360,4 +361,69 @@ fn the_sandbox_s_pack_reads_as_its_loose_files_do() {
     // page and their font's file, the nine sounds, the button prompts'
     // table, the six prefabs and the field.
     assert_eq!(round_trip(&out), 23);
+}
+
+#[test]
+fn the_sandbox_s_check_names_every_file_a_job_reads_or_skips() {
+    let out = dir("workspace_check");
+    let checked =
+        nadir_cook::check(assets(), &out.join("cooked"), &Default::default()).expect("a check");
+    // Every file below `assets/` but the hidden ones is read by a job, or
+    // listed as not cooked.
+    let mut named: Vec<String> = checked
+        .jobs
+        .iter()
+        .flat_map(|job| job.inputs.iter().map(|input| input.path.clone()))
+        .chain(checked.skipped.iter().map(|(path, _)| path.clone()))
+        .collect();
+    named.sort();
+    named.dedup();
+    let all: Vec<String> = files(assets())
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| !name.split('/').any(|part| part.starts_with('.')))
+        .collect();
+    assert_eq!(named, all);
+    // Each job reads its own kind's files.
+    for job in &checked.jobs {
+        let kind = match job.name.split('/').next() {
+            Some("atlas") => Kind::Atlas,
+            Some("audio") => Kind::Sound,
+            Some("data") => Kind::Data,
+            Some("ldtk") => Kind::Levels,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(job.kind, kind, "{}", job.name);
+        assert_eq!(job.state, JobState::Stale, "{}", job.name);
+        assert!(!job.inputs.is_empty(), "{}", job.name);
+    }
+    // The field reads its project, the tile sets it draws, and the
+    // prefabs its entities spawn.
+    let field = checked
+        .jobs
+        .iter()
+        .find(|job| job.name == "ldtk/levels/field")
+        .expect("the field's job");
+    let roles: Vec<(&str, Role)> = field
+        .inputs
+        .iter()
+        .map(|input| (input.path.as_str(), input.role))
+        .collect();
+    assert!(
+        roles.contains(&("levels/field.ldtk", Role::Project)),
+        "{roles:?}"
+    );
+    assert!(
+        roles.contains(&("sprites/tiles.png", Role::Tileset)),
+        "{roles:?}"
+    );
+    assert!(
+        roles.contains(&("sprites/tiles.sprite.jsonc", Role::Sidecar)),
+        "{roles:?}"
+    );
+    assert!(
+        roles.contains(&("data/prefabs/tree.jsonc", Role::Prefab)),
+        "{roles:?}"
+    );
+    assert!(!out.join("cooked").exists());
 }
