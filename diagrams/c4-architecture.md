@@ -100,7 +100,9 @@ also turns the studio's fonts, `tools/studio/assets/`, into
 `target/cooked-studio/`, which the studio reads (M12.1). The studio runs
 the cook on a project as a process of its own, reads the report it writes
 on its standard output, lists the project's assets from it, and checks
-the cooked files for broken references (M12.9).
+the cooked files for broken references (M12.9). It previews each asset
+from the project's cooked files, and an LDtk project from its source
+file (M12.2).
 
 ```mermaid
 flowchart LR
@@ -114,7 +116,7 @@ flowchart LR
         cook["nadir-cook<br/>Rust library and CLI: nadir-cook [--force] [--check] [--watch] [--report] SOURCE OUT"]
         game["Game executable: sandbox<br/>Rust binary on nadir_engine. cargo run -p sandbox, or cargo dev for the dev feature"]
         bench["nadir-bench<br/>Rust binaries: the benchmark harness and the audio soak"]
-        studio["Studio: nadir-studio<br/>Rust binary on nadir_engine and nadir-debug: its shell, and a project's cook, assets, imports and broken references so far. cargo run -p nadir-studio"]
+        studio["Studio: nadir-studio<br/>Rust binary on nadir_engine and nadir-debug: its shell, and a project's cook, assets, imports, broken references and previews so far. cargo run -p nadir-studio"]
         studio_src[("tools/studio/assets/<br/>the studio's fonts: BMFont files, their pages and licenses")]
         studio_cooked[("target/cooked-studio/<br/>the studio's font files, their atlas, and game.kpak")]
         src[("assets/<br/>PNG images and sprite.jsonc sidecars, WAVs and sound.jsonc sidecars, Aseprite JSON, LDtk projects, data JSONC and prefabs")]
@@ -136,10 +138,10 @@ flowchart LR
     cook -->|"writes them, and their pack"| studio_cooked
     studio -->|"reads the pack"| studio_cooked
     studio -->|"runs nadir-cook --watch --report on the project, as a process, and reads its report"| cook
-    studio -->|"imports files into"| src
-    studio -->|"reads the prefabs, atlases and levels for broken references"| loose
+    studio -->|"imports files into, and reads LDtk projects for their previews"| src
+    studio -->|"reads the prefabs, atlases and levels for broken references, and the cooked files its previews show"| loose
     studio -->|"writes studio.json and its log"| logs
-    studio -->|"window, events, OpenGL"| os
+    studio -->|"window, events, OpenGL, sound"| os
     game -->|"with dev: reads the loose files"| loose
     game -->|"with dev: reloads those that change"| loose
     game -->|"without dev: reads the pack when it is there, else the loose files"| pack

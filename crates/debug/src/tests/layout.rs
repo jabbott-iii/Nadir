@@ -180,6 +180,67 @@ fn an_area_taller_inside_than_out_scrolls_to_its_end_and_shows_a_thumb() {
 }
 
 #[test]
+fn an_area_scrolled_to_its_top_shows_its_first_row_again() {
+    let mut harness = Harness::new();
+    let area = rect(0.0, 0.0, 100.0, 50.0);
+    // Draws the list, after scrolling `top` back to its top, before the
+    // areas or after them.
+    let draw = |harness: &mut Harness, top: Option<&str>, before: bool| {
+        harness.frame(|frame| {
+            if before && let Some(key) = top {
+                frame.scroll_area_to_top(key);
+            }
+            frame.area("List##list", area, 0.0, |ui| {
+                for index in 0..10 {
+                    ui.label(format_args!("row {index}"));
+                }
+            });
+            frame.area("Other", rect(0.0, 60.0, 100.0, 110.0), 0.0, |ui| {
+                for index in 0..10 {
+                    ui.label(format_args!("other {index}"));
+                }
+            });
+            if !before && let Some(key) = top {
+                frame.scroll_area_to_top(key);
+            }
+        });
+    };
+    let at = |harness: &Harness, row: &str| {
+        harness
+            .texts()
+            .into_iter()
+            .find(|(text, _)| text == row)
+            .map(|(_, at)| at.y)
+    };
+    // An area not drawn yet: nothing to scroll, and nothing kept for it.
+    harness.frame(|frame| frame.scroll_area_to_top("List##list"));
+    assert!(harness.ui.areas.is_empty());
+    draw(&mut harness, None, true);
+    let scroll_both = |harness: &mut Harness| {
+        for y in [25.0, 85.0] {
+            harness.move_to(Vec2::new(50.0, y));
+            harness.input.wheel(Vec2::new(0.0, -1.0));
+            draw(harness, None, true);
+        }
+    };
+    scroll_both(&mut harness);
+    assert_eq!(at(&harness, "row 0"), None);
+    assert_eq!(at(&harness, "other 0"), None);
+    // Before the area, in this frame; by its key, the title aside; and no
+    // other area.
+    draw(&mut harness, Some("Shown##list"), true);
+    assert_eq!(at(&harness, "row 0"), Some(2.0));
+    assert_eq!(at(&harness, "other 0"), None);
+    // After it, from the next frame.
+    scroll_both(&mut harness);
+    draw(&mut harness, Some("List##list"), false);
+    assert_eq!(at(&harness, "row 0"), None);
+    draw(&mut harness, None, false);
+    assert_eq!(at(&harness, "row 0"), Some(2.0));
+    assert_eq!(at(&harness, "other 0"), None);
+}
+
+#[test]
 fn an_area_shows_nothing_with_no_output() {
     let mut harness = Harness::new();
     harness.size = nadir_core::UVec2::ZERO;
@@ -678,4 +739,67 @@ fn boxes_are_drawn_from_the_white_region_set() {
     }
     // The window's panel, its title bar, its grip, and the button.
     assert_eq!(count, 4);
+}
+
+#[test]
+fn an_image_is_drawn_from_its_texture_in_its_place_cut_to_the_area() {
+    let mut harness = Harness::new();
+    let white = rect(0.0, 0.0, 1.0, 1.0);
+    harness.ui.set_white(handle(9), white);
+    let uv = rect(0.25, 0.5, 0.75, 1.0);
+    let tint = Color::rgba(200, 100, 50, 128);
+    let under = Color::rgb(1, 2, 3);
+    let over = Color::rgb(4, 5, 6);
+    harness.frame(|frame| {
+        frame.area("Left", LEFT, 0.0, |ui| {
+            ui.paint_rect(rect(10.0, 10.0, 30.0, 30.0), under);
+            ui.paint_image(rect(12.0, 14.0, 44.0, 30.0), handle(5), uv, tint);
+            ui.paint_rect(rect(20.0, 20.0, 22.0, 22.0), over);
+        });
+    });
+    let drawn: Vec<_> = harness
+        .out
+        .iter()
+        .filter_map(|(draw, view)| match draw {
+            nadir_render::UiDraw::Sprite(sprite) => Some((
+                sprite.texture,
+                sprite.uv,
+                Rect::from_min_size(sprite.position, sprite.size),
+                sprite.color,
+                sprite.pivot,
+                view.clip(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let clip = Some(LEFT);
+    assert_eq!(
+        drawn,
+        [
+            (
+                handle(9),
+                white,
+                rect(10.0, 10.0, 30.0, 30.0),
+                under,
+                Vec2::ZERO,
+                clip
+            ),
+            (
+                handle(5),
+                uv,
+                rect(12.0, 14.0, 44.0, 30.0),
+                tint,
+                Vec2::ZERO,
+                clip
+            ),
+            (
+                handle(9),
+                white,
+                rect(20.0, 20.0, 22.0, 22.0),
+                over,
+                Vec2::ZERO,
+                clip
+            ),
+        ]
+    );
 }

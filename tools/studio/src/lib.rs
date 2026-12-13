@@ -34,14 +34,18 @@
 //! settings folder. It opens a project through a folder browser of its
 //! own, runs the project's cook as a process of its own and reads its
 //! report, lists the project's assets by kind, imports files into them,
-//! and lists broken references (M12.9). Previews of the assets come in
-//! M12.2, and the other pages from M12.3.
+//! and lists broken references (M12.9). It previews the asset clicked in
+//! the list (M12.2): an image, its clips playing; a font's glyphs; a
+//! sound or music, played through the mixer; a prefab's fields through
+//! reflection; a data file's values; an LDtk project's levels. It reads
+//! the project's cooked files through an asset server of its own
+//! (ADR-0110). The other pages come from M12.3.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::{env, fmt, fs, io};
 
-use nadir::assets::{AssetError, Scope};
+use nadir::assets::{AssetError, OnFailure, PackSource, Scope};
 use nadir::cli::Args;
 use nadir::log::{info, warn};
 use nadir::prelude::*;
@@ -50,15 +54,18 @@ use nadir::user_dirs;
 use nadir_core::CoreError;
 use nadir_debug::{DebugUi, FontMetrics};
 
+use crate::files::{CookedFolder, StudioFiles};
 use crate::saved::Saved;
 use crate::shell::Studio;
 
 mod browser;
 mod catalog;
 mod cook;
+mod files;
 #[cfg(test)]
 mod golden;
 mod import;
+mod preview;
 mod project;
 mod references;
 mod report;
@@ -276,6 +283,11 @@ fn project_folder(path: &Path) -> Result<PathBuf, StudioError> {
 /// frame, as `held` left it, on `project`, which the program `cook` cooks,
 /// unless that is `None`. It writes what it keeps to `file`, unless that is
 /// `None`.
+///
+/// The app's asset server is replaced by one that reads the studio's
+/// files, and the open project's cooked files below `.project/`, for the
+/// previews (ADR-0110). An asset not there loads as nothing, not as the
+/// placeholder: a preview says it is missing.
 fn studio(
     app: App,
     held: Saved,
@@ -283,7 +295,14 @@ fn studio(
     file: Option<PathBuf>,
     cook: Option<PathBuf>,
 ) -> Result<App, StudioError> {
-    let mut studio = Studio::new(ui(&app)?, held, file, cook);
+    let folder = CookedFolder::default();
+    let files =
+        StudioFiles::open(&assets(), folder.clone()).map_err(|source| StudioError::Asset {
+            path: PackSource::FILE_NAME,
+            source,
+        })?;
+    let app = app.insert_resource(AssetServer::with_source(files, OnFailure::Nothing));
+    let mut studio = Studio::new(ui(&app)?, held, file, cook, folder);
     studio.saved.project = project;
     Ok(app
         .insert_resource(studio)

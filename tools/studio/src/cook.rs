@@ -237,6 +237,9 @@ pub(crate) struct Cook {
     pub(crate) problems: Vec<Problem>,
     /// The package's length in bytes, after the last run, if it is there.
     pub(crate) package: Option<u64>,
+    /// How many runs of the cook have ended in this studio, of any project:
+    /// a preview opened before the last one ended reads older files.
+    pub(crate) runs: u64,
 }
 
 impl Cook {
@@ -251,6 +254,7 @@ impl Cook {
             catalog: Catalog::default(),
             problems: Vec::new(),
             package: None,
+            runs: 0,
         }
     }
 
@@ -259,13 +263,16 @@ impl Cook {
         self.project.as_ref()
     }
 
-    /// Cooks the project at `root`, stopping the cook of another.
-    pub(crate) fn follow(&mut self, root: Option<&Path>) {
-        if self.project.as_ref().map(Project::root) != root {
-            self.stop();
-            self.project = root.map(Project::new);
-            self.start();
+    /// Cooks the project at `root`, stopping the cook of another; whether
+    /// the project changed.
+    pub(crate) fn follow(&mut self, root: Option<&Path>) -> bool {
+        if self.project.as_ref().map(Project::root) == root {
+            return false;
         }
+        self.stop();
+        self.project = root.map(Project::new);
+        self.start();
+        true
     }
 
     /// Stops the cook and starts it again, on the same project.
@@ -335,6 +342,7 @@ impl Cook {
                 Change::None => {}
                 Change::Broken => ended = true,
                 Change::RunEnded => {
+                    self.runs = self.runs.wrapping_add(1);
                     if let Some(run) = &self.report.last {
                         // A run that failed before its jobs leaves the list
                         // of the last that had them.

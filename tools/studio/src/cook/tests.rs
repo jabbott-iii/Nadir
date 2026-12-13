@@ -231,11 +231,14 @@ fn a_cook_with_no_project_or_no_assets_is_idle() {
     let mut cook = Cook::new(None);
     assert_eq!(cook.status, Status::NoProject);
     assert_eq!(cook.light(), (Light::Idle, "cook idle"));
-    cook.follow(Some(&root));
+    // Whether the project changed.
+    assert!(!cook.follow(None));
+    assert!(cook.follow(Some(&root)));
+    assert!(!cook.follow(Some(&root)));
     assert_eq!(cook.status, Status::NoAssets);
     assert_eq!(cook.light(), (Light::Idle, "cook idle: no assets folder"));
     assert_eq!(cook.project().map(Project::root), Some(root.as_path()));
-    cook.follow(None);
+    assert!(cook.follow(None));
     assert_eq!(cook.status, Status::NoProject);
     assert!(cook.project().is_none());
     fs::remove_dir_all(&root).expect("removed");
@@ -385,6 +388,7 @@ fn the_cook_cooks_a_project_an_import_and_reports_a_failure() {
     let run = cook.report.last.as_ref().expect("a run");
     assert!(run.ok, "the first run failed: {run:?}");
     assert_eq!(run.run, Run::Cook);
+    assert_eq!(cook.runs, 1);
     assert_eq!(cook.report.phase, Phase::Watching);
     assert!(
         cook.report
@@ -425,6 +429,8 @@ fn the_cook_cooks_a_project_an_import_and_reports_a_failure() {
         cook.catalog.of_kind(AssetKind::Sprite),
         ["sprites/flower.png", "sprites/rock.png"]
     );
+    // One run or more since, as the watcher saw the import's writes.
+    assert!(cook.runs >= 2, "{} runs", cook.runs);
     let bytes = fs::read(project.cooked().join("atlas/sprites.kbj")).expect("the atlas");
     let atlas = atlas::parse(&bytes, Limits::default()).expect("an atlas");
     let names: Vec<&str> = atlas

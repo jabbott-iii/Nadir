@@ -19,7 +19,8 @@ use std::hash::Hash;
 use std::ops::RangeInclusive;
 
 use nadir_core::hash::fnv1a64;
-use nadir_core::{Color, Key, Rect, Vec2};
+use nadir_core::{Color, Handle, Key, Rect, Vec2};
+use nadir_render::Texture;
 
 use crate::TextStyle;
 use crate::edit::{Caret, apply};
@@ -299,6 +300,17 @@ impl<'a> Ui<'a> {
     /// Draws a box at `rect`, cut to [`Ui::bounds`].
     pub fn paint_rect(&mut self, rect: Rect, color: Color) {
         self.fill(rect, color);
+    }
+
+    /// Draws the region `uv` of `texture`, in texture coordinates (0 to 1
+    /// across and down), stretched over `rect` and tinted by `color`
+    /// ([`Color::WHITE`] leaves it as it is), cut to [`Ui::bounds`]: an
+    /// image, such as a sprite's frame from its atlas page. It is drawn in
+    /// its place among the other shapes, over what was painted before it.
+    /// A texture still loading, or not there, draws nothing.
+    pub fn paint_image(&mut self, rect: Rect, texture: Handle<Texture>, uv: Rect, color: Color) {
+        self.core
+            .image(self.layer, self.clip, rect, (texture, uv), color);
     }
 
     /// Draws the edges of `rect`, one unit thick, inside it, unless `color`

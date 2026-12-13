@@ -11356,3 +11356,116 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   not give (a job cooking now, its counts, its time); the cook goes on
   past a failed job; or a game's component that names assets needs the
   broken references checked.
+
+## ADR-0110 — The studio previews a project's assets through an asset server of its own, which reads the project's cooked files below a hidden `.project/` folder; nadir-debug draws images; an LDtk project's preview is a summary
+
+- **Status:** Accepted: the user chose the asset server and the summary
+  on 2026-12-13
+- **Date:** 2026-12-13
+- **Context:**
+  - Roadmap task M12.2 asks the studio for previews of the assets that
+    M12.9 lists: a texture, a clip playing, a sound through the mixer, a
+    prefab's fields through reflection; every asset of the sandbox's
+    project previewed.
+  - A texture is drawn from the GPU, and only the facade's asset server
+    can make one: it finishes each load with the facade's GPU device,
+    and the renderer finds a texture, and a font's atlas, through that
+    server. A sound plays through `Audio` from a handle of that server.
+  - That server reads one folder, the studio's own cooked files
+    (`target/cooked-studio`, or `assets` beside the program), as the
+    facade's `Config::assets` gives it. The project's cooked files are in
+    another folder, `<project>/target/cooked/`, and the two share paths:
+    each has an `atlas/fonts.kbj`, the studio's of its UI and the
+    sandbox's of its menu.
+  - nadir-debug's UI drew boxes, lines and texts, and no image.
+  - Reflection makes an engine component from a prefab's value with what
+    the game sets up: the asset server for a `Sprite`'s atlas, the clips
+    for an `Animator`, the collision layers' names for a `Collider`. The
+    studio does not link the game, so it has none of the game's set-up.
+    Those three are reflected by hand as whole values (ADR-0038), so
+    reflection lists no fields for them, and none can be made from an
+    empty object.
+- **Decision** (the user chose the first two on 2026-12-13; the rest
+  follow from them):
+  - **An asset server of the studio's own.** After `App::new`, the
+    studio puts in place of the facade's server one that reads through a
+    source of its own: a path below `.project/` is the project's loose
+    cooked file of the rest of the path, and any other path is the
+    studio's own file, read from its pack, `game.kpak`, when its folder
+    has one, as the facade reads it, or else loose. No cooked file starts
+    with `.`, as the cook leaves such names out, so the two never meet.
+    The facade does not change.
+  - **The studio follows the references in a project's files.** An
+    atlas's pages, and a font's atlas, are paths without `.project/`, so
+    the studio loads each with the prefix itself. A project's font is
+    drawn glyph by glyph as images, not by the renderer, which would
+    find its atlas among the studio's files.
+  - **nadir-debug draws images:** `Ui::paint_image`, a texture's region
+    in a box, cut to the widget's bounds, in its place among the UI's
+    shapes. It adds to nadir-debug's API and breaks nothing.
+  - **A prefab's fields through reflection:** for each component of a
+    prefab, the type the facade registered under its name gives its
+    fields, each with its type and doc, from its default (a reflected
+    struct made from an empty object is its `Default`); the file's value
+    of each field is shown beside it, or the default's where the file
+    has none, and a member the type lacks is marked. A type with no
+    fields to list, such as the engine's `Sprite`, `Animator` and
+    `Collider`, shows the file's members. Each value is then made
+    through reflection with no game set-up, as a check: one that does
+    not fit says why, and one that needs the game's set-up says how far
+    it was checked and what the game reads the rest with. A component
+    the studio does not know, one of the game's own, is shown as the
+    file gives it. Nothing is loaded.
+  - **An LDtk project's preview is a summary** of its levels, read from
+    the project's file as the cook reads it: each level's size, its
+    layers and their kinds, and its entities by prefab. Drawing a level
+    is left to M12.3, which edits levels.
+  - The preview loads in the asset server's transient scope, which the
+    studio unloads when the preview changes, when a cook's run ends, and
+    when another project opens, so a preview always shows the last
+    cook's files.
+- **Consequences:**
+  - Good: M12.2 touches the studio and nadir-debug only; the previews
+    load, decode and play a project's assets as a game does, with the
+    engine's own loaders and mixer.
+  - Good: the studio's files and the project's never share a path, so a
+    project may hold any path the cook makes.
+  - Bad: the studio repeats the facade's choice between a pack and loose
+    files for its own assets, a few lines that must follow the facade's
+    if that changes.
+  - Bad: a project's text is not drawn by the engine's text renderer.
+    The font's preview places its glyphs with the engine's own layout
+    (`Font::layout`, markup off) and draws each as an image in the text
+    color, at a whole zoom, so it shows the font's glyphs, advances and
+    kerning, not text as a game draws it.
+  - Bad: the engine's `Sprite`, `Animator` and `Collider` show the
+    file's members without types or docs, and their checks stop where
+    the game's set-up begins: a `Sprite` is not checked at all, an
+    `Animator` up to its clip, a `Collider` up to its first layer's
+    name. The Problems tab still lists a missing atlas, sprite or clip
+    (M12.9).
+  - nadir-debug also gains `Frame::scroll_area_to_top`, so that each
+    preview opens at the top of the studio's main area rather than where
+    the one before was scrolled to.
+  - Follow-up: M12.3 draws and edits levels; M12.5's demo runs the game
+    with its own set-up.
+- **Alternatives considered:**
+  - A facade API that gives the asset server another source or folder:
+    the facade's public API changes, and it overlaps M20.1's mounts in
+    load order, which a mod's files need.
+  - The studio's own files below a hidden folder, and the project's at
+    the root: the renderer finds the studio's fonts' atlas by the path in
+    the font file, which would then name the project's file.
+  - A second asset server for the project: the renderer and the mixer
+    take handles of the facade's server alone, and only the facade can
+    finish a texture's load.
+  - Making each prefab component through reflection, as the game does:
+    a `Collider`'s layer names and an `Animator`'s clips come from the
+    game's set-up, which the studio does not have.
+  - An LDtk project's levels drawn now: more work in M12.2 for a view
+    that M12.3 builds anyway.
+- **Revisit when:** the asset server gains mounts (M20.1), which could
+  read the project's files in place of the studio's source; the facade
+  changes how it chooses between a pack and loose files; or the studio
+  runs the game's set-up (M12.5's demo), which could make a prefab's
+  components as the game does.

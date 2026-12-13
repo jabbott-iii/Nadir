@@ -36,7 +36,7 @@
 
 use std::collections::BTreeMap;
 
-use nadir_codec::cook_report::{Role, State};
+use nadir_codec::cook_report::{Kind, Role, State};
 
 use crate::report::RunState;
 
@@ -111,6 +111,10 @@ pub(crate) struct Asset {
     pub(crate) state: Option<State>,
     /// Why the cook did not cook it, for a file not cooked.
     pub(crate) reason: Option<String>,
+    /// The job whose output its preview shows: for a sprite, a tile set or
+    /// a font, the atlas job that packs it; for the rest, the job that
+    /// reads it as its own. `None` for a file not cooked.
+    pub(crate) job: Option<String>,
 }
 
 /// How bad a job's state is, to keep the worst of an asset's jobs.
@@ -134,15 +138,17 @@ pub(crate) struct Catalog {
 impl Catalog {
     /// The assets of `run`.
     pub(crate) fn of(run: &RunState) -> Self {
-        let mut found: BTreeMap<&str, (AssetKind, State)> = BTreeMap::new();
+        let mut found: BTreeMap<&str, (AssetKind, State, &str)> = BTreeMap::new();
         for job in &run.jobs {
             for input in &job.inputs {
                 let Some(kind) = AssetKind::of(input.role) else {
                     continue;
                 };
-                let entry = found
-                    .entry(input.path.as_str())
-                    .or_insert((kind, job.state));
+                let entry = found.entry(input.path.as_str()).or_insert((
+                    kind,
+                    job.state,
+                    job.name.as_str(),
+                ));
                 // A file that is an image of one job and a tile set of
                 // another is a tile set.
                 if kind == AssetKind::TileSet {
@@ -150,6 +156,10 @@ impl Catalog {
                 }
                 if badness(job.state) > badness(entry.1) {
                     entry.1 = job.state;
+                }
+                // The atlas job's output holds a tile set's image.
+                if job.kind == Kind::Atlas {
+                    entry.2 = job.name.as_str();
                 }
             }
         }
@@ -163,6 +173,7 @@ impl Catalog {
                         path: path.clone(),
                         state: None,
                         reason: Some(reason.clone()),
+                        job: None,
                     })
                     .collect();
                 skipped.sort_by(|a, b| a.path.cmp(&b.path));
@@ -170,11 +181,12 @@ impl Catalog {
             } else {
                 found
                     .iter()
-                    .filter(|(_, (of, _))| *of == kind)
-                    .map(|(path, &(_, state))| Asset {
+                    .filter(|(_, (of, _, _))| *of == kind)
+                    .map(|(path, &(_, state, job))| Asset {
                         path: (*path).to_string(),
                         state: Some(state),
                         reason: None,
+                        job: Some(job.to_string()),
                     })
                     .collect()
             };
@@ -196,6 +208,14 @@ impl Catalog {
         self.groups.is_empty()
     }
 
+    /// The asset of `kind` at `path`, if it is listed.
+    pub(crate) fn find(&self, kind: AssetKind, path: &str) -> Option<&Asset> {
+        self.groups
+            .iter()
+            .find(|(of, _)| *of == kind)
+            .and_then(|(_, assets)| assets.iter().find(|asset| asset.path == path))
+    }
+
     /// The assets of `kind`.
     #[cfg(test)]
     pub(crate) fn of_kind(&self, kind: AssetKind) -> Vec<&str> {
@@ -209,7 +229,7 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use nadir_codec::cook_report::{Input, Job, Kind, Run};
+    use nadir_codec::cook_report::{Input, Job, Run};
 
     use super::*;
 
@@ -354,7 +374,68 @@ mod tests {
                 path: "notes.md".to_string(),
                 state: None,
                 reason: Some("no pipeline cooks it".to_string()),
+                job: None,
             }
+        );
+    }
+
+    #[test]
+    fn an_asset_keeps_the_job_its_preview_reads() {
+        let catalog = Catalog::of(&run());
+        let job = |kind, path| {
+            catalog
+                .find(kind, path)
+                .and_then(|asset| asset.job.as_deref())
+        };
+        assert_eq!(
+            job(AssetKind::Sprite, "sprites/gem.json"),
+            Some("atlas/sprites")
+        );
+        assert_eq!(
+            job(AssetKind::Sprite, "fonts/white.png"),
+            Some("atlas/fonts")
+        );
+        assert_eq!(job(AssetKind::Font, "fonts/menu.fnt"), Some("atlas/fonts"));
+        assert_eq!(
+            job(AssetKind::Sound, "audio/sfx/gem.wav"),
+            Some("audio/sfx/gem")
+        );
+        assert_eq!(
+            job(AssetKind::Music, "audio/music/field.wav"),
+            Some("audio/music/field")
+        );
+        assert_eq!(
+            job(AssetKind::Prefab, "data/prefabs/gem.jsonc"),
+            Some("data/prefabs/gem")
+        );
+        assert_eq!(
+            job(AssetKind::Data, "data/input/prompts.jsonc"),
+            Some("data/input/prompts")
+        );
+        assert_eq!(
+            job(AssetKind::Project, "levels/field.ldtk"),
+            Some("ldtk/levels/field")
+        );
+        // A tile set's image is the atlas job's, whichever job came first.
+        assert_eq!(
+            job(AssetKind::TileSet, "sprites/tiles.png"),
+            Some("atlas/sprites")
+        );
+        let mut levels_first = run();
+        levels_first.jobs.reverse();
+        let catalog = Catalog::of(&levels_first);
+        assert_eq!(
+            catalog
+                .find(AssetKind::TileSet, "sprites/tiles.png")
+                .and_then(|asset| asset.job.as_deref()),
+            Some("atlas/sprites")
+        );
+        assert_eq!(catalog.find(AssetKind::Sprite, "sprites/tiles.png"), None);
+        assert_eq!(
+            catalog
+                .find(AssetKind::NotCooked, "notes.md")
+                .map(|a| &a.job),
+            Some(&None)
         );
     }
 

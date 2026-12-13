@@ -11,8 +11,9 @@ no nadir-debug (ADR-0108). Today it is its shell (M12.1), and it opens a
 project, runs the project's cook as a process of its own, reads the
 cook's report (M12.8), lists the project's assets by kind, imports files
 into them, and lists broken references (M12.9; ADR-0109, the asset list
-comes from the cook's report). Previews of the assets come in M12.2, and
-the other pages from M12.3.
+comes from the cook's report). It previews each asset (M12.2; ADR-0110,
+the studio reads a project's cooked files through an asset server of its
+own). The other pages come from M12.3.
 
 ## Why the studio drives the debug UI itself
 
@@ -50,7 +51,9 @@ pub enum StudioError { Arguments(CoreError), UnexpectedArgument(String),
   (`nadir::user_dirs`); the facade writes its log there, as a game's.
 - Its assets are `assets` beside the program, as a release will lay them
   out, or else the workspace's `target/cooked-studio`, which
-  `cargo xtask cook` makes from `tools/studio/assets`.
+  `cargo xtask cook` makes from `tools/studio/assets`. It reads them
+  through an asset server of its own, which reads the open project's
+  cooked files too ("Previews").
 
 ## The shell
 
@@ -198,6 +201,80 @@ failed in red, stale in amber, the rest in the secondary text color.
 Aseprite sheets, font pages, sidecars, group files and LDtk level files
 are parts of other assets, so they are not listed.
 
+## Previews
+
+Built in M12.2 (ADR-0110). A click on an asset in the list shows its
+preview in the main area, and marks its row in the teal of a row picked.
+The preview stays until another view takes the main area (the folder
+browser, the import form or a notice), another asset is clicked, or
+another project opens. Each view, and each asset's preview, opens at the
+top of the main area.
+
+| Kind | Preview |
+| :- | :- |
+| Sprites | Its size, frames, atlas file and pivot; its frame at the largest whole zoom that fits, up to 16, with a cross at its pivot; its clips as tabs, the one picked playing, looped or once, with the frame shown and the clip's length |
+| Tile sets | The same, the whole image under a grid of its tiles, with its tile size and how many tiles across and down |
+| Fonts | Its face, size (in BMFont's sense: a negative size is the glyphs' height, said in words), line height and base; four lines of sample text in its glyphs, in the text color, at a whole zoom of up to 4 that brings its line to about the body text's |
+| Sounds | Its length, channels and rate; its waveform, the loudest sample of each of 256 columns; **Play** and **Stop** on the effects bus |
+| Music | Its length, channels and rate; **Play** and **Stop** on the music bus, looped |
+| Prefabs | The prefab it extends, if any; each component, the engine's or the game's, with its fields (below) |
+| Data files | A line for each value, below the object or array that holds it, at most 2,000 lines, then how many more |
+| LDtk projects | Each level's size; each layer's identifier, kind and tiles, cells or entities; how many entities of each identifier |
+| Not cooked | Why the cook left it out |
+
+**Where the files come from.** The previews read what the cook wrote, as
+a game reads it. Both the studio and a project have files such as
+`atlas/fonts.kbj`, so the studio replaces the app's asset server with one
+whose source reads its own files (its pack, or else its loose files) and
+the open project's cooked folder below a hidden first folder, `.project/`:
+`.project/atlas/sprites.kbj` is the project's `atlas/sprites.kbj`. No
+project's file can be named that way by the cook, which leaves out names
+that start with `.`. An asset that is not there loads as nothing, not as
+the placeholder, and the preview says why. The facade is unchanged.
+
+- Textures, sounds and music load in the server's transient scope, which
+  the studio unloads when the preview changes, when another project
+  opens, and when the studio quits. A sprite loads its atlas at once,
+  and only the pages its frames are on; a font, its atlas sprite's
+  pages.
+- Prefabs and data files are read from their cooked files directly, and
+  an LDtk project from its source file, within nadir-codec's default
+  limits. A level kept in a file of its own is read from beside the
+  project's file, only from below its folder: a path with `..`, a root or
+  a drive is refused, and named as the level's error.
+- The file a preview reads is named by the job the asset list keeps for
+  it: the atlas job that packs a sprite, tile set or font (its
+  `.kbj`), or the job that reads the asset in its own role (a sound's
+  `.kpcm`, music's `.qoa`, a prefab's or data file's `.kbj`). A font's
+  file is `atlas/<path without extension>.font.kbj`.
+- When a run of the cook ends, the preview opens again on its output,
+  from the run's list, scrolled where it was; an asset the list no
+  longer has closes it.
+- A sound or music playing stops, with a fade of 50 ms, when the preview
+  changes or the studio quits.
+
+**A prefab's fields.** For each component of a type the facade registers
+(the engine's, which the studio knows; a game's own types are not
+registered in the studio), the studio makes the type's default from no
+fields through reflection:
+
+- a struct lists each field with its type and its value: the file's, or
+  the default's, marked "(default)" in the muted color; a member the file
+  gives that the type lacks is marked "(not a field)" in red; a field's
+  doc comment is its row's tooltip;
+- another kind, or a type reflected by hand as a whole value (the
+  engine's `Sprite`, `Animator` and `Collider`, ADR-0038), lists the
+  file's members, or its whole value; an enum lists its variants;
+- either is then made from the file's value, as a check: a value of the
+  wrong shape says why, and a value that needs what only a running game
+  has (the atlas it loads, the clips, the collision layers' names, a
+  save's entity ids) says how far it was checked and what the game reads
+  the rest with;
+- a game's own component lists the file's members as they are.
+
+A value is shown as compact JSON, cut to 160 characters. The Problems
+tab still lists a prefab's broken references ("Broken references").
+
 ## Importing a file
 
 Command+I, with a project open, picks a file in the folder browser, from
@@ -321,6 +398,11 @@ logical pixels, the panels shown and the last project.
   the studio.
 - An import never writes over a file, never leaves half a file where the
   cook reads, and never makes two names that differ only by case.
+- A preview reads only the studio's own files, the open project's cooked
+  folder, and its LDtk projects and their level files below the
+  project's folder.
+- No sound or music of a preview plays after its view changes or the
+  studio quits, and what a preview loaded is let go when it changes.
 
 ## Tests
 
@@ -335,20 +417,49 @@ logical pixels, the panels shown and the last project.
   picked in the browser opened on its assets; a file imported through the
   form, the next import's defaults, and a name taken; importing with no
   project; restarting the cook; the side panel, the Cook tab and the
-  Problems tab drawn from a failed run's report.
+  Problems tab drawn from a failed run's report; an asset clicked in the
+  list previewed and its row marked, until another view; a preview
+  opened again when a run ends, closed when its asset leaves the list and
+  when another project opens; and, for M12.2's acceptance, every asset of
+  a copy of the sandbox's `assets` folder, cooked by the real cook,
+  listed by kind and previewed with no error, each preview's pages let go
+  when the next opens; then a long preview scrolled down, another shown
+  from its top, and the same one opened again by a run left where it
+  was scrolled; and a sound played, through the test app's own mixer,
+  stopped when another preview takes its place.
+- `preview/tests.rs`: a path's stem; a font's size in words; a clip's frame at each edge of its
+  frames, looped and once; the zoom that fits, at its limits, for an
+  empty image and for sizes that are not numbers; the waveform's columns;
+  a value cut by characters; a data file's lines, and those past the
+  most counted; the sandbox's person prefab through the engine's types,
+  a struct's fields from the file or the default with their docs, values
+  that do not fit, and a game's components; the sandbox's level, levels
+  in files of their own, a level file missing, outside the project's
+  folder (by `..` or a root), and projects that cannot be read; and each
+  kind's preview of the sandbox's cooked files: a sprite's page and its
+  clips playing, a tile set's grid, a font's glyphs, a sound's waveform,
+  music, a prefab, a data file, levels, a file not cooked, each preview
+  that cannot be made, cooked files that are not KBJ, and the sound and
+  music stopped. The textures are read and decoded; a test has no GPU to
+  make them on.
+- `files.rs`: the project's files below `.project/`, the studio's
+  elsewhere, none with no project open; the studio's own files from its
+  pack when it has one, and a pack that cannot be read refused.
 - `cook/tests.rs`: each line of the report read as its record; a line
   not UTF-8 or not a record refused; the longest line read and a longer
   one passed over to its end; an output that fails; the reader stopping
   when the studio stops listening, and waiting on a full channel; the
-  status dot for each state; and the real cook, built by
+  status dot for each state; a project followed, and whether it changed;
+  and the real cook, built by
   `cargo xtask cook`, on a project of its own: its first run, an imported
-  PNG cooked into the atlas, a data file that fails the run with its file
+  PNG cooked into the atlas, the runs counted, a data file that fails the run with its file
   and message, the run once it is fixed, a restart, and its stop.
 - `report.rs`: a whole run; the first line refused or of a newer version;
   each record out of its place noted; the notes kept and counted past
   their limit.
 - `catalog.rs`: assets by kind from a run's jobs and the files not cooked;
-  a file in two jobs in the worse state.
+  a file in two jobs in the worse state; the job each asset's preview
+  reads.
 - `import.rs`: the asset path given, lowercased; each refusal: no assets,
   not a path, a hidden part, a name taken in another case (Greek letters
   among them), a file there, a file on the way, a source not a file or

@@ -174,6 +174,18 @@ impl Frame<'_> {
         area.shown = Some(order);
     }
 
+    /// Scrolls the area `key` back to its top: in this frame if the area
+    /// comes after this call, or else from the next. An area not drawn yet
+    /// starts at its top anyway. For a pane whose content was replaced,
+    /// which would otherwise open where the old content was scrolled to.
+    pub fn scroll_area_to_top(&mut self, key: impl fmt::Display) {
+        let core = &mut *self.ui;
+        let id = area_id(&mut core.scratch, key);
+        if let Some(area) = core.areas.iter_mut().find(|area| area.id == id) {
+            area.scroll = 0.0;
+        }
+    }
+
     /// A splitter: the divider at `rect` between two panes, dragged along
     /// `axis`. It says how far the pointer moved along the axis since the
     /// frame before while it was held, which its caller moves the split

@@ -57,11 +57,13 @@
 //! is made of. [`Frame::area`] fills a pane of the screen that stays where
 //! it is put, under every window; [`Frame::splitter`] says how far a
 //! divider between two panes was dragged ([`SplitterResponse`], along an
-//! [`Axis`]); [`Frame::chord`] whether a shortcut ([`Chord`]) was pressed;
+//! [`Axis`]); [`Frame::scroll_area_to_top`] starts an area over at its
+//! top; [`Frame::chord`] whether a shortcut ([`Chord`]) was pressed;
 //! and [`Frame::palette`] shows a command palette ([`Palette`]) over the
 //! rest. In a [`Ui`], [`Ui::tabs`], [`Ui::tooltip`], [`Ui::heading`] and
 //! [`Ui::eyebrow`] are widgets, and [`Ui::hit`] and the `paint_` methods let
-//! the caller draw its own. The theme's defaults draw none of the borders,
+//! the caller draw its own, images from a texture among them
+//! ([`Ui::paint_image`]). The theme's defaults draw none of the borders,
 //! brackets or rings a tool's theme may give them.
 //!
 //! # The tools

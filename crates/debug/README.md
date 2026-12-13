@@ -45,9 +45,10 @@ Built:
   the look above, and four text styles (body, label, eyebrow, mono), each
   in a font of its own if one is set;
 - what a tool's window is made of: areas (panes of the screen with no
-  title bar, which scroll), splitters, tabs, tooltips, headings and
-  eyebrows, painting by hand, shortcuts of a key and its modifiers, and a
-  command palette that finds an item by the letters typed.
+  title bar, which scroll, and start over at their top on request),
+  splitters, tabs, tooltips, headings and eyebrows, painting by hand
+  (images from a texture too), shortcuts of a key and its modifiers, and
+  a command palette that finds an item by the letters typed.
 
 Not yet: a scroll area inside a window, copy and paste. The
 debug drawing (F4) and the time controls (F5 to F7) are nadir_engine's,

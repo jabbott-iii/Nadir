@@ -66,8 +66,11 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
     bar and a command palette, which keep the window's size, the panels
     shown and the last project across runs. It opens a game's project,
     runs the project's cook as a process of its own and shows each job's
-    state, lists the assets by kind, imports files into them, and lists
-    broken references to sprites, clips, atlases and prefabs.
+    state, lists the assets by kind, imports files into them, lists
+    broken references to sprites, clips, atlases and prefabs, and
+    previews each asset: an image and its clips playing, a font's glyphs,
+    a sound or music played, a prefab's fields, a data file's values and
+    an LDtk project's levels.
 - **On Windows and macOS,** everything builds and passes the tests. Windows
   draws, through OpenGL 3.3, plays sound, through WASAPI, and reads Xbox
   pads and pads that act as one, through XInput (roadmap task M8.2); on
@@ -90,8 +93,8 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   what the file holds that the engine does not know is kept (roadmap task
   M9.3).
 - **Not built yet:** gamepads on macOS (roadmap task M8.3), the Metal
-  backend (M10), and the rest of the studio: previews of the assets,
-  levels, the demo and tickets (M12.2 to M12.6).
+  backend (M10), and the rest of the studio: levels, the demo and tickets
+  (M12.3 to M12.6).
 
 ## Build and run
 

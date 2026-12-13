@@ -269,6 +269,33 @@ pub struct Palette;   // new, open, close, is_open, query
   pick, Enter or a click runs one and closes it, Escape or a press
   outside closes it.
 
+### As built (M12.2): images, and an area scrolled to its top
+
+The studio's previews draw a project's sprites and glyphs (ADR-0110), so
+a `Ui` paints an image from a texture beside its boxes, lines and text;
+and a pane whose content is replaced, such as the studio's main area
+showing another asset, starts again at its top:
+
+```rust
+impl Ui<'_> {
+    pub fn paint_image(&mut self, rect: Rect, texture: Handle<Texture>, uv: Rect, color: Color);
+}
+impl Frame<'_> {
+    pub fn scroll_area_to_top(&mut self, key: impl Display);
+}
+```
+
+- `uv` is the region of the texture, 0 to 1 across it, as a sprite's;
+  `color` tints it, and `Color::WHITE` leaves it as it is.
+- It is drawn in its place among the shapes painted before and after it,
+  cut to the `Ui`'s bounds, as a box is.
+- A texture that is still loading, or not there, draws nothing: the
+  renderer skips a sprite whose texture it does not find.
+- `scroll_area_to_top` scrolls the area of that key (its explicit ID
+  after `##`, or the whole key) back to its top: in the frame it is
+  called, if the area comes after it, or else from the next. It keeps
+  nothing for an area not drawn yet, which starts at its top anyway.
+
 ### As built (M7.3): the stats overlay and the profiler
 
 Two windows of the engine's, in the facade's debug UI (ADR-0059). The GL
@@ -783,3 +810,9 @@ nadir-debug's `Console::register(usage, help, command)`.
   `tests/palette.rs` checks the palette's ranking, keys, clicks, closing
   and limits. The studio's golden scenes draw the theme
   (`docs/subsystems/studio.md`).
+- **Images and scrolling to the top (M12.2):** `tests/layout.rs` checks
+  that an image is drawn from its texture and region, tinted, in its
+  place between two boxes, cut to its area; and that an area scrolled to
+  its top shows its first row, at once when called before the area and
+  from the next frame when after it, found by its ID, with another area's
+  scroll left alone and nothing kept for an area not drawn.

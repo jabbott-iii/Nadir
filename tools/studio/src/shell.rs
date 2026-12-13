@@ -25,17 +25,21 @@
 //! ([`Cook`]): the Assets page lists its assets by kind, the bottom
 //! panel's Cook tab shows its jobs and the Problems tab the broken
 //! references, and the status bar its state. The main area shows the
-//! folder browser that opens a project or picks a file to import, and the
-//! form that imports it.
+//! folder browser that opens a project or picks a file to import, the
+//! form that imports it, and the preview of the asset picked in the list
+//! ([`Preview`]), which reloads when a run of the cook ends.
 
 use std::env;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use nadir::assets::Scope;
 use nadir::input::{UiEvent, UiEvents};
 use nadir::log::{info, warn};
 use nadir::prelude::*;
 use nadir::render::{UiList, UiScale};
+use nadir::scene::TypeRegistry;
 use nadir::{Quit, ScaleFactor, UiSettings, WindowSize};
 use nadir_codec::cook_report::{Run, State};
 use nadir_debug::{Axis, Chord, DebugInput, DebugUi, Palette, Style, TextStyle, Ui};
@@ -43,7 +47,9 @@ use nadir_debug::{Axis, Chord, DebugInput, DebugUi, Palette, Style, TextStyle, U
 use crate::browser::{Browser, Choice, Purpose};
 use crate::catalog::AssetKind;
 use crate::cook::{Cook, Light, Status};
+use crate::files::CookedFolder;
 use crate::import;
+use crate::preview::{Opening, Preview};
 use crate::project::{self, Project};
 use crate::report::Phase;
 use crate::saved::{self, Saved};
@@ -312,6 +318,8 @@ pub(crate) enum View {
     Import(ImportForm),
     /// A message, until it is closed.
     Notice(&'static str),
+    /// The preview of an asset of the list.
+    Preview(Box<Preview>),
 }
 
 /// A file picked to import, and where in the project's assets it goes.
@@ -346,8 +354,10 @@ impl ImportForm {
     }
 }
 
-/// What the user did in the main area's view.
+/// What the user did in the main area's view, or in the asset list.
 enum Pick {
+    /// An asset of the list, of its kind, at its path, to preview.
+    Asset(AssetKind, String),
     Browser(Choice),
     /// A file was imported, at this asset path.
     Imported(String),
@@ -355,6 +365,17 @@ enum Pick {
     ChooseAnother,
     /// The view closes.
     Close,
+}
+
+/// What the studio uses of the engine each frame: the asset server, which
+/// reads the project's cooked files below `.project/` (ADR-0110), the
+/// mixer, and the registry of the engine's components.
+pub(crate) struct Engine<'a> {
+    pub(crate) server: &'a mut AssetServer,
+    pub(crate) audio: &'a Audio,
+    pub(crate) registry: Option<&'a TypeRegistry>,
+    /// The time since the last frame.
+    pub(crate) dt: Duration,
 }
 
 /// The studio's state: a resource, which [`draw`] runs each frame.
@@ -388,17 +409,23 @@ pub(crate) struct Studio {
     /// the assets it went to, in this run.
     import_from: Option<PathBuf>,
     import_to: Option<String>,
+    /// The folder the asset server reads the project's cooked files from.
+    files: CookedFolder,
+    /// The main area's view changed: the next frame shows it from its top.
+    top: bool,
 }
 
 impl Studio {
     /// The studio drawn by `ui`, as `saved` left it, which it writes to
     /// `file` when it changes, cooking its projects with the program
-    /// `cook`, if it is given.
+    /// `cook`, if it is given, and reading their cooked files from the
+    /// folder that `files` names.
     pub(crate) fn new(
         ui: DebugUi,
         saved: Saved,
         file: Option<PathBuf>,
         cook: Option<PathBuf>,
+        files: CookedFolder,
     ) -> Self {
         Self {
             ui,
@@ -418,7 +445,60 @@ impl Studio {
             picked: None,
             import_from: None,
             import_to: None,
+            files,
+            top: false,
         }
+    }
+
+    /// Cooks the project open, taking in what the cook reported: when
+    /// another project opens, the asset server reads its cooked files, and
+    /// the preview closes; when a run of the cook ends, the preview opens
+    /// again on its output.
+    fn follow_project(&mut self, engine: &mut Engine<'_>) {
+        if self.cook.follow(self.saved.project.as_deref()) {
+            self.files.set(self.cook.project().map(Project::cooked));
+            self.replace_view(View::Nothing, engine);
+        }
+        self.cook.poll();
+        if let View::Preview(preview) = &self.view
+            && preview.run != self.cook.runs
+        {
+            let (kind, path) = (preview.kind, preview.path.clone());
+            // The same asset, from the new run's files, stays where it was
+            // scrolled to.
+            let top = self.top;
+            self.open_preview(kind, &path, engine);
+            self.top = top;
+        }
+    }
+
+    /// Shows `view` in the main area, from its top. A preview shown before
+    /// stops what it plays, and lets go of what it loaded.
+    fn replace_view(&mut self, view: View, engine: &mut Engine<'_>) {
+        self.top = true;
+        let before = std::mem::replace(&mut self.view, view);
+        if let View::Preview(mut preview) = before {
+            preview.stop(engine.audio);
+            engine.server.unload_scope(Scope::Transient);
+        }
+    }
+
+    /// Shows the preview of the asset of `kind` at `path`, if the list
+    /// has it, from the last run's output; or else nothing.
+    fn open_preview(&mut self, kind: AssetKind, path: &str, engine: &mut Engine<'_>) {
+        self.replace_view(View::Nothing, engine);
+        let (Some(project), Some(asset)) =
+            (self.cook.project(), self.cook.catalog.find(kind, path))
+        else {
+            return;
+        };
+        let mut opening = Opening {
+            project,
+            server: engine.server,
+            registry: engine.registry,
+        };
+        let preview = Preview::open(kind, asset, self.cook.runs, &mut opening);
+        self.view = View::Preview(Box::new(preview));
     }
 
     /// Notes the window's size, `size` physical pixels at `factor` of them
@@ -439,7 +519,7 @@ impl Studio {
 
     /// Draws the shell on an output of `size` pixels into `out`, and notes
     /// the commands asked for.
-    fn show(&mut self, size: UVec2, out: &mut UiList) {
+    fn show(&mut self, size: UVec2, out: &mut UiList, engine: &Engine<'_>) {
         let Self {
             ui,
             input,
@@ -453,6 +533,7 @@ impl Studio {
             cook,
             view,
             picked,
+            top,
             ..
         } = self;
         let style = *ui.style();
@@ -479,8 +560,14 @@ impl Studio {
             activity_bar(ui, &style, *page, saved.side_panel, pending);
         });
         if let Some(rect) = layout.side {
+            let shown = match view {
+                View::Preview(preview) => Some((preview.kind, preview.path.as_str())),
+                _ => None,
+            };
             frame.area("Side", rect, PANEL_PADDING, |ui| {
-                side_panel(ui, &style, *page, project, cook);
+                if let Some(asset) = side_panel(ui, &style, *page, project, cook, shown) {
+                    *picked = Some(asset);
+                }
                 focus(ui, &style, Pane::Side, focused);
             });
         }
@@ -488,8 +575,11 @@ impl Studio {
             View::Nothing => 0.0,
             _ => PANEL_PADDING,
         };
+        if std::mem::take(top) {
+            frame.scroll_area_to_top("Main");
+        }
         frame.area("Main", layout.main, inset, |ui| {
-            *picked = match view {
+            let main = match view {
                 View::Nothing => {
                     main_area(ui, &style);
                     None
@@ -500,7 +590,15 @@ impl Studio {
                     import_form(ui, &style, form, assets.as_deref())
                 }
                 View::Notice(text) => notice(ui, &style, text),
+                View::Preview(preview) => {
+                    preview.show(ui, &style, engine.server, engine.audio, engine.dt);
+                    None
+                }
             };
+            // A pick in the list keeps its place over the main area's.
+            if picked.is_none() {
+                *picked = main;
+            }
             focus(ui, &style, Pane::Main, focused);
         });
         if let Some(rect) = layout.bottom {
@@ -537,8 +635,8 @@ impl Studio {
     }
 
     /// Carries out the commands asked for, and what the user did in the
-    /// main area; whether one was to quit.
-    fn apply(&mut self) -> bool {
+    /// main area and the asset list; whether one was to quit.
+    fn apply(&mut self, engine: &mut Engine<'_>) -> bool {
         let mut quit = false;
         let commands = std::mem::take(&mut self.pending);
         for &command in &commands {
@@ -554,9 +652,10 @@ impl Studio {
                         .as_deref()
                         .and_then(Path::parent)
                         .map_or_else(here, Path::to_path_buf);
-                    self.view = View::Browse(Browser::new(Purpose::Project, &start));
+                    let browser = Browser::new(Purpose::Project, &start);
+                    self.replace_view(View::Browse(browser), engine);
                 }
-                Command::ImportFile => self.browse_files(),
+                Command::ImportFile => self.browse_files(engine),
                 Command::RestartCook => self.cook.restart(),
                 Command::ToggleSidePanel => self.saved.side_panel = !self.saved.side_panel,
                 Command::ToggleBottomPanel => {
@@ -570,22 +669,26 @@ impl Studio {
         self.pending.clear();
         match self.picked.take() {
             None => {}
+            Some(Pick::Asset(kind, path)) => self.open_preview(kind, &path, engine),
             Some(Pick::Browser(Choice::Project(root))) => {
                 self.saved.project = Some(root);
                 self.page = Page::Assets;
-                self.view = View::Nothing;
+                self.replace_view(View::Nothing, engine);
             }
             Some(Pick::Browser(Choice::File(source))) => {
                 self.import_from = source.parent().map(Path::to_path_buf);
-                self.view = View::Import(ImportForm::new(source, self.import_to.as_deref()));
+                let form = ImportForm::new(source, self.import_to.as_deref());
+                self.replace_view(View::Import(form), engine);
             }
-            Some(Pick::ChooseAnother) => self.browse_files(),
+            Some(Pick::ChooseAnother) => self.browse_files(engine),
             Some(Pick::Imported(path)) => {
                 info!("studio: imported `{path}` into the project's assets");
                 self.import_to = path.rsplit_once('/').map(|(folder, _)| folder.to_string());
-                self.view = View::Nothing;
+                self.replace_view(View::Nothing, engine);
             }
-            Some(Pick::Browser(Choice::Cancel) | Pick::Close) => self.view = View::Nothing,
+            Some(Pick::Browser(Choice::Cancel) | Pick::Close) => {
+                self.replace_view(View::Nothing, engine);
+            }
         }
         quit
     }
@@ -593,8 +696,8 @@ impl Studio {
     /// Opens the folder browser to pick a file to import: where the last
     /// came from, or the project's root; or, with no project to import
     /// into, says so.
-    fn browse_files(&mut self) {
-        self.view = match self.cook.project() {
+    fn browse_files(&mut self, engine: &mut Engine<'_>) {
+        let view = match self.cook.project() {
             Some(project) if project::has_assets(project.root()) => {
                 let start = self
                     .import_from
@@ -606,6 +709,7 @@ impl Studio {
                 "Open a project with an `assets` folder first, to import a file into it.",
             ),
         };
+        self.replace_view(view, engine);
     }
 
     /// Writes the file if what it keeps changed: at once for the panels and
@@ -647,12 +751,22 @@ fn here() -> PathBuf {
 /// in its report, feeds the frame's window events to the UI, draws the
 /// shell into the frame's UI list over the theme's background, carries out
 /// the commands asked for, and writes the studio's file when what it keeps
-/// changed. On a quit, it stops the cook.
+/// changed. On a quit, it stops the cook and the preview's sound.
 pub(crate) fn draw(world: &World, time: &Frame) {
     let mut studio = world.resource_mut::<Studio>();
     let studio = &mut *studio;
-    studio.cook.follow(studio.saved.project.as_deref());
-    studio.cook.poll();
+    let mut server = world.resource_mut::<AssetServer>();
+    let audio = world.resource::<Audio>();
+    let registry = world
+        .contains_resource::<TypeRegistry>()
+        .then(|| world.resource::<TypeRegistry>());
+    let mut engine = Engine {
+        server: &mut server,
+        audio: &audio,
+        registry: registry.as_deref(),
+        dt: Duration::try_from_secs_f32(time.dt).unwrap_or_default(),
+    };
+    studio.follow_project(&mut engine);
     for &event in world.resource::<UiEvents>().events() {
         feed(&mut studio.input, event);
     }
@@ -664,10 +778,11 @@ pub(crate) fn draw(world: &World, time: &Frame) {
     {
         let mut out = world.resource_mut::<RenderFrame>();
         out.clear = theme::BG;
-        studio.show(size, &mut out.ui);
+        studio.show(size, &mut out.ui, &engine);
     }
-    if studio.apply() {
+    if studio.apply(&mut engine) {
         studio.cook.stop();
+        studio.replace_view(View::Nothing, &mut engine);
         world.resource_mut::<Quit>().request();
     }
     studio.persist();
@@ -846,8 +961,16 @@ fn icon(ui: &mut Ui<'_>, page: Page, at: Vec2, color: Color) {
 }
 
 /// The side panel: the page's title, the project, and what the page lists:
-/// on the Assets page, the project's assets by kind.
-fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>, cook: &Cook) {
+/// on the Assets page, the project's assets by kind, `shown`'s row marked;
+/// the asset clicked, to preview.
+fn side_panel(
+    ui: &mut Ui<'_>,
+    style: &Style,
+    page: Page,
+    project: Option<&Path>,
+    cook: &Cook,
+    shown: Option<(AssetKind, &str)>,
+) -> Option<Pick> {
     ui.paint_rect(ui.bounds(), theme::PANEL);
     ui.heading(page.name());
     ui.eyebrow("Project");
@@ -858,7 +981,7 @@ fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>
     ui.space(None, 0.0);
     if page != Page::Assets {
         ui.label_colored(style.text_muted, page.empty());
-        return;
+        return None;
     }
     if cook.catalog.is_empty() {
         let empty = match cook.status {
@@ -870,8 +993,9 @@ fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>
             Status::NoProject | Status::Started => page.empty(),
         };
         ui.label_colored(style.text_muted, empty);
-        return;
+        return None;
     }
+    let mut picked = None;
     for (kind, assets) in cook.catalog.groups() {
         ui.eyebrow(format_args!("{} ({})", kind.name(), assets.len()));
         ui.with_id(kind.name(), |ui| {
@@ -879,6 +1003,15 @@ fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>
                 let row = ui.space(None, ui.row_height());
                 if !row.intersects(ui.bounds()) {
                     continue;
+                }
+                let hit = ui.hit(format_args!("##asset {index}"), row);
+                if hit.clicked {
+                    picked = Some(Pick::Asset(*kind, asset.path.clone()));
+                }
+                if shown == Some((*kind, asset.path.as_str())) {
+                    ui.paint_rect(row, style.row_selected);
+                } else if hit.hovered {
+                    ui.paint_rect(row, style.row_hover);
                 }
                 let color = match asset.state {
                     Some(State::Failed) => style.error,
@@ -889,12 +1022,12 @@ fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>
                 let y = centered(row, ui.line_height(TextStyle::Mono));
                 ui.paint_text(Vec2::new(row.min.x, y), TextStyle::Mono, color, &asset.path);
                 if let Some(reason) = &asset.reason {
-                    ui.hit(format_args!("##asset {index}"), row);
                     ui.tooltip(reason);
                 }
             }
         });
     }
+    picked
 }
 
 /// The main area, with nothing open: what opens the command palette, in
@@ -1195,7 +1328,7 @@ fn status_bar(ui: &mut Ui<'_>, style: &Style, project: Option<&Path>, cook: (Lig
 
 /// A line of `text` in the mono font. A line out of the view is not
 /// drawn.
-fn mono_line(ui: &mut Ui<'_>, color: Color, text: impl Display) {
+pub(crate) fn mono_line(ui: &mut Ui<'_>, color: Color, text: impl Display) {
     let row = ui.space(None, ui.row_height());
     if !row.intersects(ui.bounds()) {
         return;
@@ -1218,14 +1351,19 @@ fn focus(ui: &mut Ui<'_>, style: &Style, pane: Pane, focused: &mut Pane) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::num::NonZeroU32;
 
+    use nadir::assets::OnFailure;
     use nadir::render::UiDraw;
     use nadir_core::GenIndex;
     use nadir_debug::TextMetrics;
 
     use super::*;
     use crate::catalog::Catalog;
+    use crate::files::StudioFiles;
+    use crate::preview::Content;
+    use crate::project::Project;
 
     /// A font for tests 12 high, its characters 6 wide.
     struct Fixed;
@@ -1246,10 +1384,56 @@ mod tests {
 
     const SCREEN: UVec2 = UVec2::new(800, 480);
 
+    thread_local! {
+        /// The app whose engine the studio a test made last, on this
+        /// thread, uses: its asset server reads the studio's files, and
+        /// the project's cooked files below `.project/`, as the studio's
+        /// own does.
+        static ENGINE: RefCell<Option<App>> = const { RefCell::new(None) };
+    }
+
     fn studio(file: Option<PathBuf>) -> Studio {
         let mut ui = DebugUi::new(handle(0), Fixed, handle(1));
         *ui.style_mut() = theme::style(1.0);
-        Studio::new(ui, Saved::default(), file, None)
+        let folder = CookedFolder::default();
+        let files = StudioFiles::open(&crate::assets(), folder.clone())
+            .unwrap_or_else(|error| panic!("the studio's files: {error}"));
+        let app = App::new(crate::config(&Saved::default()))
+            .insert_resource(AssetServer::with_source(files, OnFailure::Nothing));
+        ENGINE.set(Some(app));
+        Studio::new(ui, Saved::default(), file, None, folder)
+    }
+
+    /// Runs `f` with the engine of the studio the test made, its loads
+    /// finished first, one frame of 16 ms after the last.
+    fn engine<R>(f: impl FnOnce(&mut Engine<'_>) -> R) -> R {
+        ENGINE.with_borrow(|app| {
+            let world = app.as_ref().expect("the test made a studio").world();
+            let mut server = world.resource_mut::<AssetServer>();
+            server.finish_all_loads(&mut FinalizeCtx::new());
+            let audio = world.resource::<Audio>();
+            let registry = world.resource::<TypeRegistry>();
+            f(&mut Engine {
+                server: &mut server,
+                audio: &audio,
+                registry: Some(&registry),
+                dt: Duration::from_millis(16),
+            })
+        })
+    }
+
+    /// What the studio does at the start of a frame: follows the project,
+    /// and takes in what its cook reported.
+    fn follow(studio: &mut Studio) {
+        engine(|engine| studio.follow_project(engine));
+    }
+
+    /// The studio's frame into `list`; then whether it was asked to quit.
+    fn frame_into(studio: &mut Studio, list: &mut UiList) -> bool {
+        engine(|engine| {
+            studio.show(SCREEN, list, engine);
+            studio.apply(engine)
+        })
     }
 
     /// A frame of the studio, after `events`; then what it was asked.
@@ -1257,8 +1441,7 @@ mod tests {
         for &event in events {
             feed(&mut studio.input, event);
         }
-        studio.show(SCREEN, &mut UiList::new());
-        studio.apply()
+        frame_into(studio, &mut UiList::new())
     }
 
     fn key(key: Key, pressed: bool) -> UiEvent {
@@ -1298,8 +1481,7 @@ mod tests {
     /// asks for no quit.
     fn texts(studio: &mut Studio) -> Vec<(String, Vec2)> {
         let mut list = UiList::new();
-        studio.show(SCREEN, &mut list);
-        assert!(!studio.apply());
+        assert!(!frame_into(studio, &mut list));
         list.iter()
             .filter_map(|(draw, _)| match draw {
                 UiDraw::Text(draw, text) => Some((text.to_string(), draw.position)),
@@ -1656,12 +1838,12 @@ mod tests {
         studio.page = Page::Levels;
         // The browser's choice is taken in after the frame that made it.
         studio.picked = Some(Pick::Browser(Choice::Project(root.clone())));
-        assert!(!studio.apply());
+        assert!(!engine(|engine| studio.apply(engine)));
         assert_eq!(studio.saved.project.as_deref(), Some(root.as_path()));
         assert_eq!(studio.page, Page::Assets);
         assert!(matches!(studio.view, View::Nothing));
         // `draw` has the cook follow the project; a test's runs no cook.
-        studio.cook.follow(studio.saved.project.as_deref());
+        follow(&mut studio);
         let texts = texts(&mut studio);
         let shown = |text: &str| texts.iter().any(|(shown, _)| shown == text);
         assert!(shown("The cook has not run."));
@@ -1693,7 +1875,7 @@ mod tests {
         assert!(shows(&mut studio, "IMPORT A FILE"));
         assert!(shows(&mut studio, &root.display().to_string()));
         studio.picked = Some(Pick::Browser(Choice::File(source.clone())));
-        studio.apply();
+        engine(|engine| studio.apply(engine));
         let View::Import(form) = &mut studio.view else {
             panic!("no import form");
         };
@@ -1713,7 +1895,7 @@ mod tests {
         frame(&mut studio, &chord(&[Key::LeftControl, Key::I]));
         assert!(shows(&mut studio, &sources.display().to_string()));
         studio.picked = Some(Pick::Browser(Choice::File(source.clone())));
-        studio.apply();
+        engine(|engine| studio.apply(engine));
         let View::Import(form) = &studio.view else {
             panic!("no import form");
         };
@@ -1853,6 +2035,361 @@ mod tests {
             "The cook stopped: it ended with exit status: 1. Restart it with Ctrl+R."
         ));
         assert!(shows(&mut studio, "cook stopped"));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    /// The studio on the project at `root`, whose cook's last run is
+    /// [`FAILED_RUN`], as its report says while the cook still runs.
+    fn after_failed_run(root: &Path) -> Studio {
+        let mut studio = studio(None);
+        studio.saved.project = Some(root.to_path_buf());
+        follow(&mut studio);
+        let (sender, receiver) = std::sync::mpsc::sync_channel(64);
+        crate::cook::read_report(std::io::Cursor::new(FAILED_RUN), &sender);
+        drop(sender);
+        for event in receiver {
+            if !matches!(event, crate::report::Event::Ended(_)) {
+                studio.cook.report.take(event);
+            }
+        }
+        studio.cook.status = Status::Started;
+        let run = studio.cook.report.last.as_ref().expect("a run");
+        studio.cook.catalog = Catalog::of(run);
+        studio
+    }
+
+    /// The preview the main area shows, if any.
+    fn preview(studio: &Studio) -> Option<&Preview> {
+        match &studio.view {
+            View::Preview(preview) => Some(preview),
+            _ => None,
+        }
+    }
+
+    /// The rectangles a frame of the studio paints in the style's
+    /// `row_selected`.
+    fn selected_rows(studio: &mut Studio) -> Vec<Rect> {
+        let color = studio.ui.style().row_selected;
+        let mut list = UiList::new();
+        assert!(!frame_into(studio, &mut list));
+        list.iter()
+            .filter_map(|(draw, _)| match draw {
+                UiDraw::Sprite(sprite) if sprite.color == color => {
+                    Some(Rect::from_min_size(sprite.position, sprite.size))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_asset_clicked_in_the_list_is_previewed_and_its_row_marked() {
+        let root = project("preview");
+        let mut studio = after_failed_run(&root);
+        assert_eq!(selected_rows(&mut studio), []);
+        press(&mut studio, "sprites/rock.png");
+        let shown = preview(&studio).expect("a preview");
+        assert_eq!(
+            (shown.kind, shown.path.as_str(), shown.run),
+            (AssetKind::Sprite, "sprites/rock.png", 0)
+        );
+        let texts = texts(&mut studio);
+        let (_, at) = texts
+            .iter()
+            .find(|(text, _)| text == "sprites/rock.png")
+            .expect("listed");
+        let [row] = selected_rows(&mut studio)[..] else {
+            panic!("not one row marked");
+        };
+        assert!(row.contains(*at + Vec2::new(1.0, 1.0)), "{row:?} {at:?}");
+        assert_eq!(row.min.x, 48.0 + PANEL_PADDING);
+        // The project has no cooked files yet: the preview says so.
+        assert!(
+            texts.iter().any(|(text, _)| text.starts_with(
+                "It cannot be previewed: the atlas `atlas/sprites.kbj` cannot be loaded: "
+            )),
+            "{texts:?}"
+        );
+
+        press(&mut studio, "notes.txt");
+        let shown = preview(&studio).expect("a preview");
+        assert_eq!(
+            (shown.kind, shown.path.as_str()),
+            (AssetKind::NotCooked, "notes.txt")
+        );
+        assert!(shows(
+            &mut studio,
+            "The cook leaves it out: no pipeline cooks it."
+        ));
+        assert_eq!(selected_rows(&mut studio).len(), 1);
+        // Another view takes its place.
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::O]));
+        assert!(matches!(studio.view, View::Browse(_)));
+        assert_eq!(selected_rows(&mut studio), []);
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn a_preview_opens_again_when_a_run_ends_and_closes_with_its_project() {
+        let root = project("rerun");
+        let other = project("rerun-other");
+        let mut studio = after_failed_run(&root);
+        assert_eq!(studio.files.get(), Some(Project::new(&root).cooked()));
+        studio.picked = Some(Pick::Asset(AssetKind::Data, "data/bad.jsonc".to_string()));
+        engine(|engine| studio.apply(engine));
+        assert_eq!(preview(&studio).map(|shown| shown.run), Some(0));
+        // A frame with no run ended keeps it.
+        follow(&mut studio);
+        assert_eq!(preview(&studio).map(|shown| shown.run), Some(0));
+        // The cook's run counted as `poll` counts it.
+        studio.cook.runs += 1;
+        follow(&mut studio);
+        let shown = preview(&studio).expect("a preview");
+        assert_eq!(
+            (shown.kind, shown.path.as_str(), shown.run),
+            (AssetKind::Data, "data/bad.jsonc", 1)
+        );
+        // An asset the new run's list lacks is not shown.
+        studio.cook.catalog = Catalog::default();
+        studio.cook.runs += 1;
+        follow(&mut studio);
+        assert!(matches!(studio.view, View::Nothing));
+
+        studio.picked = Some(Pick::Asset(
+            AssetKind::Sprite,
+            "sprites/rock.png".to_string(),
+        ));
+        engine(|engine| studio.apply(engine));
+        assert!(matches!(studio.view, View::Nothing), "not listed");
+        studio.cook.catalog = Catalog::of(studio.cook.report.last.as_ref().expect("a run"));
+        studio.picked = Some(Pick::Asset(
+            AssetKind::Sprite,
+            "sprites/rock.png".to_string(),
+        ));
+        engine(|engine| studio.apply(engine));
+        assert!(preview(&studio).is_some());
+        // Another project.
+        studio.saved.project = Some(other.clone());
+        follow(&mut studio);
+        assert!(matches!(studio.view, View::Nothing));
+        assert_eq!(studio.files.get(), Some(Project::new(&other).cooked()));
+        studio.saved.project = None;
+        follow(&mut studio);
+        assert_eq!(studio.files.get(), None);
+        for folder in [root, other] {
+            std::fs::remove_dir_all(&folder).expect("removed");
+        }
+    }
+
+    /// Copies the folder `from`, and all it holds, to `to`.
+    fn copy_folder(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).expect("a folder");
+        for entry in std::fs::read_dir(from).expect("a folder") {
+            let entry = entry.expect("an entry");
+            let target = to.join(entry.file_name());
+            if entry.file_type().expect("its type").is_dir() {
+                copy_folder(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), &target).expect("copied");
+            }
+        }
+    }
+
+    /// Roadmap M12.2's acceptance: every asset of the sandbox's project, a
+    /// copy of the workspace's `assets` cooked by the real cook as
+    /// `cargo xtask cook` builds it, is previewed.
+    #[test]
+    fn every_asset_of_the_sandbox_s_project_is_previewed() {
+        let program = crate::cook::program();
+        assert!(
+            program.is_file(),
+            "`{}` is not built: run `cargo xtask cook`",
+            program.display()
+        );
+        let root = project("sandbox");
+        std::fs::remove_dir_all(root.join("assets")).expect("removed");
+        copy_folder(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets")),
+            &root.join("assets"),
+        );
+        let mut studio = studio(None);
+        studio.cook = Cook::new(Some(program));
+        studio.saved.project = Some(root.clone());
+        follow(&mut studio);
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        while studio.cook.report.last.is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "waited two minutes for the cook: {:?}",
+                studio.cook.report.phase
+            );
+            std::thread::sleep(Duration::from_millis(20));
+            follow(&mut studio);
+        }
+        let run = studio.cook.report.last.as_ref().expect("a run");
+        assert!(run.ok, "the cook failed: {run:?}");
+        assert_eq!(studio.cook.runs, 1);
+        assert_eq!(studio.files.get(), Some(Project::new(&root).cooked()));
+
+        let listed: Vec<(AssetKind, Vec<String>)> = studio
+            .cook
+            .catalog
+            .groups()
+            .iter()
+            .map(|(kind, assets)| {
+                (
+                    *kind,
+                    assets.iter().map(|asset| asset.path.clone()).collect(),
+                )
+            })
+            .collect();
+        let expected: Vec<(AssetKind, Vec<String>)> = [
+            (
+                AssetKind::Sprite,
+                &[
+                    "fonts/white.png",
+                    "sprites/gate.json",
+                    "sprites/gem.json",
+                    "sprites/grass.png",
+                    "sprites/person.json",
+                    "sprites/rock.png",
+                    "sprites/save_point.json",
+                    "sprites/tree.png",
+                ][..],
+            ),
+            (AssetKind::TileSet, &["sprites/tiles.png"][..]),
+            (
+                AssetKind::Sound,
+                &[
+                    "audio/ambience/pond.wav",
+                    "audio/sfx/caught.wav",
+                    "audio/sfx/gate.wav",
+                    "audio/sfx/gem.wav",
+                    "audio/sfx/saved.wav",
+                    "audio/sfx/step.wav",
+                    "audio/sfx/win.wav",
+                ][..],
+            ),
+            (
+                AssetKind::Music,
+                &["audio/music/north.wav", "audio/music/south.wav"][..],
+            ),
+            (AssetKind::Font, &["fonts/menu.fnt"][..]),
+            (
+                AssetKind::Prefab,
+                &[
+                    "data/prefabs/gate.jsonc",
+                    "data/prefabs/gem.jsonc",
+                    "data/prefabs/person.jsonc",
+                    "data/prefabs/rock.jsonc",
+                    "data/prefabs/save_point.jsonc",
+                    "data/prefabs/tree.jsonc",
+                ][..],
+            ),
+            (AssetKind::Data, &["data/input/prompts.jsonc"][..]),
+            (AssetKind::Project, &["levels/field.ldtk"][..]),
+        ]
+        .map(|(kind, paths)| (kind, paths.iter().map(|path| path.to_string()).collect()))
+        .to_vec();
+        assert_eq!(listed, expected);
+
+        let mut last_page = None;
+        for (kind, paths) in expected {
+            for path in paths {
+                studio.picked = Some(Pick::Asset(kind, path.clone()));
+                engine(|engine| studio.apply(engine));
+                // The page the preview before loaded is let go.
+                if let Some(page) = last_page.take() {
+                    engine(|engine| assert_eq!(engine.server.state::<Texture>(page), None));
+                }
+                let shown = preview(&studio).expect("a preview");
+                assert_eq!(
+                    (shown.kind, shown.path.as_str(), shown.run),
+                    (kind, path.as_str(), 1)
+                );
+                let fits = match &shown.content {
+                    Content::Image(image) => {
+                        last_page = image.pages.iter().flatten().map(|(page, _)| *page).next();
+                        matches!(kind, AssetKind::Sprite | AssetKind::TileSet)
+                    }
+                    Content::Font(_) => kind == AssetKind::Font,
+                    Content::Sound(_) => kind == AssetKind::Sound,
+                    Content::Music(_) => kind == AssetKind::Music,
+                    Content::Prefab(_) => kind == AssetKind::Prefab,
+                    Content::Data(_) => kind == AssetKind::Data,
+                    Content::Levels(levels) => kind == AssetKind::Project && levels.len() == 1,
+                    Content::NotCooked(_) | Content::Failed(_) => false,
+                };
+                assert!(fits, "`{path}` is not previewed as one of {}", kind.name());
+                // A frame of it, once its loads are done, shows no error;
+                // its textures fail only for want of a GPU.
+                let texts = texts(&mut studio);
+                for (text, _) in &texts {
+                    assert!(
+                        !text.contains("cannot")
+                            || text.ends_with("which the context does not hold"),
+                        "`{path}`: {text}"
+                    );
+                }
+            }
+        }
+
+        // A long preview scrolled down, then another: it shows from its
+        // top, its asset's path under its eyebrow; the same one opened again
+        // by a run stays where it was.
+        let top_of = |studio: &mut Studio, path: &str| {
+            texts(studio)
+                .into_iter()
+                .find(|(text, _)| text == path)
+                .map(|(_, at)| at.y)
+        };
+        let pick = |studio: &mut Studio, kind: AssetKind, path: &str| {
+            studio.picked = Some(Pick::Asset(kind, path.to_string()));
+            engine(|engine| studio.apply(engine));
+        };
+        let scroll_down = |studio: &mut Studio| {
+            let main = layout(SCREEN.as_vec2(), &studio.saved, studio.sizes).main;
+            frame(
+                studio,
+                &[
+                    UiEvent::PointerMoved(main.center()),
+                    UiEvent::Wheel(Vec2::new(0.0, -2.0)),
+                ],
+            );
+        };
+        pick(&mut studio, AssetKind::Data, "data/input/prompts.jsonc");
+        let first = top_of(&mut studio, "data/input/prompts.jsonc").expect("its path at its top");
+        scroll_down(&mut studio);
+        assert_eq!(top_of(&mut studio, "data/input/prompts.jsonc"), None);
+        pick(&mut studio, AssetKind::Prefab, "data/prefabs/person.jsonc");
+        assert_eq!(
+            top_of(&mut studio, "data/prefabs/person.jsonc"),
+            Some(first)
+        );
+        scroll_down(&mut studio);
+        assert_eq!(top_of(&mut studio, "data/prefabs/person.jsonc"), None);
+        studio.cook.runs += 1;
+        follow(&mut studio);
+        assert_eq!(preview(&studio).map(|shown| shown.run), Some(2));
+        assert_eq!(top_of(&mut studio, "data/prefabs/person.jsonc"), None);
+
+        // A sound played stops when another preview takes its place: the
+        // mixer, rendered here, holds no voice once the stop's fade is
+        // over, long before the sound's 0.7 s end.
+        let mut mixer = ENGINE
+            .with_borrow_mut(|app| app.as_mut().and_then(App::take_mixer))
+            .expect("the test app's mixer");
+        let voices = |mixer: &mut nadir::audio::Mixer, millis: usize| {
+            let mut out = vec![0.0; 48 * millis * 2];
+            mixer.render(&mut out, 2, 48_000);
+            engine(|engine| engine.audio.stats().active_voices)
+        };
+        pick(&mut studio, AssetKind::Sound, "audio/sfx/gem.wav");
+        press(&mut studio, "Play");
+        assert_eq!(voices(&mut mixer, 10), 1);
+        pick(&mut studio, AssetKind::Sound, "audio/sfx/step.wav");
+        assert_eq!(voices(&mut mixer, 100), 0);
+        studio.cook.stop();
         std::fs::remove_dir_all(&root).expect("removed");
     }
 }

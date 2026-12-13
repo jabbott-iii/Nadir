@@ -266,6 +266,13 @@ pub(crate) enum Shape {
         to: Vec2,
         color: Color,
     },
+    /// The region `uv` of `texture`, in the box `rect`, tinted by `color`.
+    Image {
+        rect: Rect,
+        texture: Handle<Texture>,
+        uv: Rect,
+        color: Color,
+    },
 }
 
 /// A shape to draw, in its layer, cut to its clip.
@@ -861,6 +868,27 @@ impl DebugUi {
         }
     }
 
+    /// Records the region `uv` of `texture` in the box `rect`.
+    pub(crate) fn image(
+        &mut self,
+        layer: Layer,
+        clip: Rect,
+        rect: Rect,
+        (texture, uv): (Handle<Texture>, Rect),
+        color: Color,
+    ) {
+        self.push(
+            layer,
+            clip,
+            Shape::Image {
+                rect,
+                texture,
+                uv,
+                color,
+            },
+        );
+    }
+
     /// Records a line one unit thick.
     pub(crate) fn line(&mut self, layer: Layer, clip: Rect, from: Vec2, to: Vec2, color: Color) {
         self.push(layer, clip, Shape::Line { from, to, color });
@@ -948,6 +976,17 @@ impl DebugUi {
                     draw.layer = LAYER;
                     draw.sort = SortMode::Fixed(u32::MAX);
                     out.text(draw, &self.text[start as usize..end as usize]);
+                }
+                Shape::Image {
+                    rect,
+                    texture,
+                    uv,
+                    color,
+                } => {
+                    let mut sprite = self.sprite(rect.min, rect.size(), color);
+                    sprite.texture = texture;
+                    sprite.uv = uv;
+                    out.sprite(sprite);
                 }
                 Shape::Line { from, to, color } => {
                     let along = to - from;

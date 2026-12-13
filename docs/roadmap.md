@@ -7566,7 +7566,7 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
   - Verify: `cargo test -p nadir-studio`; `cargo run -p nadir-studio --
     --project .` with the sandbox (manual)
 
-- [ ] **M12.2 — studio: previews of a project's assets**
+- [x] **M12.2 — studio: previews of a project's assets**
   - Note (2026-12-13, the user's choice, ADR-0109): split in three, as it
     would have touched the studio, nadir-cook, nadir-codec, xtask,
     nadir-debug and the facade. M12.8 takes the cook's report, `--check`
@@ -7574,6 +7574,67 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     list, importing and broken references. This task keeps the previews,
     under a new title (it was "studio: projects and assets"), and now
     waits for both.
+  - Note (2026-12-13, the user's choices, ADR-0110): the studio reads a
+    project's cooked files through an asset server of its own, below a
+    hidden `.project/` folder, with no change to the facade; nadir-debug
+    gains `Ui::paint_image`; an LDtk project's preview is a summary of
+    its levels, and drawing them is left to M12.3.
+  - Note: built as `docs/subsystems/studio.md` describes ("Previews"), in
+    `tools/studio/src/`: `files.rs` (the asset server's source, reading
+    the project's cooked files below `.project/`), `preview.rs` (one
+    preview a kind) and the shell's clickable asset list; the catalog
+    keeps the job each asset's preview reads, and the cook counts the
+    runs that ended, on which the preview opens again. nadir-debug gains
+    `Ui::paint_image` and `Frame::scroll_area_to_top`
+    (`docs/subsystems/debug-tools.md`, "As built (M12.2)"). It touches
+    the studio and nadir-debug alone; the facade is unchanged.
+  - Note: conventions chosen. Previews load in the asset server's
+    transient scope, let go when the preview changes or another project
+    opens. A sprite or tile set is drawn at the largest whole zoom that
+    fits, up to 16, and a font at a whole zoom up to 4. A sound's
+    waveform is 256 columns, a data file at most 2,000 lines, a value at
+    most 160 characters. Sounds play on the effects bus, music on the
+    music bus, looped, each stopped with a fade of 50 ms. A prefab's
+    engine components are made from the file through reflection, as a
+    check, with no game set-up: the engine's `Sprite`, `Animator` and
+    `Collider`, reflected as whole values (ADR-0038), show the file's
+    members and say how far they were checked.
+  - Note: verified on 2026-12-13 on Linux (x86_64, Mesa's llvmpipe):
+    `cargo test -p nadir-studio --all-features` passed, 112 tests, among
+    them every asset of a copy of the sandbox's `assets` folder, cooked
+    by the real cook, listed in eight kinds and previewed with no error
+    (the textures read and decoded; a test has no GPU to make them on).
+    `cargo run -p nadir-studio -- --project .` ran on XWayland, driven
+    through X11 by the session, which looked at its captures; no person
+    watched it or heard it. A sprite and its clips (the person's walk
+    playing frame by frame), the tile set under its 16 × 16 grid, a
+    sound's waveform and **Play**, music, the menu font's glyphs, a
+    prefab's components, the prompts' data file and the field's level
+    were each shown; a file the cook skips, renamed into `assets/`,
+    reopened the preview shown when its run ended, was listed and
+    previewed as not cooked, and closed its preview when removed. Sound
+    went to ALSA's null device (`NADIR_ALSA_DEVICE=null`). The run found
+    two bugs, both fixed with tests: a preview opened where the one
+    before was scrolled to, and a font's negative BMFont size was shown
+    as it is written. Ctrl+Q stopped the cook; the workspace's cooked
+    files were unchanged.
+  - Note: the tests caught 20 of 20 bugs planted by hand, each checked
+    to apply and compile, after one test was added: in the first round,
+    a sound left playing when another preview took its place was
+    missed, which the end-to-end test now checks through the test app's
+    own mixer. The golden images are unchanged.
+  - Note: limits left as they are. A level is summarized, not drawn
+    (M12.3 draws it). A game's own components are shown as the file
+    gives them, unchecked, as the studio does not link the game. A
+    preview opened again by a run starts its clip over, on the first
+    tab, and stops what it played. A level file below the project's
+    folder by its path may still be a link to elsewhere. The folder
+    browser keeps the main area's scroll from one folder to the next.
+  - Note: Windows and macOS were not run; Clippy type-checked the studio
+    and nadir-debug for both (`--target x86_64-pc-windows-msvc` and
+    `aarch64-apple-darwin`). CI's `cargo xtask ci` runs the end-to-end
+    test on both. macOS draws no window until its OpenGL context lands
+    (M2.7).
   - Depends: M12.1, M12.8, M12.9
   - Do:
     - Previews of the assets M12.9 lists: a texture, a clip playing, a

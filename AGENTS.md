@@ -117,7 +117,7 @@ roadmap task is ticked: check before assuming.
 | `crates/debug` | `nadir-debug` | Immediate-mode debug UI, inspector, console, profiler, trace export (feature `dev`) | deny |
 | `crates/engine` | `nadir_engine` (`nadir` in code; ADR-0036, ADR-0039) | Facade: `App`, main loop, components, re-exports | deny |
 | `tools/cook` | `nadir-cook` | Offline asset pipeline (library + CLI) | deny |
-| `tools/studio` | `nadir-studio` | The studio, a desktop tool for making a game (M12): its shell, theme and fonts, and a project's cook, assets, imports and broken references so far | deny |
+| `tools/studio` | `nadir-studio` | The studio, a desktop tool for making a game (M12): its shell, theme and fonts, and a project's cook, assets, imports, broken references and previews so far | deny |
 | `xtask` | `xtask` | Build automation: CI checks, goldens, packaging | deny |
 | `games/sandbox` | `sandbox` | The game that drives requirements | deny |
 | `bench` | `nadir-bench` | Own micro-benchmark harness and benches; the audio soak (`soak`) | deny |

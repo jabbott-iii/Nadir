@@ -268,7 +268,7 @@ fn names(folder: &Path, extension: &str, but: Option<&str>) -> io::Result<Vec<St
 }
 
 /// The bytes of the file at `path`, if it has at most `most`.
-fn read_bounded(path: &Path, most: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn read_bounded(path: &Path, most: usize) -> io::Result<Vec<u8>> {
     let file = File::open(path)?;
     let mut bytes = Vec::new();
     let most = u64::try_from(most).unwrap_or(u64::MAX);

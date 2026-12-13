@@ -8,7 +8,8 @@ publish = false
 
 [dependencies]
 nadir.workspace = true
-# The studio's file, written with our own JSON writer.
+# The studio's file, written with our own JSON writer, and the cooked
+# files its previews read.
 nadir-codec.workspace = true
 nadir-core.workspace = true
 # The studio draws nadir-debug's UI itself, in a release build too
