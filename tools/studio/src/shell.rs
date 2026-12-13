@@ -20,17 +20,32 @@
 //! It is one frame system, [`draw`], which drives nadir-debug's UI with the
 //! frame's window events ([`UiEvents`]) and draws it into the frame's UI
 //! list, in every build (ADR-0108).
+//!
+//! The project open is cooked by the cook as a process of its own
+//! ([`Cook`]): the Assets page lists its assets by kind, the bottom
+//! panel's Cook tab shows its jobs and the Problems tab the broken
+//! references, and the status bar its state. The main area shows the
+//! folder browser that opens a project or picks a file to import, and the
+//! form that imports it.
 
+use std::env;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use nadir::input::{UiEvent, UiEvents};
-use nadir::log::warn;
+use nadir::log::{info, warn};
 use nadir::prelude::*;
 use nadir::render::{UiList, UiScale};
 use nadir::{Quit, ScaleFactor, UiSettings, WindowSize};
+use nadir_codec::cook_report::{Run, State};
 use nadir_debug::{Axis, Chord, DebugInput, DebugUi, Palette, Style, TextStyle, Ui};
 
+use crate::browser::{Browser, Choice, Purpose};
+use crate::catalog::AssetKind;
+use crate::cook::{Cook, Light, Status};
+use crate::import;
+use crate::project::{self, Project};
+use crate::report::Phase;
 use crate::saved::{self, Saved};
 use crate::theme;
 
@@ -107,6 +122,13 @@ impl Page {
 pub(crate) enum Command {
     /// Shows a page, and the side panel if it is hidden.
     Show(Page),
+    /// Opens the folder browser, to open a project.
+    OpenProject,
+    /// Opens the folder browser, to pick a file to import into the
+    /// project's assets.
+    ImportFile,
+    /// Stops the cook and starts it again.
+    RestartCook,
     ToggleSidePanel,
     ToggleBottomPanel,
     Quit,
@@ -121,7 +143,7 @@ struct Entry {
 
 /// The palette's commands, in the order it lists them with no query.
 /// Control or Super with each key; on macOS, Command is Super.
-const COMMANDS: [Entry; 8] = [
+const COMMANDS: [Entry; 11] = [
     Entry {
         name: "Show Assets",
         command: Command::Show(Page::Assets),
@@ -146,6 +168,21 @@ const COMMANDS: [Entry; 8] = [
         name: "Show Settings",
         command: Command::Show(Page::Settings),
         chord: Chord::command(Key::Digit5),
+    },
+    Entry {
+        name: "Open project",
+        command: Command::OpenProject,
+        chord: Chord::command(Key::O),
+    },
+    Entry {
+        name: "Import a file",
+        command: Command::ImportFile,
+        chord: Chord::command(Key::I),
+    },
+    Entry {
+        name: "Restart the cook",
+        command: Command::RestartCook,
+        chord: Chord::command(Key::R),
     },
     Entry {
         name: "Toggle side panel",
@@ -265,13 +302,68 @@ enum Pane {
     Bottom,
 }
 
+/// What the main area shows.
+pub(crate) enum View {
+    /// Nothing open: a hint of what opens the palette.
+    Nothing,
+    /// The folder browser.
+    Browse(Browser),
+    /// The form that imports a file.
+    Import(ImportForm),
+    /// A message, until it is closed.
+    Notice(&'static str),
+}
+
+/// A file picked to import, and where in the project's assets it goes.
+pub(crate) struct ImportForm {
+    source: PathBuf,
+    /// The place, below the `assets` folder, as typed.
+    pub(crate) to: String,
+    /// `to` as it was last checked, and the asset path it gives or why it
+    /// cannot be imported there.
+    checked: Option<(String, Result<String, String>)>,
+    /// Why the last import failed.
+    error: Option<String>,
+}
+
+impl ImportForm {
+    /// A form for `source`, into `folder` below the assets, if one is given.
+    fn new(source: PathBuf, folder: Option<&str>) -> Self {
+        let name = source
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let to = match folder {
+            Some(folder) => format!("{folder}/{name}"),
+            None => name,
+        };
+        Self {
+            source,
+            to,
+            checked: None,
+            error: None,
+        }
+    }
+}
+
+/// What the user did in the main area's view.
+enum Pick {
+    Browser(Choice),
+    /// A file was imported, at this asset path.
+    Imported(String),
+    /// Back from the import form to the browser.
+    ChooseAnother,
+    /// The view closes.
+    Close,
+}
+
 /// The studio's state: a resource, which [`draw`] runs each frame.
 pub(crate) struct Studio {
     ui: DebugUi,
     input: DebugInput,
     pub(crate) page: Page,
     /// The bottom panel's tab shown.
-    tab: usize,
+    pub(crate) tab: usize,
     pub(crate) sizes: Sizes,
     focused: Pane,
     pub(crate) palette: Palette,
@@ -286,12 +378,28 @@ pub(crate) struct Studio {
     steady: f32,
     /// The commands asked for this frame.
     pending: Vec<Command>,
+    /// The cook of the project open.
+    pub(crate) cook: Cook,
+    /// What the main area shows.
+    pub(crate) view: View,
+    /// What the user did in it this frame.
+    picked: Option<Pick>,
+    /// The folder the last file imported came from, and the folder below
+    /// the assets it went to, in this run.
+    import_from: Option<PathBuf>,
+    import_to: Option<String>,
 }
 
 impl Studio {
     /// The studio drawn by `ui`, as `saved` left it, which it writes to
-    /// `file` when it changes.
-    pub(crate) fn new(ui: DebugUi, saved: Saved, file: Option<PathBuf>) -> Self {
+    /// `file` when it changes, cooking its projects with the program
+    /// `cook`, if it is given.
+    pub(crate) fn new(
+        ui: DebugUi,
+        saved: Saved,
+        file: Option<PathBuf>,
+        cook: Option<PathBuf>,
+    ) -> Self {
         Self {
             ui,
             input: DebugInput::new(),
@@ -305,6 +413,11 @@ impl Studio {
             file,
             steady: 0.0,
             pending: Vec::with_capacity(4),
+            cook: Cook::new(cook),
+            view: View::Nothing,
+            picked: None,
+            import_from: None,
+            import_to: None,
         }
     }
 
@@ -337,6 +450,9 @@ impl Studio {
             palette,
             saved,
             pending,
+            cook,
+            view,
+            picked,
             ..
         } = self;
         let style = *ui.style();
@@ -364,22 +480,37 @@ impl Studio {
         });
         if let Some(rect) = layout.side {
             frame.area("Side", rect, PANEL_PADDING, |ui| {
-                side_panel(ui, &style, *page, project);
+                side_panel(ui, &style, *page, project, cook);
                 focus(ui, &style, Pane::Side, focused);
             });
         }
-        frame.area("Main", layout.main, 0.0, |ui| {
-            main_area(ui, &style);
+        let inset = match view {
+            View::Nothing => 0.0,
+            _ => PANEL_PADDING,
+        };
+        frame.area("Main", layout.main, inset, |ui| {
+            *picked = match view {
+                View::Nothing => {
+                    main_area(ui, &style);
+                    None
+                }
+                View::Browse(browser) => browser.show(ui, &style).map(Pick::Browser),
+                View::Import(form) => {
+                    let assets = cook.project().map(Project::assets);
+                    import_form(ui, &style, form, assets.as_deref())
+                }
+                View::Notice(text) => notice(ui, &style, text),
+            };
             focus(ui, &style, Pane::Main, focused);
         });
         if let Some(rect) = layout.bottom {
             frame.area("Bottom", rect, 0.0, |ui| {
-                bottom_panel(ui, &style, tab);
+                bottom_panel(ui, &style, tab, cook);
                 focus(ui, &style, Pane::Bottom, focused);
             });
         }
         frame.area("Status", layout.status, 0.0, |ui| {
-            status_bar(ui, &style, project);
+            status_bar(ui, &style, project, cook.light());
         });
         // After the panes they divide, so that they take the presses over
         // them.
@@ -405,15 +536,28 @@ impl Studio {
         frame.finish(out);
     }
 
-    /// Carries out the commands asked for; whether one was to quit.
+    /// Carries out the commands asked for, and what the user did in the
+    /// main area; whether one was to quit.
     fn apply(&mut self) -> bool {
         let mut quit = false;
-        for command in self.pending.drain(..) {
+        let commands = std::mem::take(&mut self.pending);
+        for &command in &commands {
             match command {
                 Command::Show(page) => {
                     self.page = page;
                     self.saved.side_panel = true;
                 }
+                Command::OpenProject => {
+                    let start = self
+                        .saved
+                        .project
+                        .as_deref()
+                        .and_then(Path::parent)
+                        .map_or_else(here, Path::to_path_buf);
+                    self.view = View::Browse(Browser::new(Purpose::Project, &start));
+                }
+                Command::ImportFile => self.browse_files(),
+                Command::RestartCook => self.cook.restart(),
                 Command::ToggleSidePanel => self.saved.side_panel = !self.saved.side_panel,
                 Command::ToggleBottomPanel => {
                     self.saved.bottom_panel = !self.saved.bottom_panel;
@@ -421,7 +565,47 @@ impl Studio {
                 Command::Quit => quit = true,
             }
         }
+        // The buffer is kept, so that a frame allocates none.
+        self.pending = commands;
+        self.pending.clear();
+        match self.picked.take() {
+            None => {}
+            Some(Pick::Browser(Choice::Project(root))) => {
+                self.saved.project = Some(root);
+                self.page = Page::Assets;
+                self.view = View::Nothing;
+            }
+            Some(Pick::Browser(Choice::File(source))) => {
+                self.import_from = source.parent().map(Path::to_path_buf);
+                self.view = View::Import(ImportForm::new(source, self.import_to.as_deref()));
+            }
+            Some(Pick::ChooseAnother) => self.browse_files(),
+            Some(Pick::Imported(path)) => {
+                info!("studio: imported `{path}` into the project's assets");
+                self.import_to = path.rsplit_once('/').map(|(folder, _)| folder.to_string());
+                self.view = View::Nothing;
+            }
+            Some(Pick::Browser(Choice::Cancel) | Pick::Close) => self.view = View::Nothing,
+        }
         quit
+    }
+
+    /// Opens the folder browser to pick a file to import: where the last
+    /// came from, or the project's root; or, with no project to import
+    /// into, says so.
+    fn browse_files(&mut self) {
+        self.view = match self.cook.project() {
+            Some(project) if project::has_assets(project.root()) => {
+                let start = self
+                    .import_from
+                    .clone()
+                    .unwrap_or_else(|| project.root().to_path_buf());
+                View::Browse(Browser::new(Purpose::File, &start))
+            }
+            _ => View::Notice(
+                "Open a project with an `assets` folder first, to import a file into it.",
+            ),
+        };
     }
 
     /// Writes the file if what it keeps changed: at once for the panels and
@@ -454,13 +638,21 @@ impl Studio {
     }
 }
 
-/// The studio's frame system: feeds the frame's window events to the UI,
-/// draws the shell into the frame's UI list over the theme's background,
-/// carries out the commands asked for, and writes the studio's file when
-/// what it keeps changed.
+/// The current folder, or `.` if it cannot be learned.
+fn here() -> PathBuf {
+    env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// The studio's frame system: runs the cook on the project open and takes
+/// in its report, feeds the frame's window events to the UI, draws the
+/// shell into the frame's UI list over the theme's background, carries out
+/// the commands asked for, and writes the studio's file when what it keeps
+/// changed. On a quit, it stops the cook.
 pub(crate) fn draw(world: &World, time: &Frame) {
     let mut studio = world.resource_mut::<Studio>();
     let studio = &mut *studio;
+    studio.cook.follow(studio.saved.project.as_deref());
+    studio.cook.poll();
     for &event in world.resource::<UiEvents>().events() {
         feed(&mut studio.input, event);
     }
@@ -475,6 +667,7 @@ pub(crate) fn draw(world: &World, time: &Frame) {
         studio.show(size, &mut out.ui);
     }
     if studio.apply() {
+        studio.cook.stop();
         world.resource_mut::<Quit>().request();
     }
     studio.persist();
@@ -497,7 +690,7 @@ fn feed(input: &mut DebugInput, event: UiEvent) {
 }
 
 /// The top of a line `line` high centered in `rect`, on a whole unit.
-fn centered(rect: Rect, line: f32) -> f32 {
+pub(crate) fn centered(rect: Rect, line: f32) -> f32 {
     (rect.min.y + (rect.height() - line) * 0.5).floor()
 }
 
@@ -652,9 +845,9 @@ fn icon(ui: &mut Ui<'_>, page: Page, at: Vec2, color: Color) {
     }
 }
 
-/// The side panel: the page's title, the project, and what the page lists,
-/// nothing yet.
-fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>) {
+/// The side panel: the page's title, the project, and what the page lists:
+/// on the Assets page, the project's assets by kind.
+fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>, cook: &Cook) {
     ui.paint_rect(ui.bounds(), theme::PANEL);
     ui.heading(page.name());
     ui.eyebrow("Project");
@@ -663,7 +856,45 @@ fn side_panel(ui: &mut Ui<'_>, style: &Style, page: Page, project: Option<&Path>
         None => mono_line(ui, style.text_muted, "none"),
     }
     ui.space(None, 0.0);
-    ui.label_colored(style.text_muted, page.empty());
+    if page != Page::Assets {
+        ui.label_colored(style.text_muted, page.empty());
+        return;
+    }
+    if cook.catalog.is_empty() {
+        let empty = match cook.status {
+            // Short enough for the panel at its least width: the Cook tab
+            // says more.
+            Status::NoAssets => "No assets folder here.",
+            Status::NotStarted(_) => "The cook has not run.",
+            Status::Started if cook.report.last.is_none() => "Listing the assets.",
+            Status::NoProject | Status::Started => page.empty(),
+        };
+        ui.label_colored(style.text_muted, empty);
+        return;
+    }
+    for (kind, assets) in cook.catalog.groups() {
+        ui.eyebrow(format_args!("{} ({})", kind.name(), assets.len()));
+        ui.with_id(kind.name(), |ui| {
+            for (index, asset) in assets.iter().enumerate() {
+                let row = ui.space(None, ui.row_height());
+                if !row.intersects(ui.bounds()) {
+                    continue;
+                }
+                let color = match asset.state {
+                    Some(State::Failed) => style.error,
+                    Some(State::Stale) => style.busy,
+                    _ if *kind == AssetKind::NotCooked => style.text_muted,
+                    _ => style.text_secondary,
+                };
+                let y = centered(row, ui.line_height(TextStyle::Mono));
+                ui.paint_text(Vec2::new(row.min.x, y), TextStyle::Mono, color, &asset.path);
+                if let Some(reason) = &asset.reason {
+                    ui.hit(format_args!("##asset {index}"), row);
+                    ui.tooltip(reason);
+                }
+            }
+        });
+    }
 }
 
 /// The main area, with nothing open: what opens the command palette, in
@@ -693,24 +924,238 @@ fn main_area(ui: &mut Ui<'_>, style: &Style) {
     );
 }
 
-/// The bottom panel: its tabs, and what the tab shown holds, nothing yet.
-fn bottom_panel(ui: &mut Ui<'_>, style: &Style, tab: &mut usize) {
+/// The form that imports a file: the file, where in the project's assets
+/// it goes, checked as it is typed, and the buttons that import it, choose
+/// another, or close the form. `assets` is the project's `assets` folder.
+fn import_form(
+    ui: &mut Ui<'_>,
+    style: &Style,
+    form: &mut ImportForm,
+    assets: Option<&Path>,
+) -> Option<Pick> {
+    let mut pick = None;
+    ui.heading("Import a file");
+    ui.eyebrow("File");
+    mono_line(ui, style.text_secondary, form.source.display());
+    ui.eyebrow("Into the project's assets folder, at");
+    ui.text_input("##to", &mut form.to);
+    let checked = match assets {
+        None => Err(import::ImportError::NoAssets.to_string()),
+        Some(assets) => {
+            // Checked again only when it changes: it reads the folders.
+            if form.checked.as_ref().is_none_or(|(to, _)| *to != form.to) {
+                let result = import::destination(assets, &form.to)
+                    .map(|path| path.as_str().to_string())
+                    .map_err(|error| error.to_string());
+                form.checked = Some((form.to.clone(), result));
+            }
+            form.checked
+                .as_ref()
+                .map_or_else(|| Err(String::new()), |(_, result)| result.clone())
+        }
+    };
+    match &checked {
+        Ok(path) => mono_line(ui, style.text_muted, format_args!("assets/{path}")),
+        Err(why) => ui.label_colored(style.error, why),
+    }
+    if let Some(error) = &form.error {
+        ui.label_colored(style.error, format_args!("The import failed: {error}"));
+    }
+    ui.horizontal(|ui| {
+        if let (Ok(_), Some(assets)) = (&checked, assets)
+            && ui.button("Import").clicked
+        {
+            match import::import(&form.source, assets, &form.to) {
+                Ok(path) => pick = Some(Pick::Imported(path.as_str().to_string())),
+                Err(error) => {
+                    form.error = Some(error.to_string());
+                    form.checked = None;
+                }
+            }
+        }
+        if ui.button("Choose another").clicked {
+            pick = Some(Pick::ChooseAnother);
+        }
+        if ui.button("Cancel").clicked {
+            pick = Some(Pick::Close);
+        }
+    });
+    pick
+}
+
+/// A message, and the button that closes it.
+fn notice(ui: &mut Ui<'_>, style: &Style, text: &str) -> Option<Pick> {
+    ui.label_colored(style.text_secondary, text);
+    ui.button("Close").clicked.then_some(Pick::Close)
+}
+
+/// The bottom panel: its tabs, and what the tab shown holds: nothing yet in
+/// the Log, the cook's jobs in Cook, and the broken references in
+/// Problems.
+fn bottom_panel(ui: &mut Ui<'_>, style: &Style, tab: &mut usize, cook: &Cook) {
     ui.paint_rect(ui.bounds(), theme::PANEL);
     ui.tabs(tab, &TABS);
+    match *tab {
+        1 if cook.status != Status::NoProject => cook_tab(ui, style, cook),
+        2 if !cook.problems.is_empty() => {
+            for problem in &cook.problems {
+                tab_line(ui, style.error, problem);
+            }
+        }
+        _ => {
+            let empty = EMPTY_TABS.get(*tab).copied().unwrap_or_default();
+            tab_line(ui, style.text_muted, empty);
+        }
+    }
+}
+
+/// The Cook tab, on a project: where the cook is, then the last run's
+/// failure, jobs, warnings, and the lines of the report passed over.
+fn cook_tab(ui: &mut Ui<'_>, style: &Style, cook: &Cook) {
+    if cook.project().is_some() {
+        let package = match cook.package {
+            Some(bytes) => format!("{bytes} bytes"),
+            None => "not made yet".to_string(),
+        };
+        tab_line(
+            ui,
+            style.text_muted,
+            format_args!("The package, target/cooked/{}: {package}", project::PACKAGE),
+        );
+    }
+    match &cook.status {
+        Status::NoProject => {}
+        Status::NoAssets => tab_line(
+            ui,
+            style.text_muted,
+            "The project has no assets folder to cook.",
+        ),
+        Status::NotStarted(why) => tab_line(ui, style.error, why),
+        Status::Started => match &cook.report.phase {
+            Phase::Waiting | Phase::Running => tab_line(ui, style.busy, "Cooking."),
+            Phase::Watching => {}
+            Phase::Broken(why) => tab_line(ui, style.error, why),
+            Phase::Ended(why) => tab_line(
+                ui,
+                style.error,
+                format_args!(
+                    "The cook stopped{}. Restart it with Ctrl+R.",
+                    why.as_deref()
+                        .map(|why| format!(": {why}"))
+                        .unwrap_or_default()
+                ),
+            ),
+        },
+    }
+    if let Some(run) = &cook.report.last {
+        let [fresh, cooked, stale, failed] = run.counts();
+        let kind = match run.run {
+            Run::Cook => "cook",
+            Run::Check => "check",
+            // A run of a later report, which this studio does not know.
+            _ => "run",
+        };
+        tab_line(
+            ui,
+            style.text_secondary,
+            format_args!(
+                "{}: the last {kind}, of {} jobs: {cooked} cooked, {fresh} up to date, {stale} \
+                 stale, {failed} failed",
+                cook.report.cook.as_deref().unwrap_or("the cook"),
+                run.jobs.len()
+            ),
+        );
+        // The message on a line of its own, which leaves it the most room.
+        if let Some(failure) = &run.failure {
+            match &failure.path {
+                Some(path) => tab_line(ui, style.error, format_args!("Failed on {path}:")),
+                None => tab_line(ui, style.error, "Failed:"),
+            }
+            tab_line(ui, style.error, &failure.message);
+        }
+        for job in &run.jobs {
+            let color = match job.state {
+                State::Failed => style.error,
+                State::Stale => style.busy,
+                State::Cooked => style.ok,
+                _ => style.text_secondary,
+            };
+            tab_line(
+                ui,
+                color,
+                format_args!(
+                    "{}  {}, {}",
+                    job.name,
+                    job.kind.name(),
+                    state_name(job.state)
+                ),
+            );
+        }
+        for warning in &run.warnings {
+            tab_line(ui, style.busy, format_args!("Warning: {warning}"));
+        }
+        if run.left_out > 0 {
+            tab_line(
+                ui,
+                style.text_muted,
+                format_args!(
+                    "{} more jobs, files not cooked and warnings, not kept",
+                    run.left_out
+                ),
+            );
+        }
+    }
+    for note in &cook.report.notes {
+        tab_line(
+            ui,
+            style.error,
+            format_args!("The report's {note}, passed over"),
+        );
+    }
+    let kept = cook.report.notes.len() as u64;
+    if cook.report.passed_over > kept {
+        tab_line(
+            ui,
+            style.error,
+            format_args!(
+                "{} more lines of the report passed over",
+                cook.report.passed_over - kept
+            ),
+        );
+    }
+}
+
+/// What the studio calls a job's state.
+fn state_name(state: State) -> &'static str {
+    match state {
+        State::Fresh => "up to date",
+        State::Cooked => "cooked",
+        State::Stale => "stale",
+        State::Failed => "failed",
+        // A state of a later report, which this studio does not know.
+        state => state.name(),
+    }
+}
+
+/// A line of `text` in the mono font in a tab, in from the panel's edge.
+/// A line out of the panel's view is not drawn.
+fn tab_line(ui: &mut Ui<'_>, color: Color, text: impl Display) {
     let row = ui.space(None, ui.row_height());
+    if !row.intersects(ui.bounds()) {
+        return;
+    }
     let y = centered(row, ui.line_height(TextStyle::Mono));
-    let empty = EMPTY_TABS.get(*tab).copied().unwrap_or_default();
     ui.paint_text(
         Vec2::new(row.min.x + PANEL_PADDING, y),
         TextStyle::Mono,
-        style.text_muted,
-        empty,
+        color,
+        text,
     );
 }
 
 /// The status bar: the cook's and the demo's state, each by a status dot,
 /// and the project's path at its right.
-fn status_bar(ui: &mut Ui<'_>, style: &Style, project: Option<&Path>) {
+fn status_bar(ui: &mut Ui<'_>, style: &Style, project: Option<&Path>, cook: (Light, &'static str)) {
     let rect = ui.bounds();
     ui.paint_rect(rect, theme::BAR);
     ui.paint_rect(
@@ -719,12 +1164,18 @@ fn status_bar(ui: &mut Ui<'_>, style: &Style, project: Option<&Path>) {
     );
     let y = centered(rect, ui.line_height(TextStyle::Mono));
     let mut x = rect.min.x + PANEL_PADDING;
-    for state in ["cook idle", "demo stopped"] {
+    let cook_color = match cook.0 {
+        Light::Idle => style.text_muted,
+        Light::Busy => style.busy,
+        Light::Ok => style.ok,
+        Light::Error => style.error,
+    };
+    for (color, state) in [(cook_color, cook.1), (style.text_muted, "demo stopped")] {
         let dot = Rect::from_min_size(
             Vec2::new(x, (rect.center().y - DOT * 0.5).floor()),
             Vec2::splat(DOT),
         );
-        ui.paint_rect(dot, style.text_muted);
+        ui.paint_rect(dot, color);
         x += DOT + 6.0;
         x += ui.paint_text(
             Vec2::new(x, y),
@@ -742,9 +1193,13 @@ fn status_bar(ui: &mut Ui<'_>, style: &Style, project: Option<&Path>) {
     ui.paint_text(Vec2::new(at, y), TextStyle::Mono, color, path);
 }
 
-/// A line of `text` in the mono font.
+/// A line of `text` in the mono font. A line out of the view is not
+/// drawn.
 fn mono_line(ui: &mut Ui<'_>, color: Color, text: impl Display) {
     let row = ui.space(None, ui.row_height());
+    if !row.intersects(ui.bounds()) {
+        return;
+    }
     let y = centered(row, ui.line_height(TextStyle::Mono));
     ui.paint_text(Vec2::new(row.min.x, y), TextStyle::Mono, color, text);
 }
@@ -765,10 +1220,12 @@ fn focus(ui: &mut Ui<'_>, style: &Style, pane: Pane, focused: &mut Pane) {
 mod tests {
     use std::num::NonZeroU32;
 
+    use nadir::render::UiDraw;
     use nadir_core::GenIndex;
     use nadir_debug::TextMetrics;
 
     use super::*;
+    use crate::catalog::Catalog;
 
     /// A font for tests 12 high, its characters 6 wide.
     struct Fixed;
@@ -792,7 +1249,7 @@ mod tests {
     fn studio(file: Option<PathBuf>) -> Studio {
         let mut ui = DebugUi::new(handle(0), Fixed, handle(1));
         *ui.style_mut() = theme::style(1.0);
-        Studio::new(ui, Saved::default(), file)
+        Studio::new(ui, Saved::default(), file, None)
     }
 
     /// A frame of the studio, after `events`; then what it was asked.
@@ -835,6 +1292,48 @@ mod tests {
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect::new(Vec2::new(x0, y0), Vec2::new(x1, y1))
+    }
+
+    /// The texts a frame of the studio draws, each with where; the frame
+    /// asks for no quit.
+    fn texts(studio: &mut Studio) -> Vec<(String, Vec2)> {
+        let mut list = UiList::new();
+        studio.show(SCREEN, &mut list);
+        assert!(!studio.apply());
+        list.iter()
+            .filter_map(|(draw, _)| match draw {
+                UiDraw::Text(draw, text) => Some((text.to_string(), draw.position)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether a frame of the studio draws `text`.
+    fn shows(studio: &mut Studio, text: &str) -> bool {
+        texts(studio).iter().any(|(shown, _)| shown == text)
+    }
+
+    /// Clicks the button whose text is `text`, which the theme draws in
+    /// capitals.
+    fn press(studio: &mut Studio, text: &str) {
+        let texts = texts(studio);
+        let (_, at) = texts
+            .iter()
+            .find(|(shown, _)| shown.eq_ignore_ascii_case(text))
+            .unwrap_or_else(|| panic!("no `{text}` is shown, but {texts:?}"));
+        assert!(!frame(studio, &click(*at + Vec2::new(2.0, 6.0))));
+    }
+
+    /// A fresh project folder for the test `name`, with an `assets` folder
+    /// of a `sprites` folder.
+    fn project(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "nadir-studio-project-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets/sprites")).expect("a project");
+        root
     }
 
     #[test]
@@ -1144,5 +1643,216 @@ mod tests {
         studio.persist();
         assert_eq!(studio.file, None);
         std::fs::remove_dir_all(&folder).expect("removed");
+    }
+
+    #[test]
+    fn a_project_picked_in_the_browser_is_opened_on_its_assets() {
+        let root = project("open");
+        let mut studio = studio(None);
+        frame(&mut studio, &[]);
+        assert!(!frame(&mut studio, &chord(&[Key::LeftControl, Key::O])));
+        assert!(matches!(studio.view, View::Browse(_)));
+        assert!(shows(&mut studio, "OPEN A PROJECT"));
+        studio.page = Page::Levels;
+        // The browser's choice is taken in after the frame that made it.
+        studio.picked = Some(Pick::Browser(Choice::Project(root.clone())));
+        assert!(!studio.apply());
+        assert_eq!(studio.saved.project.as_deref(), Some(root.as_path()));
+        assert_eq!(studio.page, Page::Assets);
+        assert!(matches!(studio.view, View::Nothing));
+        // `draw` has the cook follow the project; a test's runs no cook.
+        studio.cook.follow(studio.saved.project.as_deref());
+        let texts = texts(&mut studio);
+        let shown = |text: &str| texts.iter().any(|(shown, _)| shown == text);
+        assert!(shown("The cook has not run."));
+        assert!(shown("cook not started"));
+        // Opening another starts from the folder that holds this one.
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::O]));
+        let parent = root.parent().expect("a parent").display().to_string();
+        assert!(shows(&mut studio, &parent));
+        press(&mut studio, "Cancel");
+        assert!(matches!(studio.view, View::Nothing));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn a_file_is_imported_into_the_project_s_assets() {
+        let root = project("import");
+        let sources = root.join("elsewhere");
+        std::fs::create_dir_all(&sources).expect("a folder");
+        let source = sources.join("Flower.png");
+        std::fs::write(&source, b"not checked here").expect("a file");
+        let mut studio = studio(None);
+        studio.saved.project = Some(root.clone());
+        studio.cook.follow(Some(&root));
+        frame(&mut studio, &[]);
+
+        // The first browses from the project's root.
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::I]));
+        assert!(matches!(studio.view, View::Browse(_)));
+        assert!(shows(&mut studio, "IMPORT A FILE"));
+        assert!(shows(&mut studio, &root.display().to_string()));
+        studio.picked = Some(Pick::Browser(Choice::File(source.clone())));
+        studio.apply();
+        let View::Import(form) = &mut studio.view else {
+            panic!("no import form");
+        };
+        assert_eq!(form.to, "Flower.png");
+        form.to = "Sprites/Flower.png".to_string();
+        assert!(shows(&mut studio, "assets/sprites/flower.png"));
+        press(&mut studio, "Import");
+        assert!(matches!(studio.view, View::Nothing));
+        let imported = root.join("assets/sprites/flower.png");
+        assert_eq!(
+            std::fs::read(&imported).expect("imported"),
+            b"not checked here"
+        );
+
+        // The next browses from where the last came from, and puts it in
+        // the last one's folder, where the same name is taken.
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::I]));
+        assert!(shows(&mut studio, &sources.display().to_string()));
+        studio.picked = Some(Pick::Browser(Choice::File(source.clone())));
+        studio.apply();
+        let View::Import(form) = &studio.view else {
+            panic!("no import form");
+        };
+        assert_eq!(form.to, "sprites/Flower.png");
+        let texts = texts(&mut studio);
+        let exists = import::ImportError::Exists.to_string();
+        assert!(texts.iter().any(|(shown, _)| *shown == exists));
+        assert!(
+            !texts
+                .iter()
+                .any(|(shown, _)| shown.eq_ignore_ascii_case("Import"))
+        );
+        press(&mut studio, "Choose another");
+        assert!(matches!(studio.view, View::Browse(_)));
+        press(&mut studio, "Cancel");
+        assert!(matches!(studio.view, View::Nothing));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn importing_with_no_project_says_to_open_one() {
+        let mut studio = studio(None);
+        frame(&mut studio, &[]);
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::I]));
+        assert!(matches!(studio.view, View::Notice(_)));
+        assert!(shows(
+            &mut studio,
+            "Open a project with an `assets` folder first, to import a file into it."
+        ));
+        press(&mut studio, "Close");
+        assert!(matches!(studio.view, View::Nothing));
+        // Nor with a project of no assets folder.
+        let root = project("bare");
+        std::fs::remove_dir_all(root.join("assets")).expect("removed");
+        studio.cook.follow(Some(&root));
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::I]));
+        assert!(matches!(studio.view, View::Notice(_)));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn restarting_the_cook_starts_it_again() {
+        let root = project("restart");
+        let mut studio = studio(None);
+        studio.cook.follow(Some(&root));
+        std::fs::remove_dir_all(root.join("assets")).expect("removed");
+        frame(&mut studio, &[]);
+        assert!(matches!(studio.cook.status, Status::NotStarted(_)));
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::R]));
+        assert_eq!(studio.cook.status, Status::NoAssets);
+        assert!(shows(&mut studio, "cook idle: no assets folder"));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    /// The report of a cook run that failed, as the cook writes it.
+    const FAILED_RUN: &str = concat!(
+        r#"{"type":"report","version":1,"cook":"nadir-cook 0.5.0"}"#,
+        "\n",
+        r#"{"type":"start","run":"cook"}"#,
+        "\n",
+        r#"{"type":"failed","path":"data/bad.jsonc","message":"JSON error at line 1, column 2: the text ends inside an object"}"#,
+        "\n",
+        r#"{"type":"job","name":"atlas/sprites","kind":"atlas","state":"fresh","inputs":[{"path":"sprites/rock.png","role":"image"}]}"#,
+        "\n",
+        r#"{"type":"job","name":"data/bad","kind":"data","state":"failed","inputs":[{"path":"data/bad.jsonc","role":"data"}]}"#,
+        "\n",
+        r#"{"type":"skipped","path":"notes.txt","reason":"no pipeline cooks it"}"#,
+        "\n",
+        r#"{"type":"warning","message":"a warning"}"#,
+        "\n",
+        r#"{"type":"end","ok":false}"#,
+        "\n",
+    );
+
+    #[test]
+    fn the_panels_show_the_cook_s_report_and_problems() {
+        let root = project("report");
+        let mut studio = studio(None);
+        studio.saved.project = Some(root.clone());
+        studio.page = Page::Assets;
+        studio.cook.follow(Some(&root));
+        let (sender, receiver) = std::sync::mpsc::sync_channel(64);
+        crate::cook::read_report(std::io::Cursor::new(FAILED_RUN), &sender);
+        drop(sender);
+        // All but the end of the output: the cook still runs.
+        for event in receiver {
+            if !matches!(event, crate::report::Event::Ended(_)) {
+                studio.cook.report.take(event);
+            }
+        }
+        studio.cook.status = Status::Started;
+        let run = studio.cook.report.last.as_ref().expect("a run");
+        studio.cook.catalog = Catalog::of(run);
+        studio.cook.problems = vec![crate::references::Problem {
+            file: "data/prefabs/gem.kbj".to_string(),
+            message: "its Sprite's atlas `atlas/gems.kbj` is not cooked".to_string(),
+        }];
+        studio.cook.package = Some(1234);
+
+        let texts = texts(&mut studio);
+        let shown = |text: &str| texts.iter().any(|(shown, _)| shown == text);
+        // The side panel: the assets by kind, then those not cooked.
+        for path in ["sprites/rock.png", "data/bad.jsonc", "notes.txt"] {
+            assert!(shown(path), "{path} is not listed");
+        }
+        assert!(shown("cook failed"));
+        // The Cook tab, in a bottom panel tall enough for its lines.
+        studio.tab = 1;
+        studio.sizes.bottom_height = Some(288.0);
+        let texts = self::texts(&mut studio);
+        let shown = |text: &str| texts.iter().any(|(shown, _)| shown == text);
+        for line in [
+            "The package, target/cooked/game.kpak: 1234 bytes",
+            "nadir-cook 0.5.0: the last cook, of 2 jobs: 0 cooked, 1 up to date, 0 stale, 1 failed",
+            "Failed on data/bad.jsonc:",
+            "JSON error at line 1, column 2: the text ends inside an object",
+            "atlas/sprites  atlas, up to date",
+            "data/bad  data, failed",
+            "Warning: a warning",
+        ] {
+            assert!(shown(line), "the Cook tab has no `{line}`");
+        }
+        // The Problems tab.
+        studio.tab = 2;
+        assert!(shows(
+            &mut studio,
+            "data/prefabs/gem.kbj: its Sprite's atlas `atlas/gems.kbj` is not cooked"
+        ));
+        // A cook that stopped says so, and how to start it again.
+        studio.tab = 1;
+        studio
+            .cook
+            .report
+            .ended("it ended with exit status: 1".to_string());
+        assert!(shows(
+            &mut studio,
+            "The cook stopped: it ended with exit status: 1. Restart it with Ctrl+R."
+        ));
+        assert!(shows(&mut studio, "cook stopped"));
+        std::fs::remove_dir_all(&root).expect("removed");
     }
 }

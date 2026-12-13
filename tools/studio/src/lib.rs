@@ -27,12 +27,15 @@
 //! - [`run`]: opens the studio's window and runs it until it closes.
 //! - [`StudioError`]: what can stop it.
 //!
-//! The studio is its shell today (roadmap M12.1): a title strip, an
-//! activity bar of its pages, a side panel and a bottom panel beside
-//! splitters, a status bar, and a command palette. It keeps the window's
-//! size, the panels shown and the last project across runs, in
-//! `studio.json` in its settings folder. Its pages fill in from roadmap
-//! M12.2.
+//! The studio has its shell (roadmap M12.1): a title strip, an activity
+//! bar of its pages, a side panel and a bottom panel beside splitters, a
+//! status bar, and a command palette. It keeps the window's size, the
+//! panels shown and the last project across runs, in `studio.json` in its
+//! settings folder. It opens a project through a folder browser of its
+//! own, runs the project's cook as a process of its own and reads its
+//! report, lists the project's assets by kind, imports files into them,
+//! and lists broken references (M12.9). Previews of the assets come in
+//! M12.2, and the other pages from M12.3.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -50,8 +53,15 @@ use nadir_debug::{DebugUi, FontMetrics};
 use crate::saved::Saved;
 use crate::shell::Studio;
 
+mod browser;
+mod catalog;
+mod cook;
 #[cfg(test)]
 mod golden;
+mod import;
+mod project;
+mod references;
+mod report;
 mod saved;
 mod shell;
 mod theme;
@@ -210,7 +220,13 @@ pub fn run(options: Options) -> Result<(), StudioError> {
         None => info!("studio: no project"),
     }
     let app = App::new(config(&held));
-    let app = studio(app, held, project, file.filter(|_| writable))?;
+    let app = studio(
+        app,
+        held,
+        project,
+        file.filter(|_| writable),
+        Some(cook::program()),
+    )?;
     app.run().map_err(StudioError::Engine)
 }
 
@@ -257,15 +273,17 @@ fn project_folder(path: &Path) -> Result<PathBuf, StudioError> {
 }
 
 /// `app` with the studio: its fonts and theme, and the shell drawn each
-/// frame, as `held` left it, on `project`. It writes what it keeps to
-/// `file`, unless that is `None`.
+/// frame, as `held` left it, on `project`, which the program `cook` cooks,
+/// unless that is `None`. It writes what it keeps to `file`, unless that is
+/// `None`.
 fn studio(
     app: App,
     held: Saved,
     project: Option<PathBuf>,
     file: Option<PathBuf>,
+    cook: Option<PathBuf>,
 ) -> Result<App, StudioError> {
-    let mut studio = Studio::new(ui(&app)?, held, file);
+    let mut studio = Studio::new(ui(&app)?, held, file, cook);
     studio.saved.project = project;
     Ok(app
         .insert_resource(studio)

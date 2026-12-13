@@ -7481,7 +7481,64 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     `cargo xtask cook`; `cargo xtask cook --watch`, run with a source
     edited and put back (manual); `cargo xtask ci`
 
-- [ ] **M12.9 — studio: a project, its cook and its assets**
+- [x] **M12.9 — studio: a project, its cook and its assets**
+  - Note: built as `docs/subsystems/studio.md` describes ("The project",
+    "The cook", "The asset list", "Importing a file", "Broken
+    references"), in `tools/studio/src/`: `project.rs`, `browser.rs`,
+    `cook.rs`, `report.rs`, `catalog.rs`, `import.rs` and `references.rs`,
+    with the shell's Command+O, Command+I and Command+R. It touches the
+    studio alone.
+  - Note: conventions chosen. A project is a folder with an `assets`
+    folder, cooked into its `target/cooked/` and packed into
+    `target/cooked/game.kpak`, as `cargo xtask cook` lays out the
+    workspace. The cook is `nadir-cook` beside the studio's program, or
+    else the workspace's `target/release/nadir-cook`, or else the one on
+    the `PATH`; its standard error is the studio's, and stopping it kills
+    it. A first line that is not the report's version line stops the
+    cook. A run that fails before it lists jobs keeps the last list.
+  - Note: verified on 2026-12-13 on Linux (x86_64, Mesa's llvmpipe):
+    `cargo test -p nadir-studio --all-features` passed, 78 tests, among
+    them the real cook on a project of its own (its first run, an imported
+    PNG cooked into the atlas, a data file failing the run with its file
+    and message, the fix, a restart and its stop). `cargo run -p
+    nadir-studio -- --project .` ran on XWayland, driven through X11 by
+    the session, which looked at its captures; no person watched it. All
+    35 of the sandbox's files were accounted for: 27 assets listed in
+    eight kinds, and 8 parts of others (four Aseprite sheets, a font page
+    and three sidecars). A planted `data/bad.jsonc` failed the run, shown
+    with its file and message in the Cook tab and as "cook failed" in the
+    status bar. `Flower.png`, imported as `sprites/Flower.png`, became
+    `sprites/flower.png` and was cooked into `atlas/sprites.kbj`. A
+    sprite and a clip renamed in `data/prefabs/gem.jsonc` were both listed
+    in the Problems tab. Ctrl+Q stopped the cook. The sandbox's assets
+    were put back and cooked again.
+  - Note: `studio_shell` and `studio_palette` were blessed again after
+    the session looked at them: only the side panel's empty text, now
+    "No assets folder here.", and the status bar's "cook idle: no assets
+    folder" changed. A person should look at them before they are
+    committed. The other 16 golden images are unchanged.
+  - Note: the tests caught 19 of 20 bugs planted by hand, each checked to
+    apply and compile; a test of the project's page was made stricter
+    after the first round, as the studio starts on Assets. The one missed
+    is the import's check, just before its rename, that nothing took the
+    name since it was checked: a race with another writer, which no test
+    of one thread reaches.
+  - Note: limits left as they are. The studio's text does not wrap, so a
+    long line is cut at its panel's edge. The import form does not know
+    the cook's own rules, such as an image at the root of `assets`, which
+    the cook then fails on (ADR-0109 keeps those rules in the cook). A
+    debug studio runs the debug cook beside it, which packs slowly, so
+    broken references show some seconds after a change. A folder with
+    any folder named `assets` in it, `crates/` among them, is marked as a
+    project. A level's overrides, tile sets and music are not checked.
+  - Note: Windows and macOS were not run; Clippy type-checked the studio
+    for both (`--target x86_64-pc-windows-msvc` and
+    `aarch64-apple-darwin`). CI's `cargo xtask ci` runs the real cook's
+    test on both. On Windows the studio and the cook are
+    console programs, so the cook shares the studio's console; if M12.7
+    ships the studio as a windowed program, starting the cook needs
+    Windows's flag for no console window, from nadir-platform. macOS draws
+    no window until its OpenGL context lands (M2.7).
   - Split from M12.2 on 2026-12-13, the user's choice (ADR-0109): the
     project, the cook's job states, the asset list, importing and broken
     references; the user moved the Cook tab here from M12.8 the same day.

@@ -97,7 +97,10 @@ cook turns `assets/` into loose files and one pack, `game.kpak`; a game
 built with the `dev` feature reads the loose files, and one built without
 it reads the pack, or the loose files where there is no pack. The cook
 also turns the studio's fonts, `tools/studio/assets/`, into
-`target/cooked-studio/`, which the studio reads (M12.1).
+`target/cooked-studio/`, which the studio reads (M12.1). The studio runs
+the cook on a project as a process of its own, reads the report it writes
+on its standard output, lists the project's assets from it, and checks
+the cooked files for broken references (M12.9).
 
 ```mermaid
 flowchart LR
@@ -108,10 +111,10 @@ flowchart LR
 
     subgraph ws["Nadir workspace"]
         xtask["xtask<br/>Rust binary, run as cargo xtask: the checks, cook, golden, fuzz-smoke, bench, soak, site, dist"]
-        cook["nadir-cook<br/>Rust library and CLI: nadir-cook [--force] SOURCE OUT"]
+        cook["nadir-cook<br/>Rust library and CLI: nadir-cook [--force] [--check] [--watch] [--report] SOURCE OUT"]
         game["Game executable: sandbox<br/>Rust binary on nadir_engine. cargo run -p sandbox, or cargo dev for the dev feature"]
         bench["nadir-bench<br/>Rust binaries: the benchmark harness and the audio soak"]
-        studio["Studio: nadir-studio<br/>Rust binary on nadir_engine and nadir-debug, its shell so far. cargo run -p nadir-studio"]
+        studio["Studio: nadir-studio<br/>Rust binary on nadir_engine and nadir-debug: its shell, and a project's cook, assets, imports and broken references so far. cargo run -p nadir-studio"]
         studio_src[("tools/studio/assets/<br/>the studio's fonts: BMFont files, their pages and licenses")]
         studio_cooked[("target/cooked-studio/<br/>the studio's font files, their atlas, and game.kpak")]
         src[("assets/<br/>PNG images and sprite.jsonc sidecars, WAVs and sound.jsonc sidecars, Aseprite JSON, LDtk projects, data JSONC and prefabs")]
@@ -132,6 +135,9 @@ flowchart LR
     cook -->|"reads the studio's fonts"| studio_src
     cook -->|"writes them, and their pack"| studio_cooked
     studio -->|"reads the pack"| studio_cooked
+    studio -->|"runs nadir-cook --watch --report on the project, as a process, and reads its report"| cook
+    studio -->|"imports files into"| src
+    studio -->|"reads the prefabs, atlases and levels for broken references"| loose
     studio -->|"writes studio.json and its log"| logs
     studio -->|"window, events, OpenGL"| os
     game -->|"with dev: reads the loose files"| loose

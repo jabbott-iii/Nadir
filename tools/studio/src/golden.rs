@@ -67,6 +67,7 @@ fn offscreen() -> Option<Offscreen> {
         held,
         Some(PathBuf::from(PROJECT)),
         None,
+        None,
     )
     .unwrap_or_else(|error| panic!("{error}"));
     let expected = env::var(EXPECT_RENDERER).unwrap_or_default();

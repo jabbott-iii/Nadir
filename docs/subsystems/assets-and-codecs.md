@@ -1244,7 +1244,7 @@ read and written over itself is the same text.
 ### The cook's report (documented, tested)
 
 `nadir_codec::cook_report` is the format that `nadir-cook --report` writes
-in place of its lines for people, and that the studio will read to show
+in place of its lines for people, and that the studio reads to show
 each cook job's state (M12.9). Built in M12.8 as described here
 (ADR-0109). It is one JSON object a line (a format often called JSON
 Lines): the cook writes each line when it has something to say, and a
@@ -1313,7 +1313,7 @@ reads it back.
   that watch, a check's run in `\r\n` lines, a run in JSONC with members
   out of order, and lines the reader refuses, one for each reason. It
   reads each line of the input, and the whole input as one, and asserts
-  what the studio will rely on: every path and job's name one that
+  what the studio relies on: every path and job's name one that
   `is_path` takes, the version in range, and each record written back as
   one line that reads as the same record and is written again the same.
   A run of 60 s with the default seed tried 1,317,679 inputs (M12.8).

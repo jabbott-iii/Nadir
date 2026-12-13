@@ -25,7 +25,7 @@ each font file it writes with nadir-codec's reader (roadmap M7.7), which
 nadir-render's `Font` asset reads them with (M7.1). It can check which
 jobs a cook would cook without writing anything, cook again whenever a
 file changes, and write what it did as a report for another program
-(M12.8), which Nadir's studio will read (M12.9).
+(M12.8), which Nadir's studio reads (M12.9).
 
 ## Install
 
