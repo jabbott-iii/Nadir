@@ -72,6 +72,13 @@ Between Nadir's own tools:
   files they read, the files not cooked, the warnings and a failure. The
   cook writes it, and the studio reads it (roadmap M12.9), so the reader
   checks each line, its paths included, as untrusted input.
+- **The diagnostics channel** (`diagnostics`), one JSON object a line both
+  ways: a game run as a demo writes its log, the faults its checks find,
+  and its metrics each second, and the studio writes back which checks
+  to run and which records to send. Each side reads the other's lines as
+  untrusted input. The engine's `diagnostics` feature will write the
+  game's side (roadmap M12.4), and the studio will read it and write its
+  own (M12.5).
 
 **JSON** (RFC 8259) with the JSONC extensions, comments and trailing
 commas, is read and written: the cook reads its data files and sidecars

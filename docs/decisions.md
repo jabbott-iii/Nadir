@@ -11637,3 +11637,115 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   the payload or of an entity (then decide whether `migrate` puts the
   members back in order before `ksav::read` checks them), or a game needs
   to read saves written by another tool.
+
+## ADR-0113 — M12.4 split: the diagnostics channel's format is M12.11, lines of JSON in nadir-codec both ways; a diagnostics build counts allocations and shows placeholders; each check reports at most once a second
+
+- **Status:** Accepted: the user chose the split, counting allocations,
+  one record a second for each check, and placeholders on 2026-12-14
+- **Date:** 2026-12-14
+- **Context:**
+  - Roadmap task M12.4 asks for the facade's `diagnostics` feature: the
+    checks the engine runs, the metrics it samples each second, and a
+    channel that writes them, with the log's records, to the game's
+    standard output, and reads the studio's settings from its standard
+    input, bounded so that the game never waits. Its acceptance asks for
+    the channel's format to have a fixture, a documented subset and a
+    fuzz target, and for the checks' cost to be benchmarked.
+  - Read on 2026-12-14, it touches six crates: nadir-codec, for the
+    format, which the game writes and the studio reads, as the cook's
+    report is (ADR-0109, the cook's report is lines of JSON in
+    nadir-codec); the facade; nadir-audio, which counts no stolen voices,
+    since the mixer steals a voice on the audio thread; xtask, for the
+    fuzz target and for `release-no-dev` to look for `diagnostics`;
+    bench; and the sandbox, whose demo build needs a `diagnostics`
+    feature of its own. `CLAUDE.md` asks to stop when a task spreads past
+    three crates, as ADR-0109 and ADR-0111 did.
+  - Allocations a frame, one of the metrics M12.4 lists, are counted only
+    by nadir-platform's `dev`, which makes the counting allocator the
+    global allocator: each allocation adds to a thread-local count and a
+    relaxed atomic one (`crates/platform/src/alloc_counter.rs`). The
+    feature does nothing else.
+  - A check that finds a fault finds it again each tick for as long as it
+    lasts: a `Transform` that is not a number stays so.
+  - A failed asset shows its placeholder in a `dev` build and nothing in
+    a release build (`OnFailure`).
+- **Decision** (the user chose the first option of each on 2026-12-14):
+  - **The split.** A new task, M12.11 (codec and xtask: the diagnostics
+    channel's format), done first, takes the format, its test vectors,
+    its documented subset in `docs/subsystems/assets-and-codecs.md` and
+    its fuzz target, `diagnostics`. M12.4 keeps the rest, and depends on
+    M12.11.
+  - **Allocations are counted.** The facade's `diagnostics` turns on
+    nadir-platform's `dev`, the counting allocator alone. A shipped game
+    still has neither feature.
+  - **One record a second for each check.** A check sends at most one
+    record a second: the first fault it found that second, with its
+    entity and message, and how many it found in the second. It keeps no
+    state for each entity, and allocates nothing while it finds nothing.
+  - **Placeholders.** In a diagnostics build, a failed asset shows its
+    placeholder, as in a `dev` build, and the assets check reports each
+    placeholder shown.
+  - Stated to the user with the questions above as the defaults this
+    work would follow, and not opposed:
+    - The format is lines of JSON, `nadir_codec::diagnostics`, a version
+      line first in each direction, read by nadir-codec's JSON reader, as
+      the cook's report is.
+    - `App::add_diagnostic` exists only with `diagnostics`, as
+      `App::add_debug_window` exists only with `dev`; a game gives its
+      checks behind a `diagnostics` feature of its own.
+    - The log's records reach the channel through
+      `nadir_core::log::since`, which reads the log's ring buffer and
+      allocates nothing, so nadir-core does not change.
+  - **The format, version 1** (M12.11; the spec's "The diagnostics
+    channel" has it all): the game writes a `diagnostics` line, then
+    `log`, `finding`, `metrics` and `dropped` records; the studio writes
+    a `studio` line, then `category`, `check` and `log` records, which
+    turn a category or a check on or off, set the least severe level a
+    category sends, and set the log's levels. Choices made in writing it,
+    not asked of the user:
+    - A finding's entity is its index and generation, which name it in
+      the running game, and its `SaveId` when it has one, which names it
+      from one run to the next and, for a level's entity, in its LDtk
+      project.
+    - Each text has a limit of its own: 8 KiB for a message, 256 bytes
+      for a title or a log target, 64 bytes for a check's name. Escaped,
+      no text grows more than six times, so every record within them
+      fits a line of 64 KiB, and the writer never refuses a record for
+      its length alone.
+    - Log levels and targets are named as the settings file names them
+      (`settings::level_name`, `settings::is_module_path`), so a level
+      the studio sets reads as the settings file's would.
+- **Consequences:**
+  - Good: M12.11 touches nadir-codec and xtask, and can be checked
+    whole on Linux. M12.4 builds the engine's side over a format already
+    fuzzed, as M12.9 built the studio's cook over M12.8's report.
+  - Good: the demo shows a fault where it is, and a ticket's screenshot
+    (M12.6) shows it too; the studio can graph allocations.
+  - Bad: the demo build differs a little more from what players run: the
+    counting allocator, and placeholders.
+  - Bad: a check that finds 100 faults in a second sends the first alone,
+    and the count; the studio shows one entity of the 100.
+  - Bad: M12.4 still touches the facade, nadir-audio, xtask, bench and
+    the sandbox. Its nadir-audio and xtask parts are a counter and a
+    check's second crate name.
+  - Follow-up: M12.11 builds the format now; M12.4 builds the feature,
+    its checks, metrics and threads over it; M12.5 reads the records in
+    the studio and writes its settings.
+- **Alternatives considered:**
+  - M12.4 as one task across six crates: one long change.
+  - Leaving allocations out of the metrics: the demo would allocate as a
+    release build does, but M12.4's list of metrics would shrink.
+  - A record when an entity starts failing a check and one when it
+    stops: exact, but the state for each entity grows with the world.
+  - Every finding, every tick, with the bounded channel dropping the
+    excess: the drops would hide the other checks' records.
+  - A failed asset showing nothing, as in a release build: the fault is
+    harder to see, and to catch in a screenshot.
+  - A binary format, such as KBJ records with a length before each: less
+    to write and parse, but a person cannot read a saved session, and
+    nadir-codec's JSON reader and its fuzzing already serve the cook's
+    report.
+- **Revisit when:** M12.4's benchmark shows the channel's writing costing
+  more than a tick can spare; the studio needs a record or a setting that
+  version 1 lacks (a new version, read by both); or a game needs every
+  fault of a second, not the first and a count.

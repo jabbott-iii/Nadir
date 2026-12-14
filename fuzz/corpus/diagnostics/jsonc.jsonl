@@ -1,0 +1,7 @@
+{ "engine": "nadir 0.5.0", "game": "Sandbox", /* the first */ "version": 1, "type": "diagnostics" }
+{ "message": "m", "count": 2, "entity": { "save_id": null, "generation": 1, "index": 7, }, "level": "error", "check": "parent_loop", "category": "hierarchy", "tick": 61, "type": "finding", }
+{ "allocations_max": 0, "allocations": 0, "voices": 3, "sprites": 180, "draw_calls": 9, "entities": 214, "tick_us_max": 980, "tick_us_mean": 412, "frame_us_max": 17012, "frame_us_mean": 16650, "ticks": 60, "frames": 60, "tick": 120, "type": "metrics" }
+{ "studio": "nadir-studio 0.5.0", "version": 1, "type": "studio" }
+{ "on": false, "name": "frame_hitch", "type": "check" } // a check off
+{ "level": null, "target": "sandbox", "type": "log" }
+{ "level": "warn", "on": true, "name": "timing", "type": "category", }

@@ -19,8 +19,8 @@ use std::fmt;
 #[cfg(feature = "png")]
 use crate::png;
 use crate::{
-    aseprite, atlas, bmfont, cook_report, font, inflate, json, kbj, klz, kpak, kpcm, ksav, ldtk,
-    level, pcm, prefab, qoa, qoi, settings, wav,
+    aseprite, atlas, bmfont, cook_report, diagnostics, font, inflate, json, kbj, klz, kpak, kpcm,
+    ksav, ldtk, level, pcm, prefab, qoa, qoi, settings, wav,
 };
 
 /// Errors produced by `nadir-codec`.
@@ -217,6 +217,15 @@ pub enum CodecError {
         /// What is wrong.
         kind: cook_report::ErrorKind,
     },
+    /// A line is not a record of the diagnostics channel, or a record
+    /// cannot be written as one ([`diagnostics`](crate::diagnostics)).
+    Diagnostics {
+        /// Where the problem is, such as `entity.generation`; empty for the
+        /// line as a whole.
+        at: String,
+        /// What is wrong.
+        kind: diagnostics::ErrorKind,
+    },
     /// A value cannot be encoded as KBJ.
     KbjEncode {
         /// Why not.
@@ -294,6 +303,10 @@ impl fmt::Display for CodecError {
                 write!(f, "cook report error in the line: {kind}")
             }
             Self::CookReport { at, kind } => write!(f, "cook report error at `{at}`: {kind}"),
+            Self::Diagnostics { at, kind } if at.is_empty() => {
+                write!(f, "diagnostics error in the line: {kind}")
+            }
+            Self::Diagnostics { at, kind } => write!(f, "diagnostics error at `{at}`: {kind}"),
             Self::Wav { offset, kind } => write!(f, "WAV error at byte {offset}: {kind}"),
             Self::BmFont { line, column, kind } => {
                 write!(f, "BMFont error at line {line}, column {column}: {kind}")

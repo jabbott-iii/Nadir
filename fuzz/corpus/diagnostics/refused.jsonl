@@ -1,0 +1,14 @@
+{"type":"dropped","total":1
+[1]
+{"type":"dropped"}
+{"type":"dropped","total":1,"more":1}
+{"type":"dropped","total":"1"}
+{"type":"report","version":1,"cook":"nadir-cook 0.5.0"}
+{"type":"category","name":"network","on":true,"level":"warn"}
+{"type":"diagnostics","version":2,"game":"Sandbox","engine":"nadir 0.5.0"}
+{"type":"studio","version":0,"studio":"nadir-studio 0.5.0"}
+{"type":"finding","tick":1,"category":"game","check":"a","level":"info","entity":{"index":1,"generation":0,"save_id":null},"count":1,"message":""}
+{"type":"check","name":"Frame_hitch","on":true}
+{"type":"log","tick":0,"level":"info","target":"nadir render","message":""}
+{"type":"studio","version":1,"studio":"sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"}
+{"type":"log","target":null,"level":null}

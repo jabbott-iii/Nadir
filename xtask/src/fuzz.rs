@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use nadir_codec::inflate::ErrorKind as InflateError;
 use nadir_codec::{
-    CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, font, inflate, json, kbj,
-    klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings, wav,
+    CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, diagnostics, font, inflate,
+    json, kbj, klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings, wav,
 };
 use nadir_core::cli::Args;
 use nadir_core::hash::{crc32, fnv1a64};
@@ -136,6 +136,10 @@ const TARGETS: &[Target] = &[
     Target {
         name: "cook_report",
         run: read_cook_report,
+    },
+    Target {
+        name: "diagnostics",
+        run: read_diagnostics,
     },
 ];
 
@@ -1101,6 +1105,134 @@ fn check_cook_record(line: &str) {
     assert!(
         cook_report::write(&again).is_ok_and(|line| line == written),
         "written again as another line"
+    );
+}
+
+/// The `diagnostics` target: `nadir_codec::diagnostics::read` and
+/// `read_control` over each line of the input, and over the whole input as
+/// one line, and what they promise the game and the studio, which act on
+/// each other's lines (ADR-0113):
+///
+/// - a version is from 1 to `VERSION`, a check's name one that `is_name`
+///   takes, a log target a module path, and each text within its limit;
+/// - written, a record reads back as the same record, on one line within
+///   `MAX_LINE_BYTES`, and is written again as the same line.
+fn read_diagnostics(input: &[u8]) {
+    let text = String::from_utf8_lossy(input);
+    for line in text.split('\n').chain([text.as_ref()]) {
+        check_diagnostics_record(line);
+        check_diagnostics_control(line);
+    }
+}
+
+/// [`read_diagnostics`]'s promises for one line of the game's.
+fn check_diagnostics_record(line: &str) {
+    use diagnostics::{MAX_LABEL_BYTES, MAX_MESSAGE_BYTES, Record, is_name};
+
+    let limits = Limits::default();
+    let Ok(record) = diagnostics::read(line, limits) else {
+        return;
+    };
+    match &record {
+        Record::Diagnostics {
+            version,
+            game,
+            engine,
+        } => {
+            assert!(
+                (1..=diagnostics::VERSION).contains(version),
+                "version {version} read"
+            );
+            assert!(
+                game.len() <= MAX_LABEL_BYTES && engine.len() <= MAX_LABEL_BYTES,
+                "a label past its limit"
+            );
+        }
+        Record::Log(log) => {
+            assert!(
+                settings::is_module_path(&log.target),
+                "a target {:?}",
+                log.target
+            );
+            assert!(
+                log.message.len() <= MAX_MESSAGE_BYTES,
+                "a message past its limit"
+            );
+        }
+        Record::Finding(finding) => {
+            assert!(is_name(&finding.check), "a check named {:?}", finding.check);
+            assert!(
+                finding.message.len() <= MAX_MESSAGE_BYTES,
+                "a message past its limit"
+            );
+        }
+        _ => {}
+    }
+    let written = match diagnostics::write(&record) {
+        Ok(written) => written,
+        Err(error) => panic!("a record read is not written: {error}"),
+    };
+    check_diagnostics_line(&written);
+    let again = match diagnostics::read(&written, limits) {
+        Ok(again) => again,
+        Err(error) => panic!("the line written does not read back: {error}"),
+    };
+    assert!(again == record, "read back as another record");
+    assert!(
+        diagnostics::write(&again).is_ok_and(|line| line == written),
+        "written again as another line"
+    );
+}
+
+/// [`read_diagnostics`]'s promises for one line of the studio's.
+fn check_diagnostics_control(line: &str) {
+    use diagnostics::{Control, MAX_LABEL_BYTES, is_name};
+
+    let limits = Limits::default();
+    let Ok(control) = diagnostics::read_control(line, limits) else {
+        return;
+    };
+    match &control {
+        Control::Studio { version, studio } => {
+            assert!(
+                (1..=diagnostics::VERSION).contains(version),
+                "version {version} read"
+            );
+            assert!(studio.len() <= MAX_LABEL_BYTES, "a label past its limit");
+        }
+        Control::Check { name, .. } => assert!(is_name(name), "a check named {name:?}"),
+        Control::TargetLevel { target, .. } => {
+            assert!(settings::is_module_path(target), "a target {target:?}");
+        }
+        _ => {}
+    }
+    let written = match diagnostics::write_control(&control) {
+        Ok(written) => written,
+        Err(error) => panic!("a setting read is not written: {error}"),
+    };
+    check_diagnostics_line(&written);
+    let again = match diagnostics::read_control(&written, limits) {
+        Ok(again) => again,
+        Err(error) => panic!("the line written does not read back: {error}"),
+    };
+    assert!(again == control, "read back as another setting");
+    assert!(
+        diagnostics::write_control(&again).is_ok_and(|line| line == written),
+        "written again as another line"
+    );
+}
+
+/// A line the channel's writer wrote: one line, ending in `\n`, within
+/// `MAX_LINE_BYTES` without it.
+fn check_diagnostics_line(written: &str) {
+    let Some(line) = written.strip_suffix('\n') else {
+        panic!("not ended by a line break: {written:?}");
+    };
+    assert!(!line.contains('\n'), "not one line: {written:?}");
+    assert!(
+        line.len() <= diagnostics::MAX_LINE_BYTES,
+        "a line of {} bytes",
+        line.len()
     );
 }
 
@@ -3129,6 +3261,60 @@ mod tests {
             }
             read_cook_report(text.as_bytes());
         }
+    }
+
+    #[test]
+    fn the_diagnostics_seeds_are_lines_read_or_refused_as_named() {
+        // `refused.jsonl` holds lines both readers refuse, each for its
+        // own reason; each line of every other seed is the game's or the
+        // studio's.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fuzz/corpus/diagnostics");
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "control.jsonl",
+                "jsonc.jsonl",
+                "refused.jsonl",
+                "session.jsonl"
+            ]
+        );
+        for name in names {
+            let text = fs::read_to_string(dir.join(&name)).unwrap();
+            for line in text.lines() {
+                let record = diagnostics::read(line, Limits::default());
+                let control = diagnostics::read_control(line, Limits::default());
+                if name == "refused.jsonl" {
+                    assert!(record.is_err() && control.is_err(), "{name}: {line}");
+                } else {
+                    assert!(record.is_ok() != control.is_ok(), "{name}: {line}");
+                }
+            }
+            read_diagnostics(text.as_bytes());
+        }
+        // Each refused line is refused for reasons of its own: the pair of
+        // the game's reader's and the studio's.
+        let reason = |error: CodecError| match error {
+            CodecError::Diagnostics { kind, .. } => format!("{kind:?}"),
+            other => format!("{other:?}").split(' ').next().unwrap().to_string(),
+        };
+        let text = fs::read_to_string(dir.join("refused.jsonl")).unwrap();
+        let mut reasons: Vec<String> = text
+            .lines()
+            .map(|line| {
+                let record = diagnostics::read(line, Limits::default()).unwrap_err();
+                let control = diagnostics::read_control(line, Limits::default()).unwrap_err();
+                format!("{} / {}", reason(record), reason(control))
+            })
+            .collect();
+        let lines = reasons.len();
+        reasons.sort();
+        reasons.dedup();
+        assert_eq!(reasons.len(), lines, "{reasons:?}");
     }
 
     #[test]

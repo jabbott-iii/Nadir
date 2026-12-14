@@ -91,10 +91,14 @@
 //! | Module | What it reads | Functions |
 //! | :- | :- | :- |
 //! | [`cook_report`] | The cook's report, the lines `nadir-cook --report` writes: each run's jobs, with their state and source files, the files not cooked, the warnings and a failure | [`cook_report::read`], [`cook_report::write`] |
+//! | [`diagnostics`] | The diagnostics channel: the lines a game built with the facade's `diagnostics` feature writes (its log, the faults its checks find, its metrics), and the lines the studio writes back to set what it sends | [`diagnostics::read`], [`diagnostics::write`], [`diagnostics::read_control`], [`diagnostics::write_control`] |
 //!
-//! The cook writes its report (roadmap M12.8), and the studio will read it
+//! The cook writes its report (roadmap M12.8), and the studio reads it
 //! from another process, which is why the reader checks each line as
-//! untrusted input (M12.9).
+//! untrusted input (M12.9). The diagnostics channel's lines cross between
+//! two processes too: a game will write them once the facade's
+//! `diagnostics` feature is built (M12.4), and the studio will read them,
+//! and write its own back (M12.5).
 //!
 //! [`json`] reads JSON (RFC 8259) with the JSONC extensions, `//` and
 //! `/* */` comments and trailing commas, into a [`json::Value`]
@@ -244,6 +248,7 @@ pub mod aseprite;
 pub mod atlas;
 pub mod bmfont;
 pub mod cook_report;
+pub mod diagnostics;
 mod error;
 pub mod font;
 pub mod inflate;

@@ -1492,6 +1492,128 @@ reads it back.
   one line that reads as the same record and is written again the same.
   A run of 60 s with the default seed tried 1,317,679 inputs (M12.8).
 
+### The diagnostics channel (documented, tested)
+
+`nadir_codec::diagnostics` is the format of the lines that cross between
+a game built with the facade's `diagnostics` feature, run as a demo, and
+the studio that runs it. The game writes its log, the faults its checks
+find and its metrics on its standard output, and the studio writes what
+it wants sent on the game's standard input. Built in M12.11 as described
+here (ADR-0113, the diagnostics channel is lines of JSON in nadir-codec);
+the game's side comes from M12.4, and the studio's from M12.5. Like the
+cook's report, it is one JSON object a line, so each side acts on each
+line as it comes. `write(&record)` and `write_control(&control)` make a
+line; `read(line, limits)` and `read_control(line, limits)` check one and
+read it back.
+
+The game writes:
+
+```text
+{"type":"diagnostics","version":1,"game":"Sandbox","engine":"nadir 0.5.0"}
+{"type":"log","tick":0,"level":"info","target":"nadir::app","message":"the window is open"}
+{"type":"finding","tick":312,"category":"hierarchy","check":"parent_loop","level":"error","entity":{"index":7,"generation":1,"save_id":null},"count":2,"message":"its parents loop"}
+{"type":"metrics","tick":360,"frames":60,"ticks":60,"frame_us_mean":16650,"frame_us_max":17012,"tick_us_mean":412,"tick_us_max":980,"entities":214,"draw_calls":9,"sprites":180,"voices":3,"allocations":0,"allocations_max":0}
+{"type":"dropped","total":12}
+```
+
+The studio writes:
+
+```text
+{"type":"studio","version":1,"studio":"nadir-studio 0.5.0"}
+{"type":"category","name":"timing","on":true,"level":"warn"}
+{"type":"check","name":"frame_hitch","on":false}
+{"type":"log","target":null,"level":"debug"}
+{"type":"log","target":"nadir_render","level":null}
+```
+
+- **The game's records:** one `diagnostics` line first, with the
+  format's `version` (1), the `game`'s title and the `engine` it is built
+  with. Then, as they happen:
+  - `log`: a record of the game's log, its `tick` (the ticks run when it
+    was written), `level`, `target` (the module that logged it) and
+    `message`;
+  - `finding`: the faults one check found in a second (ADR-0113: a check
+    sends at most one record a second), the `tick` of the first, the
+    check's `category` and `check` name, its `level`, the first fault's
+    `entity` (`null`, or its `index`, `generation` and `save_id`, which
+    is `null` when it has no `SaveId`), how many it found (`count`) and
+    the first's `message`;
+  - `metrics`: a second's `frames` and `ticks`, the mean and longest
+    frame and tick in microseconds (`frame_us_mean`, `frame_us_max`,
+    `tick_us_mean`, `tick_us_max`), the `entities` alive, the last
+    frame's `draw_calls` and `sprites`, the `voices` sounding, and the
+    second's heap `allocations` and those of its frame that made the most
+    (`allocations_max`), with the `tick` at its end;
+  - `dropped`: how many records the game has dropped since it started
+    (`total`), because the studio read too slowly.
+- **The studio's records:** one `studio` line first, with the `version`
+  and the `studio` that writes it. Then each line changes one setting:
+  `category` turns a category's checks on or off (`on`) and sets the
+  least severe `level` of finding it sends; `check` turns one check on or
+  off by its `name`; and `log` sets the log's `level` for every target
+  without one of its own (`target` `null`), or one `target`'s, or with a
+  `level` of `null` drops that target's own.
+- **Names:** a `category` is `runtime`, `hierarchy`, `assets`, `timing`,
+  `audio`, `paths` or `game`; a finding's `level` is `error`, `warn` or
+  `info`, most severe first. A log's `level` is named as the settings file
+  names it (`error` to `trace`), and its `target` is a module path the
+  settings file takes (`settings::is_module_path`). A check's name is 1 to
+  64 bytes of ASCII lowercase letters, digits and `_`, the first a letter
+  (`diagnostics::is_name`).
+- **Whole numbers:** `count` and `generation` from 1, and `frames`,
+  `ticks`, `entities`, `draw_calls`, `sprites`, `voices` and `index` from
+  0, up to 4,294,967,295 (`u32::MAX`); `total` from 1, and `tick`, the
+  microseconds, the allocations and `save_id` from 0, up to 2^63 − 1
+  (`diagnostics::MAX_WHOLE`), the largest whole number the JSON reader
+  keeps. A number written with a fraction or an exponent is not a whole
+  number.
+- **Text:** a label (`game`, `engine`, `studio`) of at most 256 bytes,
+  and a `message` of at most 8 KiB. The JSON writer escapes no character
+  into more than six bytes, so every record within these limits fits the
+  line's limit of 64 KiB, and the writer refuses no record for its length
+  alone.
+- **The writers** write compact JSON, `type` first and the members in the
+  order above, so the same record always gives the same line. They refuse
+  what the readers would refuse: a version of 0 or newer than their own,
+  a text past its limit, a check's name or a target the format does not
+  take, and a number past 2^63 − 1.
+- **The readers** take the subset above, and refuse anything else with
+  `CodecError::Diagnostics`, naming the member (`entity.generation`) and
+  what is wrong:
+  - a line of at most 64 KiB (`diagnostics::MAX_LINE_BYTES`), checked
+    before it is parsed, ending in `\n`, `\r\n` or neither;
+  - JSON within the `Limits` given, by the JSON reader above, so JSONC's
+    comments and trailing commas are taken too, and members in any order;
+  - one object, whose `type` names one of its side's records, with each
+    of the record's members and no other, each of its type and within its
+    range or limit; a game's line is not a studio's, and the other way
+    round;
+  - a `version` from 1 to `diagnostics::VERSION`: a newer one is
+    `NewerVersion`, so a reader stops rather than misread a format that
+    changed, and one below 1 is `BadVersion`.
+  - Which record comes first, and in what order the rest come, is for the
+    side that reads them to check.
+- **Test vectors:** `crates/codec/tests/diagnostics/session.jsonl` and
+  `control.jsonl`, written by hand and read by
+  `crates/codec/tests/diagnostics.rs`: a game's session with every
+  record, every category, every finding's level and every log level, an
+  entity with and without a `SaveId`, and the edges of the numbers'
+  ranges; and a studio's settings with every category and every kind of
+  log setting. The tests check each line against its writer's, each
+  member left out, of the wrong type, outside its range, or past its
+  limit, by its member and kind, and the longest records against the
+  line's limit.
+- **Fuzz target:** `diagnostics`, with seeds in
+  `fuzz/corpus/diagnostics/`: the two vectors, records in JSONC with
+  members out of order and `\r\n` lines, and lines both readers refuse,
+  one for each pair of reasons. It reads each line of the input, and the
+  whole input as one, with both readers, and asserts what the game and
+  the studio rely on: the version in range, every check's name and target
+  one the format takes, every text within its limit, and each record
+  written back as one line within the limit that reads as the same record
+  and is written again the same.
+  A run of 60 s with the default seed tried 743,148 inputs (M12.11).
+
 ## `nadir-assets`
 
 ### Handles and storage

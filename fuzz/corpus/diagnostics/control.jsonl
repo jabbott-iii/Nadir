@@ -1,0 +1,15 @@
+{"type":"studio","version":1,"studio":"nadir-studio 0.5.0"}
+{"type":"category","name":"runtime","on":true,"level":"info"}
+{"type":"category","name":"hierarchy","on":true,"level":"warn"}
+{"type":"category","name":"assets","on":true,"level":"error"}
+{"type":"category","name":"timing","on":false,"level":"warn"}
+{"type":"category","name":"audio","on":false,"level":"info"}
+{"type":"category","name":"paths","on":true,"level":"info"}
+{"type":"category","name":"game","on":true,"level":"error"}
+{"type":"check","name":"frame_hitch","on":false}
+{"type":"check","name":"frame_hitch","on":true}
+{"type":"log","target":null,"level":"debug"}
+{"type":"log","target":null,"level":"error"}
+{"type":"log","target":"nadir_render::batch","level":"trace"}
+{"type":"log","target":"sandbox","level":"warn"}
+{"type":"log","target":"nadir_render::batch","level":null}

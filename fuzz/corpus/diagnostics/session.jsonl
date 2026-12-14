@@ -1,0 +1,18 @@
+{"type":"diagnostics","version":1,"game":"Sandbox","engine":"nadir 0.5.0"}
+{"type":"log","tick":0,"level":"info","target":"nadir::app","message":"the window is open: 1280 × 720"}
+{"type":"log","tick":0,"level":"debug","target":"nadir_render::batch","message":"3 batches"}
+{"type":"log","tick":12,"level":"trace","target":"sandbox","message":"a \"quoted\" word, a tab\there, a backslash \\ and a line\nbreak"}
+{"type":"log","tick":40,"level":"warn","target":"nadir_assets","message":"`sprites/gem.qoi` failed: not found"}
+{"type":"log","tick":41,"level":"error","target":"nadir_audio::mixer","message":"the device is lost"}
+{"type":"finding","tick":60,"category":"runtime","check":"transform_not_finite","level":"error","entity":{"index":12,"generation":3,"save_id":4611686018427387905},"count":1,"message":"its position is (NaN, 40)"}
+{"type":"finding","tick":61,"category":"hierarchy","check":"parent_loop","level":"error","entity":{"index":7,"generation":1,"save_id":null},"count":2,"message":"its parents loop"}
+{"type":"finding","tick":62,"category":"assets","check":"placeholder_shown","level":"warn","entity":null,"count":4,"message":"`sprites/gem.qoi` shows its placeholder"}
+{"type":"finding","tick":63,"category":"timing","check":"frame_hitch","level":"warn","entity":null,"count":1,"message":"a frame took 212 ms"}
+{"type":"finding","tick":64,"category":"audio","check":"voice_stolen","level":"info","entity":null,"count":3,"message":"a voice of priority 128 was taken for one of 192"}
+{"type":"finding","tick":65,"category":"paths","check":"path_not_found","level":"info","entity":{"index":0,"generation":1,"save_id":0},"count":1,"message":"no path from (3, 4) to (40, 2)"}
+{"type":"finding","tick":66,"category":"game","check":"ammo2_below_zero","level":"error","entity":{"index":4294967295,"generation":4294967295,"save_id":9223372036854775807},"count":4294967295,"message":""}
+{"type":"metrics","tick":120,"frames":60,"ticks":60,"frame_us_mean":16650,"frame_us_max":17012,"tick_us_mean":412,"tick_us_max":980,"entities":214,"draw_calls":9,"sprites":180,"voices":3,"allocations":0,"allocations_max":0}
+{"type":"metrics","tick":0,"frames":0,"ticks":0,"frame_us_mean":0,"frame_us_max":0,"tick_us_mean":0,"tick_us_max":0,"entities":0,"draw_calls":0,"sprites":0,"voices":0,"allocations":0,"allocations_max":0}
+{"type":"metrics","tick":9223372036854775807,"frames":4294967295,"ticks":4294967295,"frame_us_mean":9223372036854775807,"frame_us_max":9223372036854775807,"tick_us_mean":9223372036854775807,"tick_us_max":9223372036854775807,"entities":4294967295,"draw_calls":4294967295,"sprites":4294967295,"voices":4294967295,"allocations":9223372036854775807,"allocations_max":9223372036854775807}
+{"type":"dropped","total":1}
+{"type":"dropped","total":9223372036854775807}

@@ -73,6 +73,7 @@ jobs:
           - ksav
           - settings
           - cook_report
+          - diagnostics
 
     steps:
       - name: Check out

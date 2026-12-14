@@ -7823,8 +7823,62 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
   - Verify: `cargo test -p nadir-studio`; an edit opened in LDtk, and
     seen in a running `cargo dev` (manual)
 
+- [x] **M12.11 — codec and xtask: the diagnostics channel's format**
+  - Split from M12.4 on 2026-12-14, the user's choice (ADR-0113): M12.4
+    would have touched six crates. This task takes its format, the
+    fixture, the documented subset and the fuzz target; M12.4 keeps the
+    feature, the checks, the metrics and the channel's threads.
+  - Note (2026-12-14): built at version 1, as
+    `docs/subsystems/assets-and-codecs.md` ("The diagnostics channel")
+    describes. The vectors hold 18 lines of a game's and 15 of a
+    studio's; `crates/codec/tests/diagnostics.rs` has 22 tests, and the
+    module 5 of its own. Of 23 bugs planted by hand in the module, each
+    applied and compiled first, the tests caught 23. The fuzz target's
+    seeds are the two vectors, a JSONC file with `\r\n` lines and members
+    out of order, and 14 lines both readers refuse, each with a pair of
+    reasons of its own. A run of 60 s with the default seed, on this x86_64
+    Linux machine under the nightly's 4 GiB cap, tried 743,148 inputs
+    with no finding, the slowest 13.9 ms. The module's `Members` helper
+    is a copy of the cook report's, not shared, as each gives its own
+    format's error.
+  - Depends: M12.8
+  - Do:
+    - `nadir_codec::diagnostics`, version 1: lines of JSON, as the cook's
+      report is (ADR-0109). The game's records (`diagnostics`, `log`,
+      `finding`, `metrics`, `dropped`) and the studio's (`studio`,
+      `category`, `check`, `log`), each with a writer that gives one line
+      and a reader that checks one (ADR-0113;
+      `docs/subsystems/assets-and-codecs.md`, "The diagnostics channel").
+    - Test vectors written by hand: a game's session with every record,
+      category and level, and a studio's settings.
+    - The fuzz target `diagnostics`, with seeds, in the nightly workflow.
+  - Accept: each vector's line reads as its record and is written back as
+    the same line; each refusal names its member and kind; every record
+    within the format's limits fits one line; the fuzz target finds
+    nothing.
+  - Verify: `cargo test -p nadir-codec -p xtask`; `cargo xtask fuzz-smoke
+    --target diagnostics`
+
 - [ ] **M12.4 — engine: the `diagnostics` feature and its report channel**
-  - Depends: M9.6
+  - Note (2026-12-14, the user's choices, ADR-0113): split. The format,
+    its fixture, its documented subset and its fuzz target are M12.11's.
+    The user also chose that a diagnostics build counts allocations (the
+    facade's `diagnostics` turns on nadir-platform's `dev`, the counting
+    allocator alone), that each check sends at most one record a second
+    (the first fault of the second and how many it found), and that a
+    failed asset shows its placeholder. `App::add_diagnostic` exists only
+    with `diagnostics`, and the log's records come through
+    `nadir_core::log::since`. A voice stolen needs a count in
+    nadir-audio's `AudioStats`.
+  - Note (from M12.11): `diagnostics::write` refuses a `message` over
+    8 KiB (`MAX_MESSAGE_BYTES`) and a log `target` that
+    `settings::is_module_path` does not take, so the game cuts a long
+    message, at a character's boundary, before it writes it. The log
+    macros' targets are `module_path!()`, which the format takes, but
+    `nadir_core::log::__log` is public and takes any text, so the channel
+    decides what to do with a record whose target it refuses. `Metrics`
+    is `#[non_exhaustive]`: it is built from `Metrics::default()`.
+  - Depends: M9.6, M12.11
   - Do:
     - A facade feature, `diagnostics`, apart from `dev`: the demo build is
       a release build with it. A shipped game has none of it, checked as
@@ -7845,12 +7899,10 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
       read from its stdin; bounded, so a slow reader costs the game drops,
       counted, never a stall.
   - Accept: a test for each check, a planted broken hierarchy among them;
-    a steady tick with every check on allocates nothing; the format has a
-    fixture, its documented subset and a fuzz target; the cost of the
-    checks is benchmarked.
+    a steady tick with every check on allocates nothing; the channel
+    writes M12.11's format; the cost of the checks is benchmarked.
   - Verify: `cargo test -p nadir_engine --features diagnostics`; `cargo
-    xtask fuzz-smoke --target diagnostics`; `cargo xtask bench
-    diagnostics`
+    xtask bench diagnostics`
 
 - [ ] **M12.5 — studio: launching the demo and its live log**
   - Note (2026-12-13, the user's choice, ADR-0111): from M12.3, a level
