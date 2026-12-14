@@ -58,8 +58,11 @@
 //!   `entities` an array of objects, each of an `id`, a save id no other
 //!   entity has, `components`, an object of type names, and, if the entity
 //!   was spawned of a prefab, its `prefab` ([`prefab::is_name`]), and no
-//!   other member. What the values mean is checked where the game reflects
-//!   them.
+//!   other member. Last of each object's checks, after its entities' for
+//!   the payload: its members in the order [`SaveData::to_value`] writes
+//!   them, `next_id`, `globals`, `entities`, and an entity's `id`,
+//!   `prefab`, `components`, so that every save has one payload (ADR-0112).
+//!   What the values mean is checked where the game reflects them.
 //!
 //! A save id is a `u64`, written as reflection writes one (ADR-0020): an
 //! integer, or, past what an `i64` holds, a string of its digits
@@ -273,6 +276,15 @@ pub enum DataErrorKind {
         /// characters.
         name: String,
     },
+    /// An object's members are not in the order [`SaveData::to_value`]
+    /// writes them: `name` comes after `after`, which it goes before, or is
+    /// `after` again.
+    OutOfOrder {
+        /// The first member out of order.
+        name: &'static str,
+        /// The member before it.
+        after: &'static str,
+    },
 }
 
 impl fmt::Display for DataErrorKind {
@@ -296,6 +308,10 @@ impl fmt::Display for DataErrorKind {
                 f,
                 "`{}` is not a type's name: a letter, then letters, digits and `_`",
                 quoted(name)
+            ),
+            Self::OutOfOrder { name, after } => write!(
+                f,
+                "`{name}` comes after `{after}`, not in the order a save writes its members"
             ),
         }
     }
@@ -573,6 +589,14 @@ pub fn parse(bytes: &[u8], limits: Limits) -> Result<(Header, Value), CodecError
     Ok((header, payload))
 }
 
+/// The members of version 1's payload, in the order [`SaveData::to_value`]
+/// writes them.
+const PAYLOAD_MEMBERS: [&str; 3] = ["next_id", "globals", "entities"];
+
+/// The members of an entity of a save, in the order [`SaveData::to_value`]
+/// writes them.
+const ENTITY_MEMBERS: [&str; 3] = ["id", "prefab", "components"];
+
 /// Reads version [`VERSION`]'s payload from its value, and checks it as the
 /// module says.
 ///
@@ -582,7 +606,7 @@ pub fn parse(bytes: &[u8], limits: Limits) -> Result<(Header, Value), CodecError
 /// value is not a save's payload.
 pub fn read(payload: &Value) -> Result<SaveData, CodecError> {
     let error = |at: String, kind| CodecError::KsavData { at, kind };
-    let members = object(payload, "", &["next_id", "globals", "entities"])?;
+    let members = object(payload, "", &PAYLOAD_MEMBERS)?;
     let next_id = member(members, "", "next_id")?;
     let next_id = read_id(next_id).ok_or_else(|| error("next_id".into(), DataErrorKind::BadId))?;
     let globals = typed_members(member(members, "", "globals")?, "globals")?;
@@ -598,7 +622,7 @@ pub fn read(payload: &Value) -> Result<SaveData, CodecError> {
     let mut saved = list_for(entities.len());
     for (index, entity) in entities.iter().enumerate() {
         let at = format!("entities[{index}]");
-        let fields = object(entity, &at, &["id", "prefab", "components"])?;
+        let fields = object(entity, &at, &ENTITY_MEMBERS)?;
         let id_at = format!("{at}.id");
         let id = read_id(member(fields, &at, "id")?)
             .ok_or_else(|| error(id_at.clone(), DataErrorKind::BadId))?;
@@ -624,12 +648,14 @@ pub fn read(payload: &Value) -> Result<SaveData, CodecError> {
             member(fields, &at, "components")?,
             &format!("{at}.components"),
         )?;
+        in_order(fields, &at, &ENTITY_MEMBERS)?;
         saved.push(SavedEntity {
             id,
             prefab,
             components,
         });
     }
+    in_order(members, "", &PAYLOAD_MEMBERS)?;
     Ok(SaveData {
         next_id,
         globals,
@@ -660,6 +686,40 @@ fn object<'v>(
         });
     }
     Ok(members)
+}
+
+/// Checks that `members`, of an object at `at`, come in the order `order`
+/// gives their names, each once. A member `order` does not name is
+/// skipped: [`object`] refuses it first.
+fn in_order(
+    members: &[(String, Value)],
+    at: &str,
+    order: &[&'static str],
+) -> Result<(), CodecError> {
+    let mut last: Option<(usize, &'static str)> = None;
+    for (name, _) in members {
+        let Some(this) = order
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, known)| name == known)
+        else {
+            continue;
+        };
+        if let Some(before) = last
+            && this.0 <= before.0
+        {
+            return Err(CodecError::KsavData {
+                at: at.to_string(),
+                kind: DataErrorKind::OutOfOrder {
+                    name: this.1,
+                    after: before.1,
+                },
+            });
+        }
+        last = Some(this);
+    }
+    Ok(())
 }
 
 /// The member `name` of `members`, an object at `at`.
@@ -736,6 +796,51 @@ mod tests {
         assert_eq!(
             payload.get("next_id"),
             Some(&Value::String(u64::MAX.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_member_twice_is_out_of_order() {
+        // KBJ refuses a key twice, but a migration can leave one in the
+        // value that `read` checks.
+        let mut payload = data().to_value();
+        match &mut payload {
+            Value::Object(members) => {
+                members.insert(1, ("next_id".to_string(), Value::Int(0)));
+            }
+            other => panic!("a payload of {other:?}"),
+        }
+        assert_eq!(
+            read(&payload),
+            Err(CodecError::KsavData {
+                at: String::new(),
+                kind: DataErrorKind::OutOfOrder {
+                    name: "next_id",
+                    after: "next_id"
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn a_save_holding_a_nan_is_written_back_byte_for_byte() {
+        // KBJ writes every NaN as one, so the save is written back as it was
+        // read, though a NaN `Value` never equals itself (ADR-0112).
+        let mut data = data();
+        data.globals
+            .push(("Drift".to_string(), Value::Float(f64::NAN)));
+        let bytes = encode("0.4.0", 0, &data.to_value(), Limits::default()).unwrap();
+        let (header, payload) = parse(&bytes, Limits::default()).unwrap();
+        let again = read(&payload).unwrap().to_value();
+        assert_ne!(again, payload, "NaN is not equal to itself");
+        assert_eq!(
+            encode(
+                &header.game_version,
+                header.saved_at,
+                &again,
+                Limits::default()
+            ),
+            Ok(bytes)
         );
     }
 

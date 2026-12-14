@@ -1236,8 +1236,10 @@ fn parse_save(input: &[u8]) {
 /// nadir-scene's saves rely on: the header alone read as the whole file
 /// reads it; a version from 1 to the newest; a payload that ends where the
 /// file does; one encoding of every save, so that the file written again is
-/// the input; and a payload that reads written back as it was, its ids
-/// unique, its prefabs' and types' names names.
+/// the input; and a payload that reads written back as it was, so that the
+/// file written again from what it reads is the input too, its ids unique,
+/// its prefabs' and types' names names. The files are compared, not the
+/// values, as a NaN never equals itself (ADR-0112).
 fn check_save(input: &[u8]) {
     let limits = Limits::default();
     let header = ksav::header(input, limits);
@@ -1289,8 +1291,14 @@ fn check_save(input: &[u8]) {
     let Ok(data) = ksav::read(&payload) else {
         return;
     };
+    let written = ksav::encode(
+        &header.game_version,
+        header.saved_at,
+        &data.to_value(),
+        limits,
+    );
     assert!(
-        data.to_value() == payload,
+        written.as_deref() == Ok(input),
         "a payload is not written back as it was read"
     );
     let mut ids = std::collections::BTreeSet::new();
@@ -2486,6 +2494,23 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn the_ksav_target_takes_a_save_holding_a_nan() {
+        // KBJ writes every NaN as one, so this save is written back as it
+        // was read, though a NaN `Value` never equals itself (ADR-0112).
+        let payload = json::Value::Object(vec![
+            ("next_id".to_string(), json::Value::Int(0)),
+            (
+                "globals".to_string(),
+                json::Value::Object(vec![("Drift".to_string(), json::Value::Float(f64::NAN))]),
+            ),
+            ("entities".to_string(), json::Value::Array(Vec::new())),
+        ]);
+        let save = ksav::encode("", 0, &payload, Limits::default()).unwrap();
+        assert!(ksav::read(&ksav::parse(&save, Limits::default()).unwrap().1).is_ok());
+        parse_save(&save);
     }
 
     #[test]

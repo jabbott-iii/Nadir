@@ -6286,7 +6286,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 - **Status:** Accepted: the user chose its two open points on 2026-11-18
   (the scope, scene-level saves with the facade left to M9.7; and spawns
-  that record their prefab), and accepted it as written the same day
+  that record their prefab), and accepted it as written the same day;
+  ADR-0112 has `ksav::read` refuse a payload's members out of the order
+  `SaveData::to_value` writes them
 - **Date:** 2026-11-18
 - **Context:**
   - M9.4 asks for the `.ksav` format, an atomic write with a `.bak`, a
@@ -11572,3 +11574,66 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   quote or a line break (check LDtk's escaping against LDtk); a game
   needs field or entity definitions made in the studio; or a project
   needs an IntGrid with auto-layer rules edited in the studio.
+
+## ADR-0112 — A save's payload reads only with its members in the order the writer writes them; the `ksav` fuzz target compares the save written back as bytes
+
+- **Status:** Accepted: the user chose both on 2026-12-13
+- **Date:** 2026-12-13
+- **Context:**
+  - The nightly fuzz workflow (ADR-0099: each parser fuzzed for 30
+    minutes a night) failed in the `ksav` target on December 9, 10 and
+    11, 2026 (runs 48221307117, 48464881288 and 48706183721, at commits
+    `4733ccc`, `37f5bfb` and `843af90`), each time with "a payload is not
+    written back as it was read". Each input, of 61 or 72 bytes, is a save
+    whose payload has its members as `entities`, `next_id`, `globals`.
+    `ksav::read` took an object's members in any order, and
+    `SaveData::to_value` writes them in one, so two files could hold one
+    save. The runs of December 12 and 13 found nothing, with other seeds,
+    on code that still had the bug.
+  - The same check also fails on a save that holds a NaN, found by hand
+    on 2026-12-13, not by the runs. KBJ writes every NaN as one quiet NaN,
+    `0x7ff8_0000_0000_0000`, so such a save is written back byte for
+    byte, but the target compared `Value`s, and a NaN never equals itself.
+  - Only nadir-scene writes saves, through `SaveData::to_value`, so every
+    save written so far has its members in that order. A migration
+    (`Migration`, `fn(&mut Value)`) edits the payload in place before
+    `ksav::read` checks it; there are none yet.
+- **Decision** (the user chose the first option of each on 2026-12-13):
+  - `ksav::read` refuses a payload, or an entity, whose members are not
+    in the order `SaveData::to_value` writes them: `next_id`, `globals`,
+    `entities`, and `id`, `prefab`, `components`. The error is a new
+    `DataErrorKind::OutOfOrder { name, after }`, at the object's path. It
+    is the last of each object's checks, after its entities' for the
+    payload, so that a file refused before is refused with the same error.
+  - The `ksav` fuzz target compares the file written again from the data
+    read with the input, as bytes, not `SaveData::to_value()` with the
+    payload, as values.
+  - The format stays at version 1: no save that the engine wrote is
+    refused, and none changes what it holds.
+- **Consequences:**
+  - Good: every save has one payload, as it has one encoding. The
+    target's check holds for a NaN, and for every other value it is as
+    strict as before or stricter: it also tells -0.0 from 0.0, which the
+    comparison of values takes as equal.
+  - Good: the three inputs are seeds in `fuzz/corpus/ksav/`, and four
+    vectors in `crates/codec/tests/ksav/` check the order.
+  - Bad: a migration must leave each object's members in the writer's
+    order (`docs/subsystems/scene.md`, "Saves"), or the save it migrates is
+    refused. A save written by another tool, with its members in another
+    order, is refused too.
+  - `DataErrorKind` is `#[non_exhaustive]`, so the new variant breaks no
+    caller.
+  - Follow-up: roadmap task M11.6 (the security pass) needs a nightly run
+    with no finding on a commit that has this change.
+- **Alternatives considered:**
+  - The target checks that the data read, written back, reads as the same
+    data, whatever the order: rejected by the user, as it loosens the
+    check and two files would still hold one save.
+  - The reader refuses a NaN: rejected by the user, as a component whose
+    float is NaN could then not be saved, and KBJ keeps one NaN on purpose.
+  - A version 2 of the format: not needed, as no file the engine wrote
+    changes.
+- **Revisit when:** a migration needs to add, drop or move a member of
+  the payload or of an entity (then decide whether `migrate` puts the
+  members back in order before `ksav::read` checks them), or a game needs
+  to read saves written by another tool.

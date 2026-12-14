@@ -251,6 +251,15 @@ def data_vectors():
     yield "no_components", one(components=...), "MissingMember", "entities[0]"
     yield "components_array", one(components=[]), "WrongType", "entities[0].components"
     yield "component_name", one(components={"bad name": 1}), "BadTypeName", "entities[0].components"
+    # Members out of the writer's order (ADR-0112), each object's last check.
+    late_next_id = {"entities": [], "next_id": 1, "globals": {}}
+    yield "out_of_order", late_next_id, "OutOfOrder", "-"
+    id_last = payload(entities=[{"components": {}, "id": 1}])
+    yield "entity_out_of_order", id_last, "OutOfOrder", "entities[0]"
+    prefab_last = payload(entities=[{"id": 1, "components": {}, "prefab": "slime"}])
+    yield "prefab_last", prefab_last, "OutOfOrder", "entities[0]"
+    bad_entity = {"globals": {}, "next_id": 1, "entities": [{"id": -1, "components": {}}]}
+    yield "order_checked_last", bad_entity, "BadId", "entities[0].id"
 
 
 def main():

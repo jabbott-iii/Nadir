@@ -46,3 +46,7 @@ prefab_null data WrongType entities[0].prefab
 no_components data MissingMember entities[0]
 components_array data WrongType entities[0].components
 component_name data BadTypeName entities[0].components
+out_of_order data OutOfOrder -
+entity_out_of_order data OutOfOrder entities[0]
+prefab_last data OutOfOrder entities[0]
+order_checked_last data BadId entities[0].id

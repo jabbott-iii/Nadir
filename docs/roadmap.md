@@ -6888,8 +6888,9 @@ by the batched sprite renderer.
   - Verify: measurement notes with numbers, per OS
 
 - [ ] **M11.6 — security pass**
-  - ⏳ needs GitHub: the nightly workflow's runs on `main` (it runs at
-    03:17 UTC, or by hand): every target fuzzed for 30 minutes without a
+  - ⏳ needs GitHub: a run of the nightly workflow on `main` at a commit
+    that has ADR-0112's fix (it runs at 03:17 UTC, or by hand): every
+    target, 20 with `cook_report`, fuzzed for 30 minutes without a
     finding, recorded here with the run's date and its seed, the run's
     id.
   - Note (2026-12-07, ADR-0099, the user's choices): item 29, `cargo
@@ -6934,6 +6935,34 @@ by the batched sprite renderer.
     test that was there missed its bug. The tests of the nightly
     workflow's targets and of `symbolicate`'s version each failed with
     their check undone.
+  - Note (2026-12-13, ADR-0112, the user's choices): the nightly runs of
+    December 9, 10 and 11 (48221307117, 48464881288 and 48706183721, each
+    its id as its seed) each failed in `ksav` alone, with "a payload is
+    not written back as it was read"; the 18 other targets of then found
+    nothing. Each of the three inputs, of 61 or 72 bytes, is a save whose
+    payload has its members as `entities`, `next_id`, `globals`, which
+    `ksav::read` took in any order. The runs of December 12 and 13
+    (48925260945 at `9887fa3`, 49061824207 at `25690f6`) found nothing in
+    the 19 targets of then, but on code that still had the bug, so they
+    are not the clean runs this task records. Fixed:
+    - `ksav::read` refuses an object's members out of the order
+      `SaveData::to_value` writes them (`DataErrorKind::OutOfOrder`), the
+      last of each object's checks; the format stays at version 1.
+    - The `ksav` target compares the file written again from the data
+      read with the input, as bytes. Its comparison of values also failed
+      on a save that holds a NaN, which KBJ writes back byte for byte:
+      found by hand, not by the runs.
+    - The three inputs are seeds,
+      `fuzz/corpus/ksav/members_out_of_order*.ksav`. Four vectors
+      (`out_of_order`, `entity_out_of_order`, `prefab_last` and
+      `order_checked_last`), two unit tests in `ksav.rs` and one in
+      `xtask/src/fuzz.rs` check the fix. Of 7 bugs planted by hand at it,
+      each applied and compiled, the tests caught 7.
+    - `cargo xtask fuzz-smoke --target ksav --secs 1800` on x86_64 Linux,
+      under the nightly workflow's 4 GiB cap, three at a time, with each
+      failing night's seed: no finding, from 111,994,827 to 114,042,277
+      inputs, the slowest 9.4 ms. With 8 seeds now, not 5, the inputs are
+      not those of the nights that failed.
   - Note (from M3.5): the fuzzer does not count allocations. The counter
     is in `nadir-platform`, which `xtask` may not link. Decide where the
     targets run, or the matrix edge, with the user (`docs/04-quality.md`).

@@ -401,7 +401,9 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
 - **Migrations:** `Migration` is `fn(&mut Value)`; `MIGRATIONS` has none
   yet (index `i` turns version `i + 1` into `i + 2`, checked against
   `ksav::VERSION` when it compiles); `migrate(payload, version, list)`
-  runs those from the file's version on. Version 1's fixture,
+  runs those from the file's version on. A migration leaves each object's
+  members in the order `SaveData::to_value` writes them, which
+  `ksav::read` checks once the last has run (ADR-0112). Version 1's fixture,
   `crates/scene/tests/saves/v1.ksav`, is written by `make_fixture.py`
   beside it and never again.
 

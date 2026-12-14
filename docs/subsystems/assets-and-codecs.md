@@ -1259,8 +1259,12 @@ the first that fails is the error:
   `prefab` if the entity has one (`prefab::is_name`), and no other member.
   A save id is a `u64` as reflection writes one: an integer of 0 or more,
   or, past what an `i64` holds, a string of its digits with no leading zero
-  (`ksav::id_value`, `ksav::read_id`). Values are any, `null` too: their
-  types check them where the game reflects them.
+  (`ksav::id_value`, `ksav::read_id`). Last of each object's checks, after
+  its entities' for the payload: its members in the order
+  `SaveData::to_value` writes them, `next_id`, `globals`, `entities`, and
+  an entity's `id`, `prefab`, `components` (`OutOfOrder`), so that every
+  save has one payload, as it has one encoding (ADR-0112). Values are any,
+  `null` too: their types check them where the game reflects them.
 - **The writer** refuses a game version over 65,535 bytes, and a payload
   whose KBJ is over `max_decoded_bytes`, so that what it writes reads with
   the same limits. Every save has one encoding: a file that reads, written
@@ -1275,19 +1279,25 @@ the first that fails is the error:
   ids past an `i64`, a time before 1970 and a game version of two-byte
   UTF-8; every kind of value; 300 entities), each with its payload as
   JSON beside it, and each written again byte for byte; 19 that each break
-  a rule of the container, with the error and its byte; and 24 whose
-  payload breaks a rule of version 1's, with the error and its place.
+  a rule of the container, with the error and its byte; and 28 whose
+  payload breaks a rule of version 1's, with the error and its place, four
+  of them on the order of the members (ADR-0112).
   Every prefix of the four small ones is refused, and so is each with any
   one bit changed.
 - **Fuzz target:** `ksav`, with seeds in `fuzz/corpus/ksav/`: the 5 saves
-  that read. It reads each input, then a copy with its header mended (the
-  magic and version restored, the game version's length cut to the file,
-  the payload's size made the rest, the CRC rewritten), and asserts what
+  that read, and the 3 inputs that the nightly runs of December 9 to 11,
+  2026 found, payloads whose members were out of order, which the reader
+  took until ADR-0112 (`members_out_of_order*.ksav`). It reads each
+  input, then a copy with its header mended (the magic and version
+  restored, the game version's length cut to the file, the payload's size
+  made the rest, the CRC rewritten), and asserts what
   nadir-scene relies on: the header read alone as the file reads it; a
   version from 1 to the newest; a payload that ends where the file does;
   the file written again the same bytes; a payload that reads written
-  back as it was, its ids unique, its names names. A run of 120 s with
-  the default seed tried 3,167,130 inputs (M9.4).
+  back as it was, the file written again from what it reads the same
+  bytes too (compared as bytes, as a NaN never equals itself), its ids
+  unique, its names names. A run of 120 s with the default seed tried
+  3,167,130 inputs (M9.4).
 
 ### Settings file reader and writer (documented, tested)
 

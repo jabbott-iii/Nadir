@@ -267,7 +267,9 @@ impl FromValue for Entity {
 
 /// Turns a save's payload of an older version into the next version's, in
 /// place. A migration need not check the payload: [`ksav::read`] checks it
-/// once the last has run.
+/// once the last has run. It must leave each object's members in the order
+/// [`SaveData::to_value`] writes them, which [`ksav::read`] checks too
+/// (ADR-0112).
 pub type Migration = fn(&mut Value);
 
 /// The engine's migrations of the payload, in order: the one at index `i`

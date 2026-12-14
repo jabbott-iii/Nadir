@@ -135,7 +135,7 @@ fn every_vector_reads_or_is_refused_as_its_script_says() {
             _ => panic!("{name}: a line the test cannot read: {line}"),
         }
     }
-    assert_eq!(counts, [5, 19, 24]);
+    assert_eq!(counts, [5, 19, 28]);
 }
 
 #[test]
@@ -176,6 +176,24 @@ fn the_errors_say_what_and_where() {
     assert_eq!(
         error.to_string(),
         "save data error at `entities[1].id`: another entity has the save id 4"
+    );
+    let file = vector("prefab_last", "ksav");
+    let (_, payload) = ksav::parse(&file, Limits::default()).unwrap();
+    let error = ksav::read(&payload).unwrap_err();
+    assert_eq!(
+        error,
+        CodecError::KsavData {
+            at: "entities[0]".into(),
+            kind: DataErrorKind::OutOfOrder {
+                name: "prefab",
+                after: "components"
+            }
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "save data error at `entities[0]`: `prefab` comes after `components`, \
+         not in the order a save writes its members"
     );
 }
 
