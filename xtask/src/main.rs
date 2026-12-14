@@ -91,7 +91,9 @@ fn run(mut args: Args, root: &Path, out: &mut dyn Write) -> Result<bool, Error> 
         "symbolicate" => return symbolicate::command(args, root, out),
         "bench" => {
             let filter = args.finish().map_err(usage)?;
-            cargo::run(root, &bench_command(&filter))?;
+            for command in bench_commands(&filter) {
+                cargo::run(root, &command)?;
+            }
             return Ok(true);
         }
         "soak" => {
@@ -134,13 +136,31 @@ fn run(mut args: Args, root: &Path, out: &mut dyn Write) -> Result<bool, Error> 
     passed.map_err(Error::Output)
 }
 
-/// The cargo arguments behind `cargo xtask bench [FILTER]`: the benchmarks
-/// run in release mode. The harness is the `nadir-bench` binary, which
-/// checks the filter and reports for itself.
-fn bench_command(filter: &[String]) -> Vec<&str> {
-    let mut command = vec!["run", "--release", "--package", "nadir-bench", "--"];
-    command.extend(filter.iter().map(String::as_str));
-    command
+/// The cargo commands behind `cargo xtask bench [FILTER]`, run in turn:
+/// the benchmarks run in release mode, in two builds of the harness, the
+/// `nadir-bench` binary, which checks the filter and reports for itself.
+/// The first, without nadir-bench's `diagnostics` feature, runs the
+/// benchmarks but the `diagnostics_*` ones and writes the report. The
+/// second, with the feature, which those need (ADR-0113), runs them and
+/// adds them to the report (`--append`): the feature's counting allocator
+/// would slow the others (`docs/04-quality.md`).
+fn bench_commands(filter: &[String]) -> [Vec<&str>; 2] {
+    let plain = ["run", "--release", "--package", "nadir-bench", "--"];
+    let diagnostics = [
+        "run",
+        "--release",
+        "--package",
+        "nadir-bench",
+        "--features",
+        "diagnostics",
+        "--",
+        "--append",
+    ];
+    [plain.as_slice(), diagnostics.as_slice()].map(|command| {
+        let mut command = command.to_vec();
+        command.extend(filter.iter().map(String::as_str));
+        command
+    })
 }
 
 /// The cargo arguments behind `cargo xtask soak --audio [--minutes N]
@@ -432,14 +452,27 @@ mod tests {
 
     #[test]
     fn bench_passes_its_filter_to_the_harness_in_release_mode() {
+        // Without nadir-bench's `diagnostics` feature, then with it, adding
+        // its results to the report.
+        let plain = ["run", "--release", "--package", "nadir-bench", "--"];
+        let diagnostics = [
+            "run",
+            "--release",
+            "--package",
+            "nadir-bench",
+            "--features",
+            "diagnostics",
+            "--",
+            "--append",
+        ];
         assert_eq!(
-            bench_command(&["json".to_string()]),
-            ["run", "--release", "--package", "nadir-bench", "--", "json"]
+            bench_commands(&["json".to_string()]),
+            [
+                [plain.as_slice(), &["json"]].concat(),
+                [diagnostics.as_slice(), &["json"]].concat(),
+            ]
         );
-        assert_eq!(
-            bench_command(&[]),
-            ["run", "--release", "--package", "nadir-bench", "--"]
-        );
+        assert_eq!(bench_commands(&[]), [plain.to_vec(), diagnostics.to_vec()]);
         // Options are not passed on.
         assert_eq!(
             usage_error(&["bench", "--fast"]),

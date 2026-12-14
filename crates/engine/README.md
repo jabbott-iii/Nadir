@@ -89,6 +89,13 @@ Built:
   scale and language, the pads' deadzones, the bindings, and the log's
   levels, each falling back to its default alone, with what the file holds
   that the engine does not know kept;
+- demo builds, with the `diagnostics` feature, for Nadir's studio: the
+  engine's checks of the world (numbers that are not finite, entities
+  outside the level, broken parents, missing textures and clips, slow
+  ticks and frames, audio underruns and stolen voices, paths not found)
+  and the game's own, each second's metrics, and the log, sent as lines
+  of JSON on the game's standard output, with the studio's settings read
+  from its standard input;
 - in every build, for a tool's own UI, the frame's window events
   (`nadir::input::UiEvents`), the window's size and scale factor
   (`WindowSize`, `ScaleFactor`), and the user's folders (`user_dirs`):
@@ -846,8 +853,25 @@ window after it (M7.8). The engine has no asset type for the other data files ye
     `App::run`; its "Write trace" button writes them, from `App::run`, to
     `trace-<time>.json` beside the log file.
 
-Turn it on from your game's own feature, so that a release build leaves it
-out:
+- `diagnostics`: for demo builds, which Nadir's studio runs.
+  - A release build otherwise: the assets are the pack, and nothing of
+    `dev` is in it but the placeholders and the allocation count.
+  - A texture that failed to load shows its placeholder, as with `dev`, and
+    the global allocator counts allocations, for the metrics.
+  - `App::run` writes, on the game's standard output, a line of JSON for
+    each of the log's records, for each second's metrics (frame and tick
+    times, entities, draw calls, sprites, voices, allocations), and for
+    what each of the engine's checks found that second: the first fault,
+    its entity, and how many. It reads the studio's settings, which turn
+    checks and their categories on and off and set the log's levels, from
+    the game's standard input. Its threads never hold the game up: a
+    record with no room is dropped and counted.
+  - `App::add_diagnostic` adds the game's own checks, and
+    `App::connect_diagnostics` connects the checks to channels of a
+    test's or a tool's, as `nadir::diagnostics` describes.
+
+Turn them on from your game's own features, so that a release build leaves
+them out:
 
 ```toml
 [dependencies]
@@ -855,6 +879,7 @@ nadir_engine = "0.5"
 
 [features]
 dev = ["nadir_engine/dev"]
+diagnostics = ["nadir_engine/diagnostics"]
 ```
 
 ```bash

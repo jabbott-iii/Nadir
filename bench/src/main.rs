@@ -22,6 +22,15 @@
 //! record a baseline, copy `latest.json` there after a run of every
 //! benchmark: a filtered run writes only what it ran.
 //!
+//! Each benchmark runs in one of two builds. The `diagnostics_*`
+//! benchmarks need the crate's `diagnostics` feature, whose counting
+//! allocator would slow the others, so those run without it. `cargo xtask
+//! bench` runs the build without the feature, which writes the report,
+//! then the build with it, given `--append`, which adds its results to the
+//! report instead of writing a new one. Either build checks the filter
+//! against every benchmark's name, and says how many of those it chose
+//! run in the other.
+//!
 //! The method is specified in `docs/04-quality.md`. The package's other
 //! binary, `soak`, is the audio soak (`cargo xtask soak --audio`).
 
@@ -37,7 +46,7 @@ use std::process::ExitCode;
 
 use nadir_core::cli::Args;
 
-use crate::benches::Benchmark;
+use crate::benches::{Benchmark, Run};
 use crate::error::BenchError;
 use crate::harness::{Bencher, Config};
 use crate::report::{Baseline, Change, Entry};
@@ -93,38 +102,57 @@ impl Files {
     }
 }
 
-/// Runs the benchmarks whose name contains the filter in `args` (all of
-/// them without one), prints a line for each, and writes the report.
+/// The build of the harness that is not this one, as messages name it.
+const OTHER_BUILD: &str = if cfg!(feature = "diagnostics") {
+    "without the `diagnostics` feature"
+} else {
+    "with the `diagnostics` feature"
+};
+
+/// Runs this build's benchmarks whose name contains the filter in `args`
+/// (all of them without one), prints a line for each, and writes the
+/// report, or, given `--append`, adds their results to the report there.
 fn run(
-    args: Args,
+    mut args: Args,
     benchmarks: &[Benchmark],
     config: Config,
     files: &Files,
     out: &mut dyn Write,
 ) -> Result<(), BenchError> {
     let output = BenchError::Output;
+    let append = args.flag("--append");
     let chosen = choose(args, benchmarks)?;
+    let elsewhere = chosen
+        .iter()
+        .filter(|benchmark| benchmark.run.is_none())
+        .count();
     let baseline = read_baseline(&files.baseline)?;
+    // Read before the benchmarks run, so that a broken one costs no wait.
+    let earlier = if append {
+        read_report(&files.latest)?.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     if baseline.is_none() {
         let path = files.shown(&files.baseline);
         writeln!(out, "no baseline: `{path}` does not exist").map_err(output)?;
     }
     let baseline = baseline.unwrap_or_default();
 
-    let name_width = chosen
+    let here: Vec<(&str, Run)> = chosen
         .iter()
-        .map(|benchmark| benchmark.name.len())
-        .max()
-        .unwrap_or(0);
-    let mut entries = Vec::with_capacity(chosen.len());
+        .filter_map(|benchmark| Some((benchmark.name, benchmark.run?)))
+        .collect();
+    let name_width = here.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    let mut entries = Vec::with_capacity(here.len());
     let mut slower = 0;
-    for benchmark in chosen {
+    for (name, run) in here {
         let mut bencher = Bencher::new(config);
-        (benchmark.run)(&mut bencher);
+        run(&mut bencher);
         let Some(measurement) = bencher.finish() else {
-            return Err(BenchError::Untimed(benchmark.name.to_string()));
+            return Err(BenchError::Untimed(name.to_string()));
         };
-        let entry = Entry::new(benchmark.name, &measurement);
+        let entry = Entry::new(name, &measurement);
         let change = baseline.compare(&entry.name, entry.median_ns);
         slower += usize::from(matches!(change, Change::Slower(_)));
         writeln!(out, "{}", report::line(&entry, change, name_width)).map_err(output)?;
@@ -133,21 +161,35 @@ fn run(
         entries.push(entry);
     }
 
-    write_report(&files.latest, &report::to_json(&entries))?;
-    writeln!(out, "wrote `{}`", files.shown(&files.latest)).map_err(output)?;
+    let ran = entries.len();
+    let report = if append {
+        report::merge(earlier, entries)
+    } else {
+        entries
+    };
+    write_report(&files.latest, &report::to_json(&report))?;
+    let verb = if append { "added to" } else { "wrote" };
+    writeln!(out, "{verb} `{}`", files.shown(&files.latest)).map_err(output)?;
     if slower > 0 {
         writeln!(
             out,
-            "{slower} of {} more than 10% slower than the baseline",
-            entries.len()
+            "{slower} of {ran} more than 10% slower than the baseline"
+        )
+        .map_err(output)?;
+    }
+    if elsewhere > 0 {
+        writeln!(
+            out,
+            "{elsewhere} of the {} chosen run in the build {OTHER_BUILD}, not this one",
+            elsewhere + ran
         )
         .map_err(output)?;
     }
     Ok(())
 }
 
-/// Picks the benchmarks to run: those whose name contains the one optional
-/// argument.
+/// Picks the benchmarks to run, in this build or the other: those whose
+/// name contains the one optional argument.
 fn choose(args: Args, benchmarks: &[Benchmark]) -> Result<Vec<&Benchmark>, BenchError> {
     let arguments = args
         .finish()
@@ -189,11 +231,31 @@ fn read_baseline(path: &Path) -> Result<Option<Baseline>, BenchError> {
     };
     match Baseline::parse(&text) {
         Ok(baseline) => Ok(Some(baseline)),
-        Err(detail) => Err(BenchError::Baseline {
+        Err(detail) => Err(BenchError::Report {
             path: path.to_path_buf(),
             detail,
         }),
     }
+}
+
+/// Reads the report that a run adds to. `None` if there is no such file.
+fn read_report(path: &Path) -> Result<Option<Vec<Entry>>, BenchError> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(BenchError::Read {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    report::read(&text)
+        .map(Some)
+        .map_err(|detail| BenchError::Report {
+            path: path.to_path_buf(),
+            detail,
+        })
 }
 
 /// Writes the report, creating its directory if need be.
@@ -228,15 +290,27 @@ mod tests {
     const FAKES: &[Benchmark] = &[
         Benchmark {
             name: "add",
-            run: add,
+            run: Some(add),
         },
         Benchmark {
             name: "sleep_2ms",
-            run: sleep,
+            run: Some(sleep),
         },
         Benchmark {
             name: "add_again",
-            run: add,
+            run: Some(add),
+        },
+    ];
+
+    /// A benchmark of this build, and one of the other.
+    const SPLIT: &[Benchmark] = &[
+        Benchmark {
+            name: "add",
+            run: Some(add),
+        },
+        Benchmark {
+            name: "elsewhere",
+            run: None,
         },
     ];
 
@@ -255,15 +329,32 @@ mod tests {
     }
 
     fn run_fakes(args: &[&str], files: &Files) -> Result<String, BenchError> {
+        run_these(FAKES, args, files)
+    }
+
+    fn run_these(
+        benchmarks: &[Benchmark],
+        args: &[&str],
+        files: &Files,
+    ) -> Result<String, BenchError> {
         let mut out = Vec::new();
         run(
             Args::new(args.iter().copied()),
-            FAKES,
+            benchmarks,
             Config::fast(),
             files,
             &mut out,
         )?;
         Ok(String::from_utf8(out).unwrap())
+    }
+
+    /// The names in the report at `path`, in order.
+    fn reported(path: &Path) -> Vec<String> {
+        report::read(&fs::read_to_string(path).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect()
     }
 
     fn usage_error(args: &[&str]) -> String {
@@ -398,11 +489,106 @@ mod tests {
         fs::write(&files.baseline, "{}").unwrap();
         let error = run_fakes(&[], &files).unwrap_err();
         assert!(
-            matches!(&error, BenchError::Baseline { path, detail }
+            matches!(&error, BenchError::Report { path, detail }
                 if *path == files.baseline && detail == "`benchmarks` is missing"),
             "{error:?}"
         );
         assert!(!files.latest.exists());
+    }
+
+    #[test]
+    fn a_benchmark_of_the_other_build_is_chosen_but_not_run() {
+        let files = files("split");
+        let output = run_these(SPLIT, &[], &files).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 4, "{output}");
+        assert!(lines[1].starts_with("add  median "), "{output}");
+        assert_eq!(
+            lines[2],
+            format!("wrote `{}`", Path::new("out").join("latest.json").display())
+        );
+        assert_eq!(
+            lines[3],
+            format!("1 of the 2 chosen run in the build {OTHER_BUILD}, not this one")
+        );
+        assert_eq!(reported(&files.latest), ["add"]);
+    }
+
+    #[test]
+    fn a_filter_only_the_other_build_matches_writes_an_empty_report() {
+        let files = files("elsewhere");
+        let output = run_these(SPLIT, &["where"], &files).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 3, "{output}");
+        assert!(lines[1].starts_with("wrote "), "{output}");
+        assert_eq!(
+            lines[2],
+            format!("1 of the 1 chosen run in the build {OTHER_BUILD}, not this one")
+        );
+        assert_eq!(
+            fs::read_to_string(&files.latest).unwrap(),
+            report::to_json(&[])
+        );
+        // A filter neither build matches is still refused.
+        let error = run_these(SPLIT, &["nowhere"], &files).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "no benchmark name contains `nowhere`; the benchmarks are: add, elsewhere"
+        );
+    }
+
+    #[test]
+    fn an_appended_run_adds_its_results_to_the_report() {
+        let files = files("append");
+        run_fakes(&["add_again"], &files).unwrap();
+        let output = run_fakes(&["sleep", "--append"], &files).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 3, "{output}");
+        assert!(lines[1].starts_with("sleep_2ms  median "), "{output}");
+        assert_eq!(
+            lines[2],
+            format!(
+                "added to `{}`",
+                Path::new("out").join("latest.json").display()
+            )
+        );
+        assert_eq!(reported(&files.latest), ["add_again", "sleep_2ms"]);
+        // A benchmark run again takes its own place.
+        run_fakes(&["--append", "add"], &files).unwrap();
+        assert_eq!(reported(&files.latest), ["add_again", "sleep_2ms", "add"]);
+        // Without `--append`, the report is new.
+        run_fakes(&["sleep"], &files).unwrap();
+        assert_eq!(reported(&files.latest), ["sleep_2ms"]);
+    }
+
+    #[test]
+    fn an_appended_run_with_no_report_yet_writes_one() {
+        let files = files("append-new");
+        run_these(SPLIT, &["--append"], &files).unwrap();
+        assert_eq!(reported(&files.latest), ["add"]);
+    }
+
+    #[test]
+    fn a_broken_report_stops_an_appended_run_before_it_starts() {
+        let broken = files("append-broken");
+        fs::create_dir_all(broken.latest.parent().unwrap()).unwrap();
+        fs::write(&broken.latest, "{}").unwrap();
+        let error = run_fakes(&["--append"], &broken).unwrap_err();
+        assert!(
+            matches!(&error, BenchError::Report { path, detail }
+                if *path == broken.latest && detail == "`benchmarks` is missing"),
+            "{error:?}"
+        );
+        assert_eq!(fs::read_to_string(&broken.latest).unwrap(), "{}");
+
+        // A report that cannot be read: a directory in its place.
+        let unreadable = files("append-unreadable");
+        fs::create_dir_all(&unreadable.latest).unwrap();
+        let error = run_fakes(&["--append"], &unreadable).unwrap_err();
+        assert!(
+            matches!(&error, BenchError::Read { path, .. } if *path == unreadable.latest),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -424,7 +610,7 @@ mod tests {
     fn a_benchmark_that_times_nothing_is_reported() {
         let benchmarks = [Benchmark {
             name: "forgetful",
-            run: forgetful,
+            run: Some(forgetful),
         }];
         let mut out = Vec::new();
         let error = run(

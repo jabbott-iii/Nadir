@@ -599,11 +599,25 @@
 //!   debug UI", above), with `nadir::debug`, `App::add_debug_window` and
 //!   `DebugWindow`. Turn it on from a feature of the game,
 //!   never from a normal dependency, so that release builds leave it out.
+//! - `diagnostics`: demo builds, which a studio runs (ADR-0113). They are
+//!   release builds, but that a texture that failed to load shows its
+//!   placeholder, and the global allocator counts allocations, as with
+//!   `dev`. [`App::run`] sends the engine's checks, each second's metrics
+//!   and the log's records to the studio on the game's standard output, and
+//!   reads the studio's settings from its standard input: the module
+//!   `nadir::diagnostics`, with `App::add_diagnostic` for the game's own
+//!   checks and `App::connect_diagnostics` for a channel of a test's or a
+//!   tool's. Turn it on from a feature of the game, as `dev`.
 
 // The README's examples are compiled as doc tests too.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
+
+/// Whether a failed asset shows its placeholder: in development builds
+/// (`dev`) and demo builds (`diagnostics`, ADR-0113). A release build shows
+/// nothing in its place.
+pub(crate) const PLACEHOLDERS: bool = cfg!(any(feature = "dev", feature = "diagnostics"));
 
 mod animation;
 mod app;
@@ -612,6 +626,8 @@ mod components;
 mod crash;
 #[cfg(feature = "dev")]
 mod debug_ui;
+#[cfg(feature = "diagnostics")]
+pub mod diagnostics;
 mod display;
 mod error;
 #[cfg(feature = "dev")]

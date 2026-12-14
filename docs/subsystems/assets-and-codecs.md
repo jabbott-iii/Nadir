@@ -1500,7 +1500,9 @@ the studio that runs it. The game writes its log, the faults its checks
 find and its metrics on its standard output, and the studio writes what
 it wants sent on the game's standard input. Built in M12.11 as described
 here (ADR-0113, the diagnostics channel is lines of JSON in nadir-codec);
-the game's side comes from M12.4, and the studio's from M12.5. Like the
+the game's side is the facade's, built in M12.4 (`docs/01-architecture.md`,
+"Demo builds: the `diagnostics` feature"), and the studio's comes from
+M12.5. Like the
 cook's report, it is one JSON object a line, so each side acts on each
 line as it comes. `write(&record)` and `write_control(&control)` make a
 line; `read(line, limits)` and `read_control(line, limits)` check one and

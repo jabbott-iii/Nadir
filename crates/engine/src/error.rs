@@ -35,7 +35,8 @@ pub enum Error {
     /// shown.
     Render(RenderError),
     /// The level of the game state `Loading` could not be loaded, or,
-    /// without the `dev` feature, a texture of it failed to load. Its text
+    /// without the `dev` and `diagnostics` features, a texture of it
+    /// failed to load. Its text
     /// quotes the name by its first 64 characters, as [`LevelError`] quotes
     /// its own.
     Level {

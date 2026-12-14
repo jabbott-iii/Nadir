@@ -101,6 +101,9 @@ pub(crate) struct Shared {
     /// Plays of handles with nothing under them, counted on the main
     /// thread.
     pub(crate) unplayed: AtomicU64,
+    /// Voices still sounding that a new one took the place of, counted on
+    /// the audio thread.
+    pub(crate) stolen: AtomicU64,
     /// Music frames that failed to decode as they played, which
     /// [`MusicData::new`] rules out: the audio thread counts them, and the
     /// main thread logs them.
@@ -119,6 +122,7 @@ impl Shared {
             rate: AtomicU32::new(0),
             dropped: AtomicU64::new(0),
             unplayed: AtomicU64::new(0),
+            stolen: AtomicU64::new(0),
             music_errors: AtomicU64::new(0),
         }
     }

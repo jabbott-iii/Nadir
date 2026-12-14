@@ -679,6 +679,9 @@ pub struct App {
     volumes: Volumes,
     /// The settings file, which only [`App::run`] reads and writes.
     settings: Option<SettingsFile>,
+    /// The checks, the metrics and the channel of a demo build.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) diagnostics: crate::diagnostics::Diagnostics,
 }
 
 impl App {
@@ -712,7 +715,7 @@ impl App {
     /// [`AudioEmitter`] and [`MusicArea`] are not reflected: a game gives
     /// them in code.
     pub fn new(config: Config) -> Self {
-        let on_failure = if cfg!(feature = "dev") {
+        let on_failure = if crate::PLACEHOLDERS {
             OnFailure::Placeholder
         } else {
             OnFailure::Nothing
@@ -844,6 +847,9 @@ impl App {
                 hidden,
             );
         let volumes = config.volumes;
+        #[cfg(feature = "diagnostics")]
+        let diagnostics =
+            crate::diagnostics::Diagnostics::new(&config.title, config.frame_rate_limit);
         Self {
             config,
             world,
@@ -859,6 +865,8 @@ impl App {
             states: crate::states::States::new(),
             volumes,
             settings: None,
+            #[cfg(feature = "diagnostics")]
+            diagnostics,
         }
     }
 
@@ -1241,6 +1249,69 @@ impl App {
         self
     }
 
+    /// Adds the game's check `check`, named `name`, whose faults are as
+    /// severe as `level`, in demo builds (feature `diagnostics`; ADR-0113).
+    /// It runs after each tick, after the engine's checks, while a channel
+    /// is open ([`App::run`], [`App::connect_diagnostics`]), it is on, and
+    /// its category, `game`, is on and sends findings as severe as `level`:
+    /// the studio sets these.
+    ///
+    /// - `name` is 1 to 64 ASCII lowercase letters, digits and `_`, the
+    ///   first a letter, as `ammo_not_negative`, and names no other check,
+    ///   the engine's included (`nadir::diagnostics`). Otherwise the log
+    ///   says why, as an error, and nothing is added.
+    /// - `check` gets the world, to read it, and [`Faults`] to tell of
+    ///   each fault it finds. The first fault of each second is sent, with
+    ///   how many it found in the second.
+    ///
+    /// A game adds its checks behind a `diagnostics` feature of its own,
+    /// which turns this one on.
+    ///
+    /// [`Faults`]: crate::diagnostics::Faults
+    #[cfg(feature = "diagnostics")]
+    #[must_use]
+    pub fn add_diagnostic(
+        mut self,
+        name: &'static str,
+        level: crate::diagnostics::Severity,
+        check: crate::diagnostics::Diagnostic,
+    ) -> Self {
+        self.diagnostics.add(name, level, check);
+        self
+    }
+
+    /// Opens the diagnostics' channel in demo builds (feature
+    /// `diagnostics`; ADR-0113), for a test, a benchmark or a tool that
+    /// reads the records itself: [`App::run`] opens one on the standard
+    /// output and input instead. Returns where the studio's settings go in,
+    /// and where the records come out, in place of any channel before.
+    ///
+    /// - The first record is the channel's first line,
+    ///   [`Record::Diagnostics`](crate::diagnostics::Record::Diagnostics),
+    ///   with the game's title, cut to 256 bytes, and the engine's version.
+    ///   Then come the log's records, from the oldest the log's ring buffer
+    ///   holds, and, as each [`App::update`] runs, the checks' findings and
+    ///   the metrics at the end of each second of the frames' lengths
+    ///   (`nadir::diagnostics`).
+    /// - The channel holds `capacity` records, at least one: what comes
+    ///   while it is full is dropped and counted, and the count sent at the
+    ///   end of the second, never waited for.
+    /// - Each setting sent in applies as the next frame starts: no first
+    ///   `studio` line is needed here.
+    /// - With no channel, the checks do not run. Once the records' receiver
+    ///   is dropped, the channel closes, the log says so, and the checks
+    ///   stop.
+    #[cfg(feature = "diagnostics")]
+    pub fn connect_diagnostics(
+        &mut self,
+        capacity: usize,
+    ) -> (
+        std::sync::mpsc::SyncSender<crate::diagnostics::Control>,
+        std::sync::mpsc::Receiver<crate::diagnostics::Record>,
+    ) {
+        self.diagnostics.connect(capacity)
+    }
+
     /// The world, to read it.
     pub fn world(&self) -> &World {
         &self.world
@@ -1276,7 +1347,9 @@ impl App {
     /// 1. collects the profile scopes recorded since the last frame
     ///    started, with the `profile` feature of `nadir-core`, so that they
     ///    do not pile up; with the `dev` feature, which turns it on, it
-    ///    gives them to the profiler with the last frame's timing;
+    ///    gives them to the profiler with the last frame's timing; with the
+    ///    `diagnostics` feature, it counts the last frame's allocations and
+    ///    applies the studio's settings sent since;
     /// 2. feeds the events to [`Input`], holding back from the game's
     ///    actions, with the `dev` feature, what the debug UI has;
     /// 3. makes the game-state transition queued since the last frame's
@@ -1289,6 +1362,8 @@ impl App {
     ///    latches the actions, or takes them from the replay that
     ///    [`App::play_replay`] plays, runs the tick stages, which apply
     ///    their commands, and then makes the transition the tick queued;
+    ///    with the `diagnostics` feature and a channel connected, it then
+    ///    sends the log's records and runs the checks of a tick;
     /// 5. sets [`TickStats`];
     /// 6. empties the [`RenderFrame`], sets its `time` to how long the
     ///    simulation has run, less the time it was paused, and runs the
@@ -1296,7 +1371,12 @@ impl App {
     /// 7. with the `dev` feature, fills the open debug windows into the
     ///    `RenderFrame`'s UI, after the game's
     ///    ([`App::add_debug_window`]), and then loads the level the
-    ///    console's `level` asked for, if it did.
+    ///    console's `level` asked for, if it did;
+    /// 8. with the `diagnostics` feature and a channel connected
+    ///    (`App::connect_diagnostics`), runs the checks of a frame, sends
+    ///    the log's records, and at the end of each second, the sum of the
+    ///    frames' `elapsed`, sends what the checks found, the records
+    ///    dropped so far, and the second's metrics.
     ///
     /// The game states ([`StateMachine`], ADR-0067) change only between
     /// ticks, so a tick runs to its end in the state it started in. In
@@ -1312,10 +1392,10 @@ impl App {
     /// server has no load pending, where they are drawn ([`App::run`],
     /// [`App::offscreen`]), and not at all here; then the game goes to
     /// [`GameState::InGame`](nadir_scene::GameState::InGame). A level that
-    /// does not load, or, without the `dev` feature, one of whose textures
-    /// failed to load, is logged, the game stays in the state, and
-    /// [`App::run`] ends with [`Error::Level`] after showing it to the
-    /// player. In [`GameState::Paused`](nadir_scene::GameState::Paused) the
+    /// does not load, or, without the `dev` and `diagnostics` features, one
+    /// of whose textures failed to load, is logged, the game stays in the
+    /// state, and [`App::run`] ends with [`Error::Level`] after showing it
+    /// to the player. In [`GameState::Paused`](nadir_scene::GameState::Paused) the
     /// ticks come, but the engine's systems that move the world do not run,
     /// and the frames' time stands still, and so do animators and animated
     /// tiles.
@@ -1351,6 +1431,11 @@ impl App {
     pub fn update(&mut self, elapsed: Duration, events: &[Event]) {
         #[cfg(feature = "dev")]
         let started = Instant::now();
+        // The frame's own length, before the time controls change it.
+        #[cfg(feature = "diagnostics")]
+        let frame_length = elapsed;
+        #[cfg(feature = "diagnostics")]
+        self.diagnostics.start_frame();
         profile::take_frame(&mut self.profile);
         // Records came back, so the feature is on. The recorder gets this
         // buffer back next frame: make it big enough that a frame of many
@@ -1432,6 +1517,8 @@ impl App {
             stats.ticks += 1;
             stats.time += took;
             stats.longest = stats.longest.max(took);
+            #[cfg(feature = "diagnostics")]
+            self.diagnostics.after_tick(&self.world, took);
         }
         *self.world.resource_mut::<TickStats>() = stats;
         let time = self
@@ -1466,6 +1553,8 @@ impl App {
                 self.debug.level_loaded(&name, result);
             }
         }
+        #[cfg(feature = "diagnostics")]
+        self.diagnostics.after_frame(&self.world, frame_length);
         #[cfg(feature = "dev")]
         self.debug.add_work(started.elapsed());
     }
@@ -1540,6 +1629,15 @@ impl App {
     /// profiler shows each frame's GPU time once it is read back, two
     /// renders later or more.
     ///
+    /// With the `diagnostics` feature, the build is a demo build, which a
+    /// studio runs: it connects the checks (the `diagnostics` module) to
+    /// the game's standard output, which a thread of its own writes their
+    /// records to, one line each, and to its standard input, which another
+    /// reads the studio's settings from. A record the output has no room
+    /// for is dropped and counted, so the game never waits on it. As the
+    /// loop ends, it sends what the second found so far and waits up to
+    /// 1 s for the output's thread.
+    ///
     /// Before anything else, it sets a panic hook that writes a crash
     /// report for each of the process's first 8 panics, on any thread, from
     /// then on: a file in `crashes` in the game's data folder, on Linux
@@ -1572,6 +1670,10 @@ impl App {
     /// [`App::run`]'s work, after the panic hook is set.
     fn run_window(mut self) -> Result<(), Error> {
         log_file::start(&self.config.studio, &self.config.game);
+        // First, so that the studio hears of the start as it happens: the
+        // log's records since the process started come with it.
+        #[cfg(feature = "diagnostics")]
+        let stdio = self.diagnostics.start_stdio();
         crash::tell_of_unseen(&self.config.title);
         let dirs = nadir_platform::user_dirs(&self.config.studio, &self.config.game);
         // Before the window opens, which takes its fullscreen and vsync.
@@ -1636,6 +1738,12 @@ impl App {
             let _stream = self.start_audio();
             self.run_loop(&mut platform, graphics)
         };
+        // The loop let go of the channel: what it sent is written, before
+        // an error is shown.
+        #[cfg(feature = "diagnostics")]
+        if let Some(stdio) = stdio {
+            stdio.finish();
+        }
         result.map_err(|error| fatal(&title, error))
     }
 
@@ -1739,6 +1847,8 @@ impl App {
                     .map(|surface| (surface, window.window_size()));
                 core.frame(&events, surface);
                 if let Some(error) = core.error.take() {
+                    #[cfg(feature = "diagnostics")]
+                    core.app.diagnostics.disconnect();
                     return Err(error);
                 }
                 if core.app.world.resource::<crate::Quit>().requested() {
@@ -1766,6 +1876,10 @@ impl App {
         }
         // The frame that quit, which the loop left before keeping them.
         core.borrow_mut().app.keep_settings();
+        // The modal frame callback holds the app until the window closes:
+        // the channel is let go of here, with the last second's findings.
+        #[cfg(feature = "diagnostics")]
+        core.borrow_mut().app.diagnostics.disconnect();
         Ok(())
     }
 

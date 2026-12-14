@@ -129,9 +129,10 @@ impl States {
         if self.finishes_loads && world.resource::<AssetServer>().has_pending() {
             return;
         }
-        // Without `dev`, a texture that failed shows nothing: the level
-        // cannot be played. With it, it shows its placeholder.
-        if !cfg!(feature = "dev")
+        // In a release build, a texture that failed shows nothing: the
+        // level cannot be played. With `dev` or `diagnostics`, it shows its
+        // placeholder.
+        if !crate::PLACEHOLDERS
             && let Some(error) = failed_texture(world)
         {
             return self.fail(&level, error);
@@ -598,7 +599,7 @@ mod tests {
             .resource::<StateMachine>()
             .state()
             .clone();
-        if cfg!(feature = "dev") {
+        if crate::PLACEHOLDERS {
             // Its placeholder shows, and the game plays.
             assert!(third.is_ok(), "{third:?}");
             assert_eq!(state, GameState::InGame);

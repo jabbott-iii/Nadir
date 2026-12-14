@@ -19,5 +19,12 @@ nadir-ecs.workspace = true
 nadir-platform.workspace = true
 nadir-render.workspace = true
 
+[features]
+# The `diagnostics_*` benchmarks, of a demo build's checks (ADR-0113), which
+# need the facade's feature. It installs the counting allocator too, which
+# would slow the other benchmarks, so a build with it runs only these:
+# `cargo xtask bench` runs the build without it, then this one.
+diagnostics = ["nadir/diagnostics"]
+
 [lints]
 workspace = true

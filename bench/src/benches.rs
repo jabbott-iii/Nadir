@@ -16,6 +16,8 @@
 //! input and hands the work to the [`Bencher`].
 
 mod collision;
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
 mod ecs;
 mod facade;
 mod inflate;
@@ -27,73 +29,65 @@ mod tiles;
 
 use crate::harness::Bencher;
 
+/// A benchmark's work: it sets up and calls [`Bencher::iter`] once.
+pub(crate) type Run = fn(&mut Bencher);
+
 /// One benchmark.
 pub(crate) struct Benchmark {
     /// The name that filters match and that reports use. It should not
     /// change once a baseline holds it.
     pub(crate) name: &'static str,
-    /// Sets up and calls [`Bencher::iter`] once.
-    pub(crate) run: fn(&mut Bencher),
+    /// Its work, in the build of the harness that runs the benchmark, and
+    /// `None` in the other: the `diagnostics_*` benchmarks need
+    /// nadir-bench's `diagnostics` feature, and the others run without it,
+    /// as its counting allocator would slow them (`docs/04-quality.md`).
+    pub(crate) run: Option<Run>,
 }
 
-/// Every benchmark, in the order they run. `docs/04-quality.md` lists the
-/// ones the engine must have by the end.
+impl Benchmark {
+    /// A benchmark of the build without the `diagnostics` feature.
+    const fn plain(name: &'static str, run: Run) -> Self {
+        Self {
+            name,
+            run: if cfg!(feature = "diagnostics") {
+                None
+            } else {
+                Some(run)
+            },
+        }
+    }
+}
+
+/// Every benchmark, in the order they run, each in one build of the two.
+/// `docs/04-quality.md` lists the ones the engine must have by the end.
 pub(crate) const ALL: &[Benchmark] = &[
+    Benchmark::plain("json_parse", json::parse),
+    Benchmark::plain("qoi_decode_2048", qoi::decode),
+    Benchmark::plain("inflate_10mb", inflate::zlib),
+    Benchmark::plain("sprite_sort_batch", sprite::sort_batch),
+    Benchmark::plain("tile_chunk_rebuild", tiles::chunk_rebuild),
+    Benchmark::plain("ecs_join2_5k", ecs::join2),
+    Benchmark::plain("ecs_join3_5k", ecs::join3),
+    Benchmark::plain("ecs_spawn_despawn", ecs::spawn_despawn),
+    Benchmark::plain("collision_hash_5k", collision::hash),
+    Benchmark::plain("collision_slide_5k", collision::slide),
+    Benchmark::plain("astar_256", collision::astar),
+    Benchmark::plain("facade_tick_5k", facade::tick),
+    Benchmark::plain("facade_frame_10k", facade::frame),
+    Benchmark::plain("mixer_32_voices", mixer::voices),
     Benchmark {
-        name: "json_parse",
-        run: json::parse,
+        name: "diagnostics_tick_5k",
+        #[cfg(feature = "diagnostics")]
+        run: Some(diagnostics::tick),
+        #[cfg(not(feature = "diagnostics"))]
+        run: None,
     },
     Benchmark {
-        name: "qoi_decode_2048",
-        run: qoi::decode,
-    },
-    Benchmark {
-        name: "inflate_10mb",
-        run: inflate::zlib,
-    },
-    Benchmark {
-        name: "sprite_sort_batch",
-        run: sprite::sort_batch,
-    },
-    Benchmark {
-        name: "tile_chunk_rebuild",
-        run: tiles::chunk_rebuild,
-    },
-    Benchmark {
-        name: "ecs_join2_5k",
-        run: ecs::join2,
-    },
-    Benchmark {
-        name: "ecs_join3_5k",
-        run: ecs::join3,
-    },
-    Benchmark {
-        name: "ecs_spawn_despawn",
-        run: ecs::spawn_despawn,
-    },
-    Benchmark {
-        name: "collision_hash_5k",
-        run: collision::hash,
-    },
-    Benchmark {
-        name: "collision_slide_5k",
-        run: collision::slide,
-    },
-    Benchmark {
-        name: "astar_256",
-        run: collision::astar,
-    },
-    Benchmark {
-        name: "facade_tick_5k",
-        run: facade::tick,
-    },
-    Benchmark {
-        name: "facade_frame_10k",
-        run: facade::frame,
-    },
-    Benchmark {
-        name: "mixer_32_voices",
-        run: mixer::voices,
+        name: "diagnostics_frame_10k",
+        #[cfg(feature = "diagnostics")]
+        run: Some(diagnostics::frame),
+        #[cfg(not(feature = "diagnostics"))]
+        run: None,
     },
 ];
 
@@ -117,5 +111,35 @@ mod tests {
                 "{name} is listed twice"
             );
         }
+    }
+
+    #[test]
+    fn each_benchmark_runs_in_one_build_the_demo_s_with_the_feature() {
+        let runs: Vec<(&str, bool)> = ALL
+            .iter()
+            .map(|benchmark| (benchmark.name, benchmark.run.is_some()))
+            .collect();
+        let with = cfg!(feature = "diagnostics");
+        assert_eq!(
+            runs,
+            [
+                ("json_parse", !with),
+                ("qoi_decode_2048", !with),
+                ("inflate_10mb", !with),
+                ("sprite_sort_batch", !with),
+                ("tile_chunk_rebuild", !with),
+                ("ecs_join2_5k", !with),
+                ("ecs_join3_5k", !with),
+                ("ecs_spawn_despawn", !with),
+                ("collision_hash_5k", !with),
+                ("collision_slide_5k", !with),
+                ("astar_256", !with),
+                ("facade_tick_5k", !with),
+                ("facade_frame_10k", !with),
+                ("mixer_32_voices", !with),
+                ("diagnostics_tick_5k", with),
+                ("diagnostics_frame_10k", with),
+            ]
+        );
     }
 }

@@ -214,6 +214,11 @@ mixer and calls `Audio::update`. Only `App::run` opens the output:
 `App::update`'s first call drops a mixer the app still holds, so tests,
 headless runs and `App::offscreen` are silent.
 
+Demo builds (M12.4): with the facade's `diagnostics` feature, `App::update`
+also runs the engine's checks after each tick and each frame, and
+`App::run` connects them to the studio over the game's standard input and
+output ("Demo builds: the `diagnostics` feature", below).
+
 Rules:
 
 - **Fixed tick: 60 Hz.**
@@ -445,6 +450,8 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Workers (N = clamp(cores − 2, 1, 4), the asset server's, ADR-0030) | File reads, decode (QOI, QOA, data) | `std::sync::mpsc` jobs in, results out, at most `read_ahead` files (2N unless set) held until main makes them (ADR-0103); GPU uploads happen on main |
 | Hot-reload watcher, `nadir-assets-watch` (M5.16; the facade starts it under `dev` in `App::new`, M5.8, ADR-0042) | Polling of the mtimes of the loaded cooked files every 250 ms; `cargo xtask cook --watch` cooks, in its own process | Channel of changed paths to main |
 | Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
+| Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
+| Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
 
 - No thread touches the GPU except main.
 - No thread touches the ECS except main.
@@ -456,18 +463,143 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Feature | Crates | Enables |
 | :- | :- | :- |
 | `dev` | `nadir`, `platform`, `sandbox` | A failed asset shows its placeholder; the allocation counter is the global allocator, read through `FrameAllocs` (and `thread_alloc_counts`, `process_alloc_counts`); hot reload: `App::run` reloads the loose files and shaders that change (M5.8, ADR-0043); the debug UI: the windows a game adds with `App::add_debug_window`, each on a key of its own, drawn over the game's UI in the engine's font, holding the game's input back while they have the pointer or a field, their places kept in `debug_ui.jsonc` (M7.10, ADR-0058); the engine's own windows, the stats overlay on F1 and the profiler on F3, with nadir-core's `profile` feature on, so that each system's scope and the engine's are recorded, and its traces written beside the log file (M7.3, ADR-0059). the inspector on F2 (M7.4, ADR-0062), the console on the backtick (M7.5, ADR-0063), and the debug drawing on F4 and the time controls on F5 to F7 (M7.6, ADR-0064) |
+| `diagnostics` | `nadir`, `sandbox`, `bench`; it turns on `platform`'s `dev` | Demo builds, which the studio runs (M12.4, ADR-0113): a release build that runs the engine's checks, samples metrics each second, and sends them with the log's records over standard output, reading the studio's settings from standard input ("Demo builds", below); `App::add_diagnostic` and `App::connect_diagnostics`; a failed asset shows its placeholder; the allocation counter is the global allocator, for the metrics. `cargo xtask bench` turns it on in a build of its own, which runs only the `diagnostics_*` benchmarks, so the counter slows no other |
 | (none) | — | Release behavior: a failed asset shows nothing, there is no allocation counter, and no debug code is compiled in. Assets load from the cook's pack, `game.kpak`, in `Config::assets`, or from its loose files where there is no pack (M5.7, ADR-0041); with `dev`, from the loose files |
 
-Run dev builds with `cargo dev` (the alias above). Release builds never
-include `dev`. `cargo xtask release-no-dev` checks this: `nadir-debug` must
-not appear in the sandbox's non-dev dependency tree.
+Run dev builds with `cargo dev` (the alias above), and the sandbox's demo
+build with `cargo run -p sandbox --release --features diagnostics`.
+Release builds never include `dev` or `diagnostics`. `cargo xtask
+release-no-dev` checks this in the sandbox's dependency tree, without its
+features: `nadir-debug` must not appear in it, and neither the facade's
+`dev` or `diagnostics` nor nadir-platform's `dev` may be on (M12.4).
 
-A member turns a `dev` feature on only from its `[features]` table or a
-dev-dependency, never from a normal dependency (M3.5). A build of the whole
-workspace unifies features, and `dev` in `nadir-platform` replaces the
-global allocator. A dev-dependency reaches only builds of test, bench or
-example targets, which a release build does not make. Nothing checks this
-rule yet: `release-no-dev` looks only for `nadir-debug`.
+A member turns a `dev` or `diagnostics` feature on only from its
+`[features]` table or a dev-dependency, never from a normal dependency
+(M3.5). A build of the whole workspace unifies features, and `dev` in
+`nadir-platform` replaces the global allocator. A dev-dependency reaches
+only builds of test, bench or example targets, which a release build does
+not make. `release-no-dev` checks the rule for the sandbox alone; nothing
+checks the other members.
+
+## Demo builds: the `diagnostics` feature
+
+Built in M12.4 (ADR-0113: each check reports at most once a second, and a
+demo build counts allocations and shows placeholders). A demo build is a
+release build of the game with the facade's `diagnostics` feature, which
+the studio runs as a process of its own (M12.5). It runs the engine's
+checks over the world, samples metrics each second, and sends both, with
+the log's records, to the studio over the process's standard output. It
+reads the studio's settings from its standard input. Both directions are
+lines of `nadir_codec::diagnostics` ("The diagnostics channel" in
+`docs/subsystems/assets-and-codecs.md`). The code is
+`crates/engine/src/diagnostics.rs` and its folder.
+
+**Why one record a second.** A fault found in one tick is usually found
+again in the next: a `Transform` that is not a number stays so. Sending
+each fault every tick would flood the channel, and the records dropped for
+want of room would hide the other checks'. Keeping a record for each
+entity instead would grow with the world. So each check keeps the first
+fault of the second (its tick, its entity and a message) and counts the
+rest, and the second's end sends one `finding` with the count. The studio
+sees one entity of many, and the count says how many there were.
+
+**When the checks run.** Only while a channel is connected. `App::run`
+connects one to the standard input and output as it starts; a test or a
+tool connects one with `App::connect_diagnostics(capacity)`, which returns
+the studio's end: a `SyncSender<Control>` for settings and a
+`Receiver<Record>`. Without a channel, as in `App::update` in tests and in
+`App::offscreen`, nothing is checked or sent. The checks:
+
+| Check | Category | Level | Runs | Finds |
+| :- | :- | :- | :- | :- |
+| `transform_not_finite` | runtime | error | after each tick | a `Transform` whose position or rotation is not finite |
+| `velocity_not_finite` | runtime | error | after each tick | a `Velocity` that is not finite |
+| `outside_level` | runtime | warn | after each tick | a `Transform` outside the current level, which spans (0, 0) to its size in pixels, edges included; nothing while no level is loaded |
+| `parent_dead` | hierarchy | error | after each tick | a `Parent` whose entity is not alive |
+| `parent_loop` | hierarchy | error | after each tick | an entity whose chain of parents loops, which the engine leaves where it is: each entity in the loop, and each hanging from it |
+| `parent_chain_too_long` | hierarchy | error | after each tick | an entity with more than 8 parents above it, which the engine leaves where it is |
+| `placeholder_shown` | assets | error | after each frame | a sprite whose texture failed to load, so that its placeholder shows |
+| `sprite_without_texture` | assets | error | after each frame | a sprite whose texture is neither loaded nor loading, which is not drawn |
+| `clip_missing` | assets | error | after each frame | an `Animator` whose clip is not in `Clips` |
+| `tick_over_budget` | timing | warn | after each tick | a tick longer than 4 ms, the budget for 5,000 entities (`docs/00-overview.md`) |
+| `frame_hitch` | timing | warn | after each frame | a frame longer than one and a half frames of `Config::frame_rate_limit`, or than 20 ms, whichever is longer: 25 ms at 60 frames a second |
+| `audio_underrun` | audio | warn | after each frame | the audio output's underruns since the frame before (`AudioStats::underruns`) |
+| `voice_stolen` | audio | info | after each frame | sounding voices stopped for new sounds since the frame before (`AudioStats::stolen`) |
+| `path_not_found` | paths | warn | after each tick | an entity whose last path request in `Navigation` found no path |
+
+A game adds checks of its own, in the category `game`, with
+`App::add_diagnostic(name, level, check)`. A check is a
+`fn(&World, &mut Faults)`, run after each tick, which calls
+`Faults::found(entity, format_args!(...))` for each fault it finds;
+`Faults::count` says how many it found in the second so far, so that it
+can stop early. A name the format refuses (`diagnostics::is_name`), or one
+already taken, is logged and not added. The method exists only with the
+feature, so a game adds its checks behind a `diagnostics` feature of its
+own, as it adds its debug windows behind `dev`.
+
+**What a finding costs.** A check formats its message only for the first
+fault of a second, into a buffer kept from one second to the next, of
+256 bytes until a longer message grows it, and cuts it to 8 KiB at a
+character's boundary. So a check that finds nothing, or finds again what
+it found, allocates nothing; a second
+that sends a finding allocates the check's name and message for it.
+`crates/engine/tests/diagnostics.rs` counts steady frames, every check at
+work, allocating nothing.
+
+**The studio's settings.** Until the studio says otherwise, every
+category is on at level info, and every check is on. A `category` record
+turns a category on or off and sets the least severe level it sends; a
+`check` record turns one check on or off by name, and a name the game
+lacks is logged; a `log` record sets the log's level, or a target's. A
+check runs only while it and its category are on and its level is at
+least as severe as its category's. Turning a check off drops what it
+counted in the second. Settings apply at the start of the next frame.
+
+**The log's records.** After each tick, before its checks, and after each
+frame's checks, the game reads the log's ring buffer from where it last read
+(`nadir_core::log::since`), and sends each new record with the ticks run
+when it was written. The first read sends what the ring still holds, its
+last 1,000 records. A target the format refuses, which only
+`nadir_core::log::__log` can give, is sent as `unknown`, and a message over
+8 KiB is cut.
+
+**Metrics.** A second is the sum of the frames' lengths that `App::update`
+is told, and a long frame carries at most half a second into the next.
+Its end sends its findings, then the number of records dropped so far if
+it grew, then `metrics`: the frames and ticks run; the mean and longest
+frame and tick, in microseconds; the entities alive; the last frame's draw
+calls (sprite batches, tile chunks and UI batches) and sprites; the
+audio's voices playing; and the main thread's allocations in the second
+and in its worst frame, as nadir-platform's counting allocator counts
+them.
+
+**The threads.** `App::run` starts two (see "Threading model"). The
+writer takes records from a channel of 1,024 and writes each as a line to
+the standard output, flushed at once. The reader reads the studio's lines
+from the standard input and passes each setting to the main thread
+through a channel of 64. It refuses, with a warning each, the lines before
+the studio's `studio` line, a second `studio` line, a line over 64 KiB or
+not UTF-8, and the lines the format refuses; it stops at a newer version.
+The main thread never waits on them: a record with no room in the channel
+is dropped and counted, and the count goes out as a `dropped` record, the
+total so far, at the end of a later second with room. Once the studio's
+end is gone, the checks stop, with a warning. As the game ends, `App::run`
+sends what the second found so far and waits up to 1 s for the writer;
+the reader, blocked on the standard input, ends with the process.
+
+**What the checks cost.** Measured on December 14, 2026, on the
+development machine (Linux, x86_64, 16 threads), in release mode and in
+the same run: `diagnostics_tick_5k`, a tick of 5,000 colliding entities
+with every check at work, took 2.38 ms, and `facade_tick_5k` 2.37 ms;
+`diagnostics_frame_10k`, a frame of 10,000 animated sprites, 384 µs, and
+`facade_frame_10k` 352 µs, about 3 ns a sprite. Two later runs, on the
+machine busier, gave the ticks 2.84 and 2.55 ms against 2.75 and 3.07 ms,
+and the frames 406 µs twice against 406 and 369 µs: the tick's checks cost
+less than its noise from one run to the next. `cargo xtask bench` now runs
+the `facade_*` benchmarks in a build without the counting allocator and
+the `diagnostics_*` ones in a build with it (`docs/04-quality.md`); its
+first full run gave the ticks 2.3 ms against 2.5 ms and the frames 370 µs
+against 391 µs. The min-spec machine is not named yet (M11.5).
 
 ## Configuration and user data
 

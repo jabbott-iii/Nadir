@@ -33,14 +33,14 @@ use super::collision::scene;
 use crate::harness::Bencher;
 
 /// A frame one tick long: it runs one tick.
-const TICK: Duration = Duration::from_nanos(16_666_667);
+pub(super) const TICK: Duration = Duration::from_nanos(16_666_667);
 
 /// How often a body turns: once in this many ticks, each at its own time.
 const TURN_TICKS: u64 = 120;
 
 /// Ticks run before the harness's own warm-up, so that the crowd has met
 /// its walls and neighbors, as a game's has.
-const SETTLE_TICKS: usize = 60;
+pub(super) const SETTLE_TICKS: usize = 60;
 
 /// A body's number, which says when it turns.
 #[derive(Clone, Copy)]
@@ -66,7 +66,7 @@ fn turn(world: &World, tick: &Tick) {
 
 /// The app of [`tick`]: `collision_slide_5k`'s crowd and walls as
 /// entities, a tenth of them triggers, with no sprites to draw.
-fn crowd() -> App {
+pub(super) fn crowd() -> App {
     let (grid, bodies) = scene();
     let mut app = App::new(Config::default()).add_fixed_system(FixedStage::Gameplay, "turn", turn);
     let world = app.world_mut();
@@ -109,11 +109,11 @@ pub(crate) fn tick(bencher: &mut Bencher) {
 const ANIMATED: u32 = 10_000;
 
 /// A frame at 240 Hz, a quarter of a tick: about one in four runs a tick.
-const QUARTER_TICK: Duration = Duration::from_nanos(4_166_667);
+pub(super) const QUARTER_TICK: Duration = Duration::from_nanos(4_166_667);
 
 /// Frames of [`QUARTER_TICK`] run before the harness's own warm-up, so that
 /// the clips are under way: 250 ms.
-const SETTLE_FRAMES: usize = 60;
+pub(super) const SETTLE_FRAMES: usize = 60;
 
 /// How often a clip ended, which [`replay`] restarted.
 #[derive(Default)]
@@ -131,16 +131,23 @@ fn replay(world: &World, _frame: &Frame) {
     world.resource_mut::<Replayed>().0 += events.frame_events().len();
 }
 
-/// The app of [`frame`]: 10,000 sprites that stand still, each with an
-/// animator and a facing. Three in four walk: a clip of 4 frames of
-/// 100 ms that loops, each started at its own point. One in four plays a
-/// clip of 2 frames of 20 ms once, which [`replay`] restarts when it ends.
-/// No texture is loaded: nothing is drawn.
-fn animated() -> App {
-    let mut app = App::new(Config::default())
-        .insert_resource(Replayed::default())
-        .add_frame_system(FrameStage::Animate, "replay", replay);
-    let sheet: Handle<Texture> = Handle::new(GenIndex::new(0, NonZeroU32::MIN));
+/// A texture that no asset server has: [`frame`]'s sprite sheet, which
+/// is not drawn.
+fn unloaded() -> Handle<Texture> {
+    Handle::new(GenIndex::new(0, NonZeroU32::MIN))
+}
+
+/// The app of [`frame`], built on `app`: 10,000 sprites of `sheet` that
+/// stand still, each with an animator and a facing. Three in four walk: a
+/// clip of 4 frames of 100 ms that loops, each started at its own point.
+/// One in four plays a clip of 2 frames of 20 ms once, which [`replay`]
+/// restarts when it ends. No texture is loaded: nothing is drawn.
+pub(super) fn animated(app: App, sheet: Handle<Texture>) -> App {
+    let mut app = app.insert_resource(Replayed::default()).add_frame_system(
+        FrameStage::Animate,
+        "replay",
+        replay,
+    );
     let frame = |index: u32, ms: u64| {
         let left = index as f32 / 8.0;
         let uv = Rect::new(Vec2::new(left, 0.0), Vec2::new(left + 0.125, 1.0));
@@ -182,7 +189,7 @@ fn animated() -> App {
 /// into the `RenderFrame`. About one frame in four also runs a tick, whose
 /// `nadir::snapshot` copies 10,000 `PrevTransform`s. Nothing is drawn.
 pub(crate) fn frame(bencher: &mut Bencher) {
-    let mut app = animated();
+    let mut app = animated(App::new(Config::default()), unloaded());
     for _ in 0..SETTLE_FRAMES {
         app.update(QUARTER_TICK, &[]);
     }
@@ -230,7 +237,7 @@ mod tests {
 
     #[test]
     fn frames_of_the_animation_benchmark_change_the_sprites_and_end_clips() {
-        let mut app = animated();
+        let mut app = animated(App::new(nadir::Config::default()), unloaded());
         let uvs = |app: &App| -> Vec<Rect> {
             let sprites = app.world().read::<Sprite>();
             sprites.iter().map(|(_, sprite)| sprite.uv).collect()

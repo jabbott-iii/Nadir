@@ -234,6 +234,7 @@ impl Audio {
             rate: shared.rate.load(Ordering::Relaxed),
             dropped: shared.dropped.load(Ordering::Relaxed),
             unplayed: shared.unplayed.load(Ordering::Relaxed),
+            stolen: shared.stolen.load(Ordering::Relaxed),
         }
     }
 

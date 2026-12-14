@@ -74,7 +74,7 @@ impl Audio {
     pub fn play_track(&self, track: &Music, crossfade_ms: u32);
     pub fn stop_music(&self, fade_ms: u32);
     pub fn update(&self);                                         // once a frame: drops returns, logs
-    pub fn stats(&self) -> AudioStats;                            // active voices, underruns, callback time, rate, dropped, unplayed
+    pub fn stats(&self) -> AudioStats;                            // active voices, underruns, callback time, rate, dropped, unplayed, stolen
 }
 
 impl Mixer {                                                      // the audio thread's
@@ -148,6 +148,10 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
   - The stolen voice fades out over 5 ms in its slot while the new one
     plays from its start: for those 5 ms the slot sounds both, and is not
     stolen from.
+  - `AudioStats::stolen` counts the voices stolen while they still sounded
+    (M12.4), for a demo build's check `voice_stolen`
+    (`docs/01-architecture.md`, "Demo builds"); a voice fading out already
+    is not counted.
 - **Fades:** per-sample linear ramps on volume changes, so there are no
   clicks. Every start and stop, and every change of a bus's volume, has at
   least a 2 ms ramp; a stop of a voice already fading out keeps the

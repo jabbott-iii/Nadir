@@ -38,7 +38,7 @@ use crate::{
 };
 
 /// The most steps from a child up to the entity it goes with.
-const MOST_PARENTS: usize = 8;
+pub(crate) const MOST_PARENTS: usize = 8;
 
 /// Whether a chain of parents too long, or a loop, has been reported.
 static WARNED_OF_CHAIN: AtomicBool = AtomicBool::new(false);

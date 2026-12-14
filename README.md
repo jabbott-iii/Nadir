@@ -60,6 +60,10 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
     the game's own windows, and the engine's stats overlay (F1),
     inspector (F2), profiler with a Chrome trace (F3), debug drawing (F4),
     console (the backtick) and time controls (F5 to F7);
+  - demo builds (the `diagnostics` feature), for the studio to run: the
+    engine's checks of the world, each second's metrics, and the log,
+    sent as lines of JSON on the game's standard output, with the
+    studio's settings read from its standard input (roadmap task M12.4);
   - the studio (`cargo run -p nadir-studio`), a desktop tool for making a
     game, drawn with the debug UI in a theme of its own: a title strip, a
     bar of its pages, side and bottom panels beside splitters, a status
@@ -94,7 +98,7 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   M9.3).
 - **Not built yet:** gamepads on macOS (roadmap task M8.3), the Metal
   backend (M10), and the rest of the studio: levels, the demo and tickets
-  (M12.3 to M12.6).
+  (M12.3, M12.5 and M12.6).
 
 ## Build and run
 

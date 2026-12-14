@@ -93,27 +93,82 @@ pub(crate) struct Baseline {
     medians: Vec<(String, f64)>,
 }
 
+/// Reads a report back as its entries, to add a run's results to it
+/// (`--append`). Each benchmark needs every member [`to_json`] writes; a
+/// report without them is an error, described in words.
+pub(crate) fn read(text: &str) -> Result<Vec<Entry>, String> {
+    let report = json::parse(text, Limits::default()).map_err(|error| error.to_string())?;
+    let benchmarks = benchmarks(&report)?;
+    let mut entries = Vec::with_capacity(benchmarks.len());
+    for benchmark in benchmarks {
+        let name = name(benchmark)?;
+        let count = |member: &str| {
+            benchmark
+                .get(member)
+                .and_then(Value::as_i64)
+                .and_then(|count| u64::try_from(count).ok())
+                .ok_or_else(|| format!("`{name}` has no `{member}` count"))
+        };
+        entries.push(Entry {
+            name: name.to_string(),
+            median_ns: positive(benchmark, name, "median_ns")?,
+            p95_ns: positive(benchmark, name, "p95_ns")?,
+            samples: count("samples")?,
+            iterations: count("iterations")?,
+        });
+    }
+    Ok(entries)
+}
+
+/// The entries of a report with a run's added: each of `run` takes the
+/// place of the entry of its name, if `report` has one, and the others
+/// follow in their order.
+pub(crate) fn merge(mut report: Vec<Entry>, run: Vec<Entry>) -> Vec<Entry> {
+    for entry in run {
+        match report.iter_mut().find(|old| old.name == entry.name) {
+            Some(old) => *old = entry,
+            None => report.push(entry),
+        }
+    }
+    report
+}
+
+/// A report's array of benchmarks.
+fn benchmarks(report: &Value) -> Result<&[Value], String> {
+    Ok(report
+        .get("benchmarks")
+        .ok_or("`benchmarks` is missing")?
+        .as_array()
+        .ok_or("`benchmarks` is not an array")?)
+}
+
+/// A benchmark's name.
+fn name(benchmark: &Value) -> Result<&str, String> {
+    Ok(benchmark
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("a benchmark has no `name` string")?)
+}
+
+/// The positive number `member` of the benchmark called `name`.
+fn positive(benchmark: &Value, name: &str, member: &str) -> Result<f64, String> {
+    benchmark
+        .get(member)
+        .and_then(Value::as_f64)
+        .filter(|number| *number > 0.0)
+        .ok_or_else(|| format!("`{name}` has no positive `{member}` number"))
+}
+
 impl Baseline {
     /// Reads a report. Only the name and the median of each benchmark are
     /// used; a report without them is an error, described in words.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let report = json::parse(text, Limits::default()).map_err(|error| error.to_string())?;
-        let benchmarks = report
-            .get("benchmarks")
-            .ok_or("`benchmarks` is missing")?
-            .as_array()
-            .ok_or("`benchmarks` is not an array")?;
+        let benchmarks = benchmarks(&report)?;
         let mut medians = Vec::with_capacity(benchmarks.len());
         for benchmark in benchmarks {
-            let name = benchmark
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or("a benchmark has no `name` string")?;
-            let median = benchmark
-                .get("median_ns")
-                .and_then(Value::as_f64)
-                .filter(|median| *median > 0.0)
-                .ok_or_else(|| format!("`{name}` has no positive `median_ns` number"))?;
+            let name = name(benchmark)?;
+            let median = positive(benchmark, name, "median_ns")?;
             medians.push((name.to_string(), median));
         }
         Ok(Self { medians })
@@ -257,6 +312,95 @@ mod tests {
             ]
         );
         assert_eq!(Baseline::parse(&to_json(&[])).unwrap(), Baseline::default());
+    }
+
+    #[test]
+    fn a_report_is_read_back_as_its_entries() {
+        let entries = vec![
+            entry("json_parse", 812_345.5, 845_100.0),
+            entry("sprite_sort", 1_250.25, 1_300.0),
+        ];
+        assert_eq!(read(&to_json(&entries)).unwrap(), entries);
+        assert_eq!(read(&to_json(&[])).unwrap(), []);
+        // A whole number of nanoseconds is a number too.
+        let text = r#"{"benchmarks": [{"name": "a", "median_ns": 1000,
+            "p95_ns": 1200, "samples": 0, "iterations": 1}]}"#;
+        assert_eq!(
+            read(text).unwrap(),
+            [Entry {
+                name: "a".to_string(),
+                median_ns: 1000.0,
+                p95_ns: 1200.0,
+                samples: 0,
+                iterations: 1,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_report_without_every_member_is_an_error() {
+        let error = |text: &str| read(text).unwrap_err();
+        assert!(error("not json").starts_with("JSON error at line 1, column 1"));
+        assert_eq!(error("{}"), "`benchmarks` is missing");
+        assert_eq!(
+            error(r#"{"benchmarks": {}}"#),
+            "`benchmarks` is not an array"
+        );
+        assert_eq!(
+            error(r#"{"benchmarks": [{"median_ns": 1.0}]}"#),
+            "a benchmark has no `name` string"
+        );
+        let member = |members: &str| {
+            error(&format!(
+                r#"{{"benchmarks": [{{"name": "a", {members}}}]}}"#
+            ))
+        };
+        let full = r#""median_ns": 2.0, "p95_ns": 3.0, "samples": 50, "iterations": 12"#;
+        for (missing, message) in [
+            ("median_ns", "`a` has no positive `median_ns` number"),
+            ("p95_ns", "`a` has no positive `p95_ns` number"),
+            ("samples", "`a` has no `samples` count"),
+            ("iterations", "`a` has no `iterations` count"),
+        ] {
+            let members: Vec<&str> = full
+                .split(", ")
+                .filter(|pair| !pair.starts_with(&format!("\"{missing}\"")))
+                .collect();
+            assert_eq!(member(&members.join(", ")), message, "{missing}");
+        }
+        assert_eq!(
+            member(r#""median_ns": 2.0, "p95_ns": 0.0, "samples": 50, "iterations": 12"#),
+            "`a` has no positive `p95_ns` number"
+        );
+        assert_eq!(
+            member(r#""median_ns": 2.0, "p95_ns": 3.0, "samples": -1, "iterations": 12"#),
+            "`a` has no `samples` count"
+        );
+        assert_eq!(
+            member(r#""median_ns": 2.0, "p95_ns": 3.0, "samples": 50, "iterations": 1.5"#),
+            "`a` has no `iterations` count"
+        );
+    }
+
+    #[test]
+    fn a_run_s_entries_replace_those_of_their_names_and_the_rest_follow() {
+        let report = vec![
+            entry("a", 1.0, 2.0),
+            entry("b", 3.0, 4.0),
+            entry("c", 5.0, 6.0),
+        ];
+        let run = vec![entry("d", 7.0, 8.0), entry("b", 9.0, 10.0)];
+        assert_eq!(
+            merge(report.clone(), run.clone()),
+            [
+                entry("a", 1.0, 2.0),
+                entry("b", 9.0, 10.0),
+                entry("c", 5.0, 6.0),
+                entry("d", 7.0, 8.0),
+            ]
+        );
+        assert_eq!(merge(Vec::new(), run.clone()), run);
+        assert_eq!(merge(report.clone(), Vec::new()), report);
     }
 
     #[test]

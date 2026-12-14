@@ -37,8 +37,9 @@ pub(crate) enum BenchError {
         /// What the OS reported.
         source: io::Error,
     },
-    /// The baseline file is not a benchmark report.
-    Baseline {
+    /// A file that should be a benchmark report, the baseline or the
+    /// report a run adds to, is not one.
+    Report {
         /// The file.
         path: PathBuf,
         /// What is wrong with it.
@@ -61,7 +62,7 @@ impl fmt::Display for BenchError {
             Self::Write { path, source } => {
                 write!(f, "cannot write `{}`: {source}", path.display())
             }
-            Self::Baseline { path, detail } => {
+            Self::Report { path, detail } => {
                 write!(
                     f,
                     "`{}` is not a benchmark report: {detail}",
@@ -80,7 +81,7 @@ impl std::error::Error for BenchError {
             Self::Read { source, .. } | Self::Write { source, .. } | Self::Output(source) => {
                 Some(source)
             }
-            Self::Usage(_) | Self::Baseline { .. } | Self::Untimed(_) => None,
+            Self::Usage(_) | Self::Report { .. } | Self::Untimed(_) => None,
         }
     }
 }
@@ -91,7 +92,7 @@ mod tests {
 
     #[test]
     fn display_names_the_file_and_the_problem() {
-        let error = BenchError::Baseline {
+        let error = BenchError::Report {
             path: PathBuf::from("bench/baseline.json"),
             detail: "`benchmarks` is missing".to_string(),
         };

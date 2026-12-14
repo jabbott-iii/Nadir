@@ -394,6 +394,17 @@ pub fn check_sized<T: std::fmt::Debug>(
 
 - Run with `cargo xtask bench [filter]`, which builds in release mode and
   runs the benchmarks whose name contains the filter.
+  - It runs two builds of the harness, one after the other (M12.4). The
+    `diagnostics_*` benchmarks need nadir-bench's `diagnostics` feature,
+    which makes the counting allocator the global allocator, and that
+    slows the benchmarks that allocate most: on December 14, 2026, in two
+    runs of each build on this x86_64 Linux machine, `json_parse` took
+    2.10 to 2.17 ms without the feature and 2.35 to 2.37 ms with it, 11%
+    longer. So the first build, without the feature, runs every other
+    benchmark and writes the report, and the second, with it, runs only
+    the `diagnostics_*` ones and adds them to the report (the harness's
+    `--append`). Each build checks the filter against every benchmark's
+    name and says how many of those chosen run in the other.
 - Each benchmark: warm-up for 0.5 s, then 50 samples of an auto-scaled
   iteration count. Report median and p95.
   - The iteration count is scaled so that one sample takes about 10 ms.
@@ -417,6 +428,11 @@ pub fn check_sized<T: std::fmt::Debug>(
   - a whole tick of the facade for 5,000 colliding entities
     (`facade_tick_5k`, M4.4, ADR-0022), with a frame of 10,000 animated
     sprites (`facade_frame_10k`, M4.6, ADR-0024)
+  - the same tick and frame in a demo build, with every check of the
+    `diagnostics` feature at work and finding nothing
+    (`diagnostics_tick_5k`, `diagnostics_frame_10k`, M12.4, ADR-0113),
+    against the two above for what a demo build costs: its checks, and its
+    counting allocator, which a steady tick or frame does not call
   - A* on 256×256 (`astar_256`, M9.5: from corner to corner of 256 × 256
     cells, 30% solid, smoothed for a 10 × 6 box, ADR-0069)
   - mixer with 32 voices (`mixer_32_voices`, M6.2: a callback of 512
@@ -492,7 +508,7 @@ pub fn check_sized<T: std::fmt::Debug>(
 | `unsafe-audit` | Scans `*.rs`, ignoring comments and string literals: no `unsafe` outside `sys`/`platform`/`gfx`; `allow`, `expect` or `warn(unsafe_code)` only in those three crate roots; every `unsafe {` / `unsafe impl` preceded by a `// SAFETY:` comment that ends at most 3 lines above it; prints a per-crate `unsafe` count (reviewed if it grows) |
 | `headers` | Walks the workspace (not the top-level `target`, nor hidden folders but `.github`) for source files, by extension or name: `.rs`, `.glsl`, `.metal`, `.py`, `.sh`, `.js`, `.css`, `.html`, `Makefile`, `Dockerfile` and `.github/workflows/*.yml` (or `.yaml`). Each must start with the Apache-2.0 header of `LICENSE`'s appendix in its comment syntax, then a blank line: on line 1, or after a GLSL `#version` line, a `#!` line or an HTML doctype. Names the first line that differs and what it should be (ADR-0037) |
 | `workflows` | Reads each file of `.github/workflows` line by line (ADR-0032). Fails a workflow with no row in its table of the actions each may use and the jobs that may grant `write`, with the permissions each may; an action not in its row, not pinned by a full commit SHA, or with no `# v…` tag comment on its line (a list item is read however it is spaced); top-level permissions other than `{}` or `contents: read`, or none; a job's `write` on any permission its row does not name, or permissions written on one line (`write-all`, `read-all`, `{ … }`); `pull_request_target`; and an `actions/checkout` without `persist-credentials: false` |
-| `release-no-dev` | Runs `cargo tree -p sandbox -e normal --prefix none` without the `dev` feature and fails if `nadir-debug` appears |
+| `release-no-dev` | Runs `cargo tree -p sandbox -e normal --prefix none -f "{p} [{f}]"` without the sandbox's features and fails if `nadir-debug` appears, or if the facade (`nadir_engine`) has its `dev` or `diagnostics` feature on or nadir-platform its `dev` (M12.4, ADR-0113) |
 | `features` | Reads `docs/features.jsonc` with `nadir-codec::json` and the roadmap's task lines (`- [x] **M3.3 — …**`, or `[X]`). Fails when a line looks like a task's (a list item, indented, quoted or numbered or not, with a checkbox of one character and, anywhere after it, the start of a task ID such as `M5.3` or `m5.3`, bold or not, outside a longer word) but cannot be read as one, two tasks share an ID, a ticked task belongs to no feature, a feature's `ticked` (the tasks ticked when its summary was written) is not what the roadmap ticks or names a task the feature does not need, a feature names a task the roadmap lacks or names one twice, two features share a name, or an entry is not an object of `name`, `area`, `summary` (none blank) and `tasks` (at least one ID). Notes how many features are shipped, in progress and planned (ADR-0029) |
 | `ci` | All of the above in order; stops at the first failure and prints a summary table |
 

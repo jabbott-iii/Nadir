@@ -382,6 +382,7 @@ fn a_new_voice_steals_the_lowest_priority_then_the_oldest_or_does_not_play() {
         marked.play(&audio, i, priority);
     }
     assert_eq!(Marked::playing(&render(&mut mixer, 1000)), 0b1111);
+    assert_eq!(audio.stats().stolen, 0, "four voices free for four sounds");
     // Priority 4 takes the older voice of priority 3.
     marked.play(&audio, 4, 4);
     let out = render(&mut mixer, 1000);
@@ -394,18 +395,27 @@ fn a_new_voice_steals_the_lowest_priority_then_the_oldest_or_does_not_play() {
         assert!(close(out[k * 2], expected, 1e-6), "{k}: {}", out[k * 2]);
     }
     assert_eq!(audio.stats().active_voices, 4);
+    assert_eq!(audio.stats().stolen, 1);
     // Priority 3 takes the other voice of priority 3.
     marked.play(&audio, 5, 3);
     assert_eq!(Marked::playing(&render(&mut mixer, 1000)), 0b11_1001);
+    assert_eq!(audio.stats().stolen, 2);
     // Priority 2 finds none as low, and does not play.
     marked.play(&audio, 6, 2);
     assert_eq!(Marked::playing(&render(&mut mixer, 1000)), 0b11_1001);
+    assert_eq!(
+        audio.stats().stolen,
+        2,
+        "nothing stolen for a sound not played"
+    );
     // Priority 9 takes the lowest, of priority 3.
     marked.play(&audio, 7, 9);
     assert_eq!(Marked::playing(&render(&mut mixer, 1000)), 0b1001_1001);
+    assert_eq!(audio.stats().stolen, 3);
     // Priority 200 takes the lowest, voice 4 of priority 4.
     let fading = marked.play(&audio, 8, 200);
     assert_eq!(Marked::playing(&render(&mut mixer, 1000)), 0b1_1000_1001);
+    assert_eq!(audio.stats().stolen, 4);
     // A voice fading out goes first, whatever its priority: priority 0
     // takes voice 8, of priority 200, as it fades.
     audio.stop(fading, 10_000);
@@ -416,6 +426,11 @@ fn a_new_voice_steals_the_lowest_priority_then_the_oldest_or_does_not_play() {
         Marked::playing(&out),
         0b10_1000_1001,
         "voice 8, fading out, gave its place to voice 9"
+    );
+    assert_eq!(
+        audio.stats().stolen,
+        4,
+        "a voice fading out already is not counted as stolen"
     );
 }
 
@@ -444,6 +459,7 @@ fn a_sound_plays_as_many_times_at_once_as_its_max_instances_the_oldest_giving_wa
     let expected = ((t + 512) + t) as f32 / 32768.0;
     assert!(close(out[t], expected, 1e-6), "{} not {expected}", out[t]);
     assert_eq!(audio.stats().active_voices, 2);
+    assert_eq!(audio.stats().stolen, 1, "the first gave way to the third");
     // 0 counts as 1.
     let (audio, mut mixer) = fresh();
     for _ in 0..3 {
@@ -458,6 +474,7 @@ fn a_sound_plays_as_many_times_at_once_as_its_max_instances_the_oldest_giving_wa
         render(&mut mixer, 512);
     }
     assert_eq!(audio.stats().active_voices, 1);
+    assert_eq!(audio.stats().stolen, 2);
 }
 
 /// `cycles` periods of a cosine at `amplitude` in `len` frames.
@@ -1163,6 +1180,7 @@ fn a_voice_fading_out_is_not_one_of_its_sound_s_instances() {
     // The first goes on fading over its second, beside the second.
     let expected = level * (1.0 - 1100.0 / 48_000.0) + level;
     assert!(close(out[999], expected, 1e-3), "{}", out[999]);
+    assert_eq!(audio.stats().stolen, 0, "the second took a free voice");
 }
 
 #[test]

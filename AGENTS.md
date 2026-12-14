@@ -134,7 +134,7 @@ roadmap task is ticked: check before assuming.
 | `cargo xtask unsafe-audit` | Fails if `unsafe` appears outside the allowed crates or lacks a `SAFETY:` comment |
 | `cargo xtask headers` | Fails if a source file lacks the Apache-2.0 header of `LICENSE`'s appendix, or has it altered or out of place (ADR-0037) |
 | `cargo xtask workflows` | Fails if a GitHub workflow uses an action it is not allowed, pins one by anything but a commit SHA, or gives its token more than it may (ADR-0032) |
-| `cargo xtask release-no-dev` | Fails if `nadir-debug` is in the sandbox's dependency tree without the `dev` feature |
+| `cargo xtask release-no-dev` | Fails if `nadir-debug` is in the sandbox's dependency tree without the `dev` feature, or the tree turns on the facade's `dev` or `diagnostics` or nadir-platform's `dev` (ADR-0113) |
 | `cargo xtask features` | Fails if a ticked roadmap task belongs to no feature in `docs/features.jsonc`, or a feature's `ticked` is not what the roadmap ticks |
 | `cargo xtask golden [--bless] [--backend gl\|metal]` | Renders golden scenes offscreen and compares them to references |
 | `cargo xtask fuzz-smoke [--secs N] [--target T]` | Runs the dependency-free mutation fuzzer over every parser, or over one |

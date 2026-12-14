@@ -416,6 +416,11 @@ impl Mixer {
         self.slots[index] = match std::mem::replace(&mut self.slots[index], Slot::Free) {
             Slot::Free => Slot::Live(new),
             Slot::Live(mut old) => {
+                // One fading out already was on its way out: only a voice
+                // still sounding counts as stolen.
+                if old.fade.target() != 0.0 {
+                    self.shared.stolen.fetch_add(1, Ordering::Relaxed);
+                }
                 old.fade.to(0.0, fade_out(&old.fade, steal));
                 Slot::Handoff { old, new }
             }

@@ -7859,7 +7859,7 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
   - Verify: `cargo test -p nadir-codec -p xtask`; `cargo xtask fuzz-smoke
     --target diagnostics`
 
-- [ ] **M12.4 — engine: the `diagnostics` feature and its report channel**
+- [x] **M12.4 — engine: the `diagnostics` feature and its report channel**
   - Note (2026-12-14, the user's choices, ADR-0113): split. The format,
     its fixture, its documented subset and its fuzz target are M12.11's.
     The user also chose that a diagnostics build counts allocations (the
@@ -7878,6 +7878,51 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     `nadir_core::log::__log` is public and takes any text, so the channel
     decides what to do with a record whose target it refuses. `Metrics`
     is `#[non_exhaustive]`: it is built from `Metrics::default()`.
+  - Note (2026-12-14): built as `docs/01-architecture.md` ("Demo builds:
+    the `diagnostics` feature") describes, in
+    `crates/engine/src/diagnostics.rs` and its folder. Choices made here:
+    - The checks run only while a channel is connected: `App::run`
+      connects the standard output and input, and
+      `App::connect_diagnostics(capacity)` connects a test's or a tool's
+      channels. Every check starts on, and every category at `info`.
+    - A second is the sum of the frames' `elapsed`, not the wall clock,
+      so tests are exact; a long frame carries at most half a second into
+      the next.
+    - A log record's `tick` is the ticks run when it was written, and a
+      record whose target the format refuses goes out as `unknown`.
+    - One check more than `Do` lists, `parent_chain_too_long`: a chain of
+      more than 8 parents, which the engine leaves where it is, as it
+      does a loop.
+    - `tick_over_budget` uses 4 ms, the budget for 5,000 entities;
+      `frame_hitch` the longer of 20 ms and one and a half frames of
+      `Config::frame_rate_limit`.
+    - nadir-audio counts stolen voices (`AudioStats::stolen`), only those
+      still sounding: a field added to a public struct, which breaks a
+      struct literal of it (ADR-0113).
+    - `cargo xtask bench` runs two builds of nadir-bench, the user's
+      choice: one without its `diagnostics` feature for every benchmark
+      but the `diagnostics_*` ones, and one with it for those, which need
+      it and add their results to the report (`--append`). The feature's
+      counting allocator made `json_parse` take 11% longer when every
+      benchmark ran with it (`docs/04-quality.md`).
+    - `release-no-dev` now reads the features in the sandbox's tree and
+      fails on the facade's `dev` or `diagnostics`, or nadir-platform's
+      `dev`.
+  - Note (2026-12-14): 48 tests in the module, one per check with exact
+    findings (a planted loop, a dead parent and a chain of 9 parents
+    among them), and `crates/engine/tests/diagnostics.rs`, whose steady
+    frames with every check at work allocate nothing; a finding sent at a
+    second's end allocates its name and message, 2 allocations. Of 26
+    bugs planted by hand in the module, the mixer's count and
+    `release-no-dev`, each applied and compiled first, the tests caught
+    26. Measured in release mode on this x86_64 Linux machine:
+    `diagnostics_tick_5k` 2.38 ms against `facade_tick_5k` 2.37 ms, and
+    `diagnostics_frame_10k` 384 µs against `facade_frame_10k` 352 µs;
+    later runs, on the machine busier, are in `docs/01-architecture.md`
+    ("What the checks cost"). The sandbox's demo build ran on Linux and
+    wrote lines that each parse (M12.5's note). Its tick timing is real
+    time, so a busy machine makes `tick_over_budget` find ticks: the
+    tests turn it off but in its own, which feeds it durations.
   - Depends: M9.6, M12.11
   - Do:
     - A facade feature, `diagnostics`, apart from `dev`: the demo build is
@@ -7908,6 +7953,19 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
   - Note (2026-12-13, the user's choice, ADR-0111): from M12.3, a level
     saved in the studio reloads into the demo it launched, as a
     `cargo dev` game reloads a level whose cooked file changes (M5.8).
+  - Note (from M12.4): run the sandbox's demo build with `cargo run -p
+    sandbox --release --features diagnostics`, after `cargo xtask cook`.
+    Its standard output carries the channel's lines alone: the log goes
+    to standard error and `nadir.log`. Run for 4 s on December 14, 2026,
+    it wrote 18 lines, each of which parses, and a `log` setting on its
+    standard input for the target `sandbox`, at `warn`, stopped that
+    target's info records. Its reader refuses each line before the
+    studio's `studio` line, so the studio writes that line first. A
+    record the game has no room for is dropped, not waited on, so the
+    studio reads the output as it comes. A demo build has no hot reload,
+    which is `dev`'s alone (M5.8): the level saved in the studio that
+    this task reloads into the running demo needs it in `diagnostics`
+    builds too, or another way.
   - Depends: M12.2, M12.4
   - Do:
     - Build the project's demo (`--release --features diagnostics`) where

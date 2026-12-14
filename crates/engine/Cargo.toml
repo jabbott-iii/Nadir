@@ -11,9 +11,10 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
-# docs.rs documents the `dev` feature's items too (ADR-0039).
+# docs.rs documents the `dev` and `diagnostics` features' items too
+# (ADR-0039).
 [package.metadata.docs.rs]
-features = ["dev"]
+features = ["dev", "diagnostics"]
 
 # Code names the crate `nadir`. crates.io has a crate of that name already,
 # so the package is nadir_engine there (ADR-0036, ADR-0039).
@@ -50,6 +51,14 @@ nadir-scene.workspace = true
 # profiler, whose scopes nadir-core's `profile` records (ADR-0059).
 # `cargo dev` turns it on through the sandbox.
 dev = ["nadir-platform/dev", "nadir-core/profile", "dep:nadir-debug"]
+# Demo builds, which the studio runs (ADR-0113): a release build with the
+# engine's checks, each second's metrics, and the channel that sends them
+# and the log's records on the standard output, and reads the studio's
+# settings from the standard input. A failed asset shows its placeholder,
+# and nadir-platform's counting allocator, its `dev` alone, counts the
+# allocations. Turn it on only from a `[features]` table, as `dev`: a
+# shipped game has neither (`cargo xtask release-no-dev`).
+diagnostics = ["nadir-platform/dev"]
 
 [lints]
 workspace = true

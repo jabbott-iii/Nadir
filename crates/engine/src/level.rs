@@ -48,6 +48,10 @@ pub struct CurrentLevel {
 struct Loaded {
     name: String,
     background: Color,
+    /// Its width and height in pixels, which the diagnostics' check
+    /// `outside_level` reads.
+    #[cfg(feature = "diagnostics")]
+    size: UVec2,
     /// Its tall tiles' entities, then its prefabs', in the order they
     /// spawned, or, after a save is restored, the save's in their place.
     entities: Vec<Entity>,
@@ -89,6 +93,13 @@ impl CurrentLevel {
     /// loaded.
     pub fn background(&self) -> Option<Color> {
         self.level.as_ref().map(|level| level.background)
+    }
+
+    /// The level's width and height in pixels, if one is loaded: it spans
+    /// from (0, 0) to its size.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn size(&self) -> Option<UVec2> {
+        self.level.as_ref().map(|level| level.size)
     }
 
     /// The entities the level spawned, its tall tiles' then its prefabs',
@@ -155,8 +166,8 @@ pub enum LevelError {
         name: String,
     },
     /// The level file, or an atlas of its tile sets, could not be loaded;
-    /// or, in the game state `Loading` without the `dev` feature, a texture
-    /// of the level failed to load (ADR-0067).
+    /// or, in the game state `Loading` without the `dev` and `diagnostics`
+    /// features, a texture of the level failed to load (ADR-0067).
     Load {
         /// Its path.
         path: String,
@@ -299,6 +310,8 @@ pub fn load_level(world: &mut World, name: &str) -> Result<(), LevelError> {
     let mut made = Loaded {
         name: name.to_string(),
         background: Color::BLACK,
+        #[cfg(feature = "diagnostics")]
+        size: UVec2::ZERO,
         entities: Vec::new(),
         ids: Vec::new(),
         layers: Vec::new(),
@@ -343,8 +356,8 @@ pub fn unload_level(world: &mut World) -> bool {
 /// [`LevelError::Load`] of its path and why: of its tile layers' tile
 /// sets, then of its atlases' pages, then of its entities' sprites. `None`
 /// if none did, or no level is loaded. The game state `Loading` asks it
-/// once the level's loads are done, in builds without `dev`, where a
-/// failed texture shows nothing (ADR-0067).
+/// once the level's loads are done, in builds without `dev` and
+/// `diagnostics`, where a failed texture shows nothing (ADR-0067).
 pub(crate) fn failed_texture(world: &World) -> Option<LevelError> {
     let current = world.resource::<CurrentLevel>();
     let level = current.level.as_ref()?;
@@ -403,6 +416,8 @@ pub(crate) fn reload_level(world: &mut World) -> Result<bool, LevelError> {
     let mut made = Loaded {
         name: old.name.clone(),
         background: Color::BLACK,
+        #[cfg(feature = "diagnostics")]
+        size: UVec2::ZERO,
         entities: Vec::new(),
         ids: Vec::new(),
         layers: Vec::new(),
@@ -545,6 +560,10 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
             .ok_or_else(|| load(path)(AssetError::NotFound))?
     };
     made.background = Color::rgb(file.background[0], file.background[1], file.background[2]);
+    #[cfg(feature = "diagnostics")]
+    {
+        made.size = UVec2::new(file.size[0], file.size[1]);
+    }
 
     // Its prefabs, read and checked before anything is made.
     #[cfg(feature = "dev")]

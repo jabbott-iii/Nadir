@@ -14,6 +14,10 @@ nadir.workspace = true
 # `cargo dev`: development builds of the engine, where a missing asset shows
 # its placeholder.
 dev = ["nadir/dev"]
+# The demo build the studio runs (ADR-0113): a release build that sends its
+# checks, metrics and log to the studio on its standard output, with
+# `cargo run -p sandbox --release --features diagnostics`.
+diagnostics = ["nadir/diagnostics"]
 
 [lints]
 workspace = true

@@ -203,4 +203,9 @@ pub struct AudioStats {
     /// a sound or a track still loading, failed with no placeholder, or
     /// unloaded ([`Audio::play`](crate::Audio::play)).
     pub unplayed: u64,
+    /// The voices still sounding that the mixer stopped, fading them out
+    /// over 5 ms, for a new one: when every voice was taken, or the new
+    /// one's sound was at its `max_instances`. A voice fading out already
+    /// is not counted.
+    pub stolen: u64,
 }
