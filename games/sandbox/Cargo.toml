@@ -19,5 +19,10 @@ dev = ["nadir/dev"]
 # `cargo run -p sandbox --release --features diagnostics`.
 diagnostics = ["nadir/diagnostics"]
 
+# The package the studio builds as the project's demo, with
+# `--release --features diagnostics` (ADR-0114).
+[package.metadata.nadir]
+demo = true
+
 [lints]
 workspace = true

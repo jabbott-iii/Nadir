@@ -15,7 +15,8 @@
 //! A game's project: the folder the studio opens. Its sources are in
 //! `assets/`, which the cook cooks into `target/cooked/`, where it packs
 //! them into the package, `game.kpak`. This is the layout `cargo xtask
-//! cook` gives the workspace, whose root is the sandbox's project.
+//! cook` gives the workspace, whose root is the sandbox's project. The
+//! sessions of its demo's runs are saved in `target/sessions/`.
 
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,8 @@ pub(crate) const ASSETS: &str = "assets";
 const COOKED: [&str; 2] = ["target", "cooked"];
 /// The package, in the cooked folder: `nadir_cook::PACK`.
 pub(crate) const PACKAGE: &str = "game.kpak";
+/// The folder of the demo's sessions, in `target/`.
+const SESSIONS: &str = "sessions";
 
 /// The folders of the project at `root`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +63,11 @@ impl Project {
     pub(crate) fn package(&self) -> PathBuf {
         self.cooked().join(PACKAGE)
     }
+
+    /// The sessions of its demo's runs: `target/sessions/` (ADR-0114).
+    pub(crate) fn sessions(&self) -> PathBuf {
+        self.root.join(COOKED[0]).join(SESSIONS)
+    }
 }
 
 /// Whether `folder` is a project's root: whether it has an `assets`
@@ -84,6 +92,7 @@ mod tests {
             project.package(),
             Path::new("games/field/target/cooked/game.kpak")
         );
+        assert_eq!(project.sessions(), Path::new("games/field/target/sessions"));
     }
 
     #[test]

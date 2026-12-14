@@ -32,6 +32,7 @@ use nadir::render::RenderError;
 use nadir::{App, Error, Event, GfxError, Offscreen, PlatformError};
 use nadir_core::{Key, UVec2, Vec2};
 
+use crate::demo::Launcher;
 use crate::saved::Saved;
 use crate::theme;
 
@@ -68,6 +69,7 @@ fn offscreen() -> Option<Offscreen> {
         Some(PathBuf::from(PROJECT)),
         None,
         None,
+        Launcher::None,
     )
     .unwrap_or_else(|error| panic!("{error}"));
     let expected = env::var(EXPECT_RENDERER).unwrap_or_default();

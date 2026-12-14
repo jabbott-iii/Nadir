@@ -76,9 +76,9 @@ Between Nadir's own tools:
   ways: a game run as a demo writes its log, the faults its checks find,
   and its metrics each second, and the studio writes back which checks
   to run and which records to send. Each side reads the other's lines as
-  untrusted input. The engine's `diagnostics` feature will write the
-  game's side (roadmap M12.4), and the studio will read it and write its
-  own (M12.5).
+  untrusted input. The engine's `diagnostics` feature writes the game's
+  side (roadmap M12.4), and Nadir's studio reads it and writes its own
+  (M12.5, not yet run by hand on Windows and macOS).
 
 **JSON** (RFC 8259) with the JSONC extensions, comments and trailing
 commas, is read and written: the cook reads its data files and sidecars

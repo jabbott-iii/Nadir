@@ -42,7 +42,12 @@
 //! (ADR-0110). It edits an LDtk project's levels on its Levels page
 //! (M12.3; ADR-0111): tiles, IntGrid cells, entities and their fields, and
 //! a level's size, with undo and redo, saved through nadir-codec's LDtk
-//! writer. The Demo and Tickets pages come from M12.5 and M12.6.
+//! writer. Its Demo page (M12.5; ADR-0114) builds the project's demo, the
+//! package its manifest marks, with Cargo, runs it on the project's cooked
+//! files, and reads its log, findings and metrics live: the Log tab
+//! filters them, the page graphs the metrics and sends the demo settings,
+//! and each run is saved as a session that reopens. The Tickets page
+//! comes from M12.6.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -57,6 +62,7 @@ use nadir::user_dirs;
 use nadir_core::CoreError;
 use nadir_debug::{DebugUi, FontMetrics};
 
+use crate::demo::Launcher;
 use crate::files::{CookedFolder, StudioFiles};
 use crate::saved::Saved;
 use crate::shell::Studio;
@@ -64,6 +70,7 @@ use crate::shell::Studio;
 mod browser;
 mod catalog;
 mod cook;
+mod demo;
 mod files;
 #[cfg(test)]
 mod golden;
@@ -237,6 +244,7 @@ pub fn run(options: Options) -> Result<(), StudioError> {
         project,
         file.filter(|_| writable),
         Some(cook::program()),
+        Launcher::Find,
     )?;
     app.run().map_err(StudioError::Engine)
 }
@@ -285,8 +293,8 @@ fn project_folder(path: &Path) -> Result<PathBuf, StudioError> {
 
 /// `app` with the studio: its fonts and theme, and the shell drawn each
 /// frame, as `held` left it, on `project`, which the program `cook` cooks,
-/// unless that is `None`. It writes what it keeps to `file`, unless that is
-/// `None`.
+/// unless that is `None`, and whose demo `launcher` finds. It writes what
+/// it keeps to `file`, unless that is `None`.
 ///
 /// The app's asset server is replaced by one that reads the studio's
 /// files, and the open project's cooked files below `.project/`, for the
@@ -298,6 +306,7 @@ fn studio(
     project: Option<PathBuf>,
     file: Option<PathBuf>,
     cook: Option<PathBuf>,
+    launcher: Launcher,
 ) -> Result<App, StudioError> {
     let folder = CookedFolder::default();
     let files =
@@ -306,7 +315,7 @@ fn studio(
             source,
         })?;
     let app = app.insert_resource(AssetServer::with_source(files, OnFailure::Nothing));
-    let mut studio = Studio::new(ui(&app)?, held, file, cook, folder);
+    let mut studio = Studio::new(ui(&app)?, held, file, cook, launcher, folder);
     studio.saved.project = project;
     Ok(app
         .insert_resource(studio)

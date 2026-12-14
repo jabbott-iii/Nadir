@@ -7953,6 +7953,14 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
   - Note (2026-12-13, the user's choice, ADR-0111): from M12.3, a level
     saved in the studio reloads into the demo it launched, as a
     `cargo dev` game reloads a level whose cooked file changes (M5.8).
+  - Note (2026-12-14, the user's choices, ADR-0114): split. The reload of
+    a saved level into the running demo moves to M12.12, which makes
+    demo builds run M5.8's hot reload of the assets. The user chose too:
+    the studio builds the package whose manifest says
+    `[package.metadata.nadir] demo = true` (the sandbox's gains it),
+    found with `cargo metadata`; and with `diagnostics`, the facade takes
+    the folder in `NADIR_ASSETS` over `Config::assets`, which the studio
+    sets to the project's `target/cooked`.
   - Note (from M12.4): run the sandbox's demo build with `cargo run -p
     sandbox --release --features diagnostics`, after `cargo xtask cook`.
     Its standard output carries the channel's lines alone: the log goes
@@ -7966,6 +7974,36 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     which is `dev`'s alone (M5.8): the level saved in the studio that
     this task reloads into the running demo needs it in `diagnostics`
     builds too, or another way.
+  - Note (2026-12-14): built on Linux as "The demo" in
+    `docs/subsystems/studio.md` describes; the Windows and macOS builds
+    type-check (`cargo clippy --target`). The tests' stand-in demo is a
+    Rust program of no dependencies that they write under
+    `target/tmp/nadir-studio-stand-in` and build the way the studio builds
+    a project's demo, through `cargo metadata` and `cargo build`. An
+    example of nadir-studio cannot stand in: `cargo test` only
+    type-checks examples, so it runs a stale program or none. The
+    studio's library has 199 tests, 43 of them the demo's; they take
+    about 3 s once the stand-in is built.
+  - Note (2026-12-14): checked by hand on Linux, on an Intel Core
+    i7-11800H with Mesa's llvmpipe. F5 found the marked `sandbox`, built
+    it and launched it, and its log records and metrics arrived live; it
+    logged that it read `target/cooked` from `NADIR_ASSETS`. The sandbox
+    finds no faults at its menu, so its process was paused for 1 s
+    (`SIGSTOP`, then `SIGCONT`) to make a frame hitch, and a
+    `timing/frame_hitch` finding arrived. With `timing` switched off, a
+    second pause sent none while the log and metrics went on, and
+    switched on again, a third sent one. Command+F5 stopped the demo; a
+    `SIGKILL` from outside showed "demo killed" and "signal: 9
+    (SIGKILL)"; and the first run's saved session reopened with its
+    findings. The check found two flaws, both fixed: the Log tab's filter
+    names sat beside the next filter, and this run's file was listed
+    twice. The sandbox also reported hitches of 307 ms and 3,207 ms with
+    no pause, likely while its window was hidden behind the studio's,
+    which can hold up a swap with vsync on.
+  - Note (2026-12-14): 14 bugs planted by hand, each applied and
+    compiled, one at a time; the tests caught 13. The 14th removed a
+    check that a part of an entity query is not empty, which
+    `str::parse` refuses anyway, so the check was removed.
   - Depends: M12.2, M12.4
   - Do:
     - Build the project's demo (`--release --features diagnostics`) where
@@ -7977,14 +8015,34 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
       studio reaches the running demo; metrics as graphs; a demo that
       exits or crashes reported with its code and M9.6's crash report.
     - Each run's records saved as a session in the project.
-    - A level saved in the studio (M12.3) reloads into the running demo.
   - Accept: the sandbox's demo launches from the studio and its records
     arrive live; a category switched off stops arriving; a demo killed is
-    reported; a saved session reopens; a level edited and saved in the
-    studio shows its change in the running demo.
+    reported; a saved session reopens.
   - Verify: `cargo test -p nadir-studio` (with a stand-in child
     process); the sandbox's demo launched and stopped (manual, Linux)
   - ⏳ needs Windows and macOS: launching, the pipes and a crash, by hand
+
+- [ ] **M12.12 — facade and studio: a saved level reloads into the running demo**
+  - Split from M12.5 on 2026-12-14, the user's choice (ADR-0114): a demo
+    build reads the cook's pack and reloads nothing (M12.4's note), so
+    the reload needs the facade to change. The user chose the way: demo
+    builds run M5.8's hot reload of the assets.
+  - Depends: M12.5
+  - Do:
+    - With the facade's `diagnostics`, `App::run` runs M5.8's hot reload
+      of the assets (ADR-0043), without its watcher of nadir-render's
+      shader files, and the asset server reads the loose cooked files,
+      not the pack, as with `dev`; `docs/01-architecture.md` ("Feature
+      flags", "Demo builds") says so.
+    - A level saved in the studio (M12.3), which the cook the studio
+      runs cooks again, reloads into the demo the studio launched.
+  - Accept: a level edited and saved in the studio shows its change in
+    the running demo; a demo build's hot reload passes the tests that
+    M5.8's passes under `dev`; a shipped game's tree still has neither
+    feature (`release-no-dev`).
+  - Verify: `cargo test -p nadir_engine --features diagnostics`; `cargo
+    test -p nadir-studio`; the sandbox's field edited and saved in the
+    studio, and seen in its running demo (manual, Linux)
 
 - [ ] **M12.6 — studio: bug tickets and screenshots**
   - Depends: M12.5
@@ -8011,7 +8069,11 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     JetBrains Mono, from `tools/studio/fonts/`, in the release's notices
     when the studio first ships in one. M12.1's `Do` asked for it, but no
     release held the studio then (ADR-0108).
-  - Depends: M12.3, M12.6, M11.2
+  - Note (2026-12-14, the user's choice, ADR-0114): it waits for M12.12
+    too, which M12.5's split made. Lay the sandbox's demo build out
+    beside the studio as `nadir-demo`, the program the studio runs on a
+    project with no `Cargo.toml`.
+  - Depends: M12.3, M12.6, M12.12, M11.2
   - Do:
     - Make `nadir-studio` the core binary of a release: in the archives
       of the six targets, a `.deb`, the packages of M11.1 (a signed and

@@ -56,7 +56,18 @@
 //! message, and how many it found. It keeps no state for each entity, and
 //! allocates nothing while it finds nothing.
 //!
+//! # The assets
+//!
+//! A demo build reads its assets from the folder that the environment
+//! variable `NADIR_ASSETS` names, when it is set and not empty, in place of
+//! [`Config::assets`]: the studio sets it to the cooked files of the
+//! project it runs the demo on (ADR-0114). [`App::new`] reads it, as it
+//! opens the asset server, which the game's setup loads from before
+//! [`App::run`].
+//!
+//! [`App::new`]: crate::App::new
 //! [`App::run`]: crate::App::run
+//! [`Config::assets`]: crate::Config::assets
 //! [`App::connect_diagnostics`]: crate::App::connect_diagnostics
 //! [`App::add_diagnostic`]: crate::App::add_diagnostic
 
@@ -65,8 +76,10 @@ mod checks;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::fmt::{self, Write as _};
 use std::num::{NonZeroU32, NonZeroU64};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::time::Duration;
 
@@ -141,6 +154,29 @@ impl fmt::Debug for Faults<'_> {
             .field("tick", &self.tick)
             .field("count", &self.check.count)
             .finish()
+    }
+}
+
+/// The environment variable that names the folder a demo build reads its
+/// assets from, over [`Config::assets`](crate::Config::assets)
+/// (ADR-0114).
+pub(crate) const ASSETS_VARIABLE: &str = "NADIR_ASSETS";
+
+/// The folder a demo build reads its assets from: the one that `variable`,
+/// the value of [`ASSETS_VARIABLE`], names, if it is set and not empty, or
+/// else `configured`, [`Config::assets`](crate::Config::assets).
+pub(crate) fn assets_folder(configured: PathBuf, variable: Option<OsString>) -> PathBuf {
+    match variable {
+        Some(folder) if !folder.is_empty() => {
+            let folder = PathBuf::from(folder);
+            log::info!(
+                "the assets are {}, from {ASSETS_VARIABLE}, in place of {}",
+                folder.display(),
+                configured.display()
+            );
+            folder
+        }
+        _ => configured,
     }
 }
 

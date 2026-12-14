@@ -96,9 +96,9 @@
 //! The cook writes its report (roadmap M12.8), and the studio reads it
 //! from another process, which is why the reader checks each line as
 //! untrusted input (M12.9). The diagnostics channel's lines cross between
-//! two processes too: a game will write them once the facade's
-//! `diagnostics` feature is built (M12.4), and the studio will read them,
-//! and write its own back (M12.5).
+//! two processes too: a game built with the facade's `diagnostics`
+//! feature writes them (M12.4), and the studio reads them, and writes its
+//! own back (M12.5).
 //!
 //! [`json`] reads JSON (RFC 8259) with the JSONC extensions, `//` and
 //! `/* */` comments and trailing commas, into a [`json::Value`]

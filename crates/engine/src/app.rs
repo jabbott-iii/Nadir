@@ -120,7 +120,8 @@ pub struct Config {
     pub virtual_resolution: UVec2,
     /// The folder the game's assets are loaded from: the cook's output,
     /// whose pack `game.kpak` builds without `dev` read when it is there
-    /// ([`App::new`]).
+    /// ([`App::new`]). A demo build reads the folder in the environment
+    /// variable `NADIR_ASSETS` instead, when it is set (ADR-0114).
     pub assets: PathBuf,
     /// The volume of each of the mixer's buses as the game starts, unless
     /// the settings file gives them ([`App::run`]): full, by default.
@@ -694,7 +695,11 @@ impl App {
     /// shows its placeholder. Without it, it reads the cook's pack there,
     /// `game.kpak`, when there is one, and the loose files otherwise; a
     /// pack that does not open is logged, and every load then fails with
-    /// its error (ADR-0041); and a failed asset shows nothing.
+    /// its error (ADR-0041); and a failed asset shows nothing. With the
+    /// `diagnostics` feature, a demo build, the folder in the environment
+    /// variable `NADIR_ASSETS`, when it is set and not empty, takes the
+    /// place of [`Config::assets`], which the app's config then holds
+    /// (ADR-0114), and a failed asset shows its placeholder.
     ///
     /// Of the engine's components, [`Transform`], [`Velocity`], [`Player`],
     /// [`SaveId`], [`Facing`], [`Sprite`], [`Collider`] and [`Animator`] are
@@ -715,6 +720,15 @@ impl App {
     /// [`AudioEmitter`] and [`MusicArea`] are not reflected: a game gives
     /// them in code.
     pub fn new(config: Config) -> Self {
+        // A demo build reads the folder the studio names (ADR-0114).
+        #[cfg(feature = "diagnostics")]
+        let config = Config {
+            assets: crate::diagnostics::assets_folder(
+                config.assets,
+                std::env::var_os(crate::diagnostics::ASSETS_VARIABLE),
+            ),
+            ..config
+        };
         let on_failure = if crate::PLACEHOLDERS {
             OnFailure::Placeholder
         } else {

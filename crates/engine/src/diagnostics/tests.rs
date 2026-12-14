@@ -172,6 +172,28 @@ fn nothing<T>() -> Handle<T> {
 }
 
 #[test]
+fn a_demo_build_reads_the_assets_the_variable_names_when_it_is_set() {
+    let configured = || PathBuf::from("assets");
+    assert_eq!(assets_folder(configured(), None), configured());
+    assert_eq!(
+        assets_folder(configured(), Some(OsString::new())),
+        configured()
+    );
+    assert_eq!(
+        assets_folder(
+            configured(),
+            Some(OsString::from("/games/field/target/cooked"))
+        ),
+        PathBuf::from("/games/field/target/cooked")
+    );
+    assert_eq!(
+        assets_folder(configured(), Some(OsString::from("cooked"))),
+        PathBuf::from("cooked")
+    );
+    assert_eq!(ASSETS_VARIABLE, "NADIR_ASSETS");
+}
+
+#[test]
 fn the_engine_s_checks_are_in_the_order_of_their_enum_with_names_the_format_takes() {
     for (index, &(check, name, _, _)) in ENGINE_CHECKS.iter().enumerate() {
         assert_eq!(check as usize, index, "{name}");

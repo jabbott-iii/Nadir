@@ -11476,7 +11476,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 - **Status:** Accepted: the user chose the split, the round trip byte for
   byte, field values only, and refusing layers with auto-layer rules on
-  2026-12-13
+  2026-12-13; ADR-0114 moves the reload into the demo on to M12.12
 - **Date:** 2026-12-13
 - **Context:**
   - Roadmap task M12.3 asked for an LDtk writer beside nadir-codec's
@@ -11749,3 +11749,122 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   more than a tick can spare; the studio needs a record or a setting that
   version 1 lacks (a new version, read by both); or a game needs every
   fault of a second, not the first and a count.
+
+## ADR-0114 — M12.5 split: a saved level's reload into the demo is M12.12, through the asset hot reload in demo builds; the studio builds the package its manifest marks as the demo, and `NADIR_ASSETS` points a demo build at the project's cooked files
+
+- **Status:** Accepted: the user chose the split, the hot reload in demo
+  builds, the package marked in its manifest, and the environment
+  variable on 2026-12-14
+- **Date:** 2026-12-14
+- **Context:**
+  - Roadmap task M12.5 asks the studio to build a project's demo (a
+    release build with the facade's `diagnostics` feature, ADR-0113) or
+    run the demo build shipped beside it; to launch it on the project's
+    assets, stop it and restart it; to show its records live, filtered by
+    level, category, entity and text, with settings sent back to it; to
+    graph its metrics; to report a demo that exits or crashes, with its
+    code and its crash report (M9.6); to save each run's records as a
+    session in the project; and, since ADR-0111 (the LDtk writer is
+    M12.10, and reloading a level into the demo moves to M12.5), to
+    reload a level saved in the studio into the running demo.
+  - Only a `dev` build reloads what changes (M5.8, ADR-0043): it reads
+    the loose cooked files and watches them. A demo build, like a shipped
+    game, reads the cook's pack, `game.kpak`, and reloads nothing
+    (M12.4's note). Reloading needs the facade to change.
+  - Read on 2026-12-14 with `cargo metadata --no-deps`: two packages of
+    the workspace are programs with a `diagnostics` feature, `sandbox`
+    and `nadir-bench`. A build of the whole workspace with
+    `--features diagnostics` would turn the facade's feature on in every
+    member that depends on it, the studio included, since Cargo unifies
+    features.
+  - The sandbox finds its cooked assets beside its program, or else in
+    the workspace's `target/cooked`, a path fixed when it is built. That
+    is the project's cooked folder for a demo built from its own
+    project, but not for a demo build shipped beside the studio and run
+    on another project.
+  - `CLAUDE.md` asks to stop when a task spreads past three crates, and
+    the M12 tasks before this one were each split when they grew
+    (ADR-0109, ADR-0111, ADR-0113).
+- **Decision** (the user chose the first option of each on 2026-12-14):
+  - **The split.** M12.5 keeps building or finding the demo, launching,
+    stopping and restarting it, the live log and its filters, the
+    settings sent to the demo, the metrics' graphs, exits and crashes,
+    and saved sessions. A new task, M12.12 (facade and studio: a saved
+    level reloads into the running demo), after M12.5, takes the reload;
+    M12.7, the studio in the release, waits for it too.
+  - **Demo builds reload their assets** (M12.12). The facade's
+    `diagnostics` turns on M5.8's hot reload of the assets, without its
+    watcher of nadir-render's shader files, and a demo build reads the
+    loose cooked files instead of the pack, as a `dev` build does. The
+    cook the studio runs with `--watch` cooks a saved level again, and
+    the demo reloads it.
+  - **The demo is the package marked in its manifest.** A game's
+    `Cargo.toml` says `[package.metadata.nadir] demo = true`. The studio
+    runs `cargo metadata --format-version 1 --no-deps` in the project's
+    folder, reads its JSON with nadir-codec's reader, takes the one
+    package so marked, and builds it with
+    `cargo build -p <package> --release --features diagnostics`. The
+    sandbox's manifest gains the line.
+  - **`NADIR_ASSETS` in demo builds.** With `diagnostics`, the facade
+    takes the folder in the environment variable `NADIR_ASSETS`, when it
+    is set and not empty, over `Config::assets`. The studio sets it to
+    the project's `target/cooked`, so any game, built from the project
+    or shipped beside the studio, reads the project's cooked files with
+    no code of its own. `App::new` reads it, as it is `App::new` that
+    opens the asset server, and a game loads assets in its setup, before
+    `App::run`.
+  - Choices made in writing it, not asked of the user:
+    - The demo build shipped beside the studio is the program
+      `nadir-demo`, which M12.7 lays out; the studio runs it when the
+      project has no `Cargo.toml`.
+    - The studio builds the demo in the project's own target folder, so
+      that Cargo reuses what it built before, and takes the program's
+      path from Cargo's JSON messages (`--message-format
+      json-render-diagnostics`).
+    - A session is the demo's lines as the studio read them, one record
+      a line in the format of `nadir_codec::diagnostics`, in
+      `<project>/target/sessions/<time>.jsonl`, the time it was launched
+      in UTC. It lies under `target/`, which is never committed; M12.6's
+      tickets copy what they need of it.
+    - The studio finds a demo's crash report by the line the engine logs
+      to the standard error when it writes one, which names the file
+      (`the game panicked; its crash report is <path>`).
+- **Consequences:**
+  - Good: M12.5 touches the studio, the facade (the variable) and the
+    sandbox (one line of its manifest); M12.12 touches the facade and
+    the studio, and reuses the hot reload M5.8 built and tested.
+  - Good: any game marked as a demo runs from the studio on its
+    project's files, with no command-line option of its own.
+  - Bad: from M12.12, a demo build reads loose files where a shipped
+    game reads the pack, and runs a watcher thread: it differs a little
+    more from what players run.
+  - Bad: a project must mark its demo; one with no marked package says
+    how to mark one, rather than guessing.
+  - Bad: the crash report is found from a line of the log's text, so a
+    change to that line's words must change the studio too; M12.5's
+    tests pin it.
+  - Follow-up: M12.5 builds the rest of the Demo page now; M12.12 the
+    reload; M12.7 lays out `nadir-demo` beside the studio.
+- **Alternatives considered:**
+  - M12.5 as one task, the reload included: one long change over the
+    studio, the facade and the sandbox.
+  - A `reload` record in the diagnostics channel, after which the demo
+    opens the pack again and makes its level again: the demo keeps the
+    pack, but the format changes (nadir-codec, its fuzz seeds), and the
+    asset server must swap its source while it runs.
+  - Restarting the demo once the cook cooks the saved level again: no
+    engine change, but the run's state is lost, so M12.5's acceptance
+    would change.
+  - Picking the demo package on the Demo page, from every program with a
+    `diagnostics` feature, kept for each project in `studio.json`: no
+    manifest change, but one more thing to pick, and a list of
+    programs that are not games, such as `nadir-bench`.
+  - Each game taking an `--assets PATH` option, which the studio passes:
+    every game would parse it.
+  - The demo's own lookup of its assets until M12.7: a demo shipped
+    beside the studio would read its own files, not the project's.
+- **Revisit when:** M12.7 lays out the release and `nadir-demo` needs
+  another name or place; a game needs its demo built with more features
+  than `diagnostics`; a crash report needs finding without the log's
+  text (a record of the channel, in a new version of its format); or a
+  project needs more than one demo.

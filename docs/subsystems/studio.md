@@ -14,8 +14,12 @@ into them, and lists broken references (M12.9; ADR-0109, the asset list
 comes from the cook's report). It previews each asset (M12.2; ADR-0110,
 the studio reads a project's cooked files through an asset server of its
 own), and edits an LDtk project's levels on its Levels page (M12.3;
-ADR-0111, the studio edits only what LDtk's definitions declare). The
-Demo and Tickets pages come from M12.5 and M12.6.
+ADR-0111, the studio edits only what LDtk's definitions declare). Its
+Demo page builds and launches the project's demo, shows its records live
+in the Log tab, sends it settings, and keeps each run as a session
+(M12.5; ADR-0114, the studio builds the package marked as the demo and
+points it at the project's cooked files). The Tickets page comes from
+M12.6.
 
 ## Why the studio drives the debug UI itself
 
@@ -68,7 +72,7 @@ scale in the settings file) output pixels a unit:
 | Activity bar | 48 wide down the left, an outline icon a page (Assets, Levels, Demo, Tickets, Settings), each with its name as a tooltip, the page shown in the accent beside a bar |
 | Side panel | 22% of the width, at least 160 and leaving the main area 240, beside an 8-unit splitter; the page's title, the project's path and what the page lists |
 | Main area | The rest; with nothing open, a hint of what opens the palette |
-| Bottom panel | 30% of the height under the title strip, at least 80 and leaving the main area 120, under an 8-unit splitter; tabs Log, Cook and Problems |
+| Bottom panel | 30% of the height under the title strip, at least 80 and leaving the main area 120, under an 8-unit splitter; tabs Log (the demo's session), Cook and Problems |
 | Status bar | The bottom 24: the cook's and the demo's state by status dots, and the project's path in mono at its right |
 
 - A splitter dragged resizes its panel within those limits, for the run.
@@ -89,6 +93,8 @@ Control, or Super, which macOS calls Command.
 | Open project | Command+O |
 | Import a file | Command+I |
 | Restart the cook | Command+R |
+| Launch the demo | F5 |
+| Stop the demo | Command+F5 |
 | Save the level | Command+S |
 | Undo the edit | Command+Z |
 | Redo the edit | Command+Shift+Z |
@@ -435,7 +441,8 @@ then the project's. Each is written to a hidden file beside it,
 so the cook never reads half of one; a write that fails leaves no hidden
 file. Undo and redo stay. The cook the studio runs sees the change and
 cooks the level again, and a game run with `dev` (`cargo dev`) reloads
-it (M5.8); reloading it into the demo the studio launches is M12.5's.
+it (M5.8); reloading it into the demo the studio launches is M12.12's
+(ADR-0114).
 
 - A save is refused when a file changed on disk since the editor read
   it, as when LDtk saved it meanwhile: **Reload** then reads the files
@@ -450,6 +457,113 @@ inspector: **Save and go on**, **Discard edits** or **Stay**. A save
 that is refused stays. The studio cannot ask when the window is closed
 from outside it (its close button or the system), and the edits are
 lost then.
+
+## The demo
+
+Built in M12.5, and checked on Linux; launching, the pipes and a crash
+still need a check by hand on Windows and macOS. The demo is the
+project's game as a release build with the facade's `diagnostics`
+feature (ADR-0113), which writes its log, its checks' findings and its
+metrics as lines of `nadir_codec::diagnostics` on its standard output,
+and takes settings on its standard input. The studio runs it as a
+process of its own, as it runs the cook (ADR-0070), so a game that
+crashes or hangs never takes the studio with it. ADR-0114 settles how
+the studio finds and builds it, and points it at the project's files.
+
+**Finding and building it.**
+
+- A project with a `Cargo.toml` builds the package its manifest marks
+  as the demo, as the sandbox's does:
+
+  ```toml
+  [package.metadata.nadir]
+  demo = true
+  ```
+
+  The studio runs `cargo metadata --format-version 1 --no-deps` in the
+  project's folder and reads its JSON with nadir-codec. It refuses no
+  package marked, several, one with no `diagnostics` feature, and one
+  with no program, saying what to change; of a package's several
+  programs, it runs the one of the package's name.
+- Then it runs `cargo build -p <package> --bin <program> --release
+  --features diagnostics --message-format json-render-diagnostics` in
+  the project's folder, so the build goes to the project's own `target/`,
+  and takes the program's path from Cargo's JSON messages. The Cargo is
+  the one that ran the studio (`CARGO`), or else `cargo` on the `PATH`.
+  Cargo's standard error shows on the page while it builds, and says why
+  a build failed.
+- A project with no `Cargo.toml` runs `nadir-demo` beside the studio's
+  program, the sandbox's demo build that M12.7 lays out.
+
+**Running it.** The demo runs in the project's folder, with
+`NADIR_ASSETS` set to the project's `target/cooked/`, the folder a demo
+build's `App::new` reads in place of `Config::assets` (ADR-0114). Three
+threads serve its pipes, each over a bounded channel, so a demo that
+writes faster than the studio reads waits for it, and the studio never
+waits on the demo; each frame takes at most 4,096 of each channel's
+items.
+
+- Its standard output holds its records, read a line at a time within
+  the format's 64 KiB; a longer line, one not UTF-8 and one that is not a
+  record are passed over and noted. Its first line must be the channel's
+  first line, of a version the studio reads; if not, the studio stops the
+  demo and says why, as a newer version means a studio and a demo of two
+  releases.
+- Its standard input takes the settings: the studio's first line, then
+  each setting that is not the game's default, then each change as it is
+  made. A setting the demo has no room for, after 64 waiting, is counted
+  as not sent rather than waited on, and the page says so.
+- Of its standard error, where its log goes too, the studio keeps the
+  last 200 lines. When the engine writes the line of a panic, `the game
+  panicked; its crash report is <path>` (M9.6), the studio reads that
+  report, at most 1 MiB, and shows it.
+- **Launch**, or F5, stops the demo that runs and launches it again;
+  **Stop**, or Command+F5, kills it. Opening another project, and
+  quitting, stop it too.
+
+Its status dot says where it is:
+
+| Text | Dot | When |
+| :- | :- | :- |
+| `demo stopped` | Muted | Not launched yet, or stopped by the studio |
+| `demo building` | Busy | Cargo lists the packages or builds the demo |
+| `demo running` | Ok | It runs |
+| `demo ended` | Muted | It ended by itself, with the code 0 |
+| `demo failed` | Error | It could not be found, built or started, or read on, or it ended with another code |
+| `demo crashed` | Error | It ended after naming a crash report |
+| `demo killed` | Error | The system ended it, as a signal does, with no code |
+
+**The page.** The main area holds **Launch** (**Restart** while it runs)
+and **Stop**, where the demo is and why it failed, the crash report, the
+settings, what the session holds, graphs of its last 120 seconds of
+metrics, and the last lines of standard error. The settings are each
+category's checks on or off and the least severe finding sent; the log's
+level, the game's own until one is picked; and each check a finding
+named, on or off. They are kept from one launch to the next while the
+studio runs. The graphs are the frame's and the tick's time, mean and
+most, the entities, draw calls, sprites, voices and allocations, each
+with its last value. The side panel lists the sessions: this run, then
+the project's saved ones, newest first, at most 1,000, leaving out this
+run's own file; the one clicked shows in place of this run.
+
+**The Log tab** shows the session's log records and findings, newest
+first, through four filters, each named before its control: the least severe level shown; the kind
+(every entry, the log's, or one category's findings); an entity, as
+`12` (its index), `12v3` (its index and generation) or `#7` (its id in
+saves); and text the message, the log's target or the finding's check
+holds, in any case of its ASCII letters. It draws only the rows in view.
+A session keeps its last 100,000 entries and counts the rest, its last
+hour of metrics, and the first 100 lines it passed over.
+
+**Sessions.** Each launch's records are saved as they are read, in
+`target/sessions/` of the project, as `YYYY-MM-DD_HH-MM-SS.jsonl`, the
+launch's time in UTC, with `-2` and on after it when that second's name
+is taken. A session's file is the channel's lines, as the demo wrote
+them, up to 64 MiB; past that the page says the rest is not saved.
+`target/` is never committed. A saved session reopens through the same
+reader, and only a name in that folder with `.jsonl` opens.
+
+A saved level reloading into the running demo is M12.12's (ADR-0114).
 
 ## The theme
 
@@ -545,6 +659,12 @@ logical pixels, the panels shown and the last project.
   file's bytes back.
 - Undo holds at most 100 edits, and no edit not saved is lost without
   being asked about, but by a window closed from outside the studio.
+- At most one demo, or one Cargo making it, runs, on the project open,
+  and none runs after the studio quits; a demo's output, however long,
+  fast or malformed, never stops the studio or makes a frame wait.
+- A session's file holds the demo's lines that read as records, in the
+  order read, and never more than 64 MiB; a saved session is read only
+  from the project's sessions folder.
 
 ## Tests
 
@@ -580,7 +700,40 @@ logical pixels, the panels shown and the last project.
   when the next opens; then a long preview scrolled down, another shown
   from its top, and the same one opened again by a run left where it
   was scrolled; and a sound played, through the test app's own mixer,
-  stopped when another preview takes its place.
+  stopped when another preview takes its place; F5 launching the
+  stand-in demo, its log record and finding in the Log tab, newest
+  first, the filters' names and the kind filter, the Demo page,
+  Command+F5 stopping it, its file listed once, as this run, and, after a
+  second launch, the first run's session clicked in the list and shown;
+  and **Launch** with no project saying why.
+- `demo/tests.rs`, on a stand-in demo of no dependencies, which the
+  tests build as the studio builds a project's demo, through
+  `cargo metadata` and `cargo build`: its records live, on the project's
+  cooked files (`NADIR_ASSETS`), the studio's first line received, the
+  runtime category switched off and its findings stopping, a stop, its
+  saved session reopened with the records read live, its file not listed
+  while it is this run, and listed after the next launch; a demo ending
+  with 0 and with 3, read to its end and its file's lines counted; a
+  crash's report read; a demo ended by the system; a first line not the
+  channel's and one of a newer version, stopped; no project, no program
+  and no demo to find, each saying why; another project stopping the
+  demo; a real Cargo project built and run, and a build that fails; the
+  settings sent at launch; the sessions' names, a second's names taken,
+  the list newest first, and names outside the folder refused; a crash
+  report at and one past its limit; and the last errors kept.
+- `demo/session/tests.rs`: the first line, a newer one and one not the
+  channel's; lines passed over, and their notes past the most; the end
+  and a file not saved; entries and metrics past the most, the list
+  shown kept as the oldest are forgotten; each filter, alone and
+  together, and a filter changed while records came; entities typed;
+  text in any case.
+- `demo/pipes.rs`: a line read without its break, one past the most and
+  one passed over to its end; records and refused lines, and the records
+  alone saved; a full session's file; the reader stopping when the
+  studio stops listening; standard error's lines cut at a character.
+- `demo/program.rs`: the package marked, its program, and each refusal;
+  Cargo's messages of the program built and the build's end; a project
+  built or run from the shipped demo; the shipped demo's place.
 - `preview/tests.rs`: a path's stem; a font's size in words; a clip's frame at each edge of its
   frames, looped and once; the zoom that fits, at its limits, for an
   empty image and for sizes that are not numbers; the waveform's columns;

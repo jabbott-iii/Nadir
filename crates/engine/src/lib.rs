@@ -607,7 +607,10 @@
 //!   reads the studio's settings from its standard input: the module
 //!   `nadir::diagnostics`, with `App::add_diagnostic` for the game's own
 //!   checks and `App::connect_diagnostics` for a channel of a test's or a
-//!   tool's. Turn it on from a feature of the game, as `dev`.
+//!   tool's. [`App::new`] reads the assets from the folder in the
+//!   environment variable `NADIR_ASSETS`, when it is set, in place of
+//!   [`Config::assets`]: the studio points it at the project's cooked
+//!   files (ADR-0114). Turn it on from a feature of the game, as `dev`.
 
 // The README's examples are compiled as doc tests too.
 #[cfg(doctest)]

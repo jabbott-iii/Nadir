@@ -494,6 +494,14 @@ lines of `nadir_codec::diagnostics` ("The diagnostics channel" in
 `docs/subsystems/assets-and-codecs.md`). The code is
 `crates/engine/src/diagnostics.rs` and its folder.
 
+**The assets.** A demo build's `App::new` reads its assets from the
+folder in the environment variable `NADIR_ASSETS`, when it is set and not
+empty, in place of `Config::assets`, and logs that it did (M12.5,
+ADR-0114). The studio sets it to the open project's `target/cooked/`, so
+a game that finds its assets beside its program, as the sandbox does,
+runs on the project's own cooked files. A build without `diagnostics`
+never reads the variable.
+
 **Why one record a second.** A fault found in one tick is usually found
 again in the next: a `Transform` that is not a number stays so. Sending
 each fault every tick would flood the channel, and the records dropped for

@@ -31,6 +31,9 @@
 //! page lists the levels of the project's LDtk projects; the one picked
 //! opens in the main area in the level editor ([`Editor`]), its canvas
 //! beside its inspector, which asks before its edits not saved are lost.
+//! The Demo page launches the project's demo ([`Demo`]): its main area
+//! says where the demo is and holds its settings and graphs, its side
+//! panel lists the sessions, and the Log tab shows the session's records.
 
 use std::env;
 use std::fmt::Display;
@@ -50,6 +53,8 @@ use nadir_debug::{Axis, Chord, DebugInput, DebugUi, Palette, Style, TextStyle, U
 use crate::browser::{Browser, Choice, Purpose};
 use crate::catalog::AssetKind;
 use crate::cook::{Cook, Light, Status};
+use crate::demo::page::Act;
+use crate::demo::{self, Demo, Launcher};
 use crate::files::CookedFolder;
 use crate::import;
 use crate::levels::{self, Action, Editor, Loading, ProjectLevels};
@@ -143,6 +148,9 @@ pub(crate) enum Command {
     ImportFile,
     /// Stops the cook and starts it again.
     RestartCook,
+    /// Launches the project's demo, stopping the one that runs.
+    LaunchDemo,
+    StopDemo,
     /// Saves the level open in the level editor.
     SaveLevel,
     /// Takes the level editor's last edit back, or makes it again.
@@ -164,7 +172,7 @@ struct Entry {
 
 /// The palette's commands, in the order it lists them with no query.
 /// Control or Super with each key; on macOS, Command is Super.
-const COMMANDS: [Entry; 15] = [
+const COMMANDS: [Entry; 17] = [
     Entry {
         name: "Show Assets",
         command: Command::Show(Page::Assets),
@@ -204,6 +212,16 @@ const COMMANDS: [Entry; 15] = [
         name: "Restart the cook",
         command: Command::RestartCook,
         chord: Chord::command(Key::R),
+    },
+    Entry {
+        name: "Launch the demo",
+        command: Command::LaunchDemo,
+        chord: Chord::key(Key::F5),
+    },
+    Entry {
+        name: "Stop the demo",
+        command: Command::StopDemo,
+        chord: Chord::command(Key::F5),
     },
     Entry {
         name: "Save the level",
@@ -427,6 +445,8 @@ enum Pick {
     Browser(Choice),
     /// A file was imported, at this asset path.
     Imported(String),
+    /// What the Demo page asked.
+    Demo(Act),
     /// Back from the import form to the browser.
     ChooseAnother,
     /// The view closes.
@@ -467,6 +487,8 @@ pub(crate) struct Studio {
     pending: Vec<Command>,
     /// The cook of the project open.
     pub(crate) cook: Cook,
+    /// The demo of the project open, and its sessions.
+    pub(crate) demo: Demo,
     /// What the main area shows.
     pub(crate) view: View,
     /// What the user did in it this frame.
@@ -498,13 +520,14 @@ pub(crate) struct Studio {
 impl Studio {
     /// The studio drawn by `ui`, as `saved` left it, which it writes to
     /// `file` when it changes, cooking its projects with the program
-    /// `cook`, if it is given, and reading their cooked files from the
-    /// folder that `files` names.
+    /// `cook`, if it is given, finding their demos as `launcher` says, and
+    /// reading their cooked files from the folder that `files` names.
     pub(crate) fn new(
         ui: DebugUi,
         saved: Saved,
         file: Option<PathBuf>,
         cook: Option<PathBuf>,
+        launcher: Launcher,
         files: CookedFolder,
     ) -> Self {
         Self {
@@ -521,6 +544,7 @@ impl Studio {
             steady: 0.0,
             pending: Vec::with_capacity(4),
             cook: Cook::new(cook),
+            demo: Demo::new(launcher),
             view: View::Nothing,
             picked: None,
             import_from: None,
@@ -536,10 +560,10 @@ impl Studio {
         }
     }
 
-    /// Cooks the project open, taking in what the cook reported: when
-    /// another project opens, the asset server reads its cooked files, and
-    /// the preview closes; when a run of the cook ends, the preview opens
-    /// again on its output.
+    /// Cooks the project open, taking in what the cook reported, and what
+    /// its demo sent: when another project opens, the asset server reads
+    /// its cooked files, the preview closes, and the demo stops; when a run
+    /// of the cook ends, the preview opens again on its output.
     fn follow_project(&mut self, engine: &mut Engine<'_>) {
         if self.cook.follow(self.saved.project.as_deref()) {
             self.files.set(self.cook.project().map(Project::cooked));
@@ -550,6 +574,8 @@ impl Studio {
             self.level_error = None;
         }
         self.cook.poll();
+        self.demo.follow(self.cook.project().map(Project::root));
+        self.demo.poll();
         self.follow_levels(engine);
         if let View::Preview(preview) = &self.view
             && preview.run != self.cook.runs
@@ -733,6 +759,7 @@ impl Studio {
             saved,
             pending,
             cook,
+            demo,
             view,
             picked,
             top,
@@ -785,15 +812,21 @@ impl Studio {
                 open,
                 error: level_error.as_deref(),
             };
+            let side = Side {
+                page: *page,
+                project,
+                cook,
+                demo,
+            };
             frame.area("Side", rect, PANEL_PADDING, |ui| {
-                if let Some(asset) = side_panel(ui, &style, *page, project, cook, shown, &list) {
+                if let Some(asset) = side_panel(ui, &style, &side, shown, &list) {
                     *picked = Some(asset);
                 }
                 focus(ui, &style, Pane::Side, focused);
             });
         }
         let inset = match view {
-            View::Nothing => 0.0,
+            View::Nothing if *page != Page::Demo => 0.0,
             _ => PANEL_PADDING,
         };
         if std::mem::take(top) {
@@ -831,6 +864,9 @@ impl Studio {
         } else {
             frame.area("Main", layout.main, inset, |ui| {
                 let main = match view {
+                    View::Nothing if *page == Page::Demo => {
+                        demo::page::main(ui, &style, demo).map(Pick::Demo)
+                    }
                     View::Nothing => {
                         main_area(ui, &style);
                         None
@@ -855,12 +891,12 @@ impl Studio {
         }
         if let Some(rect) = layout.bottom {
             frame.area("Bottom", rect, 0.0, |ui| {
-                bottom_panel(ui, &style, tab, cook);
+                bottom_panel(ui, &style, tab, cook, demo);
                 focus(ui, &style, Pane::Bottom, focused);
             });
         }
         frame.area("Status", layout.status, 0.0, |ui| {
-            status_bar(ui, &style, project, cook.light());
+            status_bar(ui, &style, project, cook.light(), demo.light());
         });
         // After the panes they divide, so that they take the presses over
         // them.
@@ -909,6 +945,8 @@ impl Studio {
                 }
                 Command::ImportFile => self.browse_files(engine),
                 Command::RestartCook => self.cook.restart(),
+                Command::LaunchDemo => self.demo.launch(),
+                Command::StopDemo => self.demo.stop(),
                 Command::SaveLevel | Command::Undo | Command::Redo | Command::DeleteEntity => {
                     self.edit_level(command);
                 }
@@ -950,6 +988,9 @@ impl Studio {
                 self.import_to = path.rsplit_once('/').map(|(folder, _)| folder.to_string());
                 self.replace_view(View::Nothing, engine);
             }
+            Some(Pick::Demo(Act::Launch)) => self.demo.launch(),
+            Some(Pick::Demo(Act::Stop)) => self.demo.stop(),
+            Some(Pick::Demo(Act::Open(name))) => self.demo.open(name.as_deref()),
             Some(Pick::Browser(Choice::Cancel) | Pick::Close) => {
                 self.replace_view(View::Nothing, engine);
             }
@@ -1067,7 +1108,8 @@ fn here() -> PathBuf {
 /// in its report, feeds the frame's window events to the UI, draws the
 /// shell into the frame's UI list over the theme's background, carries out
 /// the commands asked for, and writes the studio's file when what it keeps
-/// changed. On a quit, it stops the cook and the preview's sound.
+/// changed. On a quit, it stops the cook, the demo and the preview's
+/// sound.
 pub(crate) fn draw(world: &World, time: &Frame) {
     let mut studio = world.resource_mut::<Studio>();
     let studio = &mut *studio;
@@ -1098,6 +1140,7 @@ pub(crate) fn draw(world: &World, time: &Frame) {
     }
     if studio.apply(&mut engine) {
         studio.cook.stop();
+        studio.demo.stop();
         studio.replace_view(View::Nothing, &mut engine);
         studio.close_level(&mut engine);
         world.resource_mut::<Quit>().request();
@@ -1285,19 +1328,32 @@ struct LevelList<'a> {
     error: Option<&'a str>,
 }
 
+/// What the side panel shows of: the page, the project, its cook and its
+/// demo.
+struct Side<'a> {
+    page: Page,
+    project: Option<&'a Path>,
+    cook: &'a Cook,
+    demo: &'a Demo,
+}
+
 /// The side panel: the page's title, the project, and what the page lists:
 /// on the Assets page, the project's assets by kind, `shown`'s row marked;
-/// on the Levels page, `list`'s levels. The asset clicked, to preview, or
-/// the level, to edit.
+/// on the Levels page, `list`'s levels; on the Demo page, the sessions. The
+/// asset clicked, to preview, the level, to edit, or the session, to show.
 fn side_panel(
     ui: &mut Ui<'_>,
     style: &Style,
-    page: Page,
-    project: Option<&Path>,
-    cook: &Cook,
+    side: &Side<'_>,
     shown: Option<(AssetKind, &str)>,
     list: &LevelList<'_>,
 ) -> Option<Pick> {
+    let Side {
+        page,
+        project,
+        cook,
+        demo,
+    } = *side;
     ui.paint_rect(ui.bounds(), theme::PANEL);
     ui.heading(page.name());
     ui.eyebrow("Project");
@@ -1306,6 +1362,9 @@ fn side_panel(
         None => mono_line(ui, style.text_muted, "none"),
     }
     ui.space(None, 0.0);
+    if page == Page::Demo {
+        return demo::page::sessions(ui, style, demo).map(Pick::Demo);
+    }
     if !matches!(page, Page::Assets | Page::Levels) {
         ui.label_colored(style.text_muted, page.empty());
         return None;
@@ -1501,13 +1560,14 @@ fn notice(ui: &mut Ui<'_>, style: &Style, text: &str) -> Option<Pick> {
     ui.button("Close").clicked.then_some(Pick::Close)
 }
 
-/// The bottom panel: its tabs, and what the tab shown holds: nothing yet in
-/// the Log, the cook's jobs in Cook, and the broken references in
-/// Problems.
-fn bottom_panel(ui: &mut Ui<'_>, style: &Style, tab: &mut usize, cook: &Cook) {
+/// The bottom panel: its tabs, and what the tab shown holds: the demo's
+/// session in the Log, the cook's jobs in Cook, and the broken references
+/// in Problems.
+fn bottom_panel(ui: &mut Ui<'_>, style: &Style, tab: &mut usize, cook: &Cook, demo: &mut Demo) {
     ui.paint_rect(ui.bounds(), theme::PANEL);
     ui.tabs(tab, &TABS);
     match *tab {
+        0 => demo::page::log_tab(ui, style, demo),
         1 if cook.status != Status::NoProject => cook_tab(ui, style, cook),
         2 if !cook.problems.is_empty() => {
             for problem in &cook.problems {
@@ -1667,7 +1727,13 @@ fn tab_line(ui: &mut Ui<'_>, color: Color, text: impl Display) {
 
 /// The status bar: the cook's and the demo's state, each by a status dot,
 /// and the project's path at its right.
-fn status_bar(ui: &mut Ui<'_>, style: &Style, project: Option<&Path>, cook: (Light, &'static str)) {
+fn status_bar(
+    ui: &mut Ui<'_>,
+    style: &Style,
+    project: Option<&Path>,
+    cook: (Light, &'static str),
+    demo: (Light, &'static str),
+) {
     let rect = ui.bounds();
     ui.paint_rect(rect, theme::BAR);
     ui.paint_rect(
@@ -1676,13 +1742,13 @@ fn status_bar(ui: &mut Ui<'_>, style: &Style, project: Option<&Path>, cook: (Lig
     );
     let y = centered(rect, ui.line_height(TextStyle::Mono));
     let mut x = rect.min.x + PANEL_PADDING;
-    let cook_color = match cook.0 {
+    let color = |light| match light {
         Light::Idle => style.text_muted,
         Light::Busy => style.busy,
         Light::Ok => style.ok,
         Light::Error => style.error,
     };
-    for (color, state) in [(cook_color, cook.1), (style.text_muted, "demo stopped")] {
+    for (color, state) in [(color(cook.0), cook.1), (color(demo.0), demo.1)] {
         let dot = Rect::from_min_size(
             Vec2::new(x, (rect.center().y - DOT * 0.5).floor()),
             Vec2::splat(DOT),
@@ -1782,7 +1848,7 @@ mod tests {
         let app = App::new(crate::config(&Saved::default()))
             .insert_resource(AssetServer::with_source(files, OnFailure::Nothing));
         ENGINE.set(Some(app));
-        Studio::new(ui, Saved::default(), file, None, folder)
+        Studio::new(ui, Saved::default(), file, None, Launcher::None, folder)
     }
 
     /// Runs `f` with the engine of the studio the test made, its loads
@@ -3225,5 +3291,136 @@ mod tests {
         assert_eq!(names, ["field.ldtk"]);
         studio.cook.stop();
         std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    /// Follows the project, polling the demo, until `done` holds, for at
+    /// most a minute.
+    fn follow_until(studio: &mut Studio, what: &str, mut done: impl FnMut(&Studio) -> bool) {
+        let start = std::time::Instant::now();
+        while !done(studio) {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "no {what}: the demo is at {}",
+                studio.demo.light().1
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            follow(studio);
+        }
+    }
+
+    #[test]
+    fn f5_launches_the_demo_and_its_records_show_in_the_log_tab() {
+        let root = project("demo");
+        let mut studio = studio(None);
+        studio.demo = Demo::new(Launcher::Program(
+            crate::demo::tests::stand_in(),
+            vec!["run".into()],
+        ));
+        studio.saved.project = Some(root.clone());
+        follow(&mut studio);
+        assert!(shows(&mut studio, "demo stopped"));
+        assert!(shows(&mut studio, "Nothing logged yet."));
+
+        frame(&mut studio, &chord(&[Key::F5]));
+        assert!(studio.demo.is_running());
+        assert!(shows(&mut studio, "demo running"));
+        follow_until(&mut studio, "records", |studio| {
+            studio.demo.live.entries().len() > 20
+        });
+        // The Log tab, the newest first: a log record and a finding.
+        let shown = texts(&mut studio);
+        let rows: Vec<&str> = shown
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .filter(|text| text.contains("stand_in"))
+            .collect();
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(" info  stand_in: tick ")),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(" warn  runtime/stand_in_check 3v1: a finding at tick ")),
+            "{rows:?}"
+        );
+        // The filters, each named before its control.
+        for name in ["Level", "Kind", "Entity", "Text"] {
+            assert!(shows(&mut studio, name), "{name}");
+        }
+        // The kind filter at the log alone.
+        studio.demo.filter.kind = 1;
+        let shown = texts(&mut studio);
+        assert!(!shown.iter().any(|(text, _)| text.contains("runtime/")));
+        assert!(
+            shown
+                .iter()
+                .any(|(text, _)| text.contains("stand_in: tick"))
+        );
+
+        // The Demo page: where the demo is, and its session.
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::Digit3]));
+        assert_eq!(studio.page, Page::Demo);
+        assert!(shows(&mut studio, "The demo runs."));
+        let name = studio.demo.live_name.clone().expect("a session's file");
+        assert!(shows(&mut studio, &format!("This run, {name}")));
+
+        // Control with F5 stops it.
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::F5]));
+        assert!(!studio.demo.is_running());
+        assert!(shows(&mut studio, "demo stopped"));
+        assert!(shows(&mut studio, "The studio stopped the demo."));
+        // Its file is listed once, as this run.
+        assert!(!shows(&mut studio, &name));
+
+        // Launched again, the first run is a saved session, which,
+        // clicked in the list, shows in the Log tab.
+        frame(&mut studio, &chord(&[Key::F5]));
+        assert!(studio.demo.is_running());
+        let second = studio.demo.live_name.clone().expect("a session's file");
+        assert_ne!(second, name);
+        assert!(shows(&mut studio, &format!("This run, {second}")));
+        assert!(!shows(&mut studio, &second));
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::F5]));
+        assert!(!click_text(&mut studio, &name, Vec2::new(2.0, 6.0)));
+        assert_eq!(
+            studio
+                .demo
+                .opened
+                .as_ref()
+                .map(|opened| opened.name.as_str()),
+            Some(name.as_str())
+        );
+        follow_until(&mut studio, "saved session", |studio| {
+            studio
+                .demo
+                .opened
+                .as_ref()
+                .is_some_and(|opened| opened.session.ended.is_some())
+        });
+        let shown = texts(&mut studio);
+        assert!(
+            shown
+                .iter()
+                .any(|(text, _)| text.ends_with(&format!(", of the saved session {name}"))),
+            "{shown:?}"
+        );
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn the_demo_page_s_launch_with_no_demo_says_why() {
+        let mut studio = studio(None);
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::Digit3]));
+        assert!(shows(
+            &mut studio,
+            "Not launched yet. Launch builds the project's demo and runs it."
+        ));
+        press(&mut studio, "Launch");
+        assert!(shows(&mut studio, "demo failed"));
+        assert!(shows(
+            &mut studio,
+            "open a project first, to launch its demo"
+        ));
     }
 }

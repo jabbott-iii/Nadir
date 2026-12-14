@@ -74,7 +74,10 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
     broken references to sprites, clips, atlases and prefabs, and
     previews each asset: an image and its clips playing, a font's glyphs,
     a sound or music played, a prefab's fields, a data file's values and
-    an LDtk project's levels.
+    an LDtk project's levels. It builds and launches the project's demo
+    build, shows its log, findings and metrics live, sends it which
+    checks to run, and saves each run as a session to reopen; this is not
+    yet run by hand on Windows and macOS (M12.5).
 - **On Windows and macOS,** everything builds and passes the tests. Windows
   draws, through OpenGL 3.3, plays sound, through WASAPI, and reads Xbox
   pads and pads that act as one, through XInput (roadmap task M8.2); on
@@ -97,8 +100,8 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   what the file holds that the engine does not know is kept (roadmap task
   M9.3).
 - **Not built yet:** gamepads on macOS (roadmap task M8.3), the Metal
-  backend (M10), and the rest of the studio: levels, the demo and tickets
-  (M12.3, M12.5 and M12.6).
+  backend (M10), and the rest of the studio: levels and tickets (M12.3
+  and M12.6).
 
 ## Build and run
 

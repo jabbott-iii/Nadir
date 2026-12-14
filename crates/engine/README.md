@@ -856,6 +856,10 @@ window after it (M7.8). The engine has no asset type for the other data files ye
 - `diagnostics`: for demo builds, which Nadir's studio runs.
   - A release build otherwise: the assets are the pack, and nothing of
     `dev` is in it but the placeholders and the allocation count.
+  - The assets are read from the folder in the environment variable
+    `NADIR_ASSETS`, when it is set and not empty, in place of
+    `Config::assets`: Nadir's studio points it at the project's cooked
+    files.
   - A texture that failed to load shows its placeholder, as with `dev`, and
     the global allocator counts allocations, for the metrics.
   - `App::run` writes, on the game's standard output, a line of JSON for
