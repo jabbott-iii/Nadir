@@ -6887,12 +6887,18 @@ by the batched sprite renderer.
   - Accept: every budget is met, or the exception is recorded with an ADR.
   - Verify: measurement notes with numbers, per OS
 
-- [ ] **M11.6 — security pass**
-  - ⏳ needs GitHub: a run of the nightly workflow on `main` at a commit
-    that has ADR-0112's fix (it runs at 03:17 UTC, or by hand): every
-    target, 20 with `cook_report`, fuzzed for 30 minutes without a
-    finding, recorded here with the run's date and its seed, the run's
-    id.
+- [x] **M11.6 — security pass**
+  - Note (2026-12-14): the clean nightly run. The scheduled run of
+    December 14, 2026 (run 49205983236, whose id is its seed,
+    `0xb74e7b804`) ran at `06b802b`, the commit with ADR-0112's fix (a
+    save's members read only in the order the writer writes them). Each
+    of its 20 jobs fuzzed one target, `cook_report` among them, for
+    30 minutes under the 4 GiB cap, and each ended `fuzz-smoke: ok`, with
+    no finding. The inputs ran from 10,842,665 (`ldtk`) to 5,621,094,899
+    (`wav`), and `ksav` ran 143,204,065. The slowest input took 29.5 ms
+    (`png`), far under the 2 s hang limit. Read from the jobs' logs on
+    GitHub. No parser, fuzz target or seed changed between `06b802b` and
+    `85b1c2b`, the last commit before this tick.
   - Note (2026-12-07, ADR-0099, the user's choices): item 29, `cargo
     fuzz`, is rejected, and coverage guidance written in-house is in the
     backlog. `.github/workflows/nightly.yml` fuzzes each target for 30
