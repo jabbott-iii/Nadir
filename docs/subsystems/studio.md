@@ -13,7 +13,9 @@ cook's report (M12.8), lists the project's assets by kind, imports files
 into them, and lists broken references (M12.9; ADR-0109, the asset list
 comes from the cook's report). It previews each asset (M12.2; ADR-0110,
 the studio reads a project's cooked files through an asset server of its
-own). The other pages come from M12.3.
+own), and edits an LDtk project's levels on its Levels page (M12.3;
+ADR-0111, the studio edits only what LDtk's definitions declare). The
+Demo and Tickets pages come from M12.5 and M12.6.
 
 ## Why the studio drives the debug UI itself
 
@@ -87,12 +89,19 @@ Control, or Super, which macOS calls Command.
 | Open project | Command+O |
 | Import a file | Command+I |
 | Restart the cook | Command+R |
+| Save the level | Command+S |
+| Undo the edit | Command+Z |
+| Redo the edit | Command+Shift+Z |
+| Delete the entity | Delete |
 | Toggle side panel | Command+B |
 | Toggle bottom panel | Command+J |
 | Quit | Command+Q |
 
 Command+Shift+P or F1 opens the palette, and closes it. While it is open,
-the other shortcuts do nothing. Showing a page shows the side panel.
+the other shortcuts do nothing. Showing a page shows the side panel. The
+level's four act only on the Levels page with a level open, and undo,
+redo and Delete not while a text field has the keyboard, which takes
+them itself.
 
 ## The project
 
@@ -317,6 +326,131 @@ be read is listed too. A field of the wrong type is left to the game's
 loading, which says what is wrong with it. A level's overrides are not
 checked.
 
+## Editing levels
+
+Built in M12.3 (ADR-0111). The Levels page's side panel lists each LDtk
+project of the last run's asset list, by its path, with its levels below
+it; a project that cannot be read says why. A click on a level opens it
+in the level editor, which takes the main area: a canvas that draws the
+level, and an inspector 330 units wide at its right, which leaves the
+canvas at least 120. Another view in the main area (the folder browser,
+the import form) hides the editor, which stays open behind it, edits and
+all.
+
+**What it reads.** The editor reads the LDtk project's file, and a level
+kept in a file of its own, from the project's `assets` folder, as the
+previews do: within nadir-codec's default limits, and a level file only
+from below the project's folder. It keeps the text of each file as it
+read it, and the level as nadir-codec's LDtk reader reads it. Through the
+studio's asset server, in its level scope, it loads each tile set's image
+from the atlas the cook packed it into, and it reads the cooked prefab
+that each entity definition spawns (`data/prefabs/<identifier in
+snake_case>.kbj`) and the prefabs it extends. It loads them again when a
+run of the cook ends, and lets them go when the level closes.
+
+**Layers.** The inspector lists the level's layers, each with a box that
+shows or hides it on the canvas (a layer LDtk hides starts hidden), its
+kind, and, for one the studio does not edit, why. A click picks the layer
+the tools act on.
+
+| Layer | What the studio edits | Tools |
+| :- | :- | :- |
+| Tiles | Its tiles, placed by hand | Paint, Erase, Fill, Pick, Pan |
+| IntGrid | Its cells' values | Paint, Erase, Fill, Pick, Pan |
+| Entities | Its entities and their fields | Select, Place, Pan |
+| A layer of tiles that LDtk's rules made, an auto-layer | Nothing: LDtk edits it | Pan |
+
+An IntGrid whose definition has rules, or that an auto-layer reads, but
+whose rules made no tiles yet, shows as editable, and the writer refuses
+its edits, saying so.
+
+**The canvas.** The level opens at the largest of the zooms 25%, 50%,
+100%, 200%, 300%, 400%, 600% and 800% that fits the canvas, centered on a
+whole pixel. The wheel steps through them, keeping the place under the
+pointer where it is; **In**, **Out** and **Fit** in the inspector do the
+same about the middle. Pan drags the view. It draws the level's
+background, its layers from the bottom up (tiles from their atlas, cut
+to each tile, flipped as LDtk flips them, at the layer's opacity; an
+IntGrid's cells washed in a color a value; entities as boxes about their
+pivots, washed and outlined in a color a definition), the level's
+outline, the grid of the layer picked once a cell is 8 units or more (if
+the studio edits its tiles or cells), the cell under the pointer, and
+the entity picked in the accent's brackets. The inspector says where the pointer is, in pixels and cells.
+
+**Tiles and cells.** Paint sets each cell the pointer crosses, with no
+gap however fast it moves, to the tile or value picked; Erase clears it.
+Fill sets the cells joined to the one pressed that hold what it holds.
+Pick takes the tile or value of the cell pressed and goes back to Paint.
+The inspector shows the tile set's image, at the largest whole zoom up
+to 4 that fits its width (or smaller, if even 1 does not), to pick a
+tile from, or a swatch for each of the IntGrid's values.
+A tile painted takes the place of every tile in its cell, unflipped and
+opaque.
+
+**Entities.** Place puts an entity of the definition picked in the
+inspector where the pointer presses: snapped to the grid, its pivot where
+LDtk snaps it, unless **Snap to the grid** is off. It gets a new iid, a
+version 4 UUID, and is picked. Select picks the entity under the pointer
+and drags it, by whole cells when snapped, by whole pixels when not;
+Delete, or **Delete the entity**, deletes the entity picked. The
+inspector shows the entity picked: its identifier, iid, place and cell,
+the prefab it spawns, then each field its definition declares (ADR-0111):
+
+- a whole number, a number, text, a file path or an enum value is edited
+  as text, applied when Enter is pressed or the field loses the keyboard;
+  text that does not read as the field's type says why and is not
+  applied;
+- a yes-or-no value is a checkbox;
+- any other kind (arrays, colors, points, entity references, tiles) shows
+  its value, edited in LDtk;
+- under each, the value the prefab gives it: the cook reads a field named
+  `Component__member` (or `Component__member__member`) as an override of
+  the prefab's component (`docs/subsystems/assets-and-codecs.md`, "LDtk
+  levels"), so the studio shows that member's value, the last of the
+  prefab's chain to give it, or the type's default; a name not of that
+  shape is marked, as the cook refuses it.
+
+An entity whose definition declares no fields says that it spawns as its
+prefab is.
+
+**A level's size.** Width and height in pixels, then **Resize** or Enter.
+The writer refuses to resize a level with an auto-layer, which LDtk
+would have to run its rules on again.
+
+**Undo and redo.** Each edit keeps the level as it was before it, for
+undo, up to the last 100 edits; redo steps back through what was undone,
+until the next edit. A stroke, from a press to its release, is one edit,
+and so is a field applied or a resize. Each edit is written once, as a
+save would write it but not to disk, before it is kept: an edit the
+writer refuses (a quote in a text value, a layer of rules) is taken back,
+and the inspector says why. On the sandbox's field (267 KB), on an Intel
+Core i7-11800H on Linux, that write takes 0.17 ms in a release build and
+0.63 ms in a debug build.
+
+**Saving.** Command+S, or **Save**, writes the level through nadir-codec's
+LDtk writer (M12.10), which replaces only the text of what was edited, so
+LDtk still opens the files: first the level's own file, if it has one,
+then the project's. Each is written to a hidden file beside it,
+`.<name>.studio-save`, which the cook leaves out, then renamed over it,
+so the cook never reads half of one; a write that fails leaves no hidden
+file. Undo and redo stay. The cook the studio runs sees the change and
+cooks the level again, and a game run with `dev` (`cargo dev`) reloads
+it (M5.8); reloading it into the demo the studio launches is M12.5's.
+
+- A save is refused when a file changed on disk since the editor read
+  it, as when LDtk saved it meanwhile: **Reload** then reads the files
+  again, which loses the edits, undo and redo.
+- When a run of the cook ends, an editor with no edits whose files
+  changed on disk reads them again; one with edits keeps them, and its
+  save is refused until it reloads.
+
+**Leaving a level.** Closing it, opening another level or another
+project, or quitting, with edits not saved, first asks, in the
+inspector: **Save and go on**, **Discard edits** or **Stay**. A save
+that is refused stays. The studio cannot ask when the window is closed
+from outside it (its close button or the system), and the edits are
+lost then.
+
 ## The theme
 
 Cargobay's theme, `cargobay-dark`, as nadir-debug's tokens
@@ -403,6 +537,14 @@ logical pixels, the panels shown and the last project.
   project's folder.
 - No sound or music of a preview plays after its view changes or the
   studio quits, and what a preview loaded is let go when it changes.
+- The level editor writes only the open level's project file and its
+  level file, each whole, through a hidden file renamed over it, and
+  never over a file that changed on disk since it read it.
+- An edit the LDtk writer refuses is never kept, so a level that was
+  edited can always be saved; undoing every edit and saving gives the
+  file's bytes back.
+- Undo holds at most 100 edits, and no edit not saved is lost without
+  being asked about, but by a window closed from outside the studio.
 
 ## Tests
 
@@ -420,7 +562,19 @@ logical pixels, the panels shown and the last project.
   Problems tab drawn from a failed run's report; an asset clicked in the
   list previewed and its row marked, until another view; a preview
   opened again when a run ends, closed when its asset leaves the list and
-  when another project opens; and, for M12.2's acceptance, every asset of
+  when another project opens; the Levels page's list, a level opened,
+  painted with the canvas's pointer, saved with Command+S, and undone
+  and redone by their shortcuts, which do nothing on another page;
+  closing with edits asking, then staying or discarding; quitting with
+  edits, saved and quitting; each wrapped line inside the inspector's
+  padding; Delete idle while the level's width field has the keyboard;
+  another level or project asking first, a level that cannot be opened
+  saying why, and a save refused for a file changed on disk; and, for
+  M12.3's acceptance, the sandbox's field, in a copy of its `assets`
+  folder cooked by the real cook, opened with its tile set's image and
+  prefabs, a tree's prefab and its want of fields shown, a cell of its
+  collision grid made solid and saved, and the real cook's next run
+  cooking it solid; and, for M12.2's acceptance, every asset of
   a copy of the sandbox's `assets` folder, cooked by the real cook,
   listed by kind and previewed with no error, each preview's pages let go
   when the next opens; then a long preview scrolled down, another shown
@@ -442,6 +596,25 @@ logical pixels, the panels shown and the last project.
   that cannot be made, cooked files that are not KBJ, and the sound and
   music stopped. The textures are read and decoded; a test has no GPU to
   make them on.
+- `levels/tests.rs`: a level opened, from its project's file or a file
+  of its own, and each that cannot be (no such level, a file missing or
+  not LDtk's, a level file outside the folder); layers of rules not
+  editable; a stroke one edit, undone and redone; tiles painted, erased,
+  filled and picked; an edit the writer refuses taken back; undo's 100;
+  typed fields; entities placed, moved (snapped and not) and deleted,
+  and placing refused; a resize, and one refused; a save changing only
+  the line of the edit, with no hidden file left, and undone and saved
+  giving the bytes back; a level of its own file saved; a file changed on
+  disk refusing the save, then reloaded; a write that fails; paths
+  relative to a file; prefabs loaded and refused; the camera's fit and
+  zoom; the pan; and a layer's offset.
+- `levels/edit/tests.rs`: the cell under a place, past a layer's
+  offset; a line of cells with no gaps; tiles painted over, erased and
+  filled; IntGrid cells; the entity under a place, about its pivot; an
+  entity's place snapped as LDtk snaps it; a drag by the nearest whole
+  cells or pixels; an entity's cell after a move, its pivot at its far
+  edges; fields edited and read by type; a field's prefab value along
+  the chain; identifiers in snake_case, as the cook's; and new iids.
 - `files.rs`: the project's files below `.project/`, the studio's
   elsewhere, none with no project open; the studio's own files from its
   pack when it has one, and a pack that cannot be read refused.

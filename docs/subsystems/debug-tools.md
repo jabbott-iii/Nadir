@@ -296,6 +296,35 @@ impl Frame<'_> {
   called, if the area comes after it, or else from the next. It keeps
   nothing for an area not drawn yet, which starts at its top anyway.
 
+### As built (M12.3): a canvas, and the width of a row
+
+The studio's level editor draws a level on a canvas of its own: a widget
+it paints itself with `Ui::hit`, which says whether the canvas is held,
+and these, which say where the pointer is and how far the wheel turned
+over it. Its inspector breaks its notes into lines itself, in the width a
+row's widgets take:
+
+```rust
+impl Ui<'_> {
+    pub fn pointer(&self) -> Vec2;
+    pub fn wheel(&self, rect: Rect) -> f32;
+    pub fn content_width(&self) -> f32;
+}
+```
+
+- `pointer` is where the pointer is now, in UI units, wherever it is on
+  the screen: a canvas dragged past its edge still follows it.
+- `wheel` is the turn of the wheel this frame, in lines, positive away
+  from the user, when the pointer is over `rect` inside the `Ui`'s bounds
+  and no window or later area is over it there; or else 0. An area whose
+  content is taller than it scrolls by the same turn, so a canvas that
+  zooms with the wheel keeps its area no taller than it is.
+- `content_width` is the width of a widget that takes a whole row: the
+  window's or area's width less its insets, and less the indent of the
+  tree nodes it is in; 0 when the insets take it all. The bounds are
+  wider by the insets, so text measured against them runs past the
+  padding.
+
 ### As built (M7.3): the stats overlay and the profiler
 
 Two windows of the engine's, in the facade's debug UI (ADR-0059). The GL

@@ -39,7 +39,10 @@
 //! sound or music, played through the mixer; a prefab's fields through
 //! reflection; a data file's values; an LDtk project's levels. It reads
 //! the project's cooked files through an asset server of its own
-//! (ADR-0110). The other pages come from M12.3.
+//! (ADR-0110). It edits an LDtk project's levels on its Levels page
+//! (M12.3; ADR-0111): tiles, IntGrid cells, entities and their fields, and
+//! a level's size, with undo and redo, saved through nadir-codec's LDtk
+//! writer. The Demo and Tickets pages come from M12.5 and M12.6.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -65,6 +68,7 @@ mod files;
 #[cfg(test)]
 mod golden;
 mod import;
+mod levels;
 mod preview;
 mod project;
 mod references;

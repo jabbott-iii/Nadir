@@ -34,6 +34,19 @@ pub(crate) const BAR: Color = Color::rgb(0x19, 0x1e, 0x20);
 /// The accent's wash, under the title strip's rule: `teal-wash`.
 pub(crate) const TEAL_WASH: Color = Color::rgba(92, 203, 203, 26);
 
+/// The colors the level editor draws an IntGrid's values in, the first for
+/// 1, and its entities in, by their definition: the theme's accent, `ok`,
+/// `busy` and `error`, then a violet and a blue, which LDtk's own colors,
+/// not read, would replace.
+pub(crate) const VALUES: [Color; 6] = [
+    Color::rgb(0x5c, 0xcb, 0xcb),
+    Color::rgb(0x3d, 0xdc, 0x97),
+    Color::rgb(0xf2, 0xc2, 0x00),
+    Color::rgb(0xff, 0x8a, 0x80),
+    Color::rgb(0xa9, 0x8b, 0xfa),
+    Color::rgb(0x6c, 0xa8, 0xff),
+];
+
 /// The fonts of the text styles, cooked from `tools/studio/assets/fonts`
 /// (`make_fonts.py`): Saira at 13 px for the body, Saira SemiBold at 12 px
 /// for labels and 11 px for eyebrows, and JetBrains Mono at 12 px.

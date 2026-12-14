@@ -803,3 +803,99 @@ fn an_image_is_drawn_from_its_texture_in_its_place_cut_to_the_area() {
         ]
     );
 }
+
+#[test]
+fn the_content_width_is_a_whole_row_s_less_the_insets_and_the_indent() {
+    let mut harness = Harness::new();
+    // The widths in the area, in its open node, and in an area narrower
+    // than its insets, each frame.
+    let draw = |harness: &mut Harness| {
+        let mut widths = Vec::new();
+        harness.frame(|frame| {
+            frame.area("Left", LEFT, 8.0, |ui| {
+                widths.push((ui.content_width(), ui.bounds().width()));
+                ui.tree_node("Node", |ui| {
+                    widths.push((ui.content_width(), ui.bounds().width()));
+                });
+            });
+            frame.area("Thin", rect(200.0, 0.0, 210.0, 300.0), 8.0, |ui| {
+                widths.push((ui.content_width(), ui.bounds().width()));
+            });
+        });
+        widths
+    };
+    assert_eq!(draw(&mut harness), [(184.0, 200.0), (0.0, 10.0)]);
+    // The node opened by a click on its row.
+    harness.click(Vec2::new(20.0, 12.0));
+    let indent = harness.ui.style().indent;
+    assert!(indent > 0.0);
+    assert_eq!(
+        draw(&mut harness),
+        [(184.0, 200.0), (184.0 - indent, 200.0), (0.0, 10.0)]
+    );
+}
+
+#[test]
+fn a_canvas_reads_the_pointer_and_the_wheel_over_it() {
+    let mut harness = Harness::new();
+    // A canvas at (20, 20) to (220, 120), its right half past `LEFT`.
+    let canvas = rect(20.0, 20.0, 220.0, 120.0);
+    // The pointer, and the wheel over the canvas, each frame.
+    let draw = |harness: &mut Harness, window: bool| {
+        let mut read = (Vec2::ZERO, 0.0);
+        harness.frame(|frame| {
+            frame.area("Left", LEFT, 0.0, |ui| {
+                read = (ui.pointer(), ui.wheel(canvas));
+            });
+            if window {
+                frame.window("W", rect(100.0, 60.0, 300.0, 200.0), |_| {});
+            }
+        });
+        read
+    };
+    // An area takes the pointer from the frame after its first.
+    draw(&mut harness, false);
+    harness.move_to(Vec2::new(50.0, 60.0));
+    harness.input.wheel(Vec2::new(0.0, 2.0));
+    assert_eq!(draw(&mut harness, false), (Vec2::new(50.0, 60.0), 2.0));
+    // Away from the user is up the screen: a turn toward them is negative.
+    harness.input.wheel(Vec2::new(0.0, -1.5));
+    assert_eq!(draw(&mut harness, false), (Vec2::new(50.0, 60.0), -1.5));
+    // Off the canvas, the pointer is still read, and the wheel is not.
+    for at in [Vec2::new(10.0, 60.0), Vec2::new(50.0, 130.0)] {
+        harness.move_to(at);
+        harness.input.wheel(Vec2::new(0.0, 2.0));
+        assert_eq!(draw(&mut harness, false), (at, 0.0));
+    }
+    // On the canvas but past the area's bounds.
+    harness.move_to(Vec2::new(210.0, 60.0));
+    harness.input.wheel(Vec2::new(0.0, 2.0));
+    assert_eq!(draw(&mut harness, false), (Vec2::new(210.0, 60.0), 0.0));
+    // Under a window, which takes the wheel.
+    draw(&mut harness, true);
+    harness.move_to(Vec2::new(150.0, 100.0));
+    harness.input.wheel(Vec2::new(0.0, 2.0));
+    assert_eq!(draw(&mut harness, true), (Vec2::new(150.0, 100.0), 0.0));
+    // No turn this frame.
+    harness.move_to(Vec2::new(50.0, 60.0));
+    assert_eq!(draw(&mut harness, true), (Vec2::new(50.0, 60.0), 0.0));
+    // Pressed, then moved on in the same frame: where it is now.
+    harness.press(Vec2::new(30.0, 30.0));
+    harness.move_to(Vec2::new(60.0, 70.0));
+    assert_eq!(draw(&mut harness, false).0, Vec2::new(60.0, 70.0));
+
+    // A canvas over a whole window: its title is past the bounds, its view.
+    let mut harness = Harness::new();
+    let read = |harness: &mut Harness| {
+        let mut turn = f32::NAN;
+        harness.show(|ui| turn = ui.wheel(WINDOW));
+        turn
+    };
+    read(&mut harness);
+    harness.move_to(Vec2::new(100.0, 5.0));
+    harness.input.wheel(Vec2::new(0.0, 2.0));
+    assert_eq!(read(&mut harness), 0.0);
+    harness.move_to(Vec2::new(100.0, 100.0));
+    harness.input.wheel(Vec2::new(0.0, 2.0));
+    assert_eq!(read(&mut harness), 2.0);
+}

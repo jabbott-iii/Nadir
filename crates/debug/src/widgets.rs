@@ -266,6 +266,31 @@ impl<'a> Ui<'a> {
         self.clip
     }
 
+    /// The width a widget of a whole row takes: the window's or the area's
+    /// less its insets, and less the indent of the tree nodes it is in. Text
+    /// the caller breaks into lines itself fits in it, where the bounds are
+    /// wider by the insets.
+    pub fn content_width(&self) -> f32 {
+        (self.width - self.indent).max(0.0)
+    }
+
+    /// Where the pointer is, in UI units, wherever it is on the screen: for
+    /// a widget the caller draws itself, such as a canvas painted where it
+    /// is dragged, which [`Ui::hit`] says is held.
+    pub fn pointer(&self) -> Vec2 {
+        self.core.pointer
+    }
+
+    /// The wheel's turn this frame, in lines, away from the user positive,
+    /// if the pointer is over `rect` inside [`Ui::bounds`], and no window
+    /// or later area is over it there; or else 0: for a widget that zooms
+    /// with the wheel. An area taller inside than out scrolls by the same
+    /// turn, so a widget that takes the wheel keeps its area's content
+    /// within the area.
+    pub fn wheel(&self, rect: Rect) -> f32 {
+        self.core.wheel_over(self.layer, self.clip, rect)
+    }
+
     /// Takes a row `height` high across the width left, or a place
     /// `width` wide in a row of [`Ui::horizontal`], and gives its rect: for
     /// what a caller draws there itself.

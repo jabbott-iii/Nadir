@@ -357,7 +357,7 @@ fn content(kind: AssetKind, asset: &Asset, cx: &mut Opening<'_>) -> Result<Conte
 }
 
 /// `path` without its extension: `sprites/gem.png` is `sprites/gem`.
-fn stem(path: &str) -> &str {
+pub(crate) fn stem(path: &str) -> &str {
     let name_from = path.rfind('/').map_or(0, |slash| slash + 1);
     match path[name_from..].rfind('.') {
         Some(dot) if dot > 0 => &path[..name_from + dot],
@@ -376,7 +376,7 @@ fn read_cooked(project: &Project, file: &str) -> Result<Vec<u8>, String> {
 
 /// The preview of the sprite `name` of the atlas file `atlas`.
 fn image(atlas: &str, name: &str, cx: &mut Opening<'_>) -> Result<Content, String> {
-    let (sprite, pages) = sprite_of(atlas, name, cx.server)?;
+    let (sprite, pages) = sprite_of(atlas, name, cx.server, Scope::Transient)?;
     Ok(Content::Image(Image {
         atlas: atlas.to_string(),
         sprite,
@@ -387,18 +387,16 @@ fn image(atlas: &str, name: &str, cx: &mut Opening<'_>) -> Result<Content, Strin
 }
 
 /// The sprite `name` of the project's atlas file `atlas`, and the pages its
-/// frames are on, loading in the transient scope.
-fn sprite_of(
+/// frames are on, loading in `scope`: the transient scope for a preview,
+/// the level scope for the level editor's tile sets.
+pub(crate) fn sprite_of(
     atlas: &str,
     name: &str,
     server: &mut AssetServer,
+    scope: Scope,
 ) -> Result<(AtlasSprite, Pages), String> {
     let handle = server
-        .load_now_in::<Atlas>(
-            &in_project(atlas),
-            Scope::Transient,
-            &mut FinalizeCtx::new(),
-        )
+        .load_now_in::<Atlas>(&in_project(atlas), scope, &mut FinalizeCtx::new())
         .map_err(|error| format!("the atlas `{atlas}` cannot be loaded: {error}"))?;
     let loaded = server
         .get(handle)
@@ -417,7 +415,7 @@ fn sprite_of(
         .into_iter()
         .map(|path| {
             path.map(|path| {
-                let texture = server.load_in(&in_project(&path), Scope::Transient);
+                let texture = server.load_in(&in_project(&path), scope);
                 (texture, path)
             })
         })
@@ -436,7 +434,7 @@ fn font(file: &str, cx: &mut Opening<'_>) -> Result<Content, String> {
         .get(handle)
         .cloned()
         .ok_or_else(|| format!("the font `{file}` is not loaded"))?;
-    let (sprite, pages) = sprite_of(font.atlas(), font.sprite(), cx.server)?;
+    let (sprite, pages) = sprite_of(font.atlas(), font.sprite(), cx.server, Scope::Transient)?;
     Ok(Content::Font(FontSample {
         font,
         sprite,
@@ -1221,7 +1219,7 @@ fn level_file(
 
 /// The text of the file at `path`, within `limits`, or why not, as words
 /// that follow its name.
-fn read_text(path: &Path, limits: Limits) -> Result<String, String> {
+pub(crate) fn read_text(path: &Path, limits: Limits) -> Result<String, String> {
     let bytes = read_bounded(path, limits.max_decoded_bytes)
         .map_err(|error| format!("cannot be read: {error}"))?;
     String::from_utf8(bytes).map_err(|_| "is not UTF-8".to_string())

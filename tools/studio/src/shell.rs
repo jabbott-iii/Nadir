@@ -27,7 +27,10 @@
 //! references, and the status bar its state. The main area shows the
 //! folder browser that opens a project or picks a file to import, the
 //! form that imports it, and the preview of the asset picked in the list
-//! ([`Preview`]), which reloads when a run of the cook ends.
+//! ([`Preview`]), which reloads when a run of the cook ends. The Levels
+//! page lists the levels of the project's LDtk projects; the one picked
+//! opens in the main area in the level editor ([`Editor`]), its canvas
+//! beside its inspector, which asks before its edits not saved are lost.
 
 use std::env;
 use std::fmt::Display;
@@ -49,6 +52,7 @@ use crate::catalog::AssetKind;
 use crate::cook::{Cook, Light, Status};
 use crate::files::CookedFolder;
 use crate::import;
+use crate::levels::{self, Action, Editor, Loading, ProjectLevels};
 use crate::preview::{Opening, Preview};
 use crate::project::{self, Project};
 use crate::report::Phase;
@@ -80,6 +84,10 @@ const DOT: f32 = 6.0;
 /// How long, in seconds, the window keeps a size before the file is
 /// written with it: a resize writes once, after it ends.
 const SETTLE: f32 = 0.5;
+/// The level editor's inspector's width, which fits the five tools of a
+/// tile layer in a row, and the least width its canvas keeps beside it.
+const INSPECTOR_WIDTH: f32 = 330.0;
+const CANVAS_MIN_WIDTH: f32 = 120.0;
 
 /// The studio's pages, each an icon of the activity bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +143,13 @@ pub(crate) enum Command {
     ImportFile,
     /// Stops the cook and starts it again.
     RestartCook,
+    /// Saves the level open in the level editor.
+    SaveLevel,
+    /// Takes the level editor's last edit back, or makes it again.
+    Undo,
+    Redo,
+    /// Deletes the entity picked in the level editor.
+    DeleteEntity,
     ToggleSidePanel,
     ToggleBottomPanel,
     Quit,
@@ -149,7 +164,7 @@ struct Entry {
 
 /// The palette's commands, in the order it lists them with no query.
 /// Control or Super with each key; on macOS, Command is Super.
-const COMMANDS: [Entry; 11] = [
+const COMMANDS: [Entry; 15] = [
     Entry {
         name: "Show Assets",
         command: Command::Show(Page::Assets),
@@ -189,6 +204,26 @@ const COMMANDS: [Entry; 11] = [
         name: "Restart the cook",
         command: Command::RestartCook,
         chord: Chord::command(Key::R),
+    },
+    Entry {
+        name: "Save the level",
+        command: Command::SaveLevel,
+        chord: Chord::command(Key::S),
+    },
+    Entry {
+        name: "Undo the edit",
+        command: Command::Undo,
+        chord: Chord::command(Key::Z),
+    },
+    Entry {
+        name: "Redo the edit",
+        command: Command::Redo,
+        chord: Chord::command_shift(Key::Z),
+    },
+    Entry {
+        name: "Delete the entity",
+        command: Command::DeleteEntity,
+        chord: Chord::key(Key::Delete),
     },
     Entry {
         name: "Toggle side panel",
@@ -354,10 +389,41 @@ impl ImportForm {
     }
 }
 
+/// What loses the level editor's edits not saved, which it asks about
+/// first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Leaving {
+    /// Opening another level: its LDtk project's file, and its iid.
+    Level(String, String),
+    /// Opening another project, at its root.
+    Project(PathBuf),
+    /// Closing the level.
+    Close,
+    Quit,
+}
+
+impl Leaving {
+    /// What the editor asks.
+    fn question(&self) -> &'static str {
+        match self {
+            Self::Level(..) => "The level has edits not saved. Save them before opening the other?",
+            Self::Project(_) => {
+                "The level has edits not saved. Save them before opening the other project?"
+            }
+            Self::Close => "The level has edits not saved. Save them before closing it?",
+            Self::Quit => "The level has edits not saved. Save them before quitting?",
+        }
+    }
+}
+
 /// What the user did in the main area's view, or in the asset list.
 enum Pick {
     /// An asset of the list, of its kind, at its path, to preview.
     Asset(AssetKind, String),
+    /// A level of the list: its LDtk project's file, and its iid.
+    Level(String, String),
+    /// What the level editor's inspector asked.
+    Editor(Action),
     Browser(Choice),
     /// A file was imported, at this asset path.
     Imported(String),
@@ -413,6 +479,20 @@ pub(crate) struct Studio {
     files: CookedFolder,
     /// The main area's view changed: the next frame shows it from its top.
     top: bool,
+    /// The level open in the level editor, which the Levels page shows in
+    /// the main area while it has no other view open.
+    pub(crate) editor: Option<Box<Editor>>,
+    /// The cook's run the editor's images and prefabs were loaded after.
+    editor_run: u64,
+    /// Why the level picked last did not open.
+    level_error: Option<String>,
+    /// What the user asked that loses the editor's edits, while the editor
+    /// asks about them.
+    leaving: Option<Leaving>,
+    /// The levels of the project's LDtk projects, which the Levels page
+    /// lists, and the cook's run they were read after.
+    pub(crate) levels: Vec<ProjectLevels>,
+    levels_run: Option<u64>,
 }
 
 impl Studio {
@@ -447,6 +527,12 @@ impl Studio {
             import_to: None,
             files,
             top: false,
+            editor: None,
+            editor_run: 0,
+            level_error: None,
+            leaving: None,
+            levels: Vec::new(),
+            levels_run: None,
         }
     }
 
@@ -458,8 +544,13 @@ impl Studio {
         if self.cook.follow(self.saved.project.as_deref()) {
             self.files.set(self.cook.project().map(Project::cooked));
             self.replace_view(View::Nothing, engine);
+            self.close_level(engine);
+            self.levels.clear();
+            self.levels_run = None;
+            self.level_error = None;
         }
         self.cook.poll();
+        self.follow_levels(engine);
         if let View::Preview(preview) = &self.view
             && preview.run != self.cook.runs
         {
@@ -469,6 +560,117 @@ impl Studio {
             let top = self.top;
             self.open_preview(kind, &path, engine);
             self.top = top;
+        }
+    }
+
+    /// Takes in a run of the cook that ended for the Levels page: lists
+    /// the levels again, while the page is shown, and loads the editor's
+    /// images and prefabs from the run's files. A level whose files
+    /// changed on disk is read again, or, with edits not saved, the editor
+    /// offers to.
+    fn follow_levels(&mut self, engine: &mut Engine<'_>) {
+        let Some(project) = self.cook.project() else {
+            return;
+        };
+        if self.page == Page::Levels && self.levels_run != Some(self.cook.runs) {
+            self.levels = levels::list(&project.assets(), &self.cook.catalog);
+            self.levels_run = Some(self.cook.runs);
+        }
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if self.editor_run == self.cook.runs {
+            return;
+        }
+        self.editor_run = self.cook.runs;
+        if editor.changed_on_disk() {
+            if editor.is_dirty() {
+                editor.stale = true;
+                editor.message = Some(levels::Message {
+                    text: "Its file changed on disk: save is refused until it is reloaded, which \
+                           loses the edits."
+                        .to_string(),
+                    error: true,
+                });
+            } else {
+                // The editor says why, if it cannot be.
+                let _ = editor.reload();
+            }
+        }
+        let cooked = project.cooked();
+        editor.load(&mut Loading {
+            catalog: &self.cook.catalog,
+            server: engine.server,
+            cooked: &cooked,
+        });
+    }
+
+    /// Opens the level `iid` of the LDtk project `path` in the level
+    /// editor, closing the one open; or says why it cannot be.
+    fn open_level(&mut self, path: &str, iid: &str, engine: &mut Engine<'_>) {
+        self.close_level(engine);
+        let Some(project) = self.cook.project() else {
+            return;
+        };
+        match Editor::open(&project.assets(), path, iid) {
+            Ok(mut editor) => {
+                let cooked = project.cooked();
+                editor.load(&mut Loading {
+                    catalog: &self.cook.catalog,
+                    server: engine.server,
+                    cooked: &cooked,
+                });
+                self.editor = Some(Box::new(editor));
+                self.editor_run = self.cook.runs;
+                self.level_error = None;
+                info!("studio: opened the level `{iid}` of `{path}`");
+            }
+            Err(why) => self.level_error = Some(format!("The level cannot be opened: {why}")),
+        }
+        self.replace_view(View::Nothing, engine);
+    }
+
+    /// Closes the level editor, losing its edits not saved, and lets go of
+    /// what it loaded.
+    fn close_level(&mut self, engine: &mut Engine<'_>) {
+        self.leaving = None;
+        if self.editor.take().is_some() {
+            engine.server.unload_scope(Scope::Level);
+        }
+    }
+
+    /// Does what the user asked that loses the editor's edits; whether it
+    /// was to quit.
+    fn leave(&mut self, leaving: Leaving, engine: &mut Engine<'_>) -> bool {
+        self.leaving = None;
+        match leaving {
+            Leaving::Level(path, iid) => self.open_level(&path, &iid, engine),
+            Leaving::Project(root) => {
+                self.close_level(engine);
+                self.saved.project = Some(root);
+                self.page = Page::Assets;
+                self.replace_view(View::Nothing, engine);
+            }
+            Leaving::Close => self.close_level(engine),
+            Leaving::Quit => return true,
+        }
+        false
+    }
+
+    /// Does what the user asked that loses the editor's edits, or, if it
+    /// has edits not saved, asks about them first on the Levels page;
+    /// whether it was to quit.
+    fn leave_or_ask(&mut self, leaving: Leaving, engine: &mut Engine<'_>) -> bool {
+        if self.editor.as_ref().is_some_and(|editor| editor.is_dirty()) {
+            self.leaving = Some(leaving);
+            self.page = Page::Levels;
+            self.saved.side_panel = true;
+            if !matches!(self.view, View::Nothing | View::Preview(_)) {
+                self.replace_view(View::Nothing, engine);
+            }
+            false
+        } else {
+            self.leave(leaving, engine)
         }
     }
 
@@ -534,9 +736,16 @@ impl Studio {
             view,
             picked,
             top,
+            editor,
+            leaving,
+            levels,
+            level_error,
             ..
         } = self;
         let style = *ui.style();
+        // A text field with the keyboard takes Delete, and the edits'
+        // shortcuts are not its.
+        let typing = ui.wants_keyboard();
         let mut frame = ui.frame(input, size, size);
         let layout = layout(frame.screen(), saved, *sizes);
         if PALETTE.iter().any(|&chord| frame.chord(chord)) {
@@ -547,7 +756,11 @@ impl Studio {
             }
         } else if !palette.is_open() {
             for entry in &COMMANDS {
-                if frame.chord(entry.chord) {
+                let editing = matches!(
+                    entry.command,
+                    Command::Undo | Command::Redo | Command::DeleteEntity
+                );
+                if frame.chord(entry.chord) && !(editing && typing) {
                     pending.push(entry.command);
                 }
             }
@@ -564,8 +777,16 @@ impl Studio {
                 View::Preview(preview) => Some((preview.kind, preview.path.as_str())),
                 _ => None,
             };
+            let open = editor
+                .as_deref()
+                .map(|editor| (editor.path.as_str(), editor.iid.as_str()));
+            let list = LevelList {
+                levels,
+                open,
+                error: level_error.as_deref(),
+            };
             frame.area("Side", rect, PANEL_PADDING, |ui| {
-                if let Some(asset) = side_panel(ui, &style, *page, project, cook, shown) {
+                if let Some(asset) = side_panel(ui, &style, *page, project, cook, shown, &list) {
                     *picked = Some(asset);
                 }
                 focus(ui, &style, Pane::Side, focused);
@@ -578,29 +799,60 @@ impl Studio {
         if std::mem::take(top) {
             frame.scroll_area_to_top("Main");
         }
-        frame.area("Main", layout.main, inset, |ui| {
-            let main = match view {
-                View::Nothing => {
-                    main_area(ui, &style);
-                    None
-                }
-                View::Browse(browser) => browser.show(ui, &style).map(Pick::Browser),
-                View::Import(form) => {
-                    let assets = cook.project().map(Project::assets);
-                    import_form(ui, &style, form, assets.as_deref())
-                }
-                View::Notice(text) => notice(ui, &style, text),
-                View::Preview(preview) => {
-                    preview.show(ui, &style, engine.server, engine.audio, engine.dt);
-                    None
-                }
-            };
-            // A pick in the list keeps its place over the main area's.
-            if picked.is_none() {
-                *picked = main;
+        let editing = match editor {
+            Some(editor)
+                if *page == Page::Levels && matches!(view, View::Nothing | View::Preview(_)) =>
+            {
+                Some(editor)
             }
-            focus(ui, &style, Pane::Main, focused);
-        });
+            _ => None,
+        };
+        if let Some(editor) = editing {
+            let main = layout.main;
+            let width = INSPECTOR_WIDTH.min((main.width() - CANVAS_MIN_WIDTH).max(0.0));
+            let split = (main.max.x - width).floor();
+            let canvas = Rect::new(main.min, Vec2::new(split, main.max.y));
+            let inspector = Rect::new(Vec2::new(split, main.min.y), main.max);
+            frame.area("Canvas", canvas, 0.0, |ui| {
+                if levels::canvas::show(editor, ui, &style) {
+                    *focused = Pane::Main;
+                }
+            });
+            let question = leaving.as_ref().map(Leaving::question);
+            frame.area("Inspector", inspector, PANEL_PADDING, |ui| {
+                if let Some(action) = levels::inspector::show(editor, ui, &style, question) {
+                    *picked = Some(Pick::Editor(action));
+                }
+                let left = ui.bounds().min.x - PANEL_PADDING;
+                let (top, bottom) = (inspector.min.y, inspector.max.y - 1.0);
+                ui.paint_line(Vec2::new(left, top), Vec2::new(left, bottom), style.line);
+                focus(ui, &style, Pane::Main, focused);
+            });
+        } else {
+            frame.area("Main", layout.main, inset, |ui| {
+                let main = match view {
+                    View::Nothing => {
+                        main_area(ui, &style);
+                        None
+                    }
+                    View::Browse(browser) => browser.show(ui, &style).map(Pick::Browser),
+                    View::Import(form) => {
+                        let assets = cook.project().map(Project::assets);
+                        import_form(ui, &style, form, assets.as_deref())
+                    }
+                    View::Notice(text) => notice(ui, &style, text),
+                    View::Preview(preview) => {
+                        preview.show(ui, &style, engine.server, engine.audio, engine.dt);
+                        None
+                    }
+                };
+                // A pick in the list keeps its place over the main area's.
+                if picked.is_none() {
+                    *picked = main;
+                }
+                focus(ui, &style, Pane::Main, focused);
+            });
+        }
         if let Some(rect) = layout.bottom {
             frame.area("Bottom", rect, 0.0, |ui| {
                 bottom_panel(ui, &style, tab, cook);
@@ -657,11 +909,14 @@ impl Studio {
                 }
                 Command::ImportFile => self.browse_files(engine),
                 Command::RestartCook => self.cook.restart(),
+                Command::SaveLevel | Command::Undo | Command::Redo | Command::DeleteEntity => {
+                    self.edit_level(command);
+                }
                 Command::ToggleSidePanel => self.saved.side_panel = !self.saved.side_panel,
                 Command::ToggleBottomPanel => {
                     self.saved.bottom_panel = !self.saved.bottom_panel;
                 }
-                Command::Quit => quit = true,
+                Command::Quit => quit |= self.leave_or_ask(Leaving::Quit, engine),
             }
         }
         // The buffer is kept, so that a frame allocates none.
@@ -670,10 +925,19 @@ impl Studio {
         match self.picked.take() {
             None => {}
             Some(Pick::Asset(kind, path)) => self.open_preview(kind, &path, engine),
+            Some(Pick::Level(path, iid)) => {
+                let open = self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.path == path && editor.iid == iid);
+                if !open {
+                    quit |= self.leave_or_ask(Leaving::Level(path, iid), engine);
+                }
+            }
+            Some(Pick::Editor(action)) => quit |= self.answer(action, engine),
             Some(Pick::Browser(Choice::Project(root))) => {
-                self.saved.project = Some(root);
-                self.page = Page::Assets;
                 self.replace_view(View::Nothing, engine);
+                quit |= self.leave_or_ask(Leaving::Project(root), engine);
             }
             Some(Pick::Browser(Choice::File(source))) => {
                 self.import_from = source.parent().map(Path::to_path_buf);
@@ -691,6 +955,58 @@ impl Studio {
             }
         }
         quit
+    }
+
+    /// Carries out a command of the level editor's, on the Levels page
+    /// while it shows the editor.
+    fn edit_level(&mut self, command: Command) {
+        let shown = matches!(self.view, View::Nothing | View::Preview(_));
+        let Some(editor) = self
+            .editor
+            .as_mut()
+            .filter(|_| self.page == Page::Levels && shown)
+        else {
+            return;
+        };
+        match command {
+            Command::SaveLevel => {
+                // The editor says why, if it was not saved.
+                let _ = editor.save();
+            }
+            Command::Undo => editor.undo(),
+            Command::Redo => editor.redo(),
+            Command::DeleteEntity => editor.delete_selected(),
+            _ => {}
+        }
+    }
+
+    /// Carries out what the inspector asked; whether it was to quit.
+    fn answer(&mut self, action: Action, engine: &mut Engine<'_>) -> bool {
+        match action {
+            Action::Close => self.leave_or_ask(Leaving::Close, engine),
+            Action::Stay => {
+                self.leaving = None;
+                false
+            }
+            Action::Discard => match self.leaving.take() {
+                Some(leaving) => self.leave(leaving, engine),
+                None => false,
+            },
+            Action::SaveAndGo => {
+                let saved = self
+                    .editor
+                    .as_mut()
+                    .is_some_and(|editor| editor.save().is_ok());
+                match self.leaving.take() {
+                    Some(leaving) if saved => self.leave(leaving, engine),
+                    // Not saved: the editor says why, and asks again.
+                    leaving => {
+                        self.leaving = leaving;
+                        false
+                    }
+                }
+            }
+        }
     }
 
     /// Opens the folder browser to pick a file to import: where the last
@@ -783,6 +1099,7 @@ pub(crate) fn draw(world: &World, time: &Frame) {
     if studio.apply(&mut engine) {
         studio.cook.stop();
         studio.replace_view(View::Nothing, &mut engine);
+        studio.close_level(&mut engine);
         world.resource_mut::<Quit>().request();
     }
     studio.persist();
@@ -960,9 +1277,18 @@ fn icon(ui: &mut Ui<'_>, page: Page, at: Vec2, color: Color) {
     }
 }
 
+/// What the Levels page lists: the levels, the one open in the editor, by
+/// its project's file and its iid, and why the last picked did not open.
+struct LevelList<'a> {
+    levels: &'a [ProjectLevels],
+    open: Option<(&'a str, &'a str)>,
+    error: Option<&'a str>,
+}
+
 /// The side panel: the page's title, the project, and what the page lists:
 /// on the Assets page, the project's assets by kind, `shown`'s row marked;
-/// the asset clicked, to preview.
+/// on the Levels page, `list`'s levels. The asset clicked, to preview, or
+/// the level, to edit.
 fn side_panel(
     ui: &mut Ui<'_>,
     style: &Style,
@@ -970,6 +1296,7 @@ fn side_panel(
     project: Option<&Path>,
     cook: &Cook,
     shown: Option<(AssetKind, &str)>,
+    list: &LevelList<'_>,
 ) -> Option<Pick> {
     ui.paint_rect(ui.bounds(), theme::PANEL);
     ui.heading(page.name());
@@ -979,7 +1306,7 @@ fn side_panel(
         None => mono_line(ui, style.text_muted, "none"),
     }
     ui.space(None, 0.0);
-    if page != Page::Assets {
+    if !matches!(page, Page::Assets | Page::Levels) {
         ui.label_colored(style.text_muted, page.empty());
         return None;
     }
@@ -994,6 +1321,9 @@ fn side_panel(
         };
         ui.label_colored(style.text_muted, empty);
         return None;
+    }
+    if page == Page::Levels {
+        return level_list(ui, style, list);
     }
     let mut picked = None;
     for (kind, assets) in cook.catalog.groups() {
@@ -1024,6 +1354,55 @@ fn side_panel(
                 if let Some(reason) = &asset.reason {
                     ui.tooltip(reason);
                 }
+            }
+        });
+    }
+    picked
+}
+
+/// The Levels page's list: each LDtk project's levels, the one open
+/// marked; the level clicked.
+fn level_list(ui: &mut Ui<'_>, style: &Style, list: &LevelList<'_>) -> Option<Pick> {
+    if let Some(error) = list.error {
+        levels::inspector::wrapped(ui, style.error, error);
+    }
+    if list.levels.is_empty() {
+        ui.label_colored(style.text_muted, "No LDtk projects in the assets.");
+        return None;
+    }
+    let mut picked = None;
+    for (project, each) in list.levels.iter().enumerate() {
+        ui.eyebrow(format_args!("Project {}", project + 1));
+        mono_line(ui, style.text_secondary, &each.path);
+        let entries = match &each.levels {
+            Ok(entries) => entries,
+            Err(why) => {
+                levels::inspector::wrapped(ui, style.error, why);
+                continue;
+            }
+        };
+        ui.with_id(project, |ui| {
+            for (index, level) in entries.iter().enumerate() {
+                let row = ui.space(None, ui.row_height());
+                if !row.intersects(ui.bounds()) {
+                    continue;
+                }
+                let hit = ui.hit(format_args!("##level {index}"), row);
+                if hit.clicked {
+                    picked = Some(Pick::Level(each.path.clone(), level.iid.clone()));
+                }
+                if list.open == Some((each.path.as_str(), level.iid.as_str())) {
+                    ui.paint_rect(row, style.row_selected);
+                } else if hit.hovered {
+                    ui.paint_rect(row, style.row_hover);
+                }
+                let y = centered(row, ui.line_height(TextStyle::Body));
+                ui.paint_text(
+                    Vec2::new(row.min.x + style.indent, y),
+                    TextStyle::Body,
+                    style.text,
+                    &level.name,
+                );
             }
         });
     }
@@ -1352,10 +1731,12 @@ fn focus(ui: &mut Ui<'_>, style: &Style, pane: Pane, focused: &mut Pane) {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::collections::BTreeMap;
     use std::num::NonZeroU32;
 
     use nadir::assets::OnFailure;
     use nadir::render::UiDraw;
+    use nadir_codec::Limits;
     use nadir_core::GenIndex;
     use nadir_debug::TextMetrics;
 
@@ -2041,11 +2422,17 @@ mod tests {
     /// The studio on the project at `root`, whose cook's last run is
     /// [`FAILED_RUN`], as its report says while the cook still runs.
     fn after_failed_run(root: &Path) -> Studio {
+        after_run(root, FAILED_RUN)
+    }
+
+    /// A studio on the project at `root`, after a run of its cook that
+    /// reported `report`.
+    fn after_run(root: &Path, report: &str) -> Studio {
         let mut studio = studio(None);
         studio.saved.project = Some(root.to_path_buf());
         follow(&mut studio);
         let (sender, receiver) = std::sync::mpsc::sync_channel(64);
-        crate::cook::read_report(std::io::Cursor::new(FAILED_RUN), &sender);
+        crate::cook::read_report(std::io::Cursor::new(report), &sender);
         drop(sender);
         for event in receiver {
             if !matches!(event, crate::report::Event::Ended(_)) {
@@ -2389,6 +2776,453 @@ mod tests {
         assert_eq!(voices(&mut mixer, 10), 1);
         pick(&mut studio, AssetKind::Sound, "audio/sfx/step.wav");
         assert_eq!(voices(&mut mixer, 100), 0);
+        studio.cook.stop();
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    /// nadir-codec's fixture of the LDtk writer: the level Cave, 64 × 48,
+    /// of the layers Entities, Walls (an IntGrid of 4 × 3), Ground and
+    /// Decor.
+    const CAVE_FILE: &str = include_str!("../../../crates/codec/tests/ldtk/writer.ldtk");
+    const CAVE: &str = "8e1b2c30-0190-11ef-0af0-000000064af0";
+    const HERO: &str = "8e1b2c30-0191-11ef-0af7-000000064ef7";
+
+    /// A run of the cook that cooked the LDtk project `levels/cave.ldtk`.
+    const LEVELS_RUN: &str = concat!(
+        r#"{"type":"report","version":1,"cook":"nadir-cook 0.5.0"}"#,
+        "\n",
+        r#"{"type":"start","run":"cook"}"#,
+        "\n",
+        r#"{"type":"job","name":"ldtk/levels/cave","kind":"levels","state":"fresh","inputs":[{"path":"levels/cave.ldtk","role":"project"}]}"#,
+        "\n",
+        r#"{"type":"end","ok":true}"#,
+        "\n",
+    );
+
+    /// A project of the writer's fixture at `levels/cave.ldtk`, after a run
+    /// of its cook, on the Levels page.
+    fn cave_project(name: &str) -> (PathBuf, Studio) {
+        let root = project(name);
+        std::fs::create_dir_all(root.join("assets/levels")).expect("a folder");
+        std::fs::write(root.join("assets/levels/cave.ldtk"), CAVE_FILE).expect("the file");
+        let mut studio = after_run(&root, LEVELS_RUN);
+        studio.page = Page::Levels;
+        follow(&mut studio);
+        (root, studio)
+    }
+
+    /// Where the level editor's canvas is.
+    fn canvas_rect(studio: &Studio) -> Rect {
+        let main = layout(SCREEN.as_vec2(), &studio.saved, studio.sizes).main;
+        let width = INSPECTOR_WIDTH.min((main.width() - CANVAS_MIN_WIDTH).max(0.0));
+        Rect::new(
+            main.min,
+            Vec2::new((main.max.x - width).floor(), main.max.y),
+        )
+    }
+
+    fn editor(studio: &Studio) -> &Editor {
+        studio.editor.as_deref().expect("a level open")
+    }
+
+    fn editor_mut(studio: &mut Studio) -> &mut Editor {
+        studio.editor.as_deref_mut().expect("a level open")
+    }
+
+    /// Clicks the text `text`'s place, offset by `by`; then whether the
+    /// frame asked to quit.
+    fn click_text(studio: &mut Studio, text: &str, by: Vec2) -> bool {
+        let texts = texts(studio);
+        let (_, at) = texts
+            .iter()
+            .find(|(shown, _)| shown.eq_ignore_ascii_case(text))
+            .unwrap_or_else(|| panic!("no `{text}` is shown, but {texts:?}"));
+        frame(studio, &click(*at + by))
+    }
+
+    #[test]
+    fn a_level_picked_on_the_levels_page_is_edited_and_saved() {
+        let (root, mut studio) = cave_project("levels-page");
+        assert_eq!(
+            studio.levels,
+            [ProjectLevels {
+                path: "levels/cave.ldtk".to_string(),
+                levels: Ok(vec![levels::LevelEntry {
+                    name: "Cave".to_string(),
+                    iid: CAVE.to_string(),
+                }]),
+            }]
+        );
+        assert!(shows(&mut studio, "levels/cave.ldtk"));
+        press(&mut studio, "Cave");
+        assert_eq!(editor(&studio).iid, CAVE);
+        assert_eq!(
+            selected_rows(&mut studio).len(),
+            3,
+            "its row, its top layer's, and the entity to place"
+        );
+        // The canvas takes the pointer from the frame after its first.
+        frame(&mut studio, &[]);
+        press(&mut studio, "Walls");
+        assert_eq!(
+            (editor(&studio).layer, editor(&studio).tool),
+            (1, levels::Tool::Paint)
+        );
+        let canvas = canvas_rect(&studio);
+        let at = editor(&studio)
+            .camera
+            .to_screen(canvas, Vec2::new(24.0, 24.0));
+        frame(&mut studio, &click(at));
+        // The release ends the stroke a frame later.
+        assert_eq!(editor(&studio).history(), (0, 0));
+        frame(&mut studio, &[]);
+        assert_eq!(editor(&studio).history(), (1, 0));
+        assert_eq!(
+            editor(&studio).layers()[1].int_grid,
+            [1, 1, 1, 1, 1, 1, 2, 1, 1, 0, 0, 1]
+        );
+        assert!(shows(&mut studio, "Edits not saved · 1 to undo, 0 to redo"));
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::S]));
+        assert!(shows(&mut studio, "Saved: the cook cooks the level again."));
+        assert!(shows(&mut studio, "Saved · 1 to undo, 0 to redo"));
+        let file = std::fs::read_to_string(root.join("assets/levels/cave.ldtk")).expect("saved");
+        assert!(file.contains("\"intGridCsv\": [1,1,1,1,1,1,2,1,1,0,0,1]"));
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::Z]));
+        assert_eq!(editor(&studio).history(), (0, 1));
+        frame(
+            &mut studio,
+            &chord(&[Key::LeftControl, Key::LeftShift, Key::Z]),
+        );
+        assert_eq!(editor(&studio).history(), (1, 0));
+        // On another page, the shortcuts leave the level alone.
+        studio.page = Page::Assets;
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::Z]));
+        assert_eq!(editor(&studio).history(), (1, 0));
+        studio.page = Page::Levels;
+
+        // Closing with edits not saved asks first.
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::Z]));
+        press(&mut studio, "Close");
+        assert_eq!(studio.leaving, Some(Leaving::Close));
+        // Its question, in as many lines as the inspector's width takes,
+        // each inside its padding, in the tests' font of characters 6 wide.
+        let asked: Vec<(String, Vec2)> = texts(&mut studio)
+            .into_iter()
+            .skip_while(|(text, _)| !text.starts_with("The level has edits not saved."))
+            .take_while(|(text, _)| text != "SAVE AND GO ON")
+            .collect();
+        let right = layout(SCREEN.as_vec2(), &studio.saved, studio.sizes)
+            .main
+            .max
+            .x;
+        for (text, at) in &asked {
+            let end = at.x + 6.0 * text.chars().count() as f32;
+            assert!(end <= right - PANEL_PADDING, "`{text}` ends at {end}");
+        }
+        let asked: Vec<String> = asked.into_iter().map(|(text, _)| text).collect();
+        assert_eq!(
+            asked.join(" "),
+            "The level has edits not saved. Save them before closing it?"
+        );
+        press(&mut studio, "Stay");
+        assert_eq!(studio.leaving, None);
+        assert!(studio.editor.is_some());
+        press(&mut studio, "Close");
+        press(&mut studio, "Discard edits");
+        assert!(studio.editor.is_none());
+        assert_eq!(
+            std::fs::read_to_string(root.join("assets/levels/cave.ldtk")).expect("kept"),
+            file
+        );
+
+        // Quitting with edits not saved asks too; saving, it quits.
+        press(&mut studio, "Cave");
+        frame(&mut studio, &[]);
+        press(&mut studio, "Walls");
+        let below = editor(&studio)
+            .camera
+            .to_screen(canvas, Vec2::new(24.0, 40.0));
+        frame(&mut studio, &click(below));
+        frame(&mut studio, &[]);
+        assert!(!frame(&mut studio, &chord(&[Key::LeftControl, Key::Q])));
+        assert_eq!(studio.leaving, Some(Leaving::Quit));
+        assert!(click_text(
+            &mut studio,
+            "Save and go on",
+            Vec2::new(2.0, 6.0)
+        ));
+        let file = std::fs::read_to_string(root.join("assets/levels/cave.ldtk")).expect("saved");
+        assert!(file.contains("\"intGridCsv\": [1,1,1,1,1,1,2,1,1,1,0,1]"));
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn delete_deletes_the_entity_picked_unless_a_field_has_the_keyboard() {
+        let (root, mut studio) = cave_project("levels-delete");
+        studio.picked = Some(Pick::Level(
+            "levels/cave.ldtk".to_string(),
+            CAVE.to_string(),
+        ));
+        frame(&mut studio, &[]);
+        editor_mut(&mut studio).select(Some(HERO.to_string()));
+        // The inspector scrolled to its end, once it was drawn and
+        // measured: the level's size.
+        frame(&mut studio, &[]);
+        let main = layout(SCREEN.as_vec2(), &studio.saved, studio.sizes).main;
+        frame(
+            &mut studio,
+            &[
+                UiEvent::PointerMoved(Vec2::new(main.max.x - 20.0, main.center().y)),
+                UiEvent::Wheel(Vec2::new(0.0, -100.0)),
+            ],
+        );
+        assert_eq!(editor(&studio).selected.as_deref(), Some(HERO));
+        // The level's width field: its control left of its label.
+        click_text(&mut studio, "Width", Vec2::new(-10.0, 6.0));
+        frame(&mut studio, &[UiEvent::Text('9')]);
+        assert_eq!(editor(&studio).size[0], "649");
+        frame(&mut studio, &chord(&[Key::Delete]));
+        assert!(editor(&studio).selected_entity().is_some());
+        frame(&mut studio, &chord(&[Key::Escape]));
+        frame(&mut studio, &chord(&[Key::Delete]));
+        assert_eq!(editor(&studio).selected_entity(), None);
+        assert!(
+            editor(&studio).layers()[0]
+                .entities
+                .iter()
+                .all(|entity| entity.iid != HERO)
+        );
+        std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn another_level_or_project_asks_before_edits_are_lost() {
+        let (root, mut studio) = cave_project("levels-leave");
+        let other = project("levels-leave-other");
+        studio.picked = Some(Pick::Level(
+            "levels/cave.ldtk".to_string(),
+            CAVE.to_string(),
+        ));
+        frame(&mut studio, &[]);
+        editor_mut(&mut studio).pick_layer(1);
+        editor_mut(&mut studio).follow_pointer(true, Vec2::new(24.0, 24.0), Vec2::ZERO);
+        editor_mut(&mut studio).follow_pointer(false, Vec2::new(24.0, 24.0), Vec2::ZERO);
+        // The same level again is no change.
+        studio.picked = Some(Pick::Level(
+            "levels/cave.ldtk".to_string(),
+            CAVE.to_string(),
+        ));
+        frame(&mut studio, &[]);
+        assert_eq!(studio.leaving, None);
+        // A level that cannot be opened, once asked about, says why.
+        studio.picked = Some(Pick::Level(
+            "levels/cave.ldtk".to_string(),
+            "gone".to_string(),
+        ));
+        frame(&mut studio, &[]);
+        assert_eq!(
+            studio.leaving,
+            Some(Leaving::Level(
+                "levels/cave.ldtk".to_string(),
+                "gone".to_string()
+            ))
+        );
+        studio.picked = Some(Pick::Editor(Action::Discard));
+        frame(&mut studio, &[]);
+        assert!(studio.editor.is_none());
+        assert_eq!(
+            studio.level_error.as_deref(),
+            Some("The level cannot be opened: `levels/cave.ldtk` has no level `gone` now")
+        );
+        // Another project.
+        studio.picked = Some(Pick::Level(
+            "levels/cave.ldtk".to_string(),
+            CAVE.to_string(),
+        ));
+        frame(&mut studio, &[]);
+        editor_mut(&mut studio).pick_layer(1);
+        editor_mut(&mut studio).follow_pointer(true, Vec2::new(24.0, 24.0), Vec2::ZERO);
+        editor_mut(&mut studio).follow_pointer(false, Vec2::new(24.0, 24.0), Vec2::ZERO);
+        studio.page = Page::Assets;
+        studio.picked = Some(Pick::Browser(Choice::Project(other.clone())));
+        frame(&mut studio, &[]);
+        assert_eq!(studio.leaving, Some(Leaving::Project(other.clone())));
+        assert_eq!(studio.page, Page::Levels);
+        assert_eq!(studio.saved.project.as_deref(), Some(root.as_path()));
+        // Not saved: the file changed on disk. It asks still.
+        std::fs::write(
+            root.join("assets/levels/cave.ldtk"),
+            format!("{CAVE_FILE}\n"),
+        )
+        .expect("changed");
+        studio.picked = Some(Pick::Editor(Action::SaveAndGo));
+        frame(&mut studio, &[]);
+        assert_eq!(studio.leaving, Some(Leaving::Project(other.clone())));
+        assert!(editor(&studio).stale);
+        assert!(shows(&mut studio, "RELOAD"));
+        studio.picked = Some(Pick::Editor(Action::Discard));
+        frame(&mut studio, &[]);
+        assert!(studio.editor.is_none());
+        assert_eq!(studio.saved.project.as_deref(), Some(other.as_path()));
+        assert_eq!(studio.page, Page::Assets);
+        for folder in [root, other] {
+            std::fs::remove_dir_all(&folder).expect("removed");
+        }
+    }
+
+    #[test]
+    fn the_sandbox_s_field_is_edited_saved_and_cooked_again() {
+        let program = crate::cook::program();
+        assert!(
+            program.is_file(),
+            "`{}` is not built: run `cargo xtask cook`",
+            program.display()
+        );
+        let root = project("sandbox-field");
+        std::fs::remove_dir_all(root.join("assets")).expect("removed");
+        copy_folder(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets")),
+            &root.join("assets"),
+        );
+        let mut studio = studio(None);
+        studio.cook = Cook::new(Some(program));
+        studio.saved.project = Some(root.clone());
+        studio.page = Page::Levels;
+        let wait_for = |studio: &mut Studio, what: &str, done: &dyn Fn(&Studio) -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
+            follow(studio);
+            while !done(studio) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "waited two minutes for {what}: {:?}",
+                    studio.cook.report.phase
+                );
+                std::thread::sleep(Duration::from_millis(20));
+                follow(studio);
+            }
+        };
+        wait_for(&mut studio, "the cook", &|studio| studio.cook.runs >= 1);
+        let [field] = &studio.levels[..] else {
+            panic!("not one LDtk project: {:?}", studio.levels);
+        };
+        assert_eq!(field.path, "levels/field.ldtk");
+        let entries = field.levels.as_ref().expect("its levels");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "Field");
+        press(&mut studio, "Field");
+        for (text, _) in &texts(&mut studio) {
+            assert!(!text.contains("cannot"), "{text}");
+        }
+        let opened = editor(&studio);
+        let names: Vec<&str> = opened
+            .layers()
+            .iter()
+            .map(|layer| layer.identifier.as_str())
+            .collect();
+        assert_eq!(names, ["Entities", "Walls", "Collision", "Ground"]);
+        assert!(
+            matches!(opened.images.get(&1), Some(Ok(_))),
+            "{:?}",
+            opened.images.get(&1).map(|image| image.as_ref().err())
+        );
+        assert_eq!(opened.prefab_errors, BTreeMap::new());
+        for prefab in ["tree", "rock", "gem", "gate", "save_point"] {
+            assert!(
+                opened.prefabs.get(prefab).is_some(),
+                "`{prefab}` is not loaded"
+            );
+        }
+        // A tree picked: its prefab, and no fields, at the inspector's end.
+        let tree = opened.layers()[0]
+            .entities
+            .iter()
+            .find(|entity| entity.identifier == "Tree")
+            .map(|entity| entity.iid.clone())
+            .expect("a tree");
+        editor_mut(&mut studio).select(Some(tree.clone()));
+        frame(&mut studio, &[]);
+        let main = layout(SCREEN.as_vec2(), &studio.saved, studio.sizes).main;
+        frame(
+            &mut studio,
+            &[
+                UiEvent::PointerMoved(Vec2::new(main.max.x - 20.0, main.center().y)),
+                UiEvent::Wheel(Vec2::new(0.0, -100.0)),
+            ],
+        );
+        let lines: Vec<(String, Vec2)> = texts(&mut studio)
+            .into_iter()
+            .skip_while(|(text, _)| *text != tree)
+            .skip(1)
+            .take_while(|(text, _)| text != "DELETE THE ENTITY")
+            .collect();
+        // Each line inside the inspector's padding, in the tests' font of
+        // characters 6 wide.
+        for (text, at) in &lines {
+            let end = at.x + 6.0 * text.chars().count() as f32;
+            assert!(end <= main.max.x - PANEL_PADDING, "`{text}` ends at {end}");
+        }
+        let shown: Vec<String> = lines.into_iter().map(|(text, _)| text).collect();
+        // The note in as many lines as the inspector's width takes.
+        assert_eq!(
+            [&shown[..2], &[shown[2..].join(" ")]].concat(),
+            [
+                "px 392, 112 · cell 24, 6",
+                "prefab tree",
+                "Its definition declares no fields: it spawns as its prefab is."
+            ]
+        );
+        editor_mut(&mut studio).select(None);
+        let opened = editor(&studio);
+
+        // A free cell of the collision grid made solid, and saved.
+        let collision = &opened.layers()[2];
+        let free = collision
+            .int_grid
+            .iter()
+            .position(|&value| value == 0)
+            .expect("a free cell");
+        let columns = collision.columns as usize;
+        let cell = Vec2::new((free % columns) as f32, (free / columns) as f32);
+        let at = cell * collision.grid_size as f32 + Vec2::splat(1.0);
+        let open = editor_mut(&mut studio);
+        open.pick_layer(2);
+        open.follow_pointer(true, at, Vec2::ZERO);
+        open.follow_pointer(false, at, Vec2::ZERO);
+        assert_eq!(open.history(), (1, 0));
+        let cooked = Project::new(&root).cooked().join("levels/field.klvl");
+        let cell_of = |cooked: &Path| {
+            crate::references::read_bounded(cooked, Limits::default().max_decoded_bytes)
+                .ok()
+                .and_then(|bytes| nadir_codec::level::parse(&bytes, Limits::default()).ok())
+                .and_then(|level| level.grid)
+                .and_then(|grid| grid.solid.get(free).copied())
+        };
+        assert_eq!(cell_of(&cooked), Some(false));
+        let runs = studio.cook.runs;
+        frame(&mut studio, &chord(&[Key::LeftControl, Key::S]));
+        assert!(!editor(&studio).is_dirty());
+        let solid = |studio: &Studio| studio.cook.runs > runs && cell_of(&cooked) == Some(true);
+        wait_for(&mut studio, "the level cooked again", &solid);
+        let run = studio.cook.report.last.as_ref().expect("a run");
+        assert!(run.ok, "the cook failed: {run:?}");
+        // The run read the file the editor wrote: the editor is as saved,
+        // its images and prefabs from the new run.
+        let opened = editor(&studio);
+        assert!(!opened.is_dirty() && !opened.stale);
+        assert_eq!(opened.history(), (1, 0));
+        assert!(matches!(opened.images.get(&1), Some(Ok(_))));
+        assert_eq!(studio.editor_run, studio.cook.runs);
+        let names: Vec<String> = std::fs::read_dir(root.join("assets/levels"))
+            .expect("the folder")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["field.ldtk"]);
         studio.cook.stop();
         std::fs::remove_dir_all(&root).expect("removed");
     }

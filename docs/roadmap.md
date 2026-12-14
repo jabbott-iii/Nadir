@@ -7735,6 +7735,64 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     project's definitions, leaving new definitions to LDtk; and it does
     not edit an IntGrid layer with auto-layer rules, or one that an
     auto-layer with rules reads, which LDtk edits.
+  - ⏳ needs a person with LDtk: in the studio, edit the sandbox's field
+    (a tile painted, a collision cell set, an entity placed and moved, the
+    level resized) and save it, then open `assets/levels/field.ldtk` in
+    LDtk 1.5 and check that it opens with the edits; put the file back
+    after. Then tick this task.
+  - Note: built as `docs/subsystems/studio.md` describes ("Editing
+    levels"), in `tools/studio/src/levels.rs` (a level opened, its edits,
+    undo, redo and saving), `levels/edit.rs` (the edits on the LDtk
+    reader's layers), `levels/canvas.rs` (the level drawn and the
+    pointer's strokes), `levels/inspector.rs`, and the shell's Levels
+    page and four commands (save, undo, redo, delete). nadir-debug gains
+    `Ui::pointer`, `Ui::wheel` and `Ui::content_width`
+    (`docs/subsystems/debug-tools.md`, "As built (M12.3)"). It touches the
+    studio and nadir-debug alone; the facade and nadir-codec are
+    unchanged.
+  - Note: conventions chosen. Undo keeps whole levels, for the last 100
+    edits. Each edit is written once by the writer, not to disk, before
+    it is kept, so an edit it refuses is taken back at once: on the
+    sandbox's field (267 KB, Intel Core i7-11800H, Linux), 0.17 ms in a
+    release build and 0.63 ms in a debug build. Snapping to the grid is
+    on at first, and a snapped drag moves by whole cells. A tile is
+    painted unflipped and opaque. Entities are drawn as boxes about their
+    pivots, and IntGrid values and entities in six colors of the theme's,
+    not LDtk's. A save over a file changed on disk is refused, and
+    **Reload** loses the edits. The inspector is 330 units wide, which
+    fits a tile layer's five tools in a row.
+  - Note: verified on 2026-12-13 on Linux (x86_64, Mesa's llvmpipe):
+    `cargo test -p nadir-studio` passed, 154 tests, among them the
+    sandbox's field, in a copy of its `assets` folder cooked by the real
+    cook, opened, a cell of its collision grid made solid and saved, and
+    the cook's next run cooking it solid. The studio ran on the workspace
+    beside a `cargo dev` sandbox, both on XWayland, driven through X11 by
+    the session, which looked at its captures; no person watched. Four
+    wall tiles painted beside the start, then a rock placed and a tree
+    dragged two cells, were each saved and shown by the running sandbox
+    in a capture four seconds after the save (its log:
+    `levels/field.klvl: reloaded`, with 67, then 71 and 72 entities); undoing all three edits and saving gave
+    `assets/levels/field.ldtk` its bytes back, and `cargo xtask cook`
+    the workspace's cooked files theirs. The run found two bugs, both
+    fixed with tests: the level's width and height fields shared one
+    identity, so the width could not be typed in, and the inspector's
+    wrapped notes ran past its padding, measured against its bounds,
+    which `Ui::content_width` replaces. It showed a tile layer's fifth
+    tool cut off, and an entity with no fields saying nothing of its
+    prefab; the inspector is wider now, and names the prefab.
+  - Note: the tests caught all 19 of the bugs planted by hand that
+    remained meaningful, each checked to apply and compile, after three
+    tests were added: in the first round, a drag rounded down, a pivot at
+    an entity's far edge left out of its cell, and a fit's offset not on
+    a whole pixel were missed. Of 21 planted, one hit a check that could
+    never fire (redo's bound: undo and redo hold at most 100 levels
+    between them), which is removed, and one did not plant the bug it
+    meant; its replacement is caught. The golden images are unchanged.
+  - Note: limits left as they are. The studio cannot ask about edits not
+    saved when its window is closed from outside it (the close button or
+    the system), as the facade ends the loop at once; Command+Q asks.
+    An entity is placed where the press is and a drag after it does not
+    move it. LDtk's own colors for values and entities are not read.
   - Depends: M12.2, M12.10
   - Note (from M12.10): make a `Writer` of each file's text as it is now
     for each save, and new entities with `Writer::entity`, a level's size

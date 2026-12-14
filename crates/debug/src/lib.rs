@@ -63,8 +63,11 @@
 //! rest. In a [`Ui`], [`Ui::tabs`], [`Ui::tooltip`], [`Ui::heading`] and
 //! [`Ui::eyebrow`] are widgets, and [`Ui::hit`] and the `paint_` methods let
 //! the caller draw its own, images from a texture among them
-//! ([`Ui::paint_image`]). The theme's defaults draw none of the borders,
-//! brackets or rings a tool's theme may give them.
+//! ([`Ui::paint_image`]). [`Ui::pointer`] and [`Ui::wheel`] let it follow
+//! the pointer and the wheel, as a canvas does, and [`Ui::content_width`]
+//! says how wide a row is, for text it breaks into lines itself. The
+//! theme's defaults draw none of the borders, brackets or rings a tool's
+//! theme may give them.
 //!
 //! # The tools
 //!
