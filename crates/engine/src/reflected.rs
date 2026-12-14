@@ -31,7 +31,12 @@
 //!   pivot and `flip.x`.
 //! - **`Collider`** is `{"shape": {"Aabb": {"half": [x, y]}}, "offset":
 //!   [x, y], "layer": [...], "mask": [...], "kind": "Solid"}`, with the
-//!   shape `{"Circle": {"radius": r}}` the other one. A layer mask is
+//!   shape `{"Circle": {"radius": r}}` or `{"Polygon": {"points": [[x, y],
+//!   ...]}}` the others. A polygon's points are written clockwise on
+//!   screen, as [`ConvexPolygon`] keeps them; read, they are 3 to 16 finite
+//!   points that make a convex polygon, given either way round, and any
+//!   other list is an error naming what [`ConvexPolygon::new`] refused
+//!   (ADR-0115). A layer mask is
 //!   `"all"`, or a list of the game's layer names
 //!   ([`App::collision_layers`](crate::App::collision_layers)) and bit
 //!   numbers for the bits with no name. Read, a collider needs its `shape`;
@@ -41,7 +46,7 @@
 //!   starts its clip.
 
 use nadir_assets::{AssetServer, FinalizeCtx, Handle, Scope};
-use nadir_collision::{ColliderKind, LayerMask, Shape};
+use nadir_collision::{ColliderKind, ConvexPolygon, LayerMask, Shape, ShapeError};
 use nadir_core::{Color, Vec2};
 use nadir_ecs::{Entity, World};
 use nadir_render::{Atlas, Flip, SortMode, Texture};
@@ -468,13 +473,19 @@ fn shape_to_value(shape: Shape, cx: &mut ReflectContext<'_>) -> Value {
     let (name, field, value) = match shape {
         Shape::Aabb { half } => ("Aabb", "half", half.to_value(cx)),
         Shape::Circle { radius } => ("Circle", "radius", radius.to_value(cx)),
+        Shape::Polygon(polygon) => {
+            let points = polygon.points().iter();
+            let points = points.map(|point| point.to_value(cx)).collect();
+            ("Polygon", "points", Value::Array(points))
+        }
     };
     Value::Object(vec![pair(name, Value::Object(vec![pair(field, value)]))])
 }
 
 fn shape_from_value(value: &Value, cx: &mut ReflectContext<'_>) -> Result<Shape, ReflectError> {
-    const VARIANTS: &[&str] = &["Aabb", "Circle"];
-    let expected = "a shape `{\"Aabb\": {\"half\": [x, y]}}` or `{\"Circle\": {\"radius\": r}}`";
+    const VARIANTS: &[&str] = &["Aabb", "Circle", "Polygon"];
+    let expected = "a shape `{\"Aabb\": {\"half\": [x, y]}}`, `{\"Circle\": {\"radius\": r}}` \
+                    or `{\"Polygon\": {\"points\": [[x, y], ...]}}`";
     let [(name, fields)] = object(value, cx, expected)? else {
         return Err(cx.expected(expected, value));
     };
@@ -513,12 +524,57 @@ fn shape_from_value(value: &Value, cx: &mut ReflectContext<'_>) -> Result<Shape,
             others(cx, "radius");
             Ok(Shape::Circle { radius })
         }
+        "Polygon" => {
+            let points = field(cx, "points")?;
+            let polygon = cx.key(name, |cx| {
+                cx.field("points", |cx| polygon_from_value(points, cx))
+            })?;
+            others(cx, "points");
+            Ok(Shape::Polygon(polygon))
+        }
         _ => Err(cx.error(ReflectErrorKind::UnknownVariant {
             type_name: "Shape",
             found: name.clone(),
             variants: VARIANTS,
         })),
     }
+}
+
+/// A convex polygon from the array of its points, `[[x, y], ...]`, as
+/// [`ConvexPolygon::new`] takes them. An array of more than
+/// [`ConvexPolygon::MAX_POINTS`] is refused before its points are read.
+fn polygon_from_value(
+    value: &Value,
+    cx: &mut ReflectContext<'_>,
+) -> Result<ConvexPolygon, ReflectError> {
+    let Value::Array(items) = value else {
+        return Err(cx.expected("an array of points `[[x, y], ...]`", value));
+    };
+    if items.len() > ConvexPolygon::MAX_POINTS {
+        let count = items.len();
+        return Err(refused(cx, ShapeError::TooManyPoints { count }));
+    }
+    let mut points = [Vec2::ZERO; ConvexPolygon::MAX_POINTS];
+    for (index, (point, item)) in points.iter_mut().zip(items).enumerate() {
+        *point = cx.index(index, |cx| Vec2::from_value(item, cx))?;
+    }
+    ConvexPolygon::new(&points[..items.len()]).map_err(|error| refused(cx, error))
+}
+
+/// The error for a polygon [`ConvexPolygon::new`] refuses.
+fn refused(cx: &ReflectContext<'_>, error: ShapeError) -> ReflectError {
+    let found = match error {
+        ShapeError::TooFewPoints { .. } => "fewer than 3 points",
+        ShapeError::TooManyPoints { .. } => "more than 16 points",
+        ShapeError::NotFinite { .. } => "a point that is not finite",
+        ShapeError::NoArea => "points all on one line",
+        ShapeError::NotConvex => "points that are not convex",
+        _ => "points that are not a convex polygon",
+    };
+    cx.error(ReflectErrorKind::Expected {
+        expected: "a convex polygon of 3 to 16 finite points, `[[x, y], ...]`",
+        found,
+    })
 }
 
 fn mask_to_value(mask: LayerMask, cx: &ReflectContext<'_>) -> Value {
@@ -1021,6 +1077,111 @@ mod tests {
         assert!(
             matches!(error.kind, ReflectErrorKind::NoContext { .. }),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn a_polygon_collider_writes_its_points_clockwise_and_reads_them_back() {
+        let mut cx = ReflectContext::new("test");
+        // Given counterclockwise on screen, kept clockwise.
+        let read = Collider::from_value(
+            &value(r#"{ "shape": { "Polygon": { "points": [[0, -6], [-8, 4], [8, 4]] } } }"#),
+            &mut cx,
+        )
+        .expect("a triangle");
+        let clockwise = [
+            Vec2::new(8.0, 4.0),
+            Vec2::new(-8.0, 4.0),
+            Vec2::new(0.0, -6.0),
+        ];
+        let polygon = ConvexPolygon::new(&clockwise).expect("a triangle");
+        assert_eq!(read, Collider::solid(Shape::Polygon(polygon)));
+        let written = read.to_value(&mut cx);
+        assert_eq!(
+            json::to_string_compact(&written),
+            r#"{"shape":{"Polygon":{"points":[[8.0,4.0],[-8.0,4.0],[0.0,-6.0]]}},"offset":[0.0,0.0],"layer":"all","mask":"all","kind":"Solid"}"#
+        );
+        assert_eq!(
+            Collider::from_value(&written, &mut cx).expect("again"),
+            read
+        );
+    }
+
+    #[test]
+    fn a_polygon_that_is_not_convex_or_has_too_many_points_is_refused_by_name() {
+        let mut cx = ReflectContext::new("prefab");
+        let refused = |found| ReflectErrorKind::Expected {
+            expected: "a convex polygon of 3 to 16 finite points, `[[x, y], ...]`",
+            found,
+        };
+        let polygon =
+            |points: &str| format!(r#"{{ "shape": {{ "Polygon": {{ "points": {points} }} }} }}"#);
+        // Seventeen items, the last not even a point: refused for their
+        // number before any is read.
+        let seventeen = format!("[{}\"x\"]", "[0, 0], ".repeat(16));
+        let cases = [
+            (
+                polygon("[[0, 0], [4, 0]]"),
+                "shape.Polygon.points",
+                refused("fewer than 3 points"),
+            ),
+            (
+                polygon(&seventeen),
+                "shape.Polygon.points",
+                refused("more than 16 points"),
+            ),
+            (
+                polygon("[[0, 0], [2, 2], [4, 4]]"),
+                "shape.Polygon.points",
+                refused("points all on one line"),
+            ),
+            (
+                polygon("[[0, 0], [8, 0], [8, 8], [4, 2], [0, 8]]"),
+                "shape.Polygon.points",
+                refused("points that are not convex"),
+            ),
+            (
+                polygon("3"),
+                "shape.Polygon.points",
+                ReflectErrorKind::Expected {
+                    expected: "an array of points `[[x, y], ...]`",
+                    found: "an integer",
+                },
+            ),
+            (
+                r#"{ "shape": { "Polygon": {} } }"#.to_string(),
+                "shape.Polygon",
+                ReflectErrorKind::MissingField { field: "points" },
+            ),
+        ];
+        for (text, path, kind) in cases {
+            let error = Collider::from_value(&value(&text), &mut cx).expect_err(&text);
+            assert_eq!((error.path.as_str(), error.kind), (path, kind), "{text}");
+        }
+        // A point that is not one is named by its index.
+        let error = Collider::from_value(&value(&polygon(r#"[[0, 0], [4, 0], "x"]"#)), &mut cx)
+            .expect_err("a string for a point");
+        assert_eq!(error.path, "shape.Polygon.points[2]");
+        // JSON has no infinity, but a value built otherwise, such as from
+        // KBJ, can hold one.
+        let point = |x: f64, y: f64| Value::Array(vec![Value::Float(x), Value::Float(y)]);
+        let points = Value::Array(vec![
+            point(0.0, 0.0),
+            point(f64::INFINITY, 0.0),
+            point(0.0, 4.0),
+        ]);
+        let shape = Value::Object(vec![pair(
+            "Polygon",
+            Value::Object(vec![pair("points", points)]),
+        )]);
+        let collider = Value::Object(vec![pair("shape", shape)]);
+        let error = Collider::from_value(&collider, &mut cx).expect_err("an infinite point");
+        assert_eq!(
+            (error.path.as_str(), error.kind),
+            (
+                "shape.Polygon.points",
+                refused("a point that is not finite")
+            )
         );
     }
 

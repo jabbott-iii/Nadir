@@ -57,15 +57,14 @@ impl Triggers {
         std::mem::swap(&mut self.current, &mut self.previous);
         self.current.clear();
         for trigger in 0..world.len() as u32 {
-            let collider = world.collider(trigger);
+            let collider = world.kept(trigger);
             if collider.kind != ColliderKind::Trigger {
                 continue;
             }
             let placed = world.placed(trigger);
-            let bounds = collider.bounds(world.position(trigger));
-            world.candidates(bounds, |other| {
+            world.candidates(placed.bounds(), |other| {
                 if other != trigger
-                    && collider.mask.intersects(world.collider(other).layer)
+                    && collider.mask.intersects(world.kept(other).layer)
                     && geometry::overlaps(placed, world.placed(other))
                 {
                     self.current.push(TriggerPair {
@@ -137,7 +136,7 @@ mod tests {
     use nadir_core::Vec2;
 
     use super::*;
-    use crate::{Collider, LayerMask, Shape};
+    use crate::{Collider, ConvexPolygon, LayerMask, Shape};
 
     fn pair(trigger: u64, other: u64) -> TriggerPair {
         TriggerPair { trigger, other }
@@ -179,5 +178,34 @@ mod tests {
         triggers.update(&world);
         assert_eq!(triggers.exited(), [pair(7, 3), pair(7, 9)]);
         assert!(triggers.overlapping().is_empty());
+    }
+
+    #[test]
+    fn a_turned_polygon_detects_what_its_outline_overlaps() {
+        // A blade 40 px long along x, turned a quarter turn to point down,
+        // and a coin of radius 1 beside its tip or below it.
+        let blade = [
+            Vec2::new(0.0, -1.0),
+            Vec2::new(40.0, 0.0),
+            Vec2::new(0.0, 1.0),
+        ];
+        let blade = Collider::trigger(Shape::Polygon(
+            ConvexPolygon::new(&blade).expect("a triangle"),
+        ));
+        let coin = Collider::solid(Shape::Circle { radius: 1.0 });
+        let mut world = CollisionWorld::new();
+        let mut triggers = Triggers::new();
+        let quarter = std::f32::consts::FRAC_PI_2;
+        for (coin_at, touching) in [
+            (Vec2::new(30.0, 0.0), false),
+            (Vec2::new(0.0, 30.0), true),
+            (Vec2::new(0.0, 41.0), false),
+            (Vec2::new(0.0, 40.9), true),
+        ] {
+            world.rebuild_turned([(1, Vec2::ZERO, quarter, blade), (2, coin_at, 0.0, coin)]);
+            triggers.update(&world);
+            let expected: &[TriggerPair] = if touching { &[pair(1, 2)] } else { &[] };
+            assert_eq!(triggers.overlapping(), expected, "{coin_at:?}");
+        }
     }
 }

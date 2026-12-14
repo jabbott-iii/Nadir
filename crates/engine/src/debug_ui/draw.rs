@@ -173,6 +173,15 @@ impl Overlays {
                         pen.outline(Rect::new(center - half, center + half), color)
                     }
                     Shape::Circle { radius } => pen.circle(center, radius, color),
+                    Shape::Polygon(polygon) => {
+                        // Not turned: the glue gives colliders their
+                        // entity's rotation from M14.4.
+                        let points = polygon.points();
+                        for (index, &from) in points.iter().enumerate() {
+                            let to = points[(index + 1) % points.len()];
+                            pen.line(center + from, center + to, color);
+                        }
+                    }
                 }
             }
         }

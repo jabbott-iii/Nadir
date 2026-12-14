@@ -19,8 +19,8 @@ use nadir_core::{IVec2, Pcg32, Rect, Vec2};
 
 use crate::slide::{FALLBACKS, Shortcuts, move_with};
 use crate::{
-    Collider, ColliderKind, CollisionWorld, Contact, LayerMask, Obstacle, Shape, TileGrid,
-    Triggers, move_and_slide,
+    Collider, ColliderKind, CollisionWorld, Contact, ConvexPolygon, LayerMask, Obstacle, Shape,
+    TileGrid, Triggers, move_and_slide,
 };
 
 /// The capacity of every buffer a tick uses: the world's, the triggers',
@@ -503,4 +503,190 @@ fn a_solid_whose_edge_rounds_onto_the_gathers_still_stops_a_move() {
             }]
         );
     }
+}
+
+/// A triangle pointing up, 8 px wide and tall, round its center: its box
+/// runs from -4 to 4 each way, but its left side crosses y = 0 at x = -2.
+fn triangle() -> Shape {
+    let points = [
+        Vec2::new(0.0, -4.0),
+        Vec2::new(4.0, 4.0),
+        Vec2::new(-4.0, 4.0),
+    ];
+    Shape::Polygon(ConvexPolygon::new(&points).expect("a triangle"))
+}
+
+#[test]
+fn casts_meet_a_polygon_s_box_until_they_meet_polygons_exactly() {
+    let mut world = CollisionWorld::new();
+    world.rebuild([(1, Vec2::new(20.0, 0.0), Collider::solid(triangle()))]);
+    let hit = world
+        .segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None)
+        .expect("the triangle's box is in the way");
+    // At its box's left side, x = 16, not its own at x = 18.
+    assert_eq!(hit.obstacle, Obstacle::Collider(0));
+    assert_eq!(hit.t, 0.4);
+    assert_eq!(hit.normal, Vec2::new(-1.0, 0.0));
+    let hit = world
+        .sweep_circle(
+            Vec2::new(20.0, -20.0),
+            1.0,
+            Vec2::new(0.0, 40.0),
+            LayerMask::ALL,
+            None,
+        )
+        .expect("from above");
+    assert_eq!(hit.position, Vec2::new(20.0, -5.0));
+    // Turned half a turn, its box is the same.
+    world.rebuild_turned([(
+        1,
+        Vec2::new(20.0, 0.0),
+        std::f32::consts::PI,
+        Collider::solid(triangle()),
+    )]);
+    let hit = world.segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None);
+    assert_eq!(hit.map(|hit| hit.t), Some(0.4));
+    // A polygon to one side of its center: its box is where its points
+    // are, from x = 2 to 10 of it, not round its center.
+    let points = [
+        Vec2::new(2.0, -4.0),
+        Vec2::new(10.0, 0.0),
+        Vec2::new(2.0, 4.0),
+    ];
+    let wedge = Collider::solid(Shape::Polygon(
+        ConvexPolygon::new(&points).expect("a triangle"),
+    ));
+    world.rebuild([(1, Vec2::new(20.0, 0.0), wedge)]);
+    let hit = world.segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None);
+    assert_eq!(hit.map(|hit| hit.t), Some(0.55));
+    // Turned half a turn, its box is from x = -10 to -2 of it.
+    world.rebuild_turned([(1, Vec2::new(20.0, 0.0), std::f32::consts::PI, wedge)]);
+    let hit = world.segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None);
+    assert_eq!(hit.map(|hit| hit.t), Some(0.25));
+}
+
+#[test]
+fn moves_meet_a_polygon_s_box_and_move_one_as_its_square() {
+    let mut world = CollisionWorld::new();
+    let mover = Collider::solid(Shape::Aabb { half: Vec2::ONE });
+    world.rebuild([
+        (1, Vec2::ZERO, mover),
+        (2, Vec2::new(20.0, 0.0), Collider::solid(triangle())),
+    ]);
+    let normal = Vec2::new(-1.0, 0.0);
+    for shortcuts in [BOTH, NEITHER] {
+        let mut contacts = Vec::new();
+        let end = move_with(
+            &world,
+            0,
+            Vec2::ZERO,
+            Vec2::new(30.0, 0.0),
+            &mut contacts,
+            shortcuts,
+        );
+        // Against the box's left side, x = 16.
+        assert_eq!(end, Vec2::new(15.0, 0.0));
+        assert_eq!(
+            contacts,
+            [Contact {
+                obstacle: Obstacle::Collider(1),
+                normal
+            }]
+        );
+    }
+    // The triangle moving: the square that holds it however it turns,
+    // about 5.66 px from its center to each side, meets a post.
+    let post = Collider::solid(Shape::Aabb {
+        half: Vec2::splat(2.0),
+    });
+    world.rebuild([
+        (1, Vec2::ZERO, Collider::solid(triangle())),
+        (2, Vec2::new(30.0, 0.0), post),
+    ]);
+    let half = triangle().half_extents();
+    assert_eq!(half, Vec2::splat(32f32.sqrt() + 32f32.sqrt() / 1_048_576.0));
+    for shortcuts in [BOTH, NEITHER] {
+        let mut contacts = Vec::new();
+        let end = move_with(
+            &world,
+            0,
+            Vec2::ZERO,
+            Vec2::new(40.0, 0.0),
+            &mut contacts,
+            shortcuts,
+        );
+        assert_eq!(end, Vec2::new(30.0 - (half.x + 2.0), 0.0));
+        assert_eq!(contacts.len(), 1);
+    }
+}
+
+#[test]
+fn a_steady_tick_of_turning_polygons_keeps_every_buffer() {
+    let mut rng = Pcg32::new(0x706f_6c79, 0);
+    let mut world = CollisionWorld::new();
+    // Polygons of 3 to 16 points round circles of 4 to 10 px, half of them
+    // triggers, among boxes.
+    let colliders: Vec<(u64, Vec2, Collider)> = (0..1_000u64)
+        .map(|id| {
+            let position = Vec2::new(rng.range(0.0..1024.0), rng.range(0.0..1024.0));
+            let collider = if id % 4 == 3 {
+                Collider::solid(Shape::Aabb {
+                    half: Vec2::splat(3.0),
+                })
+            } else {
+                let count = 3 + (id % 14) as usize;
+                let radius = rng.range(4.0..10.0);
+                let points: Vec<Vec2> = (0..count)
+                    .map(|index| {
+                        let angle = index as f32 / count as f32 * std::f32::consts::TAU;
+                        Vec2::new(radius, 0.0).rotate(angle)
+                    })
+                    .collect();
+                let shape = Shape::Polygon(ConvexPolygon::new(&points).expect("convex"));
+                if id % 2 == 0 {
+                    Collider::trigger(shape)
+                } else {
+                    Collider::solid(shape)
+                }
+            };
+            (id, position, collider)
+        })
+        .collect();
+    let mut triggers = Triggers::new();
+    let mut out = [Vec::new(), Vec::new(), Vec::new()];
+    let mut contacts = Vec::new();
+    let mut warm = Vec::new();
+    for tick in 0..60 {
+        // The same work each tick, turned back and forth.
+        let angle = if tick % 2 == 0 { 0.3 } else { 1.2 };
+        world.rebuild_turned(
+            colliders
+                .iter()
+                .map(|&(id, at, collider)| (id, at, angle + id as f32, collider)),
+        );
+        for index in 0..100 {
+            let at = world.position(index);
+            let end = move_and_slide(&world, index, at, Vec2::new(2.0, -1.0), &mut contacts);
+            world.set_position(index, end);
+            world.aabb(
+                Rect::from_center_size(at, Vec2::splat(40.0)),
+                LayerMask::ALL,
+                &mut out[0],
+            );
+            world.circle(at, 30.0, LayerMask::ALL, &mut out[1]);
+            world.point(at, LayerMask::ALL, &mut out[2]);
+            let _ = world.nearest(at, 50.0, LayerMask::ALL, Some(index));
+        }
+        triggers.update(&world);
+        if tick == 10 {
+            warm = capacities(
+                &world,
+                &triggers,
+                [out[0].capacity(), out[1].capacity(), contacts.capacity()],
+            );
+        }
+    }
+    assert!(!triggers.overlapping().is_empty());
+    let others = [out[0].capacity(), out[1].capacity(), contacts.capacity()];
+    assert_eq!(capacities(&world, &triggers, others), warm);
 }

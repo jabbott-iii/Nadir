@@ -7,7 +7,7 @@ facade wires it to the ECS. There is no rigid-body physics (ADR-0011).
 ## Shapes and colliders
 
 ```rust
-pub enum Shape { Aabb { half: Vec2 }, Circle { radius: f32 } }
+pub enum Shape { Aabb { half: Vec2 }, Circle { radius: f32 }, Polygon(ConvexPolygon) }
 
 pub struct Collider {
     pub shape: Shape,
@@ -22,6 +22,8 @@ pub struct Collider {
   every layer, colliding with every layer. Sizes are finite and not
   negative. Other sizes give meaningless results, but nothing panics or
   returns NaN.
+- A convex polygon of 3 to 16 points is the third shape (M14.2,
+  ADR-0115); "Polygons" below says how it is made, turned and met.
 - Shapes that only touch do not overlap. A point on an edge is outside.
 - Who meets whom:
   - A solid collider stops a mover whose mask has the collider's layer.
@@ -46,9 +48,16 @@ pub struct Collider {
 ## Broadphase: uniform spatial hash
 
 - `CollisionWorld::rebuild` replaces the colliders from the facade's list
-  each tick, and rebuilds the hash.
+  each tick, and rebuilds the hash. `rebuild_turned` does the same with
+  each collider's rotation, which turns its polygon ("Polygons");
+  `rebuild` gives every collider rotation 0.
   - Each collider has an index, its place in the list, and an id from the
     caller that lasts across rebuilds.
+  - Beside each `Collider`, which a polygon's 16 points make 156 bytes
+    long, the world keeps a record of 32 bytes: the layer, the mask, the
+    kind, the offset, and the shape, a polygon by where its turned points
+    are. Queries, casts, triggers and moves read that record, so their
+    loops read no more for each candidate than before polygons came.
   - The buffers are kept, so a steady tick allocates nothing.
 - Cell size: 64 px by default (`CollisionWorld::with_cell_size`). Use at
   least twice the typical collider size.
@@ -184,7 +193,15 @@ The facade's systems drive the world each tick (ADR-0022):
   reads a `Transform`'s position alone. A box stays aligned with the axes,
   a circle needs no turning, and a collider's `offset` is not turned by
   the entity's rotation. A child of a turned parent is still placed where
-  its turned offset puts it, so its collider goes there.
+  its turned offset puts it, so its collider goes there. The glue calls
+  `rebuild`, so a polygon does not turn with its entity either until
+  M14.4 has it call `rebuild_turned` with the entity's rotation
+  (ADR-0115).
+- Prefabs and saves read and write a polygon as `{"Polygon": {"points":
+  [[x, y], ...]}}`, its points clockwise on screen. Reading refuses an
+  array of more than 16 points before reading them, and points that
+  `ConvexPolygon::new` refuses, naming what is wrong. F4's collider
+  overlay draws a polygon's outline, not turned until M14.4.
 
 ## Queries
 
@@ -200,7 +217,8 @@ Methods on `CollisionWorld`:
 | `sweep_aabb(center, half, delta, mask, ignore)`, `sweep_circle(...)` | the first solid the moving shape meets, as a `SweepHit` (obstacle, `t` in 0 to 1, position, normal) |
 
 - The overlap queries replace the contents of `out` with collider
-  indices, in the order above.
+  indices, in the order above. They meet a polygon by its turned outline
+  ("Polygons").
 - Casts:
   - Casts step through the tile grid at most one cell at a time, only
     over the part of the cast that crosses the grid, in at most twice the
@@ -223,6 +241,8 @@ Methods on `CollisionWorld`:
   - Of two hits at the same time, a tile comes before a collider, then the
     first tile row by row, or the lower index.
   - A cast from an entity should pass its own collider as `ignore`.
+  - Until M14.3, a cast meets a polygon as the box round it, as turned
+    at the rebuild ("Polygons").
 
 Used by AI vision, area-of-effect attacks, interaction prompts and mouse
 picking.
@@ -296,44 +316,105 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
 
 ## Polygons
 
-Not built: M14.2, M14.3 and M14.4 will build them (ADR-0104). The
-reasoning is in `docs/space-fleet-games.md`, G2. Boxes and circles stay
-as they are, and boxes stay axis-aligned when their entity turns (M14.1,
-"The facade's glue"):
-movement keeps using them, and polygons are for exact hits, as a hull's
-outline with a circle round it for the first, cheap test.
+Built in M14.2 as described here: the shape, its checks, its rotation,
+and the overlap queries (ADR-0115). Casts and moves against polygons
+(M14.3) and outlines of several parts (M14.4) are planned. The reasoning
+is in `docs/space-fleet-games.md`, G2. Boxes and circles stay as they
+are, and boxes stay axis-aligned when their entity turns (M14.1, "The
+facade's glue"): movement keeps using them, and polygons are for exact
+hits, as a hull's outline with a circle round it for the first, cheap
+test.
 
 ```rust
-// Planned, not built.
 pub enum Shape { Aabb { half: Vec2 }, Circle { radius: f32 }, Polygon(ConvexPolygon) }
-pub struct ConvexPolygon { len: u8, points: [Vec2; 16] } // local space, fixed size
+pub struct ConvexPolygon { len: u8, points: [Vec2; 16] } // local space, fixed size, Copy
 impl ConvexPolygon {
+    pub const MAX_POINTS: usize = 16;
     pub fn new(points: &[Vec2]) -> Result<Self, ShapeError>;
+    pub fn points(&self) -> &[Vec2]; // clockwise on screen
+}
+#[non_exhaustive]
+pub enum ShapeError {
+    TooFewPoints { count: usize },
+    TooManyPoints { count: usize },
+    NotFinite { index: usize },
+    NoArea,
+    NotConvex,
+}
+impl CollisionWorld {
+    pub fn rebuild_turned(
+        &mut self,
+        colliders: impl IntoIterator<Item = (u64, Vec2, f32, Collider)>,
+    );
 }
 ```
 
-- `ConvexPolygon::new` will refuse fewer than 3 points, more than the
-  limit (16 proposed, M14.2 decides), a shape that isn't convex, and one
-  with no area, each with its own `ShapeError`.
-- A collider will have a rotation, which the facade gives from its
-  entity's `Transform`. At each rebuild the hash will store the box round
-  each turned polygon, turned once into a reused buffer, not once per
-  query (M14.2).
-- Overlap queries will use the separating axis test: two convex shapes
-  don't overlap exactly when a line along one of their edges' normals
-  separates them (M14.2).
-- `segment` and the sweeps will hit a polygon by casting against its
-  edges, and a circle against the polygon grown by the circle's radius
-  (its edges moved out, with circles at its corners); a hit will report
-  `t`, the point, the normal and the edge (M14.3).
-- Polygons will stop the boxes and circles that `move_and_slide` moves.
-  A polygon that moves while it turns isn't swept as it turns (M14.3).
-- In the facade, a concave outline will be several convex parts on one
-  entity, each its own collider with the entity's id and a part number,
-  and a hit will name both (M14.4).
-- The same `EPSILON`, the same order of results (by index, then part),
-  and the same bounds on rounding far from the origin as the other
-  shapes.
+- **The points.** `ConvexPolygon::new` checks, in this order, and
+  refuses each with its own `ShapeError`:
+  - fewer than 3 points (`TooFewPoints`), or more than 16
+    (`TooManyPoints`);
+  - a point that is not finite (`NotFinite`, with the first such index);
+  - points all on one line, with no area between them (`NoArea`);
+  - points that are not convex (`NotConvex`): a corner that turns the
+    other way from the rest, or not at all, as at a repeated point or a
+    point in the middle of an edge; or an outline that goes round more
+    than once, as a star's or a bow tie's does.
+
+  It works in `f64`, from the first point, where the products of the
+  points' `f32` coordinates are exact and nothing overflows. Points given counterclockwise on
+  screen are kept in the reverse order, so `points()` always runs
+  clockwise on screen, with +Y down.
+- **The size.** The points are kept in the shape, so a `Shape` is 136
+  bytes and a `Collider` 156, boxes and circles too: before M14.2 a
+  `Collider` was 32 bytes. Both stay `Copy`. The world's queries read a
+  record of 32 bytes instead ("Broadphase"), but copying colliders, into
+  the world at each rebuild and in the facade's component storage, costs
+  more: M14.2's roadmap note has the timings.
+- **The rotation.** `rebuild_turned` takes each collider's rotation, in
+  radians, clockwise on screen, and turns a polygon about the collider's
+  center, its entity's position plus its `offset`. The offset does not
+  turn (ADR-0106), and boxes and circles ignore the rotation. Each
+  polygon is turned once, at the rebuild, with `nadir_core::math::sin_cos`
+  (ADR-0106), which gives the same bits on every system, into a buffer
+  the world keeps: the box round the turned points, then the points. The
+  hash stores that box. `set_position` moves a polygon without turning it
+  again, and `collider(index)` gives the collider as it was given, not
+  turned. A rotation that is not finite gives meaningless results, but
+  nothing panics.
+- **Overlaps.** `point`, `aabb`, `circle`, `nearest` and the triggers meet
+  a polygon by its turned outline, with the separating axis test: two
+  convex shapes don't overlap exactly when a line along one of their
+  edges' normals, or a box's axis, separates them.
+  - A polygon and a box or another polygon overlap when no such axis
+    separates them; a polygon and a circle when the circle's center is
+    inside the polygon or nearer its outline than the radius.
+  - There is no tolerance, as for boxes and circles: shapes that only
+    touch do not overlap, and a point on an edge is outside.
+  - `nearest` measures to the outline, 0 inside.
+  - Results come in the same order as for other shapes, by index.
+- **The bounds.** `Shape::half_extents` of a polygon is half the square
+  that holds it at every rotation: its farthest point from its center,
+  grown by 2^-20 of itself, so that a point that rounding moves as it
+  turns stays inside. `Collider::bounds` is that square.
+- **Casts and moves, until M14.3.** `segment`, the sweeps and
+  `move_and_slide` take a polygon for a box. A polygon in their way is
+  the box round it as turned at the rebuild, which is the box the hash
+  stores, so the result does not depend on the hash's layout. A polygon
+  that moves is the square of its `half_extents`. So a cast or a move
+  stops at the box, in the empty space beside a long, turned polygon.
+- Planned, M14.3: `segment` and the sweeps will hit a polygon by casting
+  against its edges, and a circle against the polygon grown by the
+  circle's radius (its edges moved out, with circles at its corners); a
+  hit will report `t`, the point, the normal and the edge. Polygons will
+  stop the boxes and circles that `move_and_slide` moves. A polygon that
+  moves while it turns won't be swept as it turns.
+- Planned, M14.4: the facade's glue will give each collider its entity's
+  rotation, and F4 will draw polygons turned. A concave outline will be
+  several convex parts on one entity, each its own collider with the
+  entity's id and a part number, and a hit will name both, in the same
+  order of results (by index, then part).
+- Polygons share the other shapes' `EPSILON` in casts and moves, and the
+  bounds on rounding far from the origin ("Far from the origin").
 
 ## Steering
 
@@ -400,6 +481,12 @@ aren't a battle's pixels, rather than one world.
   step at its position. That step is under 0.002 px within ±16,384 px of
   the origin, and under 0.008 px within ±65,536 px; a test checks both.
 - No function returns NaN for finite input. Zero-length deltas are a no-op.
+- A `ConvexPolygon` holds 3 to 16 finite points, clockwise on screen,
+  with every corner turning the same way and the outline going round
+  once; `new` refuses anything else with the first `ShapeError` in its
+  order.
+- A turned polygon is inside its collider's `bounds`, the square of its
+  `half_extents`, at every rotation.
 - Results don't depend on hash-map iteration order.
 
 ## Tests
@@ -418,6 +505,21 @@ aren't a battle's pixels, rather than one world.
     `exited` equal the brute-force diff, as colliders move, leave and
     arrive in a shuffled order. Every enter eventually has an exit when
     the shapes separate.
+  - polygons (`polygons.rs`): the overlap queries, `nearest` and the
+    triggers against an `f64` check that samples a grid of up to 41 × 41
+    points over where each pair's boxes meet, for random convex polygons
+    of 3 to 16 points among boxes and circles, turned by 0, by sixteenths
+    of a turn, by up to ±1000 radians or by up to two turns either way,
+    some moved since the rebuild, in hash cells of 4, 16 and 64 px, half
+    the cases near the origin and half 16,000 or 60,000 px from it. A
+    collider that a sample shows inside both shapes by more than a margin
+    must be found, and one that no sample shows within a grid step and
+    the margin of both must not be. The margin is 10^-3 px, plus an `f32`
+    step at the case's coordinates (2^-23 of them), as a query may be off
+    by a rounding step there. A seven-point hull turned through a full
+    turn, a degree at a time, near the origin and 60,000 px from it, meets
+    a box, a circle and another polygon as the sampling says, and each at
+    some angles but not all.
 - **Scenarios** (`slide.rs`, `queries.rs`, and unit tests in `src/`):
   - sliding along a wall of tiles never stops at seams: 1 px and 16 px
     tiles, box and circle movers, sizes, offsets and origins that round;
@@ -452,6 +554,15 @@ aren't a battle's pixels, rather than one world.
     - a sweep stopped by 15 to 20 solids at once has each for a contact;
     - a solid that would stop a sweep exactly `EPSILON` further on is a
       contact, both ways.
+- Polygons, unit tests in `src/polygon.rs`, `src/world.rs`,
+  `src/trigger.rs` and `src/tests.rs`: each refusal of
+  `ConvexPolygon::new` with its exact error, and 3 to 16 points
+  accepted; counterclockwise points kept clockwise; touching is not
+  overlapping, against boxes, circles and polygons; the turn about the
+  center, with the offset not turned, in the hash's cells and the
+  queries; `rebuild` as `rebuild_turned` by nothing; a turned blade
+  detected by its outline; and, until M14.3, a cast or a move meeting a
+  polygon's box, and a polygon moving as its square.
 - The shortcuts change no move (`src/tests.rs`, ADR-0026).
   - The test makes 15,000 random moves among tiles, crowds, colliders
     moved since the rebuild or to no number, negative sizes, zero-width
@@ -467,7 +578,9 @@ aren't a battle's pixels, rather than one world.
     hashed: in cells of 1e8 px, or in one saturated cell of 1e-6 px.
   - A solid whose edge rounds onto the gather's region still stops a move.
 - A steady tick keeps every buffer's capacity, and a lighter tick after a
-  heavier one keeps the heavier one's (`src/tests.rs`). The facade's
+  heavier one keeps the heavier one's (`src/tests.rs`); so does a steady
+  tick of 1,000 colliders, most of them polygons turned at each rebuild,
+  half of those triggers. The facade's
   allocation counter counts 0 allocations in a steady tick of 5,000
   colliding entities, with triggers and entities spawned and despawned
   (`steady_ticks` in `crates/engine/src/glue.rs`, feature `dev`).
@@ -500,6 +613,9 @@ aren't a battle's pixels, rather than one world.
     (`src/path.rs`).
 - **Benchmarks** (`cargo xtask bench collision`):
   - `collision_hash_5k`: rebuild plus 5k overlap queries;
+  - `collision_polygons_5k`: the same for 5,000 convex polygons of 3 to 8
+    points, each turned anywhere in a full turn, rebuilt with
+    `rebuild_turned`;
   - `collision_slide_5k`: 5,000 `move_and_slide` calls, a crowd among 16 px
     tiles, one in five solid; about one move in four is stopped (ADR-0021);
   - `facade_tick_5k` (`cargo xtask bench facade`): the same crowd as

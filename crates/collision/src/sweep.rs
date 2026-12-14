@@ -17,8 +17,8 @@
 
 use nadir_core::{IVec2, Rect, Vec2};
 
-use crate::geometry::{self, Closed, Target};
-use crate::{ColliderKind, CollisionWorld, EPSILON, LayerMask, Shape};
+use crate::geometry::{self, Closed, Solid, Target};
+use crate::{ColliderKind, CollisionWorld, EPSILON, LayerMask};
 
 /// What a cast or a move ran into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,7 +53,7 @@ impl CollisionWorld {
         mask: LayerMask,
         ignore: Option<u32>,
     ) -> Option<SweepHit> {
-        let point = Shape::Aabb { half: Vec2::ZERO };
+        let point = Solid::Aabb { half: Vec2::ZERO };
         self.cast(start, point, end - start, mask, ignore)
     }
 
@@ -81,7 +81,7 @@ impl CollisionWorld {
         mask: LayerMask,
         ignore: Option<u32>,
     ) -> Option<SweepHit> {
-        self.cast(center, Shape::Aabb { half }, delta, mask, ignore)
+        self.cast(center, Solid::Aabb { half }, delta, mask, ignore)
     }
 
     /// As [`sweep_aabb`](Self::sweep_aabb), for a circle of `radius`.
@@ -93,13 +93,13 @@ impl CollisionWorld {
         mask: LayerMask,
         ignore: Option<u32>,
     ) -> Option<SweepHit> {
-        self.cast(center, Shape::Circle { radius }, delta, mask, ignore)
+        self.cast(center, Solid::Circle { radius }, delta, mask, ignore)
     }
 
     fn cast(
         &self,
         center: Vec2,
-        shape: Shape,
+        shape: Solid,
         delta: Vec2,
         mask: LayerMask,
         ignore: Option<u32>,
@@ -124,7 +124,7 @@ impl CollisionWorld {
     /// Casts against the solid tiles, a step of at most one cell at a
     /// time, so that a long cast looks only at the cells along it, and
     /// stops at the first step that meets one.
-    fn cast_tiles(&self, center: Vec2, shape: Shape, delta: Vec2, best: &mut Best) {
+    fn cast_tiles(&self, center: Vec2, shape: Solid, delta: Vec2, best: &mut Best) {
         let grid = self.grid();
         let cell_size = grid.cell_size();
         let size = Vec2::new(grid.width() as f32, grid.height() as f32) * cell_size;
@@ -179,7 +179,7 @@ impl CollisionWorld {
     fn cast_colliders(
         &self,
         center: Vec2,
-        shape: Shape,
+        shape: Solid,
         delta: Vec2,
         mask: LayerMask,
         ignore: Option<u32>,
@@ -189,14 +189,15 @@ impl CollisionWorld {
         let end = center + delta;
         let swept = Rect::new(center.min(end) - half, center.max(end) + half);
         self.candidates(swept, |index| {
-            let collider = self.collider(index);
+            let collider = self.kept(index);
             if Some(index) == ignore
                 || collider.kind != ColliderKind::Solid
                 || !collider.layer.intersects(mask)
             {
                 return;
             }
-            let other = Target::of(self.placed(index));
+            let (other_center, other) = self.solid(index);
+            let other = Target::of(other_center, other);
             if let Some((t, normal)) =
                 geometry::cast(shape, center, delta, other, Closed::default())
             {
@@ -276,7 +277,7 @@ fn clip(origin: Vec2, delta: Vec2, area: Rect) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Collider, TileGrid};
+    use crate::{Collider, Shape, TileGrid};
 
     #[test]
     fn a_long_cast_finds_the_first_tile_along_it() {

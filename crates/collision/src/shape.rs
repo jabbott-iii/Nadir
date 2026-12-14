@@ -19,6 +19,8 @@ use std::ops::{BitAnd, BitOr, BitOrAssign};
 
 use nadir_core::{Rect, Vec2};
 
+use crate::ConvexPolygon;
+
 /// A set of the 32 collision layers, as bits.
 ///
 /// A collider's `layer` is what it is, and its `mask` what it collides with
@@ -84,14 +86,30 @@ pub enum Shape {
         /// Its radius.
         radius: f32,
     },
+    /// A convex polygon, which turns by its collider's rotation
+    /// ([`CollisionWorld::rebuild_turned`]); boxes and circles do not.
+    ///
+    /// The overlap queries and [`Triggers`] meet it exactly. Casts and
+    /// [`move_and_slide`] take it for a box, until M14.3 makes them exact:
+    /// in their way, the box round it as turned at the rebuild; moving,
+    /// the square of its [`half_extents`](Self::half_extents).
+    ///
+    /// [`CollisionWorld::rebuild_turned`]: crate::CollisionWorld::rebuild_turned
+    /// [`Triggers`]: crate::Triggers
+    /// [`move_and_slide`]: crate::move_and_slide
+    Polygon(ConvexPolygon),
 }
 
 impl Shape {
-    /// Half the width and height of the box around the shape.
+    /// Half the width and height of the box around the shape. For a
+    /// polygon, the box that holds it however it turns: a square whose
+    /// half side is a little more than the distance from its center to its
+    /// farthest point, so that rounding as it turns keeps it inside.
     pub fn half_extents(self) -> Vec2 {
         match self {
             Self::Aabb { half } => half,
             Self::Circle { radius } => Vec2::splat(radius),
+            Self::Polygon(polygon) => Vec2::splat(polygon.radius()),
         }
     }
 }
@@ -150,7 +168,9 @@ impl Collider {
         position + self.offset
     }
 
-    /// The box around the shape, for an entity at `position`.
+    /// The box around the shape, for an entity at `position`: for a
+    /// polygon, the box that holds it however it turns
+    /// ([`Shape::half_extents`]).
     pub fn bounds(&self, position: Vec2) -> Rect {
         let center = self.center(position);
         let half = self.shape.half_extents();

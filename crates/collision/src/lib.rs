@@ -32,16 +32,22 @@
 //!
 //! # What is here
 //!
-//! - **Colliders:** a [`Shape`], a box or a circle; a [`Collider`], that
-//!   shape with its offset from the entity's position, its layer and mask
-//!   ([`LayerMask`]), and its [`ColliderKind`], solid or trigger.
-//!   [`Collider::solid`] and [`Collider::trigger`] make one on every layer.
+//! - **Colliders:** a [`Shape`], a box, a circle or a convex polygon; a
+//!   [`Collider`], that shape with its offset from the entity's position,
+//!   its layer and mask ([`LayerMask`]), and its [`ColliderKind`], solid or
+//!   trigger. [`Collider::solid`] and [`Collider::trigger`] make one on
+//!   every layer.
+//! - **Polygons:** [`ConvexPolygon::new`] makes one of 3 to 16 points, or
+//!   says with a [`ShapeError`] what is wrong with them.
+//!   [`CollisionWorld::rebuild_turned`] turns each polygon by its
+//!   collider's rotation.
 //! - **Tiles:** a [`TileGrid`], a solid bit per square cell, with a cell
 //!   size, an origin and a layer. The world holds one
 //!   ([`CollisionWorld::set_grid`], [`CollisionWorld::grid_mut`]); there
 //!   are no colliders per tile.
 //! - **The world:** [`CollisionWorld::rebuild`] replaces the colliders and
-//!   rebuilds the spatial hash, once a tick. Each collider comes with an id
+//!   rebuilds the spatial hash, once a tick, or
+//!   [`CollisionWorld::rebuild_turned`], with each collider's rotation. Each collider comes with an id
 //!   of the caller's, which lasts as long as the caller wants, and gets an
 //!   index, its place in the list, which lasts until the next rebuild.
 //!   [`CollisionWorld::set_position`] moves one between rebuilds, so that
@@ -204,6 +210,41 @@
 //! assert_eq!(triggers.exited(), [pair]);
 //! ```
 //!
+//! # Polygons
+//!
+//! A [`ConvexPolygon`] is 3 to 16 points round a convex shape, relative
+//! to its collider's center. [`CollisionWorld::rebuild_turned`] turns it
+//! about that center by the collider's rotation, in radians, clockwise on
+//! screen. The overlap queries and the triggers meet its turned outline
+//! exactly. For now, casts and [`move_and_slide`] take it for a box: the
+//! box round it as turned when it is in their way, and the square that
+//! holds it at every rotation when it moves. Casts and moves that meet its
+//! outline are planned.
+//!
+//! ```
+//! use nadir_collision::{Collider, CollisionWorld, ConvexPolygon, LayerMask, Shape, ShapeError};
+//! use nadir_core::Vec2;
+//!
+//! // A blade 40 px long, pointing right from its hilt, which is its
+//! // center.
+//! let blade = [Vec2::new(0.0, -1.0), Vec2::new(40.0, 0.0), Vec2::new(0.0, 1.0)];
+//! let blade = Collider::solid(Shape::Polygon(ConvexPolygon::new(&blade)?));
+//! // Turned a quarter turn clockwise on screen, it points down.
+//! let mut world = CollisionWorld::new();
+//! world.rebuild_turned([(1, Vec2::ZERO, std::f32::consts::FRAC_PI_2, blade)]);
+//! let mut found = Vec::new();
+//! world.point(Vec2::new(0.0, 30.0), LayerMask::ALL, &mut found);
+//! assert_eq!(found, [0]);
+//! world.point(Vec2::new(30.0, 0.0), LayerMask::ALL, &mut found);
+//! assert!(found.is_empty());
+//!
+//! // Points with a dent are refused.
+//! let dented = [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (4.0, 2.0), (0.0, 8.0)];
+//! let dented = dented.map(|(x, y)| Vec2::new(x, y));
+//! assert_eq!(ConvexPolygon::new(&dented), Err(ShapeError::NotConvex));
+//! # Ok::<(), ShapeError>(())
+//! ```
+//!
 //! # Paths
 //!
 //! An agent asks a [`PathQueue`] for a path, and the queue searches a
@@ -267,10 +308,12 @@
 //!   aside first, then those moved far, then cell by cell, row by row, by
 //!   index ([`CollisionWorld`] has the details). Ties go to the lower
 //!   index, or to a tile before a collider.
-//! - **Allocation:** [`CollisionWorld::rebuild`] and [`Triggers::update`]
-//!   keep their buffers, and queries and moves fill a `Vec` you pass in, so
+//! - **Allocation:** [`CollisionWorld::rebuild`],
+//!   [`CollisionWorld::rebuild_turned`] and [`Triggers::update`] keep their
+//!   buffers, and queries and moves fill a `Vec` you pass in, so
 //!   a steady tick that reuses them allocates nothing.
-//! - **Errors:** nothing here returns one. Sizes must be finite and not
+//! - **Errors:** only [`ConvexPolygon::new`] returns one, a [`ShapeError`]
+//!   that says what is wrong with the points. Sizes must be finite and not
 //!   negative: others give meaningless results, but nothing panics or
 //!   returns NaN for them. A move or cast with no motion, or with a
 //!   position or motion that is not finite, does nothing. What panics is
@@ -286,7 +329,8 @@
 //!   and stops at one it meets head-on, such as a tree's trunk across its
 //!   path. Give them a grid with the cells of such props solid.
 //! - **Not yet:** tiles other than full cells, such as half cells and
-//!   diagonal walls (backlog).
+//!   diagonal walls (backlog); casts and moves that meet a polygon's
+//!   outline rather than its box (planned).
 
 // The README's examples are compiled as doc tests too.
 #[cfg(doctest)]
@@ -298,6 +342,7 @@ mod geometry;
 mod grid;
 mod hash;
 mod path;
+mod polygon;
 mod shape;
 mod slide;
 mod sweep;
@@ -311,6 +356,7 @@ pub use grid::TileGrid;
 pub use path::{
     DIAGONAL_COST, PathQueue, PathRequest, PathResult, Pathfinder, STRAIGHT_COST, line_of_sight,
 };
+pub use polygon::{ConvexPolygon, ShapeError};
 pub use shape::{Collider, ColliderKind, LayerMask, Shape};
 pub use slide::{Contact, move_and_slide};
 pub use sweep::{Obstacle, SweepHit};

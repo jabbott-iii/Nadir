@@ -31,8 +31,9 @@ Built:
   buttons, for button prompts;
 - an OpenGL 3.3 renderer: y-sorted sprite batches, tile layers with
   animated tiles, bitmap text in the world, and a pixel-perfect camera;
-- kinematic collision: boxes and circles, a grid of solid tiles,
-  move-and-slide, triggers, and queries; and paths, by A* through
+- kinematic collision: boxes, circles and convex polygons of up to 16
+  points, a grid of solid tiles, move-and-slide, triggers, and queries,
+  which meet a polygon by its outline; and paths, by A* through
   `Navigation` within a budget each tick, and flow fields for crowds;
 - sprite animation, from clips made in code or from Aseprite's tags;
 - sound on Linux, through ALSA: a mixer of voices on four buses, sounds
@@ -107,7 +108,11 @@ Not built yet:
   (roadmap task M2.7);
 - sound on macOS (M6.5);
 - gamepads on macOS (roadmap task M8.3);
-- the Metal backend for macOS (M10).
+- the Metal backend for macOS (M10);
+- polygon colliders that turn with their entity, and casts and
+  move-and-slide that meet a polygon's outline: until then a polygon keeps
+  the orientation it is given, and casts and moves take it for the box
+  round it (roadmap tasks M14.3 and M14.4).
 
 ## What you need
 

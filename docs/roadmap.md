@@ -8193,12 +8193,51 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`;
     `cargo xtask ci`
 
-- [ ] **M14.2 — collision: convex polygons and overlap queries**
+- [x] **M14.2 — collision: convex polygons and overlap queries**
   - Note (2026-12-11): the study's G2, first part (ADR-0104).
   - Note (from M14.1): turn a polygon's points with `Vec2::rotate` or
     `nadir_core::math::sin_cos`, which give the same bits on every system.
     ADR-0025 bars std's `sin` and `cos` from the tick, because they round
     differently from one system to another (ADR-0106).
+  - Note (2026-12-14, the user's choices, ADR-0115): a part holds at most
+    16 points. `CollisionWorld::rebuild_turned` takes each collider's
+    rotation, and `rebuild` stays, with rotation 0. The facade reads and
+    writes polygons in prefabs and saves, and F4 draws them unturned,
+    from this task rather than M14.4. Until M14.3, casts and
+    `move_and_slide` take a polygon for a box: the box round it as
+    turned when it is in the way, the square that holds it at every
+    rotation when it moves.
+  - Note (2026-12-14): built as ADR-0115 says. A `Shape` is now 136 bytes
+    and a `Collider` 156, from 12 and 32, as the 16 points are kept in
+    the shape. So that queries don't read 156 bytes for each candidate,
+    the world keeps a record of 32 bytes for each collider (layer, mask,
+    kind, offset, and the shape, a polygon by where its turned box and
+    points are), and `move_and_slide` copies only those fields of the
+    collider it moves. `geometry::overlaps_rect`, `CollisionWorld::placed`
+    and the world's `place` are forced inline: without that, the compiler
+    stopped inlining them and a query of boxes ran 25% slower; without the
+    record, 75% slower.
+  - Note (2026-12-14, i7-11800H, Linux, release builds pinned to one
+    core, alternating with HEAD (`a67b4b6`) in runs of 5 and 7 rounds;
+    single runs moved by up to 50% on this machine):
+    `collision_polygons_5k`, a rebuild of 5,000 turned polygons of 3 to 8
+    points and 5,000 box queries, 2.7 to 3.3 ms. Against HEAD,
+    `collision_hash_5k` 1.52 → 1.71 ms, +12% by the fastest round (+7% to
+    +12% by the median); `collision_slide_5k` −0.2% to +3%;
+    `facade_tick_5k` +6% to +13% by the fastest round, +3% to +11% by the
+    median. The rest is reading and copying 156-byte colliders: a rebuild
+    of the 5,000 boxes and circles alone takes 330 µs against 259 (+27%),
+    of which the copy into the world is about 25 µs. ADR-0115's revisit
+    trigger, a benchmark more than 10% slower because colliders grew, is
+    met by `collision_hash_5k`; the user kept the points in the shape
+    (2026-12-14, recorded in ADR-0115). `bench/baseline.json` is not
+    re-recorded.
+  - Note (2026-12-14): planted bugs, each applied and compiled alone: 24
+    in `polygon.rs`, `world.rs`, `geometry.rs`, `slide.rs`, `trigger.rs`,
+    `reflected.rs` and `debug_ui/draw.rs`. The tests caught 22; the other
+    two (a polygon's box test counting touching on one side, and a cast
+    meeting a polygon's box at the collider's center rather than the
+    box's) are caught by tests added for them.
   - Depends: M4.3, M4.8
   - Decide first: the most vertices a part may have (recommended: 16).
   - Do:
@@ -8221,6 +8260,17 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
 
 - [ ] **M14.3 — collision: casts and sweeps against polygons**
   - Note (2026-12-11): the study's G2, second part (ADR-0104).
+  - Note (from M14.2): casts and moves take a polygon for a box through
+    `geometry::Solid`, a box or a circle. `CollisionWorld::solid(index)`
+    gives a polygon in the way as its turned box, and `Solid::moving` a
+    moving polygon as the square of its `half_extents`; replace both for
+    polygons. The world keeps each polygon's turned box and points in
+    `turned`, found through its `Kept` record; `placed(index)` gives them
+    as a `Form::Polygon(Turned)`, whose `edges()` give each edge's start
+    and outward normal. The tests that pin the box behavior, which this
+    task changes, are `casts_meet_a_polygon_s_box_until_they_meet_polygons_exactly`
+    and `moves_meet_a_polygon_s_box_and_move_one_as_its_square`
+    (`src/tests.rs`).
   - Depends: M14.2
   - Decide first: whether polygons may move under `move_and_slide` later
     (recommended: no; they stop what moves, and a polygon that moves
@@ -8245,6 +8295,17 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
     `PostMovement`). `glue::drawn` gives an entity's position and angle as
     drawn between ticks, parents included; F4's overlay already uses it to
     place the boxes, which it draws unturned.
+  - Note (2026-12-14, the user's choice, ADR-0115): M14.2 reads and
+    writes polygons in prefabs and saves (`reflected.rs`), as
+    `{"Polygon": {"points": [[x, y], ...]}}`, and F4 draws their outline
+    unturned, as `Shape::Polygon` broke both `match`es. What is left
+    here: the parts, the glue's rotation (`rebuild_turned`), and turning
+    F4's drawing.
+  - Note (from M14.2): the glue calls `rebuild` in
+    `Collisions::rebuild` (`crates/engine/src/collisions.rs`). F4's
+    polygon arm in `debug_ui/draw.rs` draws the outline unturned, and the
+    test `a_polygon_collider_is_drawn_as_its_outline_not_yet_turned`
+    (`debug_ui.rs`) expects that; this task turns both.
   - Depends: M14.1, M14.3, M5.11, M7.6
   - Decide first: how a hit names its part (recommended: the entity and a
     part number).

@@ -18,9 +18,14 @@
 //!
 //! Two shapes overlap when the distance between them is negative: shapes
 //! that only touch do not overlap, and neither do two points.
+//!
+//! The overlap tests take a [`Form`], which may be a polygon as the world
+//! turned it; casts and moves take a [`Solid`], a box or a circle, until
+//! M14.3 makes them exact against polygons.
 
 use nadir_core::{IVec2, Rect, Vec2};
 
+use crate::polygon::Turned;
 use crate::{EPSILON, Shape};
 
 /// X or Y.
@@ -75,33 +80,113 @@ pub(crate) fn floor(v: Vec2) -> IVec2 {
     IVec2::new(down(v.x), down(v.y))
 }
 
+/// A shape as the overlap tests meet it: a box, a circle, or a polygon as
+/// the world turned it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Form<'a> {
+    Aabb { half: Vec2 },
+    Circle { radius: f32 },
+    Polygon(Turned<'a>),
+}
+
+/// A shape as casts and moves meet it: a box or a circle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Solid {
+    Aabb { half: Vec2 },
+    Circle { radius: f32 },
+}
+
+impl Solid {
+    /// How casts and moves take `shape` when it is the one moving: a
+    /// polygon as the square that holds it however it turns, until M14.3.
+    pub(crate) fn moving(shape: &Shape) -> Self {
+        match *shape {
+            Shape::Aabb { half } => Self::Aabb { half },
+            Shape::Circle { radius } => Self::Circle { radius },
+            Shape::Polygon(_) => Self::Aabb {
+                half: shape.half_extents(),
+            },
+        }
+    }
+
+    /// Half the width and height of the box around it.
+    pub(crate) fn half_extents(self) -> Vec2 {
+        match self {
+            Self::Aabb { half } => half,
+            Self::Circle { radius } => Vec2::splat(radius),
+        }
+    }
+}
+
 /// A shape where it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Placed {
+pub(crate) struct Placed<'a> {
     /// The shape's center.
     pub(crate) center: Vec2,
     /// The shape.
-    pub(crate) shape: Shape,
+    pub(crate) shape: Form<'a>,
 }
 
-impl Placed {
-    pub(crate) fn new(center: Vec2, shape: Shape) -> Self {
+impl<'a> Placed<'a> {
+    pub(crate) fn new(center: Vec2, shape: Form<'a>) -> Self {
         Self { center, shape }
+    }
+
+    /// The box round the shape.
+    pub(crate) fn bounds(self) -> Rect {
+        let center = self.center;
+        match self.shape {
+            Form::Aabb { half } => Rect::new(center - half, center + half),
+            Form::Circle { radius } => {
+                Rect::new(center - Vec2::splat(radius), center + Vec2::splat(radius))
+            }
+            Form::Polygon(polygon) => Rect::new(center + polygon.min, center + polygon.max),
+        }
+    }
+
+    /// The shape as casts and moves meet it in their way, and its center: a
+    /// polygon as the box round it, until M14.3.
+    pub(crate) fn solid(self) -> (Vec2, Solid) {
+        match self.shape {
+            Form::Aabb { half } => (self.center, Solid::Aabb { half }),
+            Form::Circle { radius } => (self.center, Solid::Circle { radius }),
+            Form::Polygon(polygon) => (
+                self.center + (polygon.min + polygon.max) * 0.5,
+                Solid::Aabb {
+                    half: (polygon.max - polygon.min) * 0.5,
+                },
+            ),
+        }
     }
 }
 
 /// Whether `a` and `b` overlap.
 pub(crate) fn overlaps(a: Placed, b: Placed) -> bool {
-    let apart = (b.center - a.center).abs();
     match (a.shape, b.shape) {
-        (Shape::Aabb { half: a }, Shape::Aabb { half: b }) => {
-            apart.x < a.x + b.x && apart.y < a.y + b.y
+        (Form::Polygon(polygon), other) => polygon_overlaps(polygon, other, b.center - a.center),
+        (other, Form::Polygon(polygon)) => polygon_overlaps(polygon, other, a.center - b.center),
+        (Form::Aabb { half: a_half }, Form::Aabb { half: b_half }) => {
+            let apart = (b.center - a.center).abs();
+            apart.x < a_half.x + b_half.x && apart.y < a_half.y + b_half.y
         }
-        (Shape::Circle { radius: a }, Shape::Circle { radius: b }) => {
-            apart.length_squared() < (a + b) * (a + b)
+        (Form::Circle { radius: a_radius }, Form::Circle { radius: b_radius }) => {
+            let apart = (b.center - a.center).abs();
+            apart.length_squared() < (a_radius + b_radius) * (a_radius + b_radius)
         }
-        (Shape::Aabb { half }, Shape::Circle { radius })
-        | (Shape::Circle { radius }, Shape::Aabb { half }) => box_circle(apart, half, radius),
+        (Form::Aabb { half }, Form::Circle { radius })
+        | (Form::Circle { radius }, Form::Aabb { half }) => {
+            box_circle((b.center - a.center).abs(), half, radius)
+        }
+    }
+}
+
+/// Whether `polygon` overlaps `other`, whose center is `apart` from the
+/// polygon's.
+fn polygon_overlaps(polygon: Turned<'_>, other: Form<'_>, apart: Vec2) -> bool {
+    match other {
+        Form::Aabb { half } => polygon.overlaps_rect(apart - half, apart + half),
+        Form::Circle { radius } => polygon.overlaps_circle(apart, radius),
+        Form::Polygon(other) => polygon.overlaps_polygon(other, apart),
     }
 }
 
@@ -115,22 +200,27 @@ pub(crate) fn boxes_overlap(a: Rect, b: Rect) -> bool {
 /// Whether `placed` overlaps the box `rect`, tested against the box's
 /// edges, so that a box far wider than the shape keeps the shape's
 /// precision.
+// Inlined, with `CollisionWorld::placed`, into each query's loop: left to
+// itself, the compiler stopped inlining them when polygons came, and a
+// query of boxes ran about 25% slower (`collision_hash_5k`, M14.2).
+#[inline(always)]
 pub(crate) fn overlaps_rect(placed: Placed, rect: Rect) -> bool {
     let center = placed.center;
     match placed.shape {
-        Shape::Aabb { half } => {
+        Form::Aabb { half } => {
             center.x - half.x < rect.max.x
                 && center.x + half.x > rect.min.x
                 && center.y - half.y < rect.max.y
                 && center.y + half.y > rect.min.y
         }
-        Shape::Circle { radius } => {
+        Form::Circle { radius } => {
             let inside = center.x > rect.min.x
                 && center.x < rect.max.x
                 && center.y > rect.min.y
                 && center.y < rect.max.y;
             inside || (center - center.clamp(rect.min, rect.max)).length_squared() < radius * radius
         }
+        Form::Polygon(polygon) => polygon.overlaps_rect(rect.min - center, rect.max - center),
     }
 }
 
@@ -149,8 +239,9 @@ fn box_circle(apart: Vec2, half: Vec2, radius: f32) -> bool {
 pub(crate) fn distance_to(placed: Placed, point: Vec2) -> f32 {
     let apart = (point - placed.center).abs();
     match placed.shape {
-        Shape::Aabb { half } => (apart - half).max(Vec2::ZERO).length(),
-        Shape::Circle { radius } => (apart.length() - radius).max(0.0),
+        Form::Aabb { half } => (apart - half).max(Vec2::ZERO).length(),
+        Form::Circle { radius } => (apart.length() - radius).max(0.0),
+        Form::Polygon(polygon) => polygon.distance_to(point - placed.center),
     }
 }
 
@@ -161,7 +252,7 @@ pub(crate) fn distance_to(placed: Placed, point: Vec2) -> f32 {
 ///
 /// `None` if they overlap across the axis by [`EPSILON`] or less, so that
 /// a shape touching a wall, or sunk into it by rounding, slides along it.
-pub(crate) fn reach(mover: Shape, other: Shape, axis: Axis, across: f32) -> Option<f32> {
+pub(crate) fn reach(mover: Solid, other: Solid, axis: Axis, across: f32) -> Option<f32> {
     let (mover_half, other_half) = (mover.half_extents(), other.half_extents());
     let depth = axis.across(mover_half) + axis.across(other_half) - across;
     if depth.is_nan() || depth <= EPSILON {
@@ -170,10 +261,10 @@ pub(crate) fn reach(mover: Shape, other: Shape, axis: Axis, across: f32) -> Opti
     let along = |half: Vec2| axis.of(half);
     let round = |radius: f32, gap: f32| (radius * radius - gap * gap).max(0.0).sqrt();
     Some(match (mover, other) {
-        (Shape::Aabb { .. }, Shape::Aabb { .. }) => along(mover_half) + along(other_half),
-        (Shape::Circle { radius: a }, Shape::Circle { radius: b }) => round(a + b, across),
-        (Shape::Aabb { half }, Shape::Circle { radius })
-        | (Shape::Circle { radius }, Shape::Aabb { half }) => {
+        (Solid::Aabb { .. }, Solid::Aabb { .. }) => along(mover_half) + along(other_half),
+        (Solid::Circle { radius: a }, Solid::Circle { radius: b }) => round(a + b, across),
+        (Solid::Aabb { half }, Solid::Circle { radius })
+        | (Solid::Circle { radius }, Solid::Aabb { half }) => {
             along(half) + round(radius, (across - axis.across(half)).max(0.0))
         }
     })
@@ -376,16 +467,11 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    /// The target of a placed shape.
-    pub(crate) fn of(placed: Placed) -> Self {
-        match placed.shape {
-            Shape::Aabb { half } => {
-                Self::Box(Rect::new(placed.center - half, placed.center + half))
-            }
-            Shape::Circle { radius } => Self::Circle {
-                center: placed.center,
-                radius,
-            },
+    /// The target of a solid centered on `center`.
+    pub(crate) fn of(center: Vec2, solid: Solid) -> Self {
+        match solid {
+            Solid::Aabb { half } => Self::Box(Rect::new(center - half, center + half)),
+            Solid::Circle { radius } => Self::Circle { center, radius },
         }
     }
 
@@ -405,27 +491,27 @@ impl Target {
 /// `target`'s center, facing back along `delta`, and passes otherwise: so
 /// a cast can leave what it starts in, but not go deeper into it.
 pub(crate) fn cast(
-    moving: Shape,
+    moving: Solid,
     origin: Vec2,
     delta: Vec2,
     target: Target,
     closed: Closed,
 ) -> Option<(f32, Vec2)> {
     let ray = match (moving, target) {
-        (Shape::Aabb { half }, Target::Box(rect)) => ray_box(
+        (Solid::Aabb { half }, Target::Box(rect)) => ray_box(
             origin,
             delta,
             Rect::new(rect.min - half, rect.max + half),
             closed,
         ),
-        (Shape::Circle { radius }, Target::Box(rect)) => {
+        (Solid::Circle { radius }, Target::Box(rect)) => {
             ray_rounded(origin, delta, rect, radius, closed)
         }
-        (Shape::Aabb { half }, Target::Circle { center, radius }) => {
+        (Solid::Aabb { half }, Target::Circle { center, radius }) => {
             let core = Rect::new(center - half, center + half);
             ray_rounded(origin, delta, core, radius, Closed::default())
         }
-        (Shape::Circle { radius: a }, Target::Circle { center, radius: b }) => {
+        (Solid::Circle { radius: a }, Target::Circle { center, radius: b }) => {
             ray_circle(origin, delta, center, a + b)
         }
     };
@@ -445,14 +531,22 @@ pub(crate) fn cast(
 mod tests {
     use super::*;
 
-    fn aabb(x: f32, y: f32) -> Shape {
-        Shape::Aabb {
+    fn aabb(x: f32, y: f32) -> Solid {
+        Solid::Aabb {
             half: Vec2::new(x, y),
         }
     }
 
-    fn circle(radius: f32) -> Shape {
-        Shape::Circle { radius }
+    fn circle(radius: f32) -> Solid {
+        Solid::Circle { radius }
+    }
+
+    /// `solid` as the overlap tests meet it.
+    fn form(solid: Solid) -> Form<'static> {
+        match solid {
+            Solid::Aabb { half } => Form::Aabb { half },
+            Solid::Circle { radius } => Form::Circle { radius },
+        }
     }
 
     #[test]
@@ -476,7 +570,7 @@ mod tests {
 
     #[test]
     fn touching_shapes_do_not_overlap() {
-        let at = |x: f32, y: f32, shape| Placed::new(Vec2::new(x, y), shape);
+        let at = |x: f32, y: f32, shape| Placed::new(Vec2::new(x, y), form(shape));
         assert!(!overlaps(
             at(0.0, 0.0, aabb(1.0, 1.0)),
             at(2.0, 0.0, aabb(1.0, 1.0))
@@ -591,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_cast_leaves_what_it_starts_in_but_goes_no_deeper() {
-        let wall = Target::of(Placed::new(Vec2::ZERO, aabb(1.0, 1.0)));
+        let wall = Target::of(Vec2::ZERO, aabb(1.0, 1.0));
         let point = aabb(0.0, 0.0);
         let open = Closed::default();
         assert_eq!(

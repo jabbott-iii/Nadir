@@ -424,7 +424,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   - ECS join over 5k entities (`ecs_join2_5k`, `ecs_join3_5k`, with
     `ecs_spawn_despawn` for churn, M4.1)
   - spatial hash rebuild and query (`collision_hash_5k`, M4.3, with
-    `collision_slide_5k` for a tick of movement, ADR-0021)
+    `collision_slide_5k` for a tick of movement, ADR-0021), and the same
+    for 5,000 turned convex polygons (`collision_polygons_5k`, M14.2,
+    ADR-0115)
   - a whole tick of the facade for 5,000 colliding entities
     (`facade_tick_5k`, M4.4, ADR-0022), with a frame of 10,000 animated
     sprites (`facade_frame_10k`, M4.6, ADR-0024)

@@ -11868,3 +11868,128 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   than `diagnostics`; a crash report needs finding without the log's
   text (a record of the channel, in a new version of its format); or a
   project needs more than one demo.
+
+## ADR-0115 — Convex polygon parts hold at most 16 points, stored in the shape; `rebuild_turned` gives each collider its rotation; prefabs and saves read and write polygons from M14.2; casts and moves take a polygon for a box until M14.3
+
+- **Status:** Accepted: the user made the four choices below on
+  2026-12-14; the rest is M14.2's plan, which the user approved with the
+  roadmap's M14 (ADR-0104).
+- **Date:** 2026-12-14
+- **Context:**
+  - M14.2 builds the first part of the space fleet study's G2
+    (`docs/space-fleet-games.md`): `Shape::Polygon(ConvexPolygon)`, a
+    shape of a fixed size in local space; overlap queries against it by
+    the separating axis test; and a collider's rotation, given at each
+    rebuild. Its "Decide first" asked for the most points a part may
+    have, 16 proposed.
+  - The plan stores the points in the shape itself, so every `Collider`
+    grows with the limit, boxes and circles included: from 32 bytes
+    before M14.2 to about 92 at 8 points, 156 at 16 and 284 at 32.
+  - `Shape` is an exhaustive public enum of nadir-collision, which
+    crates.io gets, so a new variant breaks every exhaustive `match` on
+    it. Two are in the facade, and M14.4 was to rewrite both: the
+    reflection that reads and writes colliders in prefabs and saves
+    (`crates/engine/src/reflected.rs`), and F4's collider overlay
+    (`crates/engine/src/debug_ui/draw.rs`).
+  - `CollisionWorld::rebuild` takes `(id, position, collider)`; the
+    roadmap said only that the rotation comes at each rebuild.
+  - `segment`, the sweeps and `move_and_slide` meet polygons exactly
+    from M14.3. Until then they must still do something with one, and
+    their results must not depend on the spatial hash's layout.
+- **Decision** (the user chose the first four on 2026-12-14):
+  - A part holds at most 16 points, `ConvexPolygon::MAX_POINTS`.
+  - In the facade, M14.2 reads and writes polygons: reflection writes
+    `{"Polygon": {"points": [[x, y], ...]}}` and reads it back, refusing
+    an array of more than 16 points before reading its elements, and a
+    polygon that `ConvexPolygon::new` refuses with
+    `ReflectErrorKind::Expected`. F4 draws a polygon's outline, not
+    turned. M14.4 keeps the parts, the glue's rotation and the turned
+    drawing.
+  - `CollisionWorld::rebuild_turned` takes `(id, position, rotation,
+    collider)`, the rotation in radians, clockwise on screen.
+    `rebuild` stays as it was and gives every collider rotation 0, so
+    none of its callers changes; the facade's glue moves to
+    `rebuild_turned` in M14.4.
+  - Until M14.3, casts and `move_and_slide` take a polygon for a box. A
+    polygon in their way is the box round it as turned at the rebuild,
+    which is the box the spatial hash stores. A polygon that moves is
+    the square that holds it at every rotation, `Shape::half_extents`.
+  - Choices made in writing it, not asked of the user:
+    - `ConvexPolygon::new` checks in this order and refuses, each with
+      its own `ShapeError`: fewer than 3 points (`TooFewPoints`), more
+      than 16 (`TooManyPoints`), a point that is not finite
+      (`NotFinite`), points with no area between them, all on one line
+      (`NoArea`), and points that are not convex (`NotConvex`): a corner
+      turns the other way from the rest, or does not turn at all, as at
+      a repeated point or a point in the middle of a straight edge, or
+      the outline goes round more than once. `NotFinite` is a fifth
+      refusal beside the four the roadmap names. Points given
+      counterclockwise on screen are kept in the reverse order, so
+      `points()` always runs clockwise on screen.
+    - A rotation turns a polygon about the collider's center, its
+      entity's position plus its offset, with `nadir_core::math::sin_cos`
+      (ADR-0106). The offset does not turn, as for a box (ADR-0106). A
+      box and a circle ignore the rotation.
+    - At each rebuild the world turns each polygon once into a buffer it
+      keeps, as points relative to the collider's center, so
+      `set_position` moves a polygon without turning it again.
+    - A polygon overlaps a polygon or a box when no axis separates them:
+      the box's two axes and the normals of the polygons' edges. It
+      overlaps a circle when the circle's center is inside it or nearer
+      its outline than the radius. There is no tolerance, as for boxes
+      and circles: shapes that only touch do not overlap, and a point on
+      an edge is outside. `nearest` measures to the outline, 0 inside.
+    - `Shape::half_extents` of a polygon is half the square that holds
+      it at every rotation: its farthest point from its center, grown
+      by 2^-20 of itself, so that its points stay inside when rounding
+      turns them.
+  - The break in nadir-collision's public API, which the 0.5 series
+    allows with this record: `Shape` gains `Polygon`, so an exhaustive
+    `match` on it stops compiling, and `Shape` and `Collider` grow.
+    `ConvexPolygon`, `ShapeError` and `CollisionWorld::rebuild_turned`
+    are additions. `Shape` and `Collider` stay `Copy`.
+  - Saves stay at version 1 of the format (`ksav::VERSION`): a world
+    without polygons is written as before, and an engine of version
+    0.5.0 refuses a save holding a polygon, as `Polygon` is not a
+    `Shape` it knows (`UnknownVariant`).
+- **Consequences:**
+  - Good: a part of up to 16 points, such as a rounded hull's end or an
+    asteroid, is one collider. Colliders stay plain values in one
+    array, so a steady rebuild allocates nothing.
+  - Good: games can put polygons in prefabs and saves from M14.2, and
+    no caller of `rebuild` changes.
+  - Bad: every collider is larger, boxes and circles too (the sizes
+    and timings are in M14.2's roadmap note).
+  - Bad: until M14.4 the facade's glue gives every collider rotation
+    0, so a polygon on a turned entity does not turn with it; until
+    M14.3 a cast or a move stops at the box round a polygon, in the
+    empty space beside a long, turned one.
+  - Bad: `rebuild` and `rebuild_turned` are two ways to do one thing.
+  - Follow-up: M14.3 makes casts, sweeps and moves exact against
+    polygons; M14.4 gives the glue's colliders their entity's rotation,
+    splits outlines into parts and turns F4's drawing.
+- **Alternatives considered:**
+  - 8 points, Box2D's limit: colliders of about 92 bytes, but round
+    outlines need more parts, so more colliders and more entries in
+    the hash.
+  - 32 points: colliders of about 284 bytes, for parts that few outlines
+    need.
+  - Polygons stored outside the shape, in a store of the world's: small
+    colliders whatever the limit, but a collider would no longer be a
+    plain value, and the roadmap planned a shape of a fixed size.
+  - Writing polygons in M14.2 but reading them only from M14.4: a save
+    holding one would not load in between.
+  - A rotation in each item of `rebuild`: one method, but every caller
+    changes to pass 0.
+  - Casts and moves passing over polygons until M14.3: nothing stops at
+    a hull in between.
+- **Revisit when:** a convex part needs more than 16 points, as a
+  traced outline might (M17.4); or `collision_hash_5k`,
+  `collision_slide_5k` or `facade_tick_5k` runs more than 10% slower
+  than its baseline because colliders grew.
+- **Revisited (2026-12-14, the user's choice):** M14.2 met the second
+  condition. `collision_hash_5k` ran about 12% slower once a `Collider`
+  grew from 32 to 156 bytes (M14.2's notes have the measurements), and
+  the user kept the points in the shape rather than store them apart.
+  That condition now counts from M14.2's numbers: revisit if one of the
+  three runs more than 10% slower again because colliders grow further.

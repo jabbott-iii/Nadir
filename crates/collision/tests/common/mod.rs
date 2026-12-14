@@ -14,7 +14,8 @@
 
 //! Shared by the integration tests: a geometry oracle written apart from
 //! the crate's own (overlap depths, not rays or reaches), and generators
-//! of awkward values.
+//! of awkward values. The oracle measures boxes and circles; `polygons.rs`
+//! checks polygons by sampling points.
 
 #![allow(dead_code)] // Each test file uses its own share of these.
 
@@ -23,9 +24,16 @@ use nadir_core::{IVec2, Pcg32, Vec2};
 
 /// How far the two shapes overlap: the least distance that would part
 /// them, or 0 or less if they do not overlap.
+///
+/// # Panics
+///
+/// If either is a polygon.
 pub(crate) fn depth(a_center: Vec2, a: Shape, b_center: Vec2, b: Shape) -> f32 {
     let apart = (b_center - a_center).abs();
     match (a, b) {
+        (Shape::Polygon(_), _) | (_, Shape::Polygon(_)) => {
+            unreachable!("the oracle measures boxes and circles")
+        }
         (Shape::Aabb { half: a }, Shape::Aabb { half: b }) => {
             (a.x + b.x - apart.x).min(a.y + b.y - apart.y)
         }

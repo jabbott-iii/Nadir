@@ -112,6 +112,7 @@ fn case(rng: &mut Pcg32, size: u32) -> Case {
                 Shape::Circle { radius } => {
                     center + by.normalize_or_zero() * (radius - 0.01).max(0.0)
                 }
+                Shape::Polygon(_) => unreachable!("the case makes no polygons"),
             };
             let probe = match rng.range(0..3u32) {
                 0 => Probe::Point(edge, LayerMask::ALL),
@@ -218,6 +219,7 @@ fn distance(point: Vec2, center: Vec2, shape: Shape) -> f32 {
     match shape {
         Shape::Aabb { half } => (apart - half).max(Vec2::ZERO).length(),
         Shape::Circle { radius } => (apart.length() - radius).max(0.0),
+        Shape::Polygon(_) => unreachable!("the case makes no polygons"),
     }
 }
 
@@ -346,6 +348,7 @@ fn check_case(case: &Case) -> Result<(), String> {
                     Shape::Circle { radius } => {
                         world.sweep_circle(start, radius, delta, mask, ignore)
                     }
+                    Shape::Polygon(_) => unreachable!("casts are of boxes and circles"),
                 };
                 let (hit, repeated) = (cast(&world), cast(&again));
                 if hit != repeated {

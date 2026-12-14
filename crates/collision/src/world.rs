@@ -17,9 +17,37 @@
 
 use nadir_core::{Rect, Vec2};
 
-use crate::geometry::{self, Placed};
+use crate::geometry::{self, Form, Placed, Solid};
 use crate::hash::SpatialHash;
-use crate::{Collider, LayerMask, Shape, TileGrid};
+use crate::polygon::Turned;
+use crate::{Collider, ColliderKind, LayerMask, Shape, TileGrid};
+
+/// What the queries read of a collider, kept apart from its [`Collider`],
+/// which a polygon's points make 156 bytes long: this is 32 bytes, so the
+/// queries' loops read one small record for each candidate.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Kept {
+    /// The collider's layer.
+    pub(crate) layer: LayerMask,
+    /// The layers it collides with or detects.
+    pub(crate) mask: LayerMask,
+    /// Whether it stops movers or detects overlaps.
+    pub(crate) kind: ColliderKind,
+    /// Its center's offset from its entity's position.
+    offset: Vec2,
+    /// Its shape.
+    shape: KeptShape,
+}
+
+/// A collider's shape as the world keeps it: a polygon by where it is in
+/// the world's `turned`, which holds the box round the turned points, its
+/// least and greatest corner relative to the center, then the points.
+#[derive(Clone, Copy, Debug)]
+enum KeptShape {
+    Aabb { half: Vec2 },
+    Circle { radius: f32 },
+    Polygon { first: u32, len: u32 },
+}
 
 /// What collides this tick: the colliders, each with the caller's id for
 /// it and its entity's position, over a [`TileGrid`].
@@ -40,6 +68,12 @@ pub struct CollisionWorld {
     ids: Vec<u64>,
     positions: Vec<Vec2>,
     colliders: Vec<Collider>,
+    /// What the queries read of each collider.
+    kept: Vec<Kept>,
+    /// Every polygon, one after another: the box round its points, turned
+    /// by its collider's rotation, then the points, each relative to its
+    /// center.
+    turned: Vec<Vec2>,
     /// Where each collider was when the hash was built.
     built_at: Vec<Vec2>,
     /// Whether each collider has moved far since then, so that queries
@@ -80,6 +114,8 @@ impl CollisionWorld {
             ids: Vec::new(),
             positions: Vec::new(),
             colliders: Vec::new(),
+            kept: Vec::new(),
+            turned: Vec::new(),
             built_at: Vec::new(),
             is_far: Vec::new(),
             far: Vec::new(),
@@ -106,19 +142,65 @@ impl CollisionWorld {
 
     /// Replaces every collider with `colliders`, each an id, its entity's
     /// position and the collider, and rebuilds the spatial hash. Collider
-    /// `i` is the `i`th of the list. The buffers are kept, so a steady
-    /// number of colliders allocates nothing.
+    /// `i` is the `i`th of the list. Polygons are not turned:
+    /// [`rebuild_turned`](Self::rebuild_turned) with every rotation 0. The
+    /// buffers are kept, so a steady number of colliders allocates
+    /// nothing.
     ///
     /// # Panics
     ///
     /// If there are more than `u32::MAX` colliders.
     pub fn rebuild(&mut self, colliders: impl IntoIterator<Item = (u64, Vec2, Collider)>) {
+        self.rebuild_turned(
+            colliders
+                .into_iter()
+                .map(|(id, position, collider)| (id, position, 0.0, collider)),
+        );
+    }
+
+    /// Replaces every collider with `colliders`, each an id, its entity's
+    /// position, its rotation and the collider, and rebuilds the spatial
+    /// hash. Collider `i` is the `i`th of the list.
+    ///
+    /// The rotation is in radians, clockwise on screen, and turns a polygon
+    /// about its center, the entity's position plus the collider's
+    /// `offset`, which does not turn; boxes stay aligned with the axes, and
+    /// circles need no turning. Each polygon is turned here, once, by
+    /// [`nadir_core::math::sin_cos`], which gives the same bits on every
+    /// system, and keeps its turn until the next rebuild, wherever
+    /// [`set_position`](Self::set_position) moves it. A rotation that is not
+    /// finite gives meaningless results, but nothing panics.
+    ///
+    /// The buffers are kept, so a steady number of colliders, and of
+    /// polygons' points, allocates nothing.
+    ///
+    /// # Panics
+    ///
+    /// If there are more than `u32::MAX` colliders.
+    pub fn rebuild_turned(
+        &mut self,
+        colliders: impl IntoIterator<Item = (u64, Vec2, f32, Collider)>,
+    ) {
         self.ids.clear();
         self.positions.clear();
         self.colliders.clear();
-        for (id, position, collider) in colliders {
+        self.kept.clear();
+        self.turned.clear();
+        for (id, position, rotation, collider) in colliders {
             self.ids.push(id);
             self.positions.push(position);
+            let shape = match collider.shape {
+                Shape::Aabb { half } => KeptShape::Aabb { half },
+                Shape::Circle { radius } => KeptShape::Circle { radius },
+                Shape::Polygon(polygon) => self.turn(polygon.points(), rotation),
+            };
+            self.kept.push(Kept {
+                layer: collider.layer,
+                mask: collider.mask,
+                kind: collider.kind,
+                offset: collider.offset,
+                shape,
+            });
             self.colliders.push(collider);
         }
         assert!(
@@ -131,12 +213,42 @@ impl CollisionWorld {
         self.is_far.resize(self.ids.len(), false);
         self.far.clear();
         self.drift = Vec2::ZERO;
+        let turned = &self.turned;
         let bounds = self
-            .colliders
+            .kept
             .iter()
             .zip(&self.positions)
-            .map(|(collider, &position)| collider.bounds(position));
+            .map(|(&kept, &position)| place(kept, position, turned).bounds());
         self.hash.rebuild(bounds);
+    }
+
+    /// Turns a polygon's `points` by `rotation`, appends its box and the
+    /// turned points to `turned`, and says where they are.
+    ///
+    /// # Panics
+    ///
+    /// If `turned` already holds more than `u32::MAX` points.
+    fn turn(&mut self, points: &[Vec2], rotation: f32) -> KeptShape {
+        let Ok(first) = u32::try_from(self.turned.len()) else {
+            panic!("a collision world holds at most u32::MAX points of polygons");
+        };
+        let (sin, cos) = nadir_core::math::sin_cos(rotation);
+        // Room for the box, then the points, turned as `Vec2::rotate`
+        // turns, with the sine and cosine worked out once for them all.
+        self.turned.extend([Vec2::ZERO; 2]);
+        self.turned.extend(
+            points.iter().map(|point| {
+                Vec2::new(point.x * cos - point.y * sin, point.x * sin + point.y * cos)
+            }),
+        );
+        let at = first as usize;
+        let (corners, turned) = self.turned[at..].split_at_mut(2);
+        let turned = Turned::new(&*turned);
+        corners.copy_from_slice(&[turned.min, turned.max]);
+        KeptShape::Polygon {
+            first,
+            len: points.len() as u32,
+        }
     }
 
     /// Calls `each` with the rect of each cell of the spatial hash that
@@ -230,7 +342,7 @@ impl CollisionWorld {
     /// Fills `out` with the colliders on a layer of `mask` that contain
     /// `point`. A point on an edge is outside.
     pub fn point(&self, point: Vec2, mask: LayerMask, out: &mut Vec<u32>) {
-        let probe = Placed::new(point, Shape::Aabb { half: Vec2::ZERO });
+        let probe = Placed::new(point, Form::Aabb { half: Vec2::ZERO });
         self.overlapping(probe, mask, out);
     }
 
@@ -258,7 +370,7 @@ impl CollisionWorld {
             out.clear();
             return;
         }
-        self.overlapping(Placed::new(center, Shape::Circle { radius }), mask, out);
+        self.overlapping(Placed::new(center, Form::Circle { radius }), mask, out);
     }
 
     /// The collider on a layer of `mask` nearest to `point`, other than
@@ -293,8 +405,7 @@ impl CollisionWorld {
     /// `probe`.
     fn overlapping(&self, probe: Placed, mask: LayerMask, out: &mut Vec<u32>) {
         out.clear();
-        let half = probe.shape.half_extents();
-        let region = Rect::new(probe.center - half, probe.center + half);
+        let region = probe.bounds();
         self.candidates(region, |index| {
             if self.on(index, mask) && geometry::overlaps(self.placed(index), probe) {
                 out.push(index);
@@ -360,16 +471,27 @@ impl CollisionWorld {
 
     /// Whether collider `index` is on a layer of `mask`.
     pub(crate) fn on(&self, index: u32, mask: LayerMask) -> bool {
-        self.colliders[index as usize].layer.intersects(mask)
+        self.kept[index as usize].layer.intersects(mask)
     }
 
-    /// Collider `index`'s shape, where it is.
-    pub(crate) fn placed(&self, index: u32) -> Placed {
-        let collider = &self.colliders[index as usize];
-        Placed::new(
-            collider.center(self.positions[index as usize]),
-            collider.shape,
-        )
+    /// What the queries read of collider `index`: its layer, mask and kind
+    /// without the rest of its [`Collider`].
+    pub(crate) fn kept(&self, index: u32) -> Kept {
+        self.kept[index as usize]
+    }
+
+    /// Collider `index`'s shape, where it is, turned as at the rebuild.
+    // Inlined into each query's loop, as `geometry::overlaps_rect` says.
+    #[inline(always)]
+    pub(crate) fn placed(&self, index: u32) -> Placed<'_> {
+        let at = index as usize;
+        place(self.kept[at], self.positions[at], &self.turned)
+    }
+
+    /// Collider `index`'s center, and its shape as casts and moves meet it
+    /// in their way: a polygon as the box round it, until M14.3.
+    pub(crate) fn solid(&self, index: u32) -> (Vec2, Solid) {
+        self.placed(index).solid()
     }
 
     /// The capacity of each buffer, to check that a steady tick keeps
@@ -380,6 +502,8 @@ impl CollisionWorld {
             self.ids.capacity(),
             self.positions.capacity(),
             self.colliders.capacity(),
+            self.kept.capacity(),
+            self.turned.capacity(),
             self.built_at.capacity(),
             self.is_far.capacity(),
             self.far.capacity(),
@@ -400,6 +524,27 @@ impl CollisionWorld {
     }
 }
 
+/// A collider's shape, kept as `kept`, for its entity at `position`; a
+/// polygon's box and points are in `turned`.
+// Inlined into each query's loop, as `geometry::overlaps_rect` says.
+#[inline(always)]
+fn place(kept: Kept, position: Vec2, turned: &[Vec2]) -> Placed<'_> {
+    let shape = match kept.shape {
+        KeptShape::Aabb { half } => Form::Aabb { half },
+        KeptShape::Circle { radius } => Form::Circle { radius },
+        KeptShape::Polygon { first, len } => {
+            let first = first as usize;
+            let kept = &turned[first..first + 2 + len as usize];
+            Form::Polygon(Turned {
+                points: &kept[2..],
+                min: kept[0],
+                max: kept[1],
+            })
+        }
+    };
+    Placed::new(position + kept.offset, shape)
+}
+
 impl Default for CollisionWorld {
     fn default() -> Self {
         Self::new()
@@ -409,6 +554,7 @@ impl Default for CollisionWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ConvexPolygon;
 
     fn boxed(half: f32) -> Collider {
         Collider::solid(Shape::Aabb {
@@ -496,6 +642,116 @@ mod tests {
         assert_eq!(
             world.nearest(Vec2::ZERO, f32::NAN, LayerMask::ALL, None),
             None
+        );
+    }
+
+    /// A bar 20 px long along x and 2 px thick, with a nub on its right end
+    /// that makes it lopsided.
+    fn bar() -> Collider {
+        let points = [
+            Vec2::new(-10.0, -1.0),
+            Vec2::new(10.0, -1.0),
+            Vec2::new(12.0, 0.0),
+            Vec2::new(10.0, 1.0),
+            Vec2::new(-10.0, 1.0),
+        ];
+        Collider::solid(Shape::Polygon(
+            ConvexPolygon::new(&points).expect("the bar is convex"),
+        ))
+    }
+
+    #[test]
+    fn a_polygon_turns_about_its_center_by_its_rotation() {
+        let mut world = CollisionWorld::with_cell_size(16.0);
+        let offset = Collider {
+            offset: Vec2::new(0.0, -4.0),
+            ..bar()
+        };
+        // A quarter turn clockwise: the nub points down.
+        let quarter = std::f32::consts::FRAC_PI_2;
+        world.rebuild_turned([(1, Vec2::new(100.0, 100.0), quarter, offset)]);
+        let mut out = Vec::new();
+        let center = Vec2::new(100.0, 96.0);
+        world.point(center + Vec2::new(0.0, 11.5), LayerMask::ALL, &mut out);
+        assert_eq!(out, [0]);
+        world.point(center + Vec2::new(11.5, 0.0), LayerMask::ALL, &mut out);
+        assert!(out.is_empty());
+        world.point(center + Vec2::new(0.0, -11.5), LayerMask::ALL, &mut out);
+        assert!(out.is_empty());
+        // The hash holds the box round it as turned, 2 px wide and 22 tall.
+        let mut cells = Vec::new();
+        world.hash_cells(|rect, _| cells.push(rect.min));
+        let square = |x: f32, y: f32| Vec2::new(x, y) * 16.0;
+        assert_eq!(cells, [square(6.0, 5.0), square(6.0, 6.0)]);
+        assert_eq!(
+            world.placed(0).bounds(),
+            Rect::new(Vec2::new(99.0, 86.0), Vec2::new(101.0, 108.0))
+        );
+        // Moved, it keeps its turn.
+        world.set_position(0, Vec2::new(103.0, 100.0));
+        world.point(center + Vec2::new(3.0, 11.5), LayerMask::ALL, &mut out);
+        assert_eq!(out, [0]);
+        // The world keeps the collider as given, unturned.
+        assert_eq!(world.collider(0), &offset);
+    }
+
+    #[test]
+    fn rebuild_is_rebuild_turned_by_nothing() {
+        let colliders = [
+            (1, Vec2::new(4.0, 5.0), bar()),
+            (2, Vec2::new(40.0, 5.0), boxed(3.0)),
+        ];
+        let mut plain = CollisionWorld::new();
+        plain.rebuild(colliders);
+        let mut turned = CollisionWorld::new();
+        turned.rebuild_turned(colliders.map(|(id, at, collider)| (id, at, 0.0, collider)));
+        for index in 0..2 {
+            assert_eq!(plain.placed(index), turned.placed(index));
+        }
+        // Turned by nothing, the points are as given, after the box round
+        // them.
+        let mut kept = vec![Vec2::new(-10.0, -1.0), Vec2::new(12.0, 1.0)];
+        kept.extend(bar_points());
+        assert_eq!(plain.turned, kept);
+        let mut out = Vec::new();
+        plain.point(Vec2::new(15.5, 5.0), LayerMask::ALL, &mut out);
+        assert_eq!(out, [0]);
+    }
+
+    fn bar_points() -> Vec<Vec2> {
+        match bar().shape {
+            Shape::Polygon(polygon) => polygon.points().to_vec(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn nearest_measures_to_a_polygon_s_outline() {
+        let mut world = CollisionWorld::new();
+        world.rebuild([
+            (1, Vec2::ZERO, bar()),
+            (2, Vec2::new(0.0, 30.0), boxed(2.0)),
+        ]);
+        // 3 px right of the nub's point, and 9 px below the bar.
+        assert_eq!(
+            world.nearest(Vec2::new(15.0, 0.0), 3.0, LayerMask::ALL, None),
+            Some(0)
+        );
+        assert_eq!(
+            world.nearest(Vec2::new(15.0, 0.0), 2.99, LayerMask::ALL, None),
+            None
+        );
+        assert_eq!(
+            world.nearest(Vec2::new(0.0, 10.0), 30.0, LayerMask::ALL, None),
+            Some(0)
+        );
+        assert_eq!(
+            world.nearest(Vec2::new(0.0, 19.0), 30.0, LayerMask::ALL, None),
+            Some(1)
+        );
+        assert_eq!(
+            world.nearest(Vec2::ZERO, 0.0, LayerMask::ALL, None),
+            Some(0)
         );
     }
 

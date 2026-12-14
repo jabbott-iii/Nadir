@@ -1,8 +1,9 @@
 # nadir-collision
 
 Kinematic collision, spatial queries and pathfinding for top-down 2D
-games: box and circle colliders, a grid of solid tiles, a spatial hash,
-move-and-slide, casts, overlap queries, triggers, A* and flow fields.
+games: box, circle and convex polygon colliders, a grid of solid tiles, a
+spatial hash, move-and-slide, casts, overlap queries, triggers, A* and
+flow fields.
 
 It is part of [Nadir](https://github.com/jabbott-iii/Nadir), a 2D engine
 for top-down games on Windows, macOS and Linux, written in Rust with no
@@ -18,6 +19,9 @@ Version 0.5: the API will change before 1.0.
 Built:
 
 - box and circle colliders, solid or trigger, on 32 layers;
+- convex polygon colliders of 3 to 16 points, turned by a rotation given
+  at each rebuild, which the overlap queries and triggers meet by their
+  turned outline;
 - a tile grid of solid cells;
 - a uniform spatial hash, rebuilt each tick, whose buffers are kept;
 - move-and-slide, which stops at solids and slides along walls without
@@ -33,7 +37,9 @@ Built:
 
 Not yet:
 
-- tiles other than full cells, such as half cells and diagonal walls.
+- tiles other than full cells, such as half cells and diagonal walls;
+- casts and move-and-slide that meet a polygon's outline: for now they
+  take it for the box round it.
 
 Movement is kinematic: there is no rigid-body physics.
 

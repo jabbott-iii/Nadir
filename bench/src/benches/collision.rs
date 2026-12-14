@@ -12,14 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Collision benchmarks: the spatial hash's rebuild and queries, a tick of
-//! movement for 5,000 entities, and A* across a large grid.
+//! Collision benchmarks: the spatial hash's rebuild and queries, for boxes
+//! and circles and for turned polygons, a tick of movement for 5,000
+//! entities, and A* across a large grid.
 
 use std::hint::black_box;
 
 use nadir_collision::{
-    Collider, CollisionWorld, Contact, LayerMask, PathRequest, Pathfinder, Shape, TileGrid,
-    move_and_slide,
+    Collider, CollisionWorld, Contact, ConvexPolygon, LayerMask, PathRequest, Pathfinder, Shape,
+    TileGrid, move_and_slide,
 };
 use nadir_core::{IVec2, Pcg32, Rect, Vec2};
 
@@ -92,6 +93,60 @@ pub(crate) fn hash(bencher: &mut Bencher) {
         );
         let mut total = 0;
         for &(_, at, collider, _) in &bodies {
+            let bounds = collider.bounds(at);
+            let grown = Rect::new(
+                bounds.min - Vec2::splat(16.0),
+                bounds.max + Vec2::splat(16.0),
+            );
+            world.aabb(grown, LayerMask::ALL, &mut found);
+            total += found.len();
+        }
+        total
+    });
+}
+
+/// One polygon of the polygon benchmark: its id, position, rotation and
+/// collider.
+type Turning = (u64, Vec2, f32, Collider);
+
+/// The [`scene`]'s [`COLLIDERS`] places, each holding a convex polygon of
+/// 3 to 8 points on an ellipse 10 to 14 px across each way, turned by a
+/// rotation anywhere in a full turn. The same every time.
+fn polygons() -> Vec<Turning> {
+    let (_, bodies) = scene();
+    let mut rng = Pcg32::new(0x706f_6c79, 0);
+    let mut points = [Vec2::ZERO; 8];
+    bodies
+        .iter()
+        .map(|&(id, at, _, _)| {
+            let count = 3 + (id % 6) as usize;
+            let step = std::f32::consts::TAU / count as f32;
+            let half = Vec2::new(rng.range(5.0..7.0), rng.range(5.0..7.0));
+            for (index, point) in points[..count].iter_mut().enumerate() {
+                let angle = step * (index as f32 + rng.range(-0.3..0.3));
+                *point = Vec2::from_angle(angle) * half;
+            }
+            let polygon = ConvexPolygon::new(&points[..count])
+                .expect("points on an ellipse, in order round it, are convex");
+            let rotation = rng.range(0.0..std::f32::consts::TAU);
+            (id, at, rotation, Collider::solid(Shape::Polygon(polygon)))
+        })
+        .collect()
+}
+
+/// `collision_polygons_5k`: [`hash`]'s work for polygons. Rebuild the
+/// spatial hash from [`polygons`]' [`COLLIDERS`] turned polygons with
+/// `rebuild_turned`, which turns each one, then ask which overlap each
+/// one's bounds grown by 16 px: each candidate is checked against its
+/// turned outline by the separating axis test.
+pub(crate) fn polygon_hash(bencher: &mut Bencher) {
+    let bodies = polygons();
+    let mut world = CollisionWorld::new();
+    let mut found = Vec::new();
+    bencher.iter(|| {
+        world.rebuild_turned(black_box(&bodies).iter().copied());
+        let mut total = 0;
+        for &(_, at, _, collider) in &bodies {
             let bounds = collider.bounds(at);
             let grown = Rect::new(
                 bounds.min - Vec2::splat(16.0),
@@ -229,8 +284,43 @@ mod tests {
     }
 
     #[test]
+    fn the_polygon_benchmark_turns_varied_polygons_that_its_queries_meet() {
+        let bodies = polygons();
+        assert_eq!(bodies.len(), COLLIDERS);
+        let counts: Vec<usize> = (3..=8)
+            .map(|count| {
+                bodies
+                    .iter()
+                    .filter(|(_, _, _, collider)| match collider.shape {
+                        Shape::Polygon(polygon) => polygon.points().len() == count,
+                        _ => false,
+                    })
+                    .count()
+            })
+            .collect();
+        assert_eq!(counts.iter().sum::<usize>(), COLLIDERS);
+        assert!(counts.iter().all(|&count| count >= 800), "{counts:?}");
+        let mut world = CollisionWorld::new();
+        world.rebuild_turned(bodies.iter().copied());
+        // Each grown box finds its own polygon, and many find neighbors.
+        let mut found = Vec::new();
+        let mut total = 0;
+        for (index, &(_, at, _, collider)) in bodies.iter().enumerate() {
+            let bounds = collider.bounds(at);
+            let grown = Rect::new(
+                bounds.min - Vec2::splat(16.0),
+                bounds.max + Vec2::splat(16.0),
+            );
+            world.aabb(grown, LayerMask::ALL, &mut found);
+            assert!(found.contains(&(index as u32)), "{index}");
+            total += found.len();
+        }
+        assert!(total > 2 * COLLIDERS, "{total}");
+    }
+
+    #[test]
     fn the_benchmarks_time_their_work() {
-        for run in [hash, slide, astar] {
+        for run in [hash, polygon_hash, slide, astar] {
             let mut bencher = Bencher::new(Config::fast());
             run(&mut bencher);
             let measurement = bencher.finish().unwrap();

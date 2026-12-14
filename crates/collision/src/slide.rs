@@ -17,8 +17,8 @@
 
 use nadir_core::{IVec2, Rect, Vec2};
 
-use crate::geometry::{self, Axis, Placed};
-use crate::{Collider, ColliderKind, CollisionWorld, EPSILON, Obstacle, Shape};
+use crate::geometry::{self, Axis, Solid};
+use crate::{Collider, ColliderKind, CollisionWorld, EPSILON, LayerMask, Obstacle};
 
 /// The most substeps a move takes, however far it goes.
 const MOST_SUBSTEPS: u32 = 16;
@@ -138,12 +138,12 @@ pub(crate) fn move_with(
     shortcuts: Shortcuts,
 ) -> Vec2 {
     out_contacts.clear();
-    let collider = *world.collider(self_index);
+    let body = Body::of(world.collider(self_index));
     let finite = |v: Vec2| v.x.is_finite() && v.y.is_finite();
     if delta == Vec2::ZERO || !finite(start) || !finite(delta) {
         return start;
     }
-    let half = collider.shape.half_extents();
+    let half = body.solid.half_extents();
     let step = half.x.min(half.y);
     let substeps = if step > 0.0 {
         (delta.length() / step).ceil().min(MOST_SUBSTEPS as f32) as u32
@@ -153,9 +153,9 @@ pub(crate) fn move_with(
     .max(1);
 
     let mut near = Near::new();
-    if collider.kind == ColliderKind::Solid {
+    if body.kind == ColliderKind::Solid {
         if shortcuts.gather {
-            near.gather(world, self_index, &collider, start, delta);
+            near.gather(world, self_index, body, start, delta);
         } else {
             near.per_sweep = true;
         }
@@ -163,7 +163,7 @@ pub(crate) fn move_with(
     let mover = Mover {
         world,
         index: self_index,
-        collider,
+        body,
         near: &near,
         first_pass: shortcuts.first_pass,
     };
@@ -185,11 +185,47 @@ pub(crate) fn move_with(
     position
 }
 
+/// What a move reads of the collider it moves, many times a move: these
+/// few fields, rather than the whole [`Collider`], which a polygon's
+/// points make 156 bytes long.
+#[derive(Clone, Copy)]
+struct Body {
+    offset: Vec2,
+    mask: LayerMask,
+    kind: ColliderKind,
+    /// Its shape as moves take it: a polygon as the square of its
+    /// `half_extents`, until M14.3.
+    solid: Solid,
+}
+
+impl Body {
+    fn of(collider: &Collider) -> Self {
+        Self {
+            offset: collider.offset,
+            mask: collider.mask,
+            kind: collider.kind,
+            solid: Solid::moving(&collider.shape),
+        }
+    }
+
+    /// Its center, for an entity at `position`.
+    fn center(self, position: Vec2) -> Vec2 {
+        position + self.offset
+    }
+
+    /// The box round it, for an entity at `position`: as
+    /// [`Collider::bounds`], since a solid's half extents are its shape's.
+    fn bounds(self, position: Vec2) -> Rect {
+        let (center, half) = (self.center(position), self.solid.half_extents());
+        Rect::new(center - half, center + half)
+    }
+}
+
 /// The collider being moved.
 struct Mover<'a> {
     world: &'a CollisionWorld,
     index: u32,
-    collider: Collider,
+    body: Body,
     /// The solid colliders near the move.
     near: &'a Near,
     /// Whether a sweep takes its contacts from its first pass when it can.
@@ -197,9 +233,9 @@ struct Mover<'a> {
 }
 
 /// The solid colliders near a move, gathered once for all its sweeps: each
-/// one's index, and its shape where it is.
+/// one's index, its center, and its shape as moves meet it.
 struct Near {
-    solids: [(u32, Placed); MOST_NEAR],
+    solids: [(u32, Vec2, Solid); MOST_NEAR],
     len: usize,
     /// Whether the sweeps ask the spatial hash themselves instead: the move
     /// had more than [`MOST_NEAR`] solids near it, or the gather could not
@@ -211,16 +247,16 @@ impl Near {
     /// None gathered yet.
     fn new() -> Self {
         // All zeros, so that filling the array is one memset.
-        let none = Placed::new(Vec2::ZERO, Shape::Aabb { half: Vec2::ZERO });
+        let none = (0, Vec2::ZERO, Solid::Aabb { half: Vec2::ZERO });
         Self {
-            solids: [(0, none); MOST_NEAR],
+            solids: [none; MOST_NEAR],
             len: 0,
             per_sweep: false,
         }
     }
 
     /// The solids gathered.
-    fn solids(&self) -> &[(u32, Placed)] {
+    fn solids(&self) -> &[(u32, Vec2, Solid)] {
         &self.solids[..self.len]
     }
 
@@ -240,17 +276,10 @@ impl Near {
     /// larger. Colliders kept aside, which can be wider, are all kept. A
     /// mover whose size is negative or not a number, or whose box is not
     /// finite, is left to the sweeps.
-    fn gather(
-        &mut self,
-        world: &CollisionWorld,
-        index: u32,
-        collider: &Collider,
-        start: Vec2,
-        delta: Vec2,
-    ) {
-        let (from, to) = (collider.bounds(start), collider.bounds(start + delta));
+    fn gather(&mut self, world: &CollisionWorld, index: u32, body: Body, start: Vec2, delta: Vec2) {
+        let (from, to) = (body.bounds(start), body.bounds(start + delta));
         let (min, max) = (from.min.min(to.min), from.max.max(to.max));
-        let half = collider.shape.half_extents();
+        let half = body.solid.half_extents();
         let finite =
             min.x.is_finite() && min.y.is_finite() && max.x.is_finite() && max.y.is_finite();
         // Written so that NaN is left to the sweeps.
@@ -263,19 +292,19 @@ impl Near {
         let margin = Vec2::splat(1.0 + (largest.x.max(largest.y) + widest) / 65_536.0);
         let region = Rect::new(min - margin, max + margin);
         world.near_candidates(region, |other, aside| {
-            let solid = world.collider(other);
+            let solid = world.kept(other);
             if self.per_sweep
                 || other == index
                 || solid.kind != ColliderKind::Solid
-                || !collider.mask.intersects(solid.layer)
+                || !body.mask.intersects(solid.layer)
             {
                 return;
             }
-            let placed = world.placed(other);
+            let (center, solid) = world.solid(other);
             // The size taken as positive: a negative one (meaningless) can
             // still stop a move, but never from further than this.
-            let half = placed.shape.half_extents().abs();
-            let bounds = Rect::new(placed.center - half, placed.center + half);
+            let half = solid.half_extents().abs();
+            let bounds = Rect::new(center - half, center + half);
             if !aside && !geometry::boxes_overlap(bounds, region) {
                 return;
             }
@@ -285,7 +314,7 @@ impl Near {
                 FALLBACKS.with(|taken| taken.set((taken.get().0 + 1, taken.get().1)));
                 return;
             }
-            self.solids[self.len] = (other, placed);
+            self.solids[self.len] = (other, center, solid);
             self.len += 1;
         });
     }
@@ -297,10 +326,10 @@ impl Mover<'_> {
     fn slide(&self, position: Vec2, axis: Axis, to: f32, contacts: &mut Vec<Contact>) -> f32 {
         let from = axis.of(position);
         let end = axis.with(position, to);
-        let center = self.collider.center(position);
-        let (start, finish) = (axis.of(center), axis.of(self.collider.center(end)));
+        let center = self.body.center(position);
+        let (start, finish) = (axis.of(center), axis.of(self.body.center(end)));
         let forward = finish > start;
-        let (here, there) = (self.collider.bounds(position), self.collider.bounds(end));
+        let (here, there) = (self.body.bounds(position), self.body.bounds(end));
         let swept = Rect::new(
             here.min.min(there.min) - Vec2::splat(EPSILON),
             here.max.max(there.max) + Vec2::splat(EPSILON),
@@ -358,7 +387,7 @@ impl Mover<'_> {
             });
         }
         // Back from the center to the entity, and never past either end.
-        let reached = stop - axis.of(self.collider.offset);
+        let reached = stop - axis.of(self.body.offset);
         reached.clamp(from.min(to), from.max(to))
     }
 
@@ -375,7 +404,7 @@ impl Mover<'_> {
         swept: Rect,
         mut visit: impl FnMut(Obstacle, f32, f32),
     ) {
-        let shape = self.collider.shape;
+        let shape = self.body.solid;
         let mut offer = |obstacle, other: Vec2, other_shape| {
             let across = (axis.across(other) - axis.across(center)).abs();
             if let Some(reach) = geometry::reach(shape, other_shape, axis, across) {
@@ -384,7 +413,7 @@ impl Mover<'_> {
         };
 
         let grid = self.world.grid();
-        if grid.layer.intersects(self.collider.mask)
+        if grid.layer.intersects(self.body.mask)
             && let Some((min, max)) = grid.cells_touching(swept)
         {
             let half = grid.cell_size() * 0.5;
@@ -405,7 +434,7 @@ impl Mover<'_> {
                         continue;
                     }
                     let rect = grid.cell_rect(cell);
-                    let mut tile = Shape::Aabb {
+                    let mut tile = Solid::Aabb {
                         half: rect.size() * 0.5,
                     };
                     let mut middle = rect.center();
@@ -418,7 +447,7 @@ impl Mover<'_> {
                         let before = f32::from(u8::from(grid.is_solid(cell - step)));
                         let after = f32::from(u8::from(grid.is_solid(cell + step)));
                         middle += across_unit * ((after - before) * half);
-                        tile = Shape::Aabb {
+                        tile = Solid::Aabb {
                             half: axis.with(Vec2::splat(half * (1.0 + before + after)), half),
                         };
                     }
@@ -427,25 +456,25 @@ impl Mover<'_> {
             }
         }
 
-        if self.collider.kind == ColliderKind::Trigger {
+        if self.body.kind == ColliderKind::Trigger {
             return;
         }
         if !self.near.per_sweep {
-            for &(index, placed) in self.near.solids() {
-                offer(Obstacle::Collider(index), placed.center, placed.shape);
+            for &(index, center, solid) in self.near.solids() {
+                offer(Obstacle::Collider(index), center, solid);
             }
             return;
         }
         self.world.candidates(swept, |index| {
-            let other = self.world.collider(index);
+            let other = self.world.kept(index);
             if index == self.index
                 || other.kind != ColliderKind::Solid
-                || !self.collider.mask.intersects(other.layer)
+                || !self.body.mask.intersects(other.layer)
             {
                 return;
             }
-            let placed = self.world.placed(index);
-            offer(Obstacle::Collider(index), placed.center, placed.shape);
+            let (center, solid) = self.world.solid(index);
+            offer(Obstacle::Collider(index), center, solid);
         });
     }
 }

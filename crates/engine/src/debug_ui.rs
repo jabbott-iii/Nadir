@@ -2787,6 +2787,43 @@ mod tests {
     }
 
     #[test]
+    fn a_polygon_collider_is_drawn_as_its_outline_not_yet_turned() {
+        use nadir_collision::{ConvexPolygon, Shape};
+
+        let mut app = app();
+        let points = [
+            Vec2::new(0.0, -6.0),
+            Vec2::new(8.0, 4.0),
+            Vec2::new(-8.0, 4.0),
+        ];
+        let polygon = ConvexPolygon::new(&points).expect("a triangle");
+        let mut transform = Transform::at(Vec2::new(30.0, 20.0));
+        // Turned, the entity's collider is still drawn as it is given,
+        // until M14.4 gives colliders their entity's rotation.
+        transform.rotation = 0.5;
+        app.world_mut()
+            .spawn()
+            .with(transform)
+            .with(Collider::solid(Shape::Polygon(polygon)));
+        app.update(TICK, &tap(Key::F4));
+        app.update(TICK, &[]);
+        // A line from each point to the next, round the outline.
+        let center = Vec2::new(30.0, 20.0);
+        let expected: Vec<(Vec2, Vec2, f32)> = (0..3)
+            .map(|index| {
+                let (from, to) = (points[index], points[(index + 1) % 3]);
+                let along = to - from;
+                (
+                    center + from,
+                    Vec2::new(along.length(), 1.0),
+                    along.y.atan2(along.x),
+                )
+            })
+            .collect();
+        assert_eq!(colored(&app, draw::SOLID), expected);
+    }
+
+    #[test]
     fn a_child_s_collider_is_drawn_where_its_root_is_drawn_with_its_offset() {
         use nadir_collision::Shape;
 
