@@ -11,8 +11,10 @@ each value by its bold name. If a value still reads `[FILL IN: …]`, the rule i
 yet. Work out that value from the repository itself, and tell the user which values are missing
 so they can fill them in. Until **Git access** is filled in, treat it as "read-only".
 
-- **Git access:** "read-only". Agents never stage, commit, amend, rebase, merge, tag, or push
-  (`AGENTS.md`, rule 7): the user makes every commit.
+- **Git access:** "commit on request", since 2026-12-14 (the user's choice): agents stage and
+  commit only when the user asks for that commit in the current conversation, and otherwise
+  leave their changes for the user to commit. Agents never amend, rebase, merge, tag, or push,
+  even when asked; `.claude/settings.json` denies all of them but amend (`AGENTS.md`, rule 7).
 - **Done checks:** the task's `Verify` commands, then `cargo xtask ci`, as "Definition of done
   for a roadmap task" in `AGENTS.md` says; for a change to text alone, the "Before finishing"
   steps in `writing.md` and `roadmap-and-docs.md`.

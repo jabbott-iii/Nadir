@@ -39,7 +39,7 @@ session:
 
 | Rule file | Covers |
 | :- | :- |
-| `commits.md` | Commit messages (Conventional Commits), read-only Git, pull requests |
+| `commits.md` | Commit messages (Conventional Commits), committing only when asked, pull requests |
 | `dependencies.md` | Anything the project didn't write: none from outside the workspace but crates that only the user's accounts own and publish, such as Lunaferra's (ADR-0079, ADR-0084) |
 | `testing.md` | Strict tests, coverage, performance, security, CI |
 | `writing.md` | Everything written for people: plain wording, American English, the two-reader check |
@@ -61,8 +61,11 @@ changes.
 **Permissions:**
 
 - `.claude/settings.json` pre-approves routine `cargo` commands.
-- It denies Git operations that publish or finalize changes, plus
-  `cargo publish`, `cargo login` and `make release` (which tags and pushes).
+- It denies the Git commands that publish or rewrite history (`push`,
+  `rebase`, `merge`, `tag`, `cherry-pick`, `am`, `reset --hard`,
+  `filter-branch` and `filter-repo`), plus `cargo publish`, `cargo login`
+  and `make release` (which tags and pushes). Since 2026-12-14 it allows
+  `git commit`, for the commits the user asks for.
 - It asks before `cargo add`, `cargo remove`, `cargo update` and
   `cargo install`.
 - It sets `attribution.commit` to `""`, which turns off Claude Code's own
@@ -82,8 +85,8 @@ changes.
 
 **The maintainer's instructions:** the maintainer's account instructions for
 Claude apply here too. `AGENTS.md` already covers most of them: the smallest
-complete change, honest verification, no secrets, read-only Git and the final
-summary. The rest:
+complete change, honest verification, no secrets, committing only when asked,
+and the final summary. The rest:
 
 - Work as a pair programmer. Explain significant decisions briefly, name the
   risks and assumptions, and leave decisions to the user.
@@ -96,7 +99,9 @@ summary. The rest:
 
 **Commit messages:** follow `.claude/rules/commits.md`.
 
-- Agents still never commit (`AGENTS.md`, rule 7): the user does.
+- Since 2026-12-14, the user's choice, agents commit only when the user
+  asks for that commit in the conversation (`AGENTS.md`, rule 7). Every
+  other change stays uncommitted, and the user commits it.
 - When a piece of work is done and verified (a roadmap task, a fix, a docs
   change, or a checkpoint in a long task), offer a commit message for it, in
   a `text` block at the end of the message. Don't offer one for work still

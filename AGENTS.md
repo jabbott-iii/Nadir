@@ -91,9 +91,12 @@ roadmap task is ticked: check before assuming.
    - No unrelated refactors, renames, reformatting or "while I'm here" fixes.
    - Preserve public APIs unless the task authorizes a break; record breaks
      in `docs/decisions.md`.
-7. **Git is read-only for agents.** Do not commit, amend, rebase, merge, tag,
-   push, force-push or rewrite history. Leave all changes uncommitted for
-   human review.
+7. **Agents commit only when asked.** Since 2026-12-14 (the user's choice),
+   an agent may stage and commit when the user asks for that commit in the
+   current conversation, staging each file by its path. One request covers
+   one commit. Never amend, rebase, merge, tag, push, force-push or rewrite
+   history. Leave every change the user hasn't asked to commit uncommitted,
+   for human review.
 8. **No secrets.** Never write signing identities, certificates, tokens or
    store credentials into the repo. Release secrets exist only in CI secret
    storage (see `docs/05-release.md`).

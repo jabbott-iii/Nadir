@@ -322,8 +322,9 @@ permission guardrails. Most of the skills and six of the rules come from
 [Doctrina](https://github.com/jabbott-iii/Doctrina), each rule's "Project
 details" filled in with Nadir's values.
 
-- Agents never commit, push or rewrite history: they leave their changes
-  uncommitted for a person to review.
+- Agents commit only when you ask for that commit, and never push or
+  rewrite history (`AGENTS.md`, rule 7, since 2026-12-14). Everything else
+  they change stays uncommitted for a person to review.
 - You are responsible for every line you submit, whoever or whatever wrote
   it. Review an agent's change as you would anyone's, and run the checks
   yourself.
