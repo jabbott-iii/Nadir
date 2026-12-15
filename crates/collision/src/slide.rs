@@ -63,15 +63,24 @@ pub struct Contact {
 /// - It moves along X, then along Y, so a wall stops only the motion into
 ///   it. A solid it overlaps across the motion by [`EPSILON`] or less
 ///   does not stop it, so it slides along floors and walls of tiles
-///   without snagging on the seams between them.
+///   without snagging on the seams between them. A polygon stops it where
+///   its outline does, as turned at the rebuild: a push straight into a
+///   slanted edge stops, and a diagonal push along one goes in steps of
+///   the substeps (ADR-0116). Across the motion, a polygon counts by the
+///   box round it as turned.
 /// - A move longer than half the collider's smallest dimension is split
 ///   into up to 16 substeps, so a diagonal move follows its diagonal.
 ///   Each axis is swept, so nothing tunnels through a thin wall however
 ///   long the move.
 /// - Each axis stops where the collider would start to overlap a solid
 ///   ahead of it. A solid it already overlaps lets it leave toward the
-///   nearer side along the motion and stops it going deeper, so the
-///   overlap never grows.
+///   nearer side along the motion and stops it going the other way. For
+///   tiles, boxes and circles that is toward the side nearer the solid's
+///   center, so the overlap never grows; a polygon's nearer side is the
+///   nearer end of the collider's path through it along the axis.
+/// - A polygon collider that moves moves as the square that holds it at
+///   every rotation, its [`Shape::half_extents`](crate::Shape::half_extents)
+///   (ADR-0116).
 /// - If it starts overlapping no solid, it ends overlapping none by more
 ///   than [`EPSILON`], give or take one f32 step at its position: under
 ///   0.002 px within ±16,384 px of the origin, under 0.008 px within
@@ -194,7 +203,7 @@ struct Body {
     mask: LayerMask,
     kind: ColliderKind,
     /// Its shape as moves take it: a polygon as the square of its
-    /// `half_extents`, until M14.3.
+    /// `half_extents` (ADR-0116).
     solid: Solid,
 }
 
@@ -335,12 +344,14 @@ impl Mover<'_> {
             here.max.max(there.max) + Vec2::splat(EPSILON),
         );
 
-        // Where each solid ahead would stop the center, if it does.
-        let stop_at = |other: f32, reach: f32| {
+        // Where each solid ahead would stop the center, if it does: one
+        // whose middle is ahead, and which it overlaps with its center
+        // between `low` and `high`.
+        let stop_at = |middle: f32, low: f32, high: f32| {
             if forward {
-                (other > start && other - reach < finish).then(|| (other - reach).max(start))
+                (middle > start && low < finish).then(|| low.max(start))
             } else {
-                (other < start && other + reach > finish).then(|| (other + reach).min(start))
+                (middle < start && high > finish).then(|| high.min(start))
             }
         };
         let mut stop = finish;
@@ -348,8 +359,8 @@ impl Mover<'_> {
         // contacts are those that stop it within EPSILON of where it stops.
         let mut ahead = [(Obstacle::Tile(IVec2::ZERO), 0.0); MOST_AHEAD];
         let mut count = 0;
-        self.solids(center, axis, swept, |obstacle, other, reach| {
-            if let Some(at) = stop_at(other, reach) {
+        self.solids(center, axis, swept, |obstacle, middle, low, high| {
+            if let Some(at) = stop_at(middle, low, high) {
                 stop = if forward { stop.min(at) } else { stop.max(at) };
                 if let Some(slot) = ahead.get_mut(count) {
                     *slot = (obstacle, at);
@@ -380,8 +391,8 @@ impl Mover<'_> {
                 FALLBACKS.with(|taken| taken.set((taken.get().0, taken.get().1 + 1)));
             }
             // The same solids in the same order, so the same contacts.
-            self.solids(center, axis, swept, |obstacle, other, reach| {
-                if let Some(at) = stop_at(other, reach) {
+            self.solids(center, axis, swept, |obstacle, middle, low, high| {
+                if let Some(at) = stop_at(middle, low, high) {
                     touch(obstacle, at);
                 }
             });
@@ -392,24 +403,37 @@ impl Mover<'_> {
     }
 
     /// Calls `visit` with each solid under `swept` that the collider at
-    /// `center` overlaps across `axis` by more than [`EPSILON`]: the solid,
-    /// its center along the axis, and how far the collider's center
-    /// reaches past it along the axis while they overlap. The tiles come
-    /// row by row, then the colliders the move gathered, or else those the
-    /// spatial hash gives for `swept`.
+    /// `center` overlaps across `axis` by more than [`EPSILON`], and along
+    /// its line: the solid, its middle along the axis, and the least and
+    /// greatest coordinates along the axis between which the collider's
+    /// center overlaps it. A box's or a circle's middle is its center, and
+    /// a polygon's the middle of that stretch. The tiles come row by row,
+    /// then the colliders the move gathered, or else those the spatial hash
+    /// gives for `swept`.
     fn solids(
         &self,
         center: Vec2,
         axis: Axis,
         swept: Rect,
-        mut visit: impl FnMut(Obstacle, f32, f32),
+        mut visit: impl FnMut(Obstacle, f32, f32, f32),
     ) {
         let shape = self.body.solid;
         let mut offer = |obstacle, other: Vec2, other_shape| {
             let across = (axis.across(other) - axis.across(center)).abs();
-            if let Some(reach) = geometry::reach(shape, other_shape, axis, across) {
-                visit(obstacle, axis.of(other), reach);
+            let Some(reach) = geometry::reach(shape, other_shape, axis, across) else {
+                return;
+            };
+            if let (Solid::Polygon { .. }, Obstacle::Collider(index)) = (other_shape, obstacle) {
+                // The box round it overlaps the collider across the axis by
+                // more than EPSILON: its outline says where along the axis.
+                let polygon = self.world.placed(index);
+                if let Some((low, high)) = geometry::polygon_span(shape, center, polygon, axis) {
+                    visit(obstacle, low * 0.5 + high * 0.5, low, high);
+                }
+                return;
             }
+            let at = axis.of(other);
+            visit(obstacle, at, at - reach, at + reach);
         };
 
         let grid = self.world.grid();

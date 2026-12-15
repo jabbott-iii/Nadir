@@ -489,7 +489,9 @@ impl CollisionWorld {
     }
 
     /// Collider `index`'s center, and its shape as casts and moves meet it
-    /// in their way: a polygon as the box round it, until M14.3.
+    /// in their way: a polygon by the box round it as turned, and that
+    /// box's center. Moves then meet the outline through
+    /// [`geometry::polygon_span`], and casts through [`Self::placed`].
     pub(crate) fn solid(&self, index: u32) -> (Vec2, Solid) {
         self.placed(index).solid()
     }

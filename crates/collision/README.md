@@ -20,14 +20,15 @@ Built:
 
 - box and circle colliders, solid or trigger, on 32 layers;
 - convex polygon colliders of 3 to 16 points, turned by a rotation given
-  at each rebuild, which the overlap queries and triggers meet by their
-  turned outline;
+  at each rebuild, which the overlap queries, triggers, casts and
+  move-and-slide meet by their turned outline;
 - a tile grid of solid cells;
 - a uniform spatial hash, rebuilt each tick, whose buffers are kept;
 - move-and-slide, which stops at solids and slides along walls without
   snagging on the seams between tiles, and does not tunnel through thin
   walls;
-- casts (a segment, a moving box, a moving circle) and overlap queries (a
+- casts (a segment, a moving box, a moving circle), which give where they
+  touch what they hit and, for a polygon, its edge; and overlap queries (a
   point, a box, a circle, the nearest collider);
 - triggers: which pairs began and stopped overlapping, tick by tick;
 - A* on the tile grid, 8-connected with no corner cut, its path smoothed
@@ -37,11 +38,12 @@ Built:
 
 Not yet:
 
-- tiles other than full cells, such as half cells and diagonal walls;
-- casts and move-and-slide that meet a polygon's outline: for now they
-  take it for the box round it.
+- tiles other than full cells, such as half cells and diagonal walls.
 
-Movement is kinematic: there is no rigid-body physics.
+Movement is kinematic: there is no rigid-body physics. Move-and-slide
+moves boxes and circles: a polygon it moves moves as the square that
+holds it at every rotation. Casts and moves meet a polygon as it was
+turned at the rebuild, and nothing sweeps a polygon as it turns.
 
 ## Usage
 
@@ -102,6 +104,7 @@ let hit = world
     .expect("the tile is in the way");
 assert_eq!(hit.obstacle, Obstacle::Tile(IVec2::new(4, 3)));
 assert_eq!(hit.normal, Vec2::new(-1.0, 0.0));
+assert_eq!(hit.point, Vec2::new(64.0, 56.0));
 ```
 
 ## Documentation

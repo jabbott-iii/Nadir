@@ -109,7 +109,8 @@ pub fn move_and_slide(
 2. A solid stops an axis only if the motion goes toward its center
    (ADR-0021).
    - A mover that starts inside a solid can leave it toward the nearer
-     side, but never goes deeper.
+     side, but never goes deeper. A polygon's nearer side is the nearer
+     end of the mover's path through it along the axis (ADR-0116).
    - An exact touch counts as ahead, so a mover clamped against a wall
      stays put when pushed into it, and leaves freely.
 3. A solid that the mover overlaps across the axis by `EPSILON` or less
@@ -214,7 +215,7 @@ Methods on `CollisionWorld`:
 | `circle(center, radius, mask, out)` | the colliders overlapping the circle |
 | `nearest(p, radius, mask, ignore)` | the collider nearest to `p` by distance to its shape (0 inside), within `radius`; of two as near, the lower index |
 | `segment(start, end, mask, ignore)` | the first solid along the segment: a line of sight |
-| `sweep_aabb(center, half, delta, mask, ignore)`, `sweep_circle(...)` | the first solid the moving shape meets, as a `SweepHit` (obstacle, `t` in 0 to 1, position, normal) |
+| `sweep_aabb(center, half, delta, mask, ignore)`, `sweep_circle(...)` | the first solid the moving shape meets, as a `SweepHit` (obstacle, `t` in 0 to 1, position, normal, the point where they touch, and a polygon's edge) |
 
 - The overlap queries replace the contents of `out` with collider
   indices, in the order above. They meet a polygon by its turned outline
@@ -237,12 +238,15 @@ Methods on `CollisionWorld`:
     so casts thousands of pixels long keep their precision, and motions
     too long to square still give unit normals.
   - A cast that starts inside a shape stops at once if it moves toward the
-    shape's center, and passes through otherwise.
+    shape's center, and passes through otherwise. A polygon's center, for
+    this, is the middle of the cast's path through it ("Polygons").
   - Of two hits at the same time, a tile comes before a collider, then the
     first tile row by row, or the lower index.
   - A cast from an entity should pass its own collider as `ignore`.
-  - Until M14.3, a cast meets a polygon as the box round it, as turned
-    at the rebuild ("Polygons").
+  - A cast meets a polygon by its outline, as turned at the rebuild
+    ("Polygons").
+  - `SweepHit` is `#[non_exhaustive]` (ADR-0116): the casts make it, and
+    a pattern names the fields it reads with `..` after them.
 
 Used by AI vision, area-of-effect attacks, interaction prompts and mouse
 picking.
@@ -316,9 +320,10 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
 
 ## Polygons
 
-Built in M14.2 as described here: the shape, its checks, its rotation,
-and the overlap queries (ADR-0115). Casts and moves against polygons
-(M14.3) and outlines of several parts (M14.4) are planned. The reasoning
+Built in M14.2 and M14.3 as described here: the shape, its checks, its
+rotation and the overlap queries (ADR-0115), and casts and moves against
+polygons (ADR-0116). Outlines of several parts (M14.4) are planned. The
+reasoning
 is in `docs/space-fleet-games.md`, G2. Boxes and circles stay as they
 are, and boxes stay axis-aligned when their entity turns (M14.1, "The
 facade's glue"): movement keeps using them, and polygons are for exact
@@ -396,18 +401,66 @@ impl CollisionWorld {
   that holds it at every rotation: its farthest point from its center,
   grown by 2^-20 of itself, so that a point that rounding moves as it
   turns stays inside. `Collider::bounds` is that square.
-- **Casts and moves, until M14.3.** `segment`, the sweeps and
-  `move_and_slide` take a polygon for a box. A polygon in their way is
-  the box round it as turned at the rebuild, which is the box the hash
-  stores, so the result does not depend on the hash's layout. A polygon
-  that moves is the square of its `half_extents`. So a cast or a move
-  stops at the box, in the empty space beside a long, turned polygon.
-- Planned, M14.3: `segment` and the sweeps will hit a polygon by casting
-  against its edges, and a circle against the polygon grown by the
-  circle's radius (its edges moved out, with circles at its corners); a
-  hit will report `t`, the point, the normal and the edge. Polygons will
-  stop the boxes and circles that `move_and_slide` moves. A polygon that
-  moves while it turns won't be swept as it turns.
+- **Casts.** `segment` and the sweeps meet a polygon by its outline, as
+  turned at the rebuild (ADR-0116). The cast's line is clipped against
+  the polygon grown by the moving shape, its Minkowski sum (every point
+  where the moving shape's center would make the two overlap):
+  - It is cut by each edge moved out along its normal (the Cyrus–Beck
+    algorithm). A box, a segment's being of no size, moves an edge out
+    by its reach along the edge's normal, and adds its own four sides at
+    the polygon's farthest points along the axes. A circle moves each
+    edge out by its radius, with a round corner of the radius at each
+    point: the grown polygon is convex, so a line that crosses an edge's
+    line beyond the edge's end enters it only through that corner's arc.
+  - It works along the cast's direction, in pixels, from the polygon's
+    center, so long or far casts keep their precision.
+  - As for other shapes, a cast grazes by `EPSILON`: a line along an
+    edge, or along a box's side, misses unless it is more than `EPSILON`
+    inside it; one through one round corner alone misses unless it
+    passes more than `EPSILON` inside the corner's circle.
+  - A cast that starts inside a polygon stops at once if the middle of
+    its line's path through the grown polygon is ahead, and leaves
+    otherwise: toward the nearer side along its motion.
+- **The hit** gives `t`, the position and the normal as for other
+  shapes, and:
+  - `normal`: the edge's, a round corner's (from the corner to the
+    circle's center), or, where a box's side meets the polygon's
+    farthest point, the side's.
+  - `point`, where the two touch: for a circle, its center less the
+    normal times its radius. For a box, where the polygon's points
+    farthest along the normal meet the box's corners farthest the other
+    way, any within `EPSILON` of the farthest counting as farthest too:
+    the one point or corner if either side has one, or else the middle
+    of where an edge and a side meet along each other.
+  - `edge`, as `ConvexPolygon::points` numbers the point it starts from:
+    the edge the cast enters by. At a point, a round corner, or where a
+    box's side meets the polygon's farthest point, it is the one of the
+    two edges there whose outward normal is nearer the hit's normal, the
+    one that starts there if they are as near.
+  - For tiles, boxes and circles, `edge` is `None`, and `point` is the
+    middle of the stretch where two sides touch, or the circle's point
+    facing the other shape. A cast that starts inside what it meets and
+    stops at once gives its position as `point`, and no edge.
+- **Moves.** A polygon stops the boxes and circles that `move_and_slide`
+  moves, axis by axis (ADR-0021, ADR-0116):
+  - The check across the motion stays as for a box: a polygon whose box,
+    as turned at the rebuild, the mover overlaps across the motion by
+    `EPSILON` or less does not stop it.
+  - Along the motion, the line through the mover's center is clipped as
+    a cast's is, with no tolerance: the polygon stops the axis where the
+    mover would start to overlap it. A push straight into a slanted edge
+    stops; a diagonal push along one goes in steps, one each substep,
+    and never sinks in.
+  - A mover inside a polygon leaves toward the nearer end of its path
+    through it along the axis, the middle of that path standing for the
+    polygon's center. For a polygon, that is not always the way the
+    overlap shrinks fastest, so an overlap can grow before it shrinks.
+  - Tiles, boxes and circles stop moves exactly as before, bit for bit.
+  - A polygon is never moved exactly by `move_and_slide`: one that moves
+    is the square of its `half_extents`, so it stops early, in the
+    corners of its square (ADR-0116).
+- Left out: sweeps of a polygon that turns. Casts and moves meet a
+  polygon as it was turned at the rebuild.
 - Planned, M14.4: the facade's glue will give each collider its entity's
   rotation, and F4 will draw polygons turned. A concave outline will be
   several convex parts on one entity, each its own collider with the
@@ -481,6 +534,10 @@ aren't a battle's pixels, rather than one world.
   step at its position. That step is under 0.002 px within ±16,384 px of
   the origin, and under 0.008 px within ±65,536 px; a test checks both.
 - No function returns NaN for finite input. Zero-length deltas are a no-op.
+- A cast meets no polygon it would go into by more than twice `EPSILON`
+  before its hit, and hits a polygon where the two first touch, give or
+  take that; its `point` is on both outlines, and its `edge` holds the
+  point.
 - A `ConvexPolygon` holds 3 to 16 finite points, clockwise on screen,
   with every corner turning the same way and the outline going round
   once; `new` refuses anything else with the first `ShapeError` in its
@@ -520,13 +577,36 @@ aren't a battle's pixels, rather than one world.
     turn, a degree at a time, near the origin and 60,000 px from it, meets
     a box, a circle and another polygon as the sampling says, and each at
     some angles but not all.
+  - casts among polygons (`polygons.rs`): 3,600 segments, box and circle
+    sweeps among turned polygons, slivers 0.02 to 0.5 px across, boxes
+    and circles, against an `f64` oracle that finds when the shapes first
+    touch apart from the crate's clipping: the times a corner of one
+    crosses an edge of the other, or a center crosses an edge moved out
+    or a round corner. No solid the cast would go into by more than
+    twice `EPSILON` is met before the hit, or missed; the hit is when
+    they first touch; its normal parts the two shapes, and is the
+    oracle's where the outline there has one; its point is on both
+    outlines; and its edge holds the point, and faces the normal at
+    least as nearly as the other edge at a point. Some casts are 3,000
+    px long, and some are 16,000 or 60,000 px from the origin.
+  - moves among polygons (`polygons.rs`): 1,500 random moves of boxes
+    and circles, as `slide.rs` checks them: no end more than `EPSILON`
+    inside a polygon, the whole move when nothing is in the way, and a
+    contact flush against what stopped each axis.
 - **Scenarios** (`slide.rs`, `queries.rs`, and unit tests in `src/`):
   - sliding along a wall of tiles never stops at seams: 1 px and 16 px
     tiles, box and circle movers, sizes, offsets and origins that round;
   - a 45° approach into an inside corner settles without jitter, against
     both walls;
   - a fast projectile doesn't tunnel through a 1-px wall: collider and
-    tiles, sweeps, segment and `move_and_slide`;
+    tiles, sweeps, segment and `move_and_slide`; nor through a polygon
+    0.05 px across, turned through a full turn, from 4,000 px away;
+  - each edge of a turned octagon, and each of its corners from either
+    side, gives its own normal, point and edge; so does a box's side
+    meeting its farthest point each way;
+  - a cast or a move that starts inside a polygon leaves toward the
+    nearer side, and stops at once going the other way; one that grazes
+    a polygon's edge or corner by `EPSILON` or less passes;
   - a diagonal follows its substeps, counted from the smallest
     dimension, past a corner;
   - a mover leaves what it touches or starts in, but goes no deeper, and
@@ -561,11 +641,14 @@ aren't a battle's pixels, rather than one world.
   overlapping, against boxes, circles and polygons; the turn about the
   center, with the offset not turned, in the hash's cells and the
   queries; `rebuild` as `rebuild_turned` by nothing; a turned blade
-  detected by its outline; and, until M14.3, a cast or a move meeting a
-  polygon's box, and a polygon moving as its square.
+  detected by its outline; casts and moves meeting a triangle's outline
+  exactly, at an edge, a point and a round corner, with the point and
+  the edge each gives, turned and not; and a polygon moving as its
+  square.
 - The shortcuts change no move (`src/tests.rs`, ADR-0026).
-  - The test makes 15,000 random moves among tiles, crowds, colliders
-    moved since the rebuild or to no number, negative sizes, zero-width
+  - The test makes 15,000 random moves among tiles, crowds, turned
+    polygons, colliders moved since the rebuild or to no number, negative
+    sizes, zero-width
     walls at ±0, and colliders too big for the hash, up to 4e20 px across.
   - With first-pass contacts, the gather gives the contacts of a second
     pass, in order.
@@ -583,7 +666,9 @@ aren't a battle's pixels, rather than one world.
   half of those triggers. The facade's
   allocation counter counts 0 allocations in a steady tick of 5,000
   colliding entities, with triggers and entities spawned and despawned
-  (`steady_ticks` in `crates/engine/src/glue.rs`, feature `dev`).
+  (`steady_ticks` in `crates/engine/src/glue.rs`, feature `dev`), and in
+  ticks of casts and moves among 600 turned polygons
+  (`crates/engine/tests/allocations.rs`).
 - **A\*** (`tests/paths.rs`, M9.5), against an oracle written apart from
   the crate, a Dijkstra that scans for its nearest cell:
   - optimal-length tests on small handcrafted grids, and on 300 random

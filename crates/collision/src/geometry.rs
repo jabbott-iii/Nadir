@@ -20,12 +20,14 @@
 //! that only touch do not overlap, and neither do two points.
 //!
 //! The overlap tests take a [`Form`], which may be a polygon as the world
-//! turned it; casts and moves take a [`Solid`], a box or a circle, until
-//! M14.3 makes them exact against polygons.
+//! turned it. Casts and moves meet what is in their way as a [`Solid`], or
+//! a [`Target`] for casts: a polygon by its outline, through
+//! [`Turned::chord`]. What moves is a box or a circle; a polygon moving is
+//! the square that holds it at every rotation (ADR-0116).
 
 use nadir_core::{IVec2, Rect, Vec2};
 
-use crate::polygon::Turned;
+use crate::polygon::{Grow, Turned};
 use crate::{EPSILON, Shape};
 
 /// X or Y.
@@ -89,16 +91,27 @@ pub(crate) enum Form<'a> {
     Polygon(Turned<'a>),
 }
 
-/// A shape as casts and moves meet it: a box or a circle.
+/// A shape as casts and moves take it: a box or a circle, or in their way
+/// a polygon, by the box round it as turned. The box tells whether the
+/// polygon may be in the way; [`Target`] and [`polygon_span`] meet its
+/// outline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Solid {
-    Aabb { half: Vec2 },
-    Circle { radius: f32 },
+    Aabb {
+        half: Vec2,
+    },
+    Circle {
+        radius: f32,
+    },
+    /// A polygon, by half the size of the box round it as turned.
+    Polygon {
+        half: Vec2,
+    },
 }
 
 impl Solid {
     /// How casts and moves take `shape` when it is the one moving: a
-    /// polygon as the square that holds it however it turns, until M14.3.
+    /// polygon as the square that holds it however it turns (ADR-0116).
     pub(crate) fn moving(shape: &Shape) -> Self {
         match *shape {
             Shape::Aabb { half } => Self::Aabb { half },
@@ -112,8 +125,16 @@ impl Solid {
     /// Half the width and height of the box around it.
     pub(crate) fn half_extents(self) -> Vec2 {
         match self {
-            Self::Aabb { half } => half,
+            Self::Aabb { half } | Self::Polygon { half } => half,
             Self::Circle { radius } => Vec2::splat(radius),
+        }
+    }
+
+    /// What a polygon in the way is grown by when this shape moves.
+    fn grow(self) -> Grow {
+        match self {
+            Self::Aabb { half } | Self::Polygon { half } => Grow::Box(half),
+            Self::Circle { radius } => Grow::Circle(radius),
         }
     }
 }
@@ -145,14 +166,14 @@ impl<'a> Placed<'a> {
     }
 
     /// The shape as casts and moves meet it in their way, and its center: a
-    /// polygon as the box round it, until M14.3.
+    /// polygon by the box round it, and the box's center.
     pub(crate) fn solid(self) -> (Vec2, Solid) {
         match self.shape {
             Form::Aabb { half } => (self.center, Solid::Aabb { half }),
             Form::Circle { radius } => (self.center, Solid::Circle { radius }),
             Form::Polygon(polygon) => (
                 self.center + (polygon.min + polygon.max) * 0.5,
-                Solid::Aabb {
+                Solid::Polygon {
                     half: (polygon.max - polygon.min) * 0.5,
                 },
             ),
@@ -252,6 +273,9 @@ pub(crate) fn distance_to(placed: Placed, point: Vec2) -> f32 {
 ///
 /// `None` if they overlap across the axis by [`EPSILON`] or less, so that
 /// a shape touching a wall, or sunk into it by rounding, slides along it.
+///
+/// A polygon is the box round it here: [`polygon_span`] then meets its
+/// outline.
 pub(crate) fn reach(mover: Solid, other: Solid, axis: Axis, across: f32) -> Option<f32> {
     let (mover_half, other_half) = (mover.half_extents(), other.half_extents());
     let depth = axis.across(mover_half) + axis.across(other_half) - across;
@@ -261,13 +285,40 @@ pub(crate) fn reach(mover: Solid, other: Solid, axis: Axis, across: f32) -> Opti
     let along = |half: Vec2| axis.of(half);
     let round = |radius: f32, gap: f32| (radius * radius - gap * gap).max(0.0).sqrt();
     Some(match (mover, other) {
-        (Solid::Aabb { .. }, Solid::Aabb { .. }) => along(mover_half) + along(other_half),
+        (
+            Solid::Aabb { .. } | Solid::Polygon { .. },
+            Solid::Aabb { .. } | Solid::Polygon { .. },
+        ) => along(mover_half) + along(other_half),
         (Solid::Circle { radius: a }, Solid::Circle { radius: b }) => round(a + b, across),
-        (Solid::Aabb { half }, Solid::Circle { radius })
-        | (Solid::Circle { radius }, Solid::Aabb { half }) => {
+        (Solid::Aabb { half } | Solid::Polygon { half }, Solid::Circle { radius })
+        | (Solid::Circle { radius }, Solid::Aabb { half } | Solid::Polygon { half }) => {
             along(half) + round(radius, (across - axis.across(half)).max(0.0))
         }
     })
+}
+
+/// Where along `axis` the center of `mover`, at `center` (which gives it
+/// across the axis), overlaps `polygon`: the least and greatest
+/// coordinates along the axis between which they overlap, and they touch
+/// at each. `None` if they do not overlap at all along that line.
+///
+/// [`reach`] on the box round the polygon checks first that they overlap
+/// across the axis by more than [`EPSILON`]; this meets the outline.
+pub(crate) fn polygon_span(
+    mover: Solid,
+    center: Vec2,
+    polygon: Placed,
+    axis: Axis,
+) -> Option<(f32, f32)> {
+    let Form::Polygon(outline) = polygon.shape else {
+        return None;
+    };
+    // From the polygon's center, and with the line's origin level with it
+    // along the axis, so that the ends come out as offsets from it.
+    let origin = axis.with(center - polygon.center, 0.0);
+    let chord = outline.chord(origin, axis.unit(1.0), mover.grow(), 0.0)?;
+    let at = axis.of(polygon.center);
+    Some((at + chord.enter, at + chord.exit))
 }
 
 /// Which sides of a box are closed. A tile's side is closed when the tile
@@ -459,46 +510,72 @@ fn classify(enter: f32, exit: f32, normal: Vec2) -> Ray {
 }
 
 /// What a cast is against: a box by its corners, so that neighboring
-/// tiles share their edges exactly, or a circle.
+/// tiles share their edges exactly, a circle, or a polygon as the world
+/// turned it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Target {
+pub(crate) enum Target<'a> {
     Box(Rect),
     Circle { center: Vec2, radius: f32 },
+    Polygon { center: Vec2, outline: Turned<'a> },
 }
 
-impl Target {
-    /// The target of a solid centered on `center`.
-    pub(crate) fn of(center: Vec2, solid: Solid) -> Self {
-        match solid {
-            Solid::Aabb { half } => Self::Box(Rect::new(center - half, center + half)),
-            Solid::Circle { radius } => Self::Circle { center, radius },
+impl<'a> Target<'a> {
+    /// The target of a collider's shape where it is.
+    pub(crate) fn of(placed: Placed<'a>) -> Self {
+        let center = placed.center;
+        match placed.shape {
+            Form::Aabb { half } => Self::Box(Rect::new(center - half, center + half)),
+            Form::Circle { radius } => Self::Circle { center, radius },
+            Form::Polygon(outline) => Self::Polygon { center, outline },
         }
     }
 
     fn center(self) -> Vec2 {
         match self {
             Self::Box(rect) => (rect.min + rect.max) * 0.5,
-            Self::Circle { center, .. } => center,
+            Self::Circle { center, .. } | Self::Polygon { center, .. } => center,
         }
     }
 }
 
+/// Where a cast meets its target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Meet {
+    /// When, as a fraction of the cast's motion.
+    pub(crate) t: f32,
+    /// The unit normal of the surface it meets, facing the moving shape.
+    pub(crate) normal: Vec2,
+    /// Where the two touch then: the middle of where they touch, if a side
+    /// meets a side; the moving shape's center, if it starts inside the
+    /// target and stops at once.
+    pub(crate) point: Vec2,
+    /// The polygon's edge it meets ([`Turned::edge_at`]); `None` for a box
+    /// or a circle, or a cast that starts inside.
+    pub(crate) edge: Option<usize>,
+}
+
 /// Where the shape `moving`, its center going from `origin` along `delta`,
-/// first meets `target`, a box with `closed` sides or a circle: the ray
-/// against their Minkowski sum.
+/// first meets `target`, a box with `closed` sides, a circle or a polygon:
+/// the ray against their Minkowski sum.
 ///
 /// If it starts inside `target`, it stops at once if it moves toward
 /// `target`'s center, facing back along `delta`, and passes otherwise: so
-/// a cast can leave what it starts in, but not go deeper into it.
+/// a cast can leave what it starts in, but not go deeper into it. A
+/// polygon's center, here, is the middle of the part of the ray's line
+/// inside the sum: the cast leaves toward the nearer side along its
+/// motion, as a move does.
 pub(crate) fn cast(
     moving: Solid,
     origin: Vec2,
     delta: Vec2,
     target: Target,
     closed: Closed,
-) -> Option<(f32, Vec2)> {
+) -> Option<Meet> {
     let ray = match (moving, target) {
-        (Solid::Aabb { half }, Target::Box(rect)) => ray_box(
+        (_, Target::Polygon { center, outline }) => {
+            return cast_polygon(moving, origin, delta, center, outline);
+        }
+        (Solid::Aabb { half } | Solid::Polygon { half }, Target::Box(rect)) => ray_box(
             origin,
             delta,
             Rect::new(rect.min - half, rect.max + half),
@@ -507,7 +584,7 @@ pub(crate) fn cast(
         (Solid::Circle { radius }, Target::Box(rect)) => {
             ray_rounded(origin, delta, rect, radius, closed)
         }
-        (Solid::Aabb { half }, Target::Circle { center, radius }) => {
+        (Solid::Aabb { half } | Solid::Polygon { half }, Target::Circle { center, radius }) => {
             let core = Rect::new(center - half, center + half);
             ray_rounded(origin, delta, core, radius, Closed::default())
         }
@@ -517,14 +594,98 @@ pub(crate) fn cast(
     };
     match ray {
         Ray::Miss => None,
-        Ray::Hit { t, normal } => Some((t, normal)),
+        Ray::Hit { t, normal } => {
+            let position = origin + delta * t;
+            let point = match (moving, target) {
+                (Solid::Circle { radius }, _) => position - normal * radius,
+                (_, Target::Circle { center, radius }) => center + normal * radius,
+                (_, Target::Box(rect)) => {
+                    side_middle(position, moving.half_extents(), normal, rect.min, rect.max)
+                }
+                (_, Target::Polygon { .. }) => position,
+            };
+            Some(Meet {
+                t,
+                normal,
+                point,
+                edge: None,
+            })
+        }
         Ray::Inside => {
             // Along the direction, not `delta`, so that a long motion does
             // not overflow.
             let direction = unit(delta);
-            (direction.dot(origin - target.center()) < 0.0).then_some((0.0, -direction))
+            (direction.dot(origin - target.center()) < 0.0).then_some(Meet {
+                t: 0.0,
+                normal: -direction,
+                point: origin,
+                edge: None,
+            })
         }
     }
+}
+
+/// [`cast`] against a polygon, its center at `center`, by its outline.
+fn cast_polygon(
+    moving: Solid,
+    origin: Vec2,
+    delta: Vec2,
+    center: Vec2,
+    outline: Turned,
+) -> Option<Meet> {
+    // Along the direction, in pixels, and from the polygon's center, so
+    // that a long or far cast keeps its precision; then as a fraction of
+    // the motion.
+    let (direction, span) = (unit(delta), length(delta));
+    let from = origin - center;
+    let chord = outline.chord(from, direction, moving.grow(), EPSILON)?;
+    let (enter, exit) = (chord.enter / span, chord.exit / span);
+    // Written so that a span of no length or not a number misses.
+    if !(exit > 0.0 && enter <= 1.0) {
+        return None;
+    }
+    if enter < 0.0 {
+        // It starts inside: deeper if the middle of the chord is ahead.
+        let middle = chord.enter * 0.5 + chord.exit * 0.5;
+        return (middle > 0.0).then_some(Meet {
+            t: 0.0,
+            normal: -direction,
+            point: origin,
+            edge: None,
+        });
+    }
+    let normal = outline.entry_normal(chord.entry, from + direction * chord.enter);
+    let position = origin + delta * enter;
+    let point = match moving {
+        Solid::Circle { radius } => position - normal * radius,
+        Solid::Aabb { half } | Solid::Polygon { half } => {
+            position + outline.touch(center - position, half, normal)
+        }
+    };
+    Some(Meet {
+        t: enter,
+        normal,
+        point,
+        edge: Some(outline.edge_at(chord.entry, normal)),
+    })
+}
+
+/// The middle of where the side of a box of half size `half`, centered on
+/// `position`, touches the box from `min` to `max`, which it meets with
+/// `normal`, a unit vector along an axis facing the moving box: on the
+/// target's side, at the middle of the stretch both sides span. Halved
+/// before they are added, so that sides as wide as `f32` allows do not
+/// overflow.
+fn side_middle(position: Vec2, half: Vec2, normal: Vec2, min: Vec2, max: Vec2) -> Vec2 {
+    let axis = if normal.x != 0.0 { Axis::X } else { Axis::Y };
+    let side = if axis.of(normal) < 0.0 {
+        axis.of(min)
+    } else {
+        axis.of(max)
+    };
+    let low = (axis.across(position) - axis.across(half)).max(axis.across(min));
+    let high = (axis.across(position) + axis.across(half)).min(axis.across(max));
+    axis.with(Vec2::splat(low * 0.5 + high * 0.5), side)
 }
 
 #[cfg(test)]
@@ -546,6 +707,7 @@ mod tests {
         match solid {
             Solid::Aabb { half } => Form::Aabb { half },
             Solid::Circle { radius } => Form::Circle { radius },
+            Solid::Polygon { .. } => panic!("the box round a polygon is no form of its own"),
         }
     }
 
@@ -685,7 +847,7 @@ mod tests {
 
     #[test]
     fn a_cast_leaves_what_it_starts_in_but_goes_no_deeper() {
-        let wall = Target::of(Vec2::ZERO, aabb(1.0, 1.0));
+        let wall = Target::Box(Rect::new(-Vec2::ONE, Vec2::ONE));
         let point = aabb(0.0, 0.0);
         let open = Closed::default();
         assert_eq!(
@@ -694,7 +856,12 @@ mod tests {
         );
         assert_eq!(
             cast(point, Vec2::new(0.5, 0.0), Vec2::new(-5.0, 0.0), wall, open),
-            Some((0.0, Vec2::new(1.0, 0.0)))
+            Some(Meet {
+                t: 0.0,
+                normal: Vec2::new(1.0, 0.0),
+                point: Vec2::new(0.5, 0.0),
+                edge: None
+            })
         );
     }
 

@@ -21,10 +21,18 @@
 //! of their edges: so they overlap when neither lies wholly outside an edge
 //! of the other. As for boxes and circles, shapes that only touch do not
 //! overlap, and a point on an edge is outside.
+//!
+//! Casts and moves meet a polygon through [`Turned::chord`]: the part of a
+//! line inside the polygon grown by the box or circle that moves along it
+//! (their Minkowski sum: every place the moving shape's center can be while
+//! the two overlap).
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use nadir_core::Vec2;
+
+use crate::geometry::{Axis, unit};
 
 /// Why [`ConvexPolygon::new`] refused its points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -365,6 +373,317 @@ impl<'a> Turned<'a> {
             })
             .fold(f32::INFINITY, f32::min)
     }
+}
+
+/// What a polygon is grown by, for a cast or a move: the shape moving
+/// along the line, whose center stays outside the grown polygon while the
+/// two do not overlap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Grow {
+    /// A box of this half size, as a segment (of no size) or a moving box
+    /// is: each edge moves out by the box's reach along its normal, and
+    /// the box's sides add four more edges, along the axes, at the
+    /// polygon's farthest points.
+    Box(Vec2),
+    /// A circle of this radius: each edge moves out by the radius, with a
+    /// round corner of the radius at each point.
+    Circle(f32),
+}
+
+/// Where a line enters a grown polygon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Entry {
+    /// Through the edge from point `i` to the next, moved out.
+    Edge(usize),
+    /// Through the round corner at point `i`.
+    Corner(usize),
+    /// Through a side of a box, facing this unit normal along an axis:
+    /// the box's side meets the polygon's point farthest that way.
+    Side(Vec2),
+}
+
+/// The part of a line inside a grown polygon, from `enter` to `exit`, as
+/// distances along the line from its origin, and where it enters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Chord {
+    pub(crate) enter: f32,
+    pub(crate) exit: f32,
+    pub(crate) entry: Entry,
+}
+
+impl Turned<'_> {
+    /// The part of the line through `origin`, relative to the center,
+    /// along the unit vector `direction`, inside the polygon grown by
+    /// `grow`; `None` if the line misses it, or only touches it.
+    ///
+    /// It clips the line against each edge moved out (the Cyrus–Beck
+    /// algorithm), and a box's sides. For a circle, an end of the line
+    /// past the end of its edge is on the round corner there, if the line
+    /// meets that corner at all: the grown polygon is convex, so a line
+    /// that crosses an edge's line beyond the edge, in the wedge between
+    /// two edges moved out, enters it only through the corner's arc.
+    ///
+    /// `graze` is the tolerance of casts, [`EPSILON`](crate::EPSILON), or 0
+    /// for moves, which check it across their motion themselves:
+    ///
+    /// - a line exactly along an edge, or a box's side, misses it unless it
+    ///   is more than `graze` inside it;
+    /// - a line that passes through one round corner alone misses it
+    ///   unless it passes more than `graze` inside the corner's circle.
+    pub(crate) fn chord(
+        self,
+        origin: Vec2,
+        direction: Vec2,
+        grow: Grow,
+        graze: f32,
+    ) -> Option<Chord> {
+        let mut enter = f32::NEG_INFINITY;
+        let mut exit = f32::INFINITY;
+        let mut entry = Entry::Edge(0);
+        let mut leave = 0;
+        for (index, (from, normal)) in self.edges().enumerate() {
+            // An edge that turning rounded to nothing faces no way.
+            if normal == Vec2::ZERO {
+                continue;
+            }
+            let lift = match grow {
+                Grow::Box(half) => normal.x.abs() * half.x + normal.y.abs() * half.y,
+                Grow::Circle(radius) => radius * normal.length(),
+            };
+            // How far outside the edge moved out the origin is, times the
+            // normal's length; and how fast the line leaves it.
+            let outside = normal.dot(origin - from) - lift;
+            let toward = normal.dot(direction);
+            if toward == 0.0 {
+                if outside >= -graze * normal.length() {
+                    return None;
+                }
+                continue;
+            }
+            let at = -outside / toward;
+            if toward < 0.0 {
+                if at > enter {
+                    enter = at;
+                    entry = Entry::Edge(index);
+                }
+            } else if at < exit {
+                exit = at;
+                leave = index;
+            }
+        }
+        if let Grow::Box(half) = grow {
+            for axis in [Axis::X, Axis::Y] {
+                let low = axis.of(self.min) - axis.of(half);
+                let high = axis.of(self.max) + axis.of(half);
+                let (from, step) = (axis.of(origin), axis.of(direction));
+                if step == 0.0 {
+                    if !(from > low + graze && from < high - graze) {
+                        return None;
+                    }
+                    continue;
+                }
+                let (near, far) = if step > 0.0 {
+                    ((low - from) / step, (high - from) / step)
+                } else {
+                    ((high - from) / step, (low - from) / step)
+                };
+                if near > enter {
+                    enter = near;
+                    entry = Entry::Side(axis.unit(-step.signum()));
+                }
+                exit = exit.min(far);
+            }
+        }
+        // Written so that a polygon or a line that is not a number misses.
+        if !(enter > f32::NEG_INFINITY && enter < exit) {
+            return None;
+        }
+        if let Grow::Circle(radius) = grow
+            && radius > 0.0
+            && let Entry::Edge(first) = entry
+        {
+            let (enter, near) = self.rounded(origin, direction, enter, first, radius, true)?;
+            let (exit, far) = self.rounded(origin, direction, exit, leave, radius, false)?;
+            if let (Some((corner, nearest)), Some((other, _))) = (near, far)
+                && corner == other
+                && radius - nearest <= graze
+            {
+                return None;
+            }
+            // Compared so that ends that are not numbers miss too.
+            if enter.partial_cmp(&exit) != Some(Ordering::Less) {
+                return None;
+            }
+            let entry = near.map_or(entry, |(corner, _)| Entry::Corner(corner));
+            return Some(Chord { enter, exit, entry });
+        }
+        Some(Chord { enter, exit, entry })
+    }
+
+    /// Where the line through `origin` along `direction` crosses the
+    /// polygon grown by `radius` at the end that crosses the edge `edge`
+    /// moved out, `at` along the line: there, if that is beside the edge;
+    /// else on the round corner at the end of the edge it is past, where
+    /// the line enters the corner's circle if `entering`, or leaves it.
+    /// With the distance, that corner and how near the line passes its
+    /// point; `None` if the line misses the corner.
+    fn rounded(
+        self,
+        origin: Vec2,
+        direction: Vec2,
+        at: f32,
+        edge: usize,
+        radius: f32,
+        entering: bool,
+    ) -> Option<(f32, Option<(usize, f32)>)> {
+        let count = self.points.len();
+        let from = self.points[edge];
+        let along = self.points[(edge + 1) % count] - from;
+        let past = (origin + direction * at - from).dot(along);
+        let corner = if past < 0.0 {
+            edge
+        } else if past > along.length_squared() {
+            (edge + 1) % count
+        } else {
+            return Some((at, None));
+        };
+        // From the point of the line nearest the corner, as for a circle's
+        // cast, so that a long line keeps its precision.
+        let start = origin - self.points[corner];
+        let middle = -start.dot(direction);
+        let nearest = (start + direction * middle).length();
+        if nearest.partial_cmp(&radius) != Some(Ordering::Less) {
+            return None;
+        }
+        let half = ((radius - nearest) * (radius + nearest)).sqrt();
+        let at = if entering {
+            middle - half
+        } else {
+            middle + half
+        };
+        Some((at, Some((corner, nearest))))
+    }
+
+    /// Edge `index`'s outward normal, of the edge's length.
+    fn normal(self, index: usize) -> Vec2 {
+        let count = self.points.len();
+        let along = self.points[(index + 1) % count] - self.points[index];
+        Vec2::new(along.y, -along.x)
+    }
+
+    /// The unit normal of the grown polygon where a line enters it at
+    /// `entry`, facing out, the line's point there being `at`, relative to
+    /// the center.
+    pub(crate) fn entry_normal(self, entry: Entry, at: Vec2) -> Vec2 {
+        match entry {
+            Entry::Edge(index) => unit(self.normal(index)),
+            Entry::Corner(index) => unit(at - self.points[index]),
+            Entry::Side(normal) => normal,
+        }
+    }
+
+    /// The index of the point farthest along `direction`: of two as far,
+    /// the first.
+    pub(crate) fn farthest(self, direction: Vec2) -> usize {
+        let mut best = 0;
+        for (index, point) in self.points.iter().enumerate() {
+            if point.dot(direction) > self.points[best].dot(direction) {
+                best = index;
+            }
+        }
+        best
+    }
+
+    /// The edge that a line entering at `entry`, whose unit normal there
+    /// is `normal`, meets: the edge itself, or at a point (a round corner,
+    /// or the point a box's side meets) the one of the two edges there
+    /// whose normal is nearer `normal`, the one from the point if they are
+    /// as near.
+    pub(crate) fn edge_at(self, entry: Entry, normal: Vec2) -> usize {
+        let corner = match entry {
+            Entry::Edge(index) => return index,
+            Entry::Corner(index) => index,
+            Entry::Side(side) => self.farthest(side),
+        };
+        let count = self.points.len();
+        let before = (corner + count - 1) % count;
+        let facing = |edge: usize| {
+            let edge_normal = self.normal(edge);
+            edge_normal.dot(normal) / edge_normal.length()
+        };
+        if facing(before) > facing(corner) {
+            before
+        } else {
+            corner
+        }
+    }
+
+    /// Where a box of half size `half` touches the polygon, which it meets
+    /// with the unit `normal`, facing the box, the polygon's center being
+    /// `apart` from the box's; relative to the box's center.
+    ///
+    /// The polygon's points farthest along `normal` meet the box's corners
+    /// farthest the other way, any within [`EPSILON`](crate::EPSILON) of
+    /// the farthest counting as farthest too. Where either side has one,
+    /// it is that point or corner, exactly. Where both have two, an edge
+    /// meets a side along it, and it is the middle of where the two meet,
+    /// on the line of the polygon's farthest point: so too for an edge
+    /// that the turn's rounding left nearly, not quite, level with the
+    /// side.
+    pub(crate) fn touch(self, apart: Vec2, half: Vec2, normal: Vec2) -> Vec2 {
+        let (mut farthest, mut reach) = (Vec2::ZERO, f32::NEG_INFINITY);
+        for &point in self.points {
+            let point = point + apart;
+            if point.dot(normal) > reach {
+                (farthest, reach) = (point, point.dot(normal));
+            }
+        }
+        let corners = [
+            Vec2::new(-half.x, -half.y),
+            Vec2::new(half.x, -half.y),
+            Vec2::new(half.x, half.y),
+            Vec2::new(-half.x, half.y),
+        ];
+        let (mut nearest, mut near) = (Vec2::ZERO, f32::INFINITY);
+        for corner in corners {
+            if corner.dot(normal) < near {
+                (nearest, near) = (corner, corner.dot(normal));
+            }
+        }
+        // Where each runs across the normal.
+        let across = normal.perp();
+        let (low, high) = span(
+            self.points
+                .iter()
+                .map(|&point| point + apart)
+                .filter(|point| point.dot(normal) >= reach - crate::EPSILON),
+            across,
+        );
+        if low == high {
+            return farthest;
+        }
+        let (from, to) = span(
+            corners
+                .into_iter()
+                .filter(|corner| corner.dot(normal) <= near + crate::EPSILON),
+            across,
+        );
+        if from == to {
+            return nearest;
+        }
+        // Halved before they are added, as rounding may leave the two
+        // apart: then the middle of the gap between them.
+        let middle = low.max(from) * 0.5 + high.min(to) * 0.5;
+        across * middle + normal * reach
+    }
+}
+
+/// The least and greatest dot products of `points` with `across`.
+fn span(points: impl Iterator<Item = Vec2>, across: Vec2) -> (f32, f32) {
+    points.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), point| {
+        let at = point.dot(across);
+        (low.min(at), high.max(at))
+    })
 }
 
 /// Whether `other`, its center `apart` from `polygon`'s, lies wholly

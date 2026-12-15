@@ -89,10 +89,11 @@ pub enum Shape {
     /// A convex polygon, which turns by its collider's rotation
     /// ([`CollisionWorld::rebuild_turned`]); boxes and circles do not.
     ///
-    /// The overlap queries and [`Triggers`] meet it exactly. Casts and
-    /// [`move_and_slide`] take it for a box, until M14.3 makes them exact:
-    /// in their way, the box round it as turned at the rebuild; moving,
-    /// the square of its [`half_extents`](Self::half_extents).
+    /// The overlap queries, [`Triggers`], the casts and [`move_and_slide`]
+    /// meet it exactly, by its outline as turned at the rebuild. A polygon
+    /// that `move_and_slide` moves, though, moves as the square of its
+    /// [`half_extents`](Self::half_extents), which holds it at every
+    /// rotation (ADR-0116).
     ///
     /// [`CollisionWorld::rebuild_turned`]: crate::CollisionWorld::rebuild_turned
     /// [`Triggers`]: crate::Triggers

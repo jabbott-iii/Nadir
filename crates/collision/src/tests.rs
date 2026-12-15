@@ -199,21 +199,36 @@ fn size(rng: &mut Pcg32, most: f32) -> f32 {
     }
 }
 
-/// A box or a circle of [`size`]s.
+/// A box, a circle or a polygon of [`size`]s: a polygon of 3 to 8 points
+/// round an ellipse, whose radii are at least 0.05 px, as it must have an
+/// area.
 fn shape(rng: &mut Pcg32, most: f32) -> Shape {
-    if rng.range(0..2u32) == 0 {
-        Shape::Circle {
+    match rng.range(0..3u32) {
+        0 => Shape::Circle {
             radius: size(rng, most),
-        }
-    } else {
-        Shape::Aabb {
+        },
+        1 => Shape::Aabb {
             half: Vec2::new(size(rng, most), size(rng, most)),
+        },
+        _ => {
+            let count = rng.range(3..9u32);
+            let radii = Vec2::new(size(rng, most), size(rng, most))
+                .abs()
+                .max(Vec2::splat(0.05));
+            let points: Vec<Vec2> = (0..count)
+                .map(|index| {
+                    let angle = index as f32 / count as f32 * std::f32::consts::TAU;
+                    Vec2::new(radii.x * angle.cos(), radii.y * angle.sin())
+                })
+                .collect();
+            Shape::Polygon(ConvexPolygon::new(&points).expect("points round an ellipse are convex"))
         }
     }
 }
 
-/// One world of the shortcut test: tiles, colliders of every kind, some of
-/// them moved since the rebuild, and colliders too big for the hash.
+/// One world of the shortcut test: tiles, colliders of every kind, turned
+/// polygons among them, some of them moved since the rebuild, and
+/// colliders too big for the hash.
 /// Colliders in the hash, and movers other than the giants kept aside, stay
 /// within ±131,072 px, where an f32 step is under `EPSILON`, and are at
 /// most 15,000 px wide. Past that, a sweep's own query can miss
@@ -312,7 +327,12 @@ fn shortcut_world(rng: &mut Pcg32) -> (CollisionWorld, Vec<u32>) {
         big.push(colliders.len() as u32);
         colliders.push((u64::from(id), at, Collider::solid(shape)));
     }
-    world.rebuild(colliders);
+    // Polygons turned anywhere in two turns either way.
+    let turned: Vec<(u64, Vec2, f32, Collider)> = colliders
+        .into_iter()
+        .map(|(id, at, collider)| (id, at, rng.range(-12.6..12.6), collider))
+        .collect();
+    world.rebuild_turned(turned);
 
     // Moved since the rebuild: a few pixels, far, or to no number at all.
     let len = world.len() as u32;
@@ -507,6 +527,8 @@ fn a_solid_whose_edge_rounds_onto_the_gathers_still_stops_a_move() {
 
 /// A triangle pointing up, 8 px wide and tall, round its center: its box
 /// runs from -4 to 4 each way, but its left side crosses y = 0 at x = -2.
+/// Its edges, from the point each starts at: 0 the right side, 1 the
+/// bottom, 2 the left side.
 fn triangle() -> Shape {
     let points = [
         Vec2::new(0.0, -4.0),
@@ -517,16 +539,57 @@ fn triangle() -> Shape {
 }
 
 #[test]
-fn casts_meet_a_polygon_s_box_until_they_meet_polygons_exactly() {
+fn casts_meet_a_polygon_by_its_outline() {
     let mut world = CollisionWorld::new();
     world.rebuild([(1, Vec2::new(20.0, 0.0), Collider::solid(triangle()))]);
+    let (left, right) = (
+        Vec2::new(-2.0, -1.0) / 5f32.sqrt(),
+        Vec2::new(2.0, -1.0) / 5f32.sqrt(),
+    );
+    // At its own left side, x = 18, not its box's at x = 16.
     let hit = world
         .segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None)
-        .expect("the triangle's box is in the way");
-    // At its box's left side, x = 16, not its own at x = 18.
+        .expect("the triangle is in the way");
     assert_eq!(hit.obstacle, Obstacle::Collider(0));
-    assert_eq!(hit.t, 0.4);
-    assert_eq!(hit.normal, Vec2::new(-1.0, 0.0));
+    assert_eq!(hit.t, 18.0 / 40.0);
+    assert_eq!(hit.position, Vec2::new(18.0, 0.0));
+    assert!(hit.normal.approx_eq(left, 1e-6), "{hit:?}");
+    assert_eq!(hit.point, Vec2::new(18.0, 0.0));
+    assert_eq!(hit.edge, Some(2));
+    // A box meets the left side with its bottom-right corner, which
+    // reaches the side, at y = 1, at x = 17.5.
+    let hit = world
+        .sweep_aabb(
+            Vec2::ZERO,
+            Vec2::ONE,
+            Vec2::new(40.0, 0.0),
+            LayerMask::ALL,
+            None,
+        )
+        .expect("a box");
+    assert_eq!(hit.t, 16.5 / 40.0);
+    assert_eq!(hit.position, Vec2::new(16.5, 0.0));
+    assert!(hit.normal.approx_eq(left, 1e-6), "{hit:?}");
+    assert_eq!(hit.point, Vec2::new(17.5, 1.0));
+    assert_eq!(hit.edge, Some(2));
+    // Falling onto the apex, a box's bottom side meets the point there:
+    // the normal is the side's. Of the two edges at the apex, as near
+    // that normal, the one that starts there.
+    let hit = world
+        .sweep_aabb(
+            Vec2::new(20.0, -20.0),
+            Vec2::ONE,
+            Vec2::new(0.0, 40.0),
+            LayerMask::ALL,
+            None,
+        )
+        .expect("a box from above");
+    assert_eq!(hit.t, 15.0 / 40.0);
+    assert_eq!(hit.position, Vec2::new(20.0, -5.0));
+    assert_eq!(hit.normal, Vec2::new(0.0, -1.0));
+    assert_eq!(hit.point, Vec2::new(20.0, -4.0));
+    assert_eq!(hit.edge, Some(0));
+    // A circle falling onto the apex meets its round corner there.
     let hit = world
         .sweep_circle(
             Vec2::new(20.0, -20.0),
@@ -535,19 +598,49 @@ fn casts_meet_a_polygon_s_box_until_they_meet_polygons_exactly() {
             LayerMask::ALL,
             None,
         )
-        .expect("from above");
+        .expect("a circle from above");
+    assert_eq!(hit.t, 15.0 / 40.0);
     assert_eq!(hit.position, Vec2::new(20.0, -5.0));
-    // Turned half a turn, its box is the same.
+    assert_eq!(hit.normal, Vec2::new(0.0, -1.0));
+    assert_eq!(hit.point, Vec2::new(20.0, -4.0));
+    assert_eq!(hit.edge, Some(0));
+    // A pixel to the right, it meets the right side beside the apex, its
+    // center 1 px from the side: 18 - sqrt(5) px down.
+    let hit = world
+        .sweep_circle(
+            Vec2::new(21.0, -20.0),
+            1.0,
+            Vec2::new(0.0, 40.0),
+            LayerMask::ALL,
+            None,
+        )
+        .expect("a circle beside the apex");
+    let fall = 18.0 - 5f32.sqrt();
+    assert!((hit.t - fall / 40.0).abs() < 1e-6, "{hit:?}");
+    assert!(hit.normal.approx_eq(right, 1e-6), "{hit:?}");
+    let center = Vec2::new(21.0, -20.0 + fall);
+    assert!(hit.point.approx_eq(center - right, 1e-5), "{hit:?}");
+    assert_eq!(hit.edge, Some(0));
+
+    // Turned half a turn, its left side is edge 0, from the point at the
+    // bottom to the one at the top left; the cast meets it where it did.
     world.rebuild_turned([(
         1,
         Vec2::new(20.0, 0.0),
         std::f32::consts::PI,
         Collider::solid(triangle()),
     )]);
-    let hit = world.segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None);
-    assert_eq!(hit.map(|hit| hit.t), Some(0.4));
-    // A polygon to one side of its center: its box is where its points
-    // are, from x = 2 to 10 of it, not round its center.
+    let hit = world
+        .segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None)
+        .expect("turned");
+    assert!((hit.t - 0.45).abs() < 1e-6, "{hit:?}");
+    let down_left = Vec2::new(-2.0, 1.0) / 5f32.sqrt();
+    assert!(hit.normal.approx_eq(down_left, 1e-6), "{hit:?}");
+    assert_eq!(hit.edge, Some(0));
+
+    // A wedge to one side of its center, its left side upright from x = 2
+    // to x = 2 of it: a box's side meets that side along the stretch both
+    // span, and the point is its middle.
     let points = [
         Vec2::new(2.0, -4.0),
         Vec2::new(10.0, 0.0),
@@ -557,23 +650,57 @@ fn casts_meet_a_polygon_s_box_until_they_meet_polygons_exactly() {
         ConvexPolygon::new(&points).expect("a triangle"),
     ));
     world.rebuild([(1, Vec2::new(20.0, 0.0), wedge)]);
-    let hit = world.segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None);
-    assert_eq!(hit.map(|hit| hit.t), Some(0.55));
-    // Turned half a turn, its box is from x = -10 to -2 of it.
+    let hit = world
+        .segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None)
+        .expect("the wedge");
+    assert_eq!(hit.t, 22.0 / 40.0);
+    assert_eq!(hit.normal, Vec2::new(-1.0, 0.0));
+    assert_eq!(hit.point, Vec2::new(22.0, 0.0));
+    assert_eq!(hit.edge, Some(2));
+    let hit = world
+        .sweep_aabb(
+            Vec2::new(0.0, 3.5),
+            Vec2::ONE,
+            Vec2::new(40.0, 0.0),
+            LayerMask::ALL,
+            None,
+        )
+        .expect("a box beside the wedge's bottom");
+    assert_eq!(hit.t, 21.0 / 40.0);
+    assert_eq!(hit.normal, Vec2::new(-1.0, 0.0));
+    assert_eq!(hit.point, Vec2::new(22.0, 3.25));
+    assert_eq!(hit.edge, Some(2));
+    // Turned half a turn, it runs from x = -10 to -2 of it, its point to
+    // the left; 1 px below its middle, a cast meets its lower-left side,
+    // edge 0, at x = -8 of it.
     world.rebuild_turned([(1, Vec2::new(20.0, 0.0), std::f32::consts::PI, wedge)]);
-    let hit = world.segment(Vec2::ZERO, Vec2::new(40.0, 0.0), LayerMask::ALL, None);
-    assert_eq!(hit.map(|hit| hit.t), Some(0.25));
+    let hit = world
+        .segment(
+            Vec2::new(0.0, 1.0),
+            Vec2::new(40.0, 1.0),
+            LayerMask::ALL,
+            None,
+        )
+        .expect("the turned wedge");
+    assert!((hit.t - 0.3).abs() < 1e-6, "{hit:?}");
+    let down_left = Vec2::new(-1.0, 2.0) / 5f32.sqrt();
+    assert!(hit.normal.approx_eq(down_left, 1e-6), "{hit:?}");
+    assert!(hit.point.approx_eq(Vec2::new(12.0, 1.0), 1e-4), "{hit:?}");
+    assert_eq!(hit.edge, Some(0));
 }
 
 #[test]
-fn moves_meet_a_polygon_s_box_and_move_one_as_its_square() {
+fn moves_stop_at_a_polygon_s_outline_and_move_one_as_its_square() {
     let mut world = CollisionWorld::new();
     let mover = Collider::solid(Shape::Aabb { half: Vec2::ONE });
     world.rebuild([
         (1, Vec2::ZERO, mover),
         (2, Vec2::new(20.0, 0.0), Collider::solid(triangle())),
     ]);
-    let normal = Vec2::new(-1.0, 0.0);
+    let left = Contact {
+        obstacle: Obstacle::Collider(1),
+        normal: Vec2::new(-1.0, 0.0),
+    };
     for shortcuts in [BOTH, NEITHER] {
         let mut contacts = Vec::new();
         let end = move_with(
@@ -584,16 +711,92 @@ fn moves_meet_a_polygon_s_box_and_move_one_as_its_square() {
             &mut contacts,
             shortcuts,
         );
-        // Against the box's left side, x = 16.
-        assert_eq!(end, Vec2::new(15.0, 0.0));
+        // Its bottom-right corner against the triangle's left side, which
+        // crosses y = 1 at x = 17.5: a push straight into a slanted side
+        // stops.
+        assert_eq!(end, Vec2::new(16.5, 0.0));
+        assert_eq!(contacts, [left]);
+    }
+
+    // A smaller box higher up, its bottom-right corner at y = -2.5, where
+    // the side is at x = 19.25.
+    let small = Collider::solid(Shape::Aabb {
+        half: Vec2::splat(0.5),
+    });
+    world.rebuild([
+        (1, Vec2::new(0.0, -3.0), small),
+        (2, Vec2::new(20.0, 0.0), Collider::solid(triangle())),
+    ]);
+    for shortcuts in [BOTH, NEITHER] {
+        let mut contacts = Vec::new();
+        let end = move_with(
+            &world,
+            0,
+            Vec2::new(0.0, -3.0),
+            Vec2::new(30.0, 0.0),
+            &mut contacts,
+            shortcuts,
+        );
+        assert_eq!(end, Vec2::new(18.75, -3.0));
+        assert_eq!(contacts, [left]);
+        // Pushed on up and to the right, along the side, in moves of two
+        // substeps each: the first substep's push along X stops, and then,
+        // as each push up moves it clear of the side, the next along X goes
+        // as far as the side has moved, up and over the apex, never sinking
+        // in.
+        let mut at = end;
+        let mut met = Vec::new();
+        for _ in 0..8 {
+            contacts.clear();
+            let next = move_with(
+                &world,
+                0,
+                at,
+                Vec2::new(0.25, -0.5),
+                &mut contacts,
+                shortcuts,
+            );
+            assert!(next.x >= at.x && next.y == at.y - 0.5, "{at:?} to {next:?}");
+            let mut overlapping = vec![99];
+            world.aabb(
+                Rect::from_center_size(next, Vec2::splat(1.0 - 2.0 * crate::EPSILON)),
+                LayerMask::ALL,
+                &mut overlapping,
+            );
+            assert_eq!(overlapping, [], "{next:?}");
+            met.extend_from_slice(&contacts);
+            at = next;
+        }
+        assert!(at.approx_eq(Vec2::new(20.625, -7.0), 1e-4), "{at:?}");
+        assert!(!met.is_empty() && met.iter().all(|contact| *contact == left));
+    }
+
+    // A circle falling onto the apex stops on its round corner.
+    let ball = Collider::solid(Shape::Circle { radius: 1.0 });
+    world.rebuild([
+        (1, Vec2::new(20.0, -20.0), ball),
+        (2, Vec2::new(20.0, 0.0), Collider::solid(triangle())),
+    ]);
+    for shortcuts in [BOTH, NEITHER] {
+        let mut contacts = Vec::new();
+        let end = move_with(
+            &world,
+            0,
+            Vec2::new(20.0, -20.0),
+            Vec2::new(0.0, 40.0),
+            &mut contacts,
+            shortcuts,
+        );
+        assert_eq!(end, Vec2::new(20.0, -5.0));
         assert_eq!(
             contacts,
             [Contact {
                 obstacle: Obstacle::Collider(1),
-                normal
+                normal: Vec2::new(0.0, -1.0)
             }]
         );
     }
+
     // The triangle moving: the square that holds it however it turns,
     // about 5.66 px from its center to each side, meets a post.
     let post = Collider::solid(Shape::Aabb {

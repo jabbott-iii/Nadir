@@ -21,6 +21,10 @@ use std::hint::black_box;
 
 use nadir::thread_alloc_counts;
 use nadir_codec::{CodecError, Limits, json, prefab, qoi};
+use nadir_collision::{
+    Collider, CollisionWorld, ConvexPolygon, LayerMask, Obstacle, Shape, move_and_slide,
+};
+use nadir_core::{Pcg32, Vec2};
 use nadir_ecs::{Component, World};
 use nadir_scene::{MAX_EXTENDS, PrefabLibrary, ReflectContext, TypeRegistry};
 
@@ -116,4 +120,87 @@ fn an_entity_of_the_longest_prefab_chain_spawns_without_copying_the_chains_names
         per_entity.0 <= 24 && per_entity.1 <= 8192,
         "{per_entity:?} allocations and bytes for each entity"
     );
+}
+
+#[test]
+fn casts_and_moves_among_turned_polygons_allocate_nothing() {
+    // 600 polygons of 3 to 16 points round circles of 4 to 10 px, turned,
+    // and 200 boxes and circles among them, the first 100 of which move.
+    let mut rng = Pcg32::new(0x6361_7374, 7);
+    let colliders: Vec<(u64, Vec2, f32, Collider)> = (0..800u64)
+        .map(|id| {
+            let at = Vec2::new(rng.range(0.0..640.0), rng.range(0.0..640.0));
+            let shape = match id {
+                0..100 if id % 2 == 0 => Shape::Aabb {
+                    half: Vec2::splat(rng.range(1.0..4.0)),
+                },
+                0..200 => Shape::Circle {
+                    radius: rng.range(1.0..4.0),
+                },
+                _ => {
+                    let count = 3 + (id % 14) as usize;
+                    let radius = rng.range(4.0..10.0);
+                    let points: Vec<Vec2> = (0..count)
+                        .map(|index| {
+                            let angle = index as f32 / count as f32 * std::f32::consts::TAU;
+                            Vec2::new(radius, 0.0).rotate(angle)
+                        })
+                        .collect();
+                    Shape::Polygon(ConvexPolygon::new(&points).expect("a regular polygon"))
+                }
+            };
+            (id, at, rng.range(0.0..6.3), Collider::solid(shape))
+        })
+        .collect();
+    let mut world = CollisionWorld::new();
+    world.rebuild_turned(colliders);
+    let is_polygon = |obstacle: Obstacle| {
+        matches!(obstacle, Obstacle::Collider(index)
+            if matches!(world.collider(index).shape, Shape::Polygon(_)))
+    };
+    let mut contacts = Vec::new();
+    // Each mover casts a segment, a box and a circle 80 px each of four
+    // ways, and moves 30 px each of them; the same each tick, as nothing
+    // moves for good.
+    let mut tick = || {
+        let mut met = 0;
+        for index in 0..100 {
+            let at = world.position(index);
+            for way in [
+                Vec2::X,
+                Vec2::Y,
+                Vec2::new(-0.6, 0.8),
+                Vec2::new(-0.8, -0.6),
+            ] {
+                let delta = way * 80.0;
+                let hits = [
+                    world.segment(at, at + delta, LayerMask::ALL, Some(index)),
+                    world.sweep_aabb(at, Vec2::splat(2.0), delta, LayerMask::ALL, Some(index)),
+                    world.sweep_circle(at, 2.0, delta, LayerMask::ALL, Some(index)),
+                ];
+                met += hits
+                    .iter()
+                    .flatten()
+                    .filter(|hit| is_polygon(hit.obstacle))
+                    .count();
+                let end = move_and_slide(&world, index, at, way * 30.0, &mut contacts);
+                black_box(end);
+                met += contacts
+                    .iter()
+                    .filter(|contact| is_polygon(contact.obstacle))
+                    .count();
+            }
+        }
+        met
+    };
+    // A first tick, not counted, grows the buffers.
+    let met = tick();
+    let start = thread_alloc_counts();
+    for _ in 0..10 {
+        assert_eq!(black_box(tick()), met);
+    }
+    let allocated = thread_alloc_counts().since(start);
+    assert_eq!(allocated.allocations, 0, "{allocated:?}");
+    // And the casts and moves met polygons, hundreds of times a tick.
+    assert!(met > 500, "{met}");
 }

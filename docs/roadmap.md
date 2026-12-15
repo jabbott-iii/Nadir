@@ -8258,8 +8258,49 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Verify: `cargo test -p nadir-collision`;
     `cargo xtask bench collision_polygons`
 
-- [ ] **M14.3 — collision: casts and sweeps against polygons**
+- [x] **M14.3 — collision: casts and sweeps against polygons**
   - Note (2026-12-11): the study's G2, second part (ADR-0104).
+  - Note (2026-12-14, the user's choices, ADR-0116): polygons stop what
+    `move_and_slide` moves but are never moved exactly by it: one that it
+    moves still moves as its square, as since M14.2. A push into a
+    slanted edge stops that axis, as moves stay axis by axis (ADR-0021).
+    `SweepHit` gains `point` and `edge` and becomes `#[non_exhaustive]`,
+    a break in nadir-collision's public API that the 0.5 series allows
+    with that record.
+  - Note (2026-12-14): built as ADR-0116 says, with the choices it lists
+    as made in writing it: one clipping of the cast's line against the
+    polygon grown by the moving shape serves casts and moves; casts graze
+    by `EPSILON`, and moves by the box round the polygon across the
+    motion; a cast or a move that starts inside takes the middle of its
+    path through the polygon for its center. Tiles, boxes and circles
+    stop moves bit for bit as before: the shortcut test, now with turned
+    polygons among its solids, still ends every move at the same bits.
+  - Note (2026-12-14): the brute-force cast test found a bug in the first
+    version: a segment that met a sliver's level edge got, as its point,
+    one end of the edge rather than where it touched. `Turned::touch`
+    now finds the point from the polygon's farthest points and the box's
+    nearest corners. The cast test runs 300 cases, 3,600 casts, of which
+    1,425 hit, 1,090 of them on a polygon's edge, and 1,414 have a normal
+    the oracle gives exactly; the move test runs 1,500 cases, as 400 gave
+    only 93 polygon contacts.
+  - Note (2026-12-14, i7-11800H, Linux, release builds): against HEAD
+    (`bfc8f70`, the code of `c5f955b`), built apart and run in 4
+    alternating rounds, `collision_hash_5k` is the same and
+    `collision_slide_5k` about 2% slower (about 1.13 ms against 1.11 ms),
+    within the 4 ms budget for 5,000 entities with collision.
+    `cargo xtask bench collision` on the final code: `collision_slide_5k`
+    988.5 µs (−5.8% against the baseline), `collision_hash_5k` 1.6 ms
+    (+7.4%), `collision_polygons_5k` 2.5 ms; a run before it flagged one
+    of the three above +10%, as runs on this machine vary that much.
+    `bench/baseline.json` is not re-recorded.
+  - Note (2026-12-14): planted bugs, each applied and compiled alone: 14
+    in `polygon.rs`, `geometry.rs` and `slide.rs`, all caught. Two are
+    caught by one test each: a polygon stopping a move 0.005 px inside
+    it, by `moves_stop_at_a_polygon_s_outline_and_move_one_as_its_square`;
+    a polygon's middle taken as its box's center, by
+    `moves_among_turned_polygons_never_end_inside_one`. A cast that
+    allocates is caught by the facade's allocation test,
+    `casts_and_moves_among_turned_polygons_allocate_nothing`.
   - Note (from M14.2): casts and moves take a polygon for a box through
     `geometry::Solid`, a box or a circle. `CollisionWorld::solid(index)`
     gives a polygon in the way as its turned box, and `Solid::moving` a
@@ -8306,6 +8347,13 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
     polygon arm in `debug_ui/draw.rs` draws the outline unturned, and the
     test `a_polygon_collider_is_drawn_as_its_outline_not_yet_turned`
     (`debug_ui.rs`) expects that; this task turns both.
+  - Note (from M14.3): a cast's `SweepHit` gives the polygon's `edge`,
+    numbered as `ConvexPolygon::points` numbers its first point, and the
+    `point` where they touch, in world coordinates, which the inverse of
+    the hull's transform turns into the hull's own. Its `obstacle` is a
+    collider's index, so the glue maps it to the entity and the part.
+    `SweepHit` is `#[non_exhaustive]` (ADR-0116): tests in the facade read
+    its fields, and cannot build one.
   - Depends: M14.1, M14.3, M5.11, M7.6
   - Decide first: how a hit names its part (recommended: the entity and a
     part number).

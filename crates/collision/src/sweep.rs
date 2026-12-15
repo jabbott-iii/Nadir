@@ -17,7 +17,7 @@
 
 use nadir_core::{IVec2, Rect, Vec2};
 
-use crate::geometry::{self, Closed, Solid, Target};
+use crate::geometry::{self, Closed, Meet, Solid, Target};
 use crate::{ColliderKind, CollisionWorld, EPSILON, LayerMask};
 
 /// What a cast or a move ran into.
@@ -30,7 +30,12 @@ pub enum Obstacle {
 }
 
 /// Where a cast first meets a solid.
+///
+/// It is `#[non_exhaustive]`, so that later fields break no one: the casts
+/// make it, and a pattern names the fields it reads with `..` after them
+/// (ADR-0116).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SweepHit {
     /// What it meets.
     pub obstacle: Obstacle,
@@ -40,6 +45,20 @@ pub struct SweepHit {
     pub position: Vec2,
     /// The unit normal of the surface it meets, facing the shape.
     pub normal: Vec2,
+    /// Where the shape touches what it meets then. Where a side meets a
+    /// side, as a box's side meets a tile's, they touch along a stretch,
+    /// and this is its middle. A cast that starts inside what it meets and
+    /// stops at once touches nothing: this is then `position`.
+    pub point: Vec2,
+    /// The edge of a polygon that it meets, by the index in
+    /// [`ConvexPolygon::points`](crate::ConvexPolygon::points) of the point
+    /// the edge starts from; the edge runs to the next point, or from the
+    /// last to the first. At a polygon's corner, of the two edges there,
+    /// the one whose outward normal is nearer `normal`, or the one that
+    /// starts there if they are as near. `None` for a tile, a box or a
+    /// circle, and for a cast that starts inside a polygon and stops at
+    /// once.
+    pub edge: Option<usize>,
 }
 
 impl CollisionWorld {
@@ -65,10 +84,13 @@ impl CollisionWorld {
     /// entity's own collider.
     ///
     /// - A shape it only grazes does not stop it.
+    /// - A polygon stops it by its outline, as turned at the rebuild.
     /// - A shape it starts inside stops it at once, facing back along
     ///   `delta`, if it moves toward that shape's center, and does not stop
     ///   it otherwise: a projectile leaves the shooter it starts in, but
-    ///   does not go deeper into a wall it starts in.
+    ///   does not go deeper into a wall it starts in. A polygon's center,
+    ///   for this, is the middle of the cast's path through it: the cast
+    ///   leaves toward the nearer side along its motion.
     /// - Of two hits at the same time, a tile before a collider, then the
     ///   first cell row by row, or the lower index.
     /// - No motion, or a position or motion that is not finite, meets
@@ -113,11 +135,13 @@ impl CollisionWorld {
             self.cast_tiles(center, shape, delta, &mut best);
         }
         self.cast_colliders(center, shape, delta, mask, ignore, &mut best);
-        best.hit.map(|(t, normal, obstacle)| SweepHit {
+        best.hit.map(|(meet, obstacle)| SweepHit {
             obstacle,
-            t,
-            position: center + delta * t,
-            normal,
+            t: meet.t,
+            position: center + delta * meet.t,
+            normal: meet.normal,
+            point: meet.point,
+            edge: meet.edge,
         })
     }
 
@@ -161,15 +185,13 @@ impl CollisionWorld {
                             x: [solid(-1, 0), solid(1, 0)],
                             y: [solid(0, -1), solid(0, 1)],
                         };
-                        if let Some((t, normal)) =
-                            geometry::cast(shape, center, delta, tile, closed)
-                        {
-                            best.offer(t, normal, Obstacle::Tile(cell));
+                        if let Some(meet) = geometry::cast(shape, center, delta, tile, closed) {
+                            best.offer(meet, Obstacle::Tile(cell));
                         }
                     }
                 }
             }
-            if best.hit.is_some_and(|(t, ..)| t <= to) {
+            if best.hit.is_some_and(|(meet, _)| meet.t <= to) {
                 return;
             }
         }
@@ -196,12 +218,9 @@ impl CollisionWorld {
             {
                 return;
             }
-            let (other_center, other) = self.solid(index);
-            let other = Target::of(other_center, other);
-            if let Some((t, normal)) =
-                geometry::cast(shape, center, delta, other, Closed::default())
-            {
-                best.offer(t, normal, Obstacle::Collider(index));
+            let other = Target::of(self.placed(index));
+            if let Some(meet) = geometry::cast(shape, center, delta, other, Closed::default()) {
+                best.offer(meet, Obstacle::Collider(index));
             }
         });
     }
@@ -210,19 +229,21 @@ impl CollisionWorld {
 /// The earliest hit so far.
 #[derive(Default)]
 struct Best {
-    hit: Option<(f32, Vec2, Obstacle)>,
+    hit: Option<(Meet, Obstacle)>,
 }
 
 impl Best {
     /// Keeps the hit if it is earlier, or as early and first by
     /// [`rank`].
-    fn offer(&mut self, t: f32, normal: Vec2, obstacle: Obstacle) {
+    fn offer(&mut self, meet: Meet, obstacle: Obstacle) {
         let better = match self.hit {
             None => true,
-            Some((best_t, _, best)) => t < best_t || (t == best_t && rank(obstacle) < rank(best)),
+            Some((best, best_obstacle)) => {
+                meet.t < best.t || (meet.t == best.t && rank(obstacle) < rank(best_obstacle))
+            }
         };
         if better {
-            self.hit = Some((t, normal, obstacle));
+            self.hit = Some((meet, obstacle));
         }
     }
 }

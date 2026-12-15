@@ -58,7 +58,8 @@
 //! - **Casts:** [`CollisionWorld::segment`] (a line of sight),
 //!   [`CollisionWorld::sweep_aabb`] and [`CollisionWorld::sweep_circle`]
 //!   (a moving shape, such as a projectile) give the first [`SweepHit`]:
-//!   the [`Obstacle`], when, where and its normal.
+//!   the [`Obstacle`], when, where, its normal, the point where they touch
+//!   and, on a polygon, the edge.
 //! - **Overlap queries:** [`CollisionWorld::point`],
 //!   [`CollisionWorld::aabb`] and [`CollisionWorld::circle`] fill a list of
 //!   colliders' indices; [`CollisionWorld::nearest`] gives the nearest one.
@@ -215,11 +216,12 @@
 //! A [`ConvexPolygon`] is 3 to 16 points round a convex shape, relative
 //! to its collider's center. [`CollisionWorld::rebuild_turned`] turns it
 //! about that center by the collider's rotation, in radians, clockwise on
-//! screen. The overlap queries and the triggers meet its turned outline
-//! exactly. For now, casts and [`move_and_slide`] take it for a box: the
-//! box round it as turned when it is in their way, and the square that
-//! holds it at every rotation when it moves. Casts and moves that meet its
-//! outline are planned.
+//! screen. The overlap queries, the triggers, the casts and
+//! [`move_and_slide`] meet its turned outline exactly, and a cast's
+//! [`SweepHit`] says which edge it met, and where. A polygon that
+//! [`move_and_slide`] moves, though, moves as the square that holds it at
+//! every rotation: move a ship as a box or a circle, and keep its polygon
+//! for hits.
 //!
 //! ```
 //! use nadir_collision::{Collider, CollisionWorld, ConvexPolygon, LayerMask, Shape, ShapeError};
@@ -237,6 +239,14 @@
 //! assert_eq!(found, [0]);
 //! world.point(Vec2::new(30.0, 0.0), LayerMask::ALL, &mut found);
 //! assert!(found.is_empty());
+//!
+//! // A shot from the left, across the blade's middle, meets its left side
+//! // as turned: the edge from its tip, point 1, to point 2.
+//! let hit = world
+//!     .segment(Vec2::new(-20.0, 20.0), Vec2::new(20.0, 20.0), LayerMask::ALL, None)
+//!     .expect("the blade is in the way");
+//! assert_eq!(hit.edge, Some(1));
+//! assert!(hit.point.approx_eq(Vec2::new(-0.5, 20.0), 1e-3));
 //!
 //! // Points with a dent are refused.
 //! let dented = [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (4.0, 2.0), (0.0, 8.0)];
@@ -328,9 +338,12 @@
 //!   an agent walking one slides along a collider it meets at an angle,
 //!   and stops at one it meets head-on, such as a tree's trunk across its
 //!   path. Give them a grid with the cells of such props solid.
+//! - **Polygons in moves:** a polygon stops what moves where its outline
+//!   does, but moves stay axis by axis: a box or circle pushed straight
+//!   into a slanted edge stops rather than sliding along it, and a
+//!   diagonal push along one goes in steps of the move's substeps.
 //! - **Not yet:** tiles other than full cells, such as half cells and
-//!   diagonal walls (backlog); casts and moves that meet a polygon's
-//!   outline rather than its box (planned).
+//!   diagonal walls (backlog).
 
 // The README's examples are compiled as doc tests too.
 #[cfg(doctest)]

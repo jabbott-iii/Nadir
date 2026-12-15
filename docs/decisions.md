@@ -11993,3 +11993,100 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   the user kept the points in the shape rather than store them apart.
   That condition now counts from M14.2's numbers: revisit if one of the
   three runs more than 10% slower again because colliders grow further.
+
+## ADR-0116 — Polygons stop what `move_and_slide` moves, axis by axis, but are never moved exactly by it; `SweepHit` gains the contact point and the polygon's edge, and becomes `#[non_exhaustive]`
+
+- **Status:** Accepted: the user made the three choices below on
+  2026-12-14; the rest is M14.3's plan, which the user approved with the
+  roadmap's M14 (ADR-0104).
+- **Date:** 2026-12-14
+- **Context:**
+  - M14.3 builds the second part of the space fleet study's G2
+    (`docs/space-fleet-games.md`): `segment` and the sweeps hit a polygon
+    by its edges, and polygons stop the boxes and circles that
+    `move_and_slide` moves. Until M14.3 both took a polygon for the box
+    round it (ADR-0115).
+  - Its "Decide first" asked whether polygons may move under
+    `move_and_slide` later. A polygon that turns while it moves would
+    need sweeps that turn, which G2 leaves out.
+  - `move_and_slide` moves along X, then along Y (ADR-0021). Tiles and
+    boxes have edges along the axes only, so a wall stops only the
+    motion into it. A polygon's slanted edge faces both axes at once.
+  - The roadmap has a hit report "`t`, the point, the normal and the
+    edge", so that the inverse of a hull's transform (ADR-0106) turns
+    the point into the hull's own coordinates, as an armor grid needs.
+    `SweepHit` is a public struct of nadir-collision, which crates.io
+    gets, with four public fields and no `#[non_exhaustive]`: a new
+    field breaks code that builds one, or that names all its fields in
+    a pattern.
+- **Decision** (the user chose all three on 2026-12-14):
+  - Polygons are never moved exactly by `move_and_slide`. A polygon
+    that it moves still moves as the square that holds it at every
+    rotation, its `Shape::half_extents`, as since M14.2 (ADR-0115).
+    Games move a ship as a box or a circle, and keep polygons for hits.
+  - Moves stay axis by axis (ADR-0021). A polygon stops an axis where
+    the mover would start to overlap it. A push straight into a slanted
+    edge stops there, and a diagonal push along one goes in steps, as a
+    circle does today at a box's corner.
+  - `SweepHit` gains `point: Vec2`, where the shapes touch, and
+    `edge: Option<usize>`, the polygon's edge that the cast meets,
+    numbered as `ConvexPolygon::points` gives its first point; `None`
+    for tiles, boxes and circles. It becomes `#[non_exhaustive]`.
+  - Choices made in writing it, not asked of the user:
+    - One clipping serves casts and moves: the line is cut by each edge
+      moved out by the moving shape (the Cyrus–Beck algorithm). A box
+      moves an edge out by its reach along the edge's normal and adds
+      its own four sides, at the polygon's farthest points; a circle
+      moves each edge out by its radius, and a line past an edge's end
+      is moved onto the round corner there.
+    - Casts keep `EPSILON` (ADR-0021): a line along an edge, or along a
+      box's side, misses unless it is more than `EPSILON` inside it, and
+      one through one round corner alone misses unless it passes more
+      than `EPSILON` inside the corner's circle. Moves clip with no
+      tolerance, as `move_and_slide` already checks `EPSILON` across the
+      motion, against the box round the polygon.
+    - A cast or a move that starts inside a polygon takes the middle of
+      its line's path through the polygon, grown by the moving shape,
+      for the polygon's center. It stops at once if that middle is ahead
+      and leaves otherwise: toward the nearer side along its motion.
+      For tiles, boxes and circles the rule is as before.
+    - The point: for a circle, its center less the normal times its
+      radius. For a box, where the polygon's points farthest along the
+      normal meet the box's corners farthest the other way, any within
+      `EPSILON` of the farthest counting as farthest too: the one point
+      or corner if either side has one, or else the middle of where an
+      edge and a side meet along each other. For a cast that starts
+      inside and stops at once, its position. For tiles and boxes hit
+      side to side, the middle of the stretch where the sides touch;
+      for a circle hit, the circle's point facing the mover.
+    - The edge: the one the cast enters by; at a point, a round corner
+      or where a box's side meets the polygon's farthest point, the one
+      of the two edges there whose outward normal is nearer the hit's
+      normal, the one that starts there if they are as near.
+- **Consequences:**
+  - Good: casts meet a polygon by its outline, so a shot passes beside a
+    long, turned hull and hits where it meets it, with a point and edge
+    an armor grid can read.
+  - Good: `move_and_slide` keeps one model, and its movers stay boxes
+    and circles, so its inner loop gains no third mover shape.
+  - Good: later fields of `SweepHit` break no one.
+  - Bad: a polygon that moves stops early, in the corners of its
+    square.
+  - Bad: a box or circle pushed straight into a slanted edge stops
+    rather than sliding along it.
+  - Bad: games can no longer build a `SweepHit` themselves, for example
+    in their tests; and code that names all of its fields stops
+    compiling. The 0.5 series allows the break with this record.
+- **Alternatives considered:**
+  - Polygons swept by their outline in `move_and_slide`, as turned at
+    the rebuild: about a third more work and tests in M14.3, and a third
+    mover shape in the loop that `collision_slide_5k` measures.
+  - Sliding along a slanted edge, the rest of the stopped motion spent
+    along it: a second move model beside ADR-0021's, which reworks the
+    gather and the contacts.
+  - The two fields with `SweepHit` left exhaustive: games could still
+    build one, but the next field would break them again.
+- **Revisit when:** a game needs a ship to move by its outline, and
+  works round its square with a box for each part; or a playtest finds
+  a mover's steps along a slanted edge visible, or finds it stuck on
+  one.
