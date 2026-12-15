@@ -813,14 +813,18 @@ fn keep(errors: &mut VecDeque<String>, line: String) {
 /// [`MAX_CRASH_BYTES`], what is not UTF-8 replaced; or why it cannot be
 /// read.
 pub(crate) fn read_crash(path: &Path) -> Result<String, String> {
-    let file = File::open(path).map_err(|error| format!("it cannot be opened: {error}"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("it cannot be read: {error}"))?;
-    if !metadata.is_file() {
+    // The path's kind is read before it is opened, as Windows will not open
+    // a folder as a file, where Linux and macOS open it and say what it is.
+    let kind = fs::metadata(path).map_err(|error| format!("it cannot be opened: {error}"))?;
+    if !kind.is_file() {
         return Err("it is not a file".to_string());
     }
-    if metadata.len() > MAX_CRASH_BYTES {
+    let file = File::open(path).map_err(|error| format!("it cannot be opened: {error}"))?;
+    let length = file
+        .metadata()
+        .map_err(|error| format!("it cannot be read: {error}"))?
+        .len();
+    if length > MAX_CRASH_BYTES {
         return Err(format!(
             "it is longer than {} KiB, the most the studio reads",
             MAX_CRASH_BYTES / 1024

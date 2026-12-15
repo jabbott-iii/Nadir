@@ -650,7 +650,11 @@ fn cargo_builds_the_package_marked_and_its_program_runs() {
         }
     );
     let program = demo.program.clone().expect("the program built");
-    assert!(program.starts_with(root.join("target").join("release")));
+    // Cargo names the program by its real path, which on macOS is not the
+    // temporary folder's: `/var` there is a link to `/private/var`.
+    let program = fs::canonicalize(program).expect("the program is there");
+    let root_found = fs::canonicalize(&root).expect("the folder is there");
+    assert!(program.starts_with(root_found.join("target").join("release")));
     assert_eq!(
         demo.live.game,
         Some(("Tiny".to_string(), "nadir test".to_string()))
