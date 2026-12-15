@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! The facade's benchmarks: a whole tick of the engine for 5,000 colliding
-//! entities, and a frame of 10,000 animated sprites.
+//! entities, a frame of 10,000 animated sprites, and a frame of 50,000
+//! sprites, most of them out of view and culled.
 
 use std::hint::black_box;
 use std::num::NonZeroU32;
@@ -137,11 +138,21 @@ fn unloaded() -> Handle<Texture> {
     Handle::new(GenIndex::new(0, NonZeroU32::MIN))
 }
 
+/// Where [`animated`]'s crowd stands: 100 a row, 4.5 px apart, and rows
+/// 2.4 px apart, so that its sprites, 12 × 20 from their feet, fill 457.5
+/// × 257.6 px, from (−6, −20).
+const CROWD_STEP: Vec2 = Vec2::new(4.5, 2.4);
+
+/// The crowd's center, where the camera looks, so that the default 480 ×
+/// 270 view holds every sprite and extraction culls none.
+const CROWD_CENTER: Vec2 = Vec2::new(222.75, 108.8);
+
 /// The app of [`frame`], built on `app`: 10,000 sprites of `sheet` that
-/// stand still, each with an animator and a facing. Three in four walk: a
-/// clip of 4 frames of 100 ms that loops, each started at its own point.
-/// One in four plays a clip of 2 frames of 20 ms once, which [`replay`]
-/// restarts when it ends. No texture is loaded: nothing is drawn.
+/// stand still, each with an animator and a facing, all in the camera's
+/// view. Three in four walk: a clip of 4 frames of 100 ms that loops, each
+/// started at its own point. One in four plays a clip of 2 frames of 20 ms
+/// once, which [`replay`] restarts when it ends. No texture is loaded:
+/// nothing is drawn.
 pub(super) fn animated(app: App, sheet: Handle<Texture>) -> App {
     let mut app = app.insert_resource(Replayed::default()).add_frame_system(
         FrameStage::Animate,
@@ -170,7 +181,7 @@ pub(super) fn animated(app: App, sheet: Handle<Texture>) -> App {
         } else {
             Animator::starting_at(walk, Duration::from_millis(u64::from(index % 400)))
         };
-        let at = Vec2::new((index % 100) as f32 * 5.0, (index / 100) as f32 * 3.0);
+        let at = Vec2::new((index % 100) as f32, (index / 100) as f32) * CROWD_STEP;
         world
             .spawn()
             .with(Transform::at(at))
@@ -178,6 +189,7 @@ pub(super) fn animated(app: App, sheet: Handle<Texture>) -> App {
             .with(animator)
             .with(ways[index as usize % 4]);
     }
+    world.resource_mut::<RenderFrame>().camera.position = CROWD_CENTER;
     app
 }
 
@@ -185,8 +197,9 @@ pub(super) fn animated(app: App, sheet: Handle<Texture>) -> App {
 /// animated sprites. `nadir::animate` advances each animator, writes its
 /// frame into its sprite, sends the events of the clips that end (2,500
 /// every tenth frame: clips of 40 ms, which a frame system restarts), and
-/// mirrors the sprites that face left; `nadir::extract_sprites` puts them
-/// into the `RenderFrame`. About one frame in four also runs a tick, whose
+/// mirrors the sprites that face left; `nadir::extract_sprites` tests each
+/// against the camera's view, which holds them all, and puts them into the
+/// `RenderFrame`. About one frame in four also runs a tick, whose
 /// `nadir::snapshot` copies 10,000 `PrevTransform`s. Nothing is drawn.
 pub(crate) fn frame(bencher: &mut Bencher) {
     let mut app = animated(App::new(Config::default()), unloaded());
@@ -195,6 +208,58 @@ pub(crate) fn frame(bencher: &mut Bencher) {
     }
     bencher.iter(|| {
         app.update(black_box(QUARTER_TICK), &[]);
+        app.world().resource::<RenderFrame>().sprites.len()
+    });
+}
+
+/// How many sprites [`cull`] tests against the view.
+const SCATTERED: u32 = 50_000;
+
+/// How many of [`scattered`]'s sprites stand in a row, and how far apart
+/// the sprites and the rows are: 250 a row and 200 rows, 16 px apart, over
+/// 3,984 × 3,184 px.
+const SCATTER_ROW: u32 = 250;
+const SCATTER_STEP: f32 = 16.0;
+
+/// The app of [`cull`]: 50,000 sprites of 12 × 20 that stand still on a
+/// grid, every other one turned, by a different angle each, with the
+/// camera at the grid's center. The default 480 × 270 view overlaps about
+/// 1% of them. No texture is loaded: nothing is drawn.
+fn scattered() -> App {
+    let mut app = App::new(Config::default());
+    let world = app.world_mut();
+    for index in 0..SCATTERED {
+        let at =
+            Vec2::new((index % SCATTER_ROW) as f32, (index / SCATTER_ROW) as f32) * SCATTER_STEP;
+        let rotation = if index % 2 == 0 {
+            0.0
+        } else {
+            index as f32 * 0.1
+        };
+        world
+            .spawn()
+            .with(Transform {
+                position: at,
+                rotation,
+            })
+            .with(Sprite::new(unloaded(), Vec2::new(12.0, 20.0)));
+    }
+    let rows = SCATTERED / SCATTER_ROW;
+    world.resource_mut::<RenderFrame>().camera.position =
+        Vec2::new((SCATTER_ROW - 1) as f32, (rows - 1) as f32) * SCATTER_STEP * 0.5;
+    app
+}
+
+/// `facade_cull_50k`: a frame with no tick, through `App::update`, of
+/// [`scattered`]'s 50,000 sprites: `nadir::extract_sprites` places each,
+/// finds the box round its quad, tests it against the camera's view, and
+/// puts into the `RenderFrame` the few hundred it overlaps. Half of the
+/// boxes are of turned quads, which take a sine and a cosine each. Nothing
+/// is drawn.
+pub(crate) fn cull(bencher: &mut Bencher) {
+    let mut app = scattered();
+    bencher.iter(|| {
+        app.update(black_box(Duration::ZERO), &[]);
         app.world().resource::<RenderFrame>().sprites.len()
     });
 }
@@ -264,6 +329,67 @@ mod tests {
         assert_eq!(out.sprites.len(), ANIMATED as usize);
         let mirrored = out.sprites.iter().filter(|sprite| sprite.flip.x).count();
         assert_eq!(mirrored, ANIMATED as usize / 4);
+    }
+
+    #[test]
+    fn the_animation_benchmark_s_view_holds_all_its_sprites() {
+        let mut app = animated(App::new(nadir::Config::default()), unloaded());
+        app.update(Duration::ZERO, &[]);
+        let out = app.world().resource::<RenderFrame>();
+        assert_eq!(out.sprites.len(), ANIMATED as usize);
+        let view = out
+            .camera
+            .cull_rect(nadir::Config::default().virtual_resolution);
+        // With a pixel to spare on every side.
+        for sprite in &out.sprites {
+            let bounds = sprite.bounds();
+            assert!(
+                bounds.min.x >= view.min.x + 1.0
+                    && bounds.min.y >= view.min.y + 1.0
+                    && bounds.max.x <= view.max.x - 1.0
+                    && bounds.max.y <= view.max.y - 1.0,
+                "{bounds:?} in {view:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cull_benchmark_draws_only_the_sprites_its_view_overlaps() {
+        let mut app = scattered();
+        app.update(Duration::ZERO, &[]);
+        let world = app.world();
+        let out = world.resource::<RenderFrame>();
+        let view = out
+            .camera
+            .cull_rect(nadir::Config::default().virtual_resolution);
+        let transforms = world.read::<Transform>();
+        let sprites = world.read::<Sprite>();
+        let (mut seen, mut turned) = (0, 0);
+        for (entity, sprite) in sprites.iter() {
+            let transform = transforms.get(entity).expect("placed");
+            let mut draw = sprite.draw(transform.position);
+            draw.rotation += transform.rotation;
+            if draw.bounds().intersects(view) {
+                seen += 1;
+                turned += usize::from(draw.rotation != 0.0);
+            }
+        }
+        assert_eq!(sprites.len(), SCATTERED as usize);
+        assert_eq!(out.sprites.len(), seen);
+        // About 1% in view, half of them turned.
+        assert!(seen > 400 && seen < 700, "{seen} in view");
+        assert!(
+            turned > seen / 3 && turned < seen * 2 / 3,
+            "{turned} turned"
+        );
+    }
+
+    #[test]
+    fn the_cull_benchmark_times_its_work() {
+        let mut bencher = Bencher::new(Config::fast());
+        cull(&mut bencher);
+        let measurement = bencher.finish().unwrap();
+        assert!(measurement.median_ns() > 0.0);
     }
 
     #[test]

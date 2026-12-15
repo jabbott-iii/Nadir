@@ -34,7 +34,8 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
       multiply;
     - tilemaps;
     - animation;
-    - a pixel-perfect camera;
+    - a pixel-perfect camera, and culling of the sprites and texts out of
+      its view;
     - bitmap text, in the world and in a UI drawn on the window;
   - an entity component system (ECS), collision with move-and-slide,
     A* paths and flow fields for enemies, and replays checked for

@@ -81,6 +81,11 @@ pub struct FrameStats {
     /// The glyphs drawn, of every text of the world: each a quad, as a
     /// sprite is.
     pub glyphs: u32,
+    /// The glyphs of the world's texts not drawn because their quad misses
+    /// the camera's view: it does not overlap the camera's
+    /// [`cull_rect`](crate::Camera2D::cull_rect). A text wholly outside the
+    /// view is still laid out, and counted in `texts`.
+    pub culled_glyphs: u32,
     /// The texts of the world and of the UI not drawn: their font, its
     /// atlas or its sprite not ready, not loaded, or not the font's.
     pub skipped_texts: u32,
@@ -406,7 +411,12 @@ impl Renderer {
     /// sprite of its name or too few frames, is logged once; so is each
     /// character a font lacks, which draws the font's fallback. A glyph on
     /// a page that failed shows the placeholder, as a sprite does, with the
-    /// sprite program.
+    /// sprite program. A glyph of the world's texts whose quad misses the
+    /// camera's view, its [`cull_rect`](crate::Camera2D::cull_rect), is
+    /// left out before its page is looked up, and counted in
+    /// [`FrameStats::culled_glyphs`]. Sprites are drawn wherever they are:
+    /// skipping those the view misses is up to whoever pushes them, as the
+    /// facade's extraction does.
     ///
     /// Sprites whose texture is still loading are not drawn. A texture that
     /// failed to load shows its placeholder, all of it, whatever the
@@ -452,7 +462,8 @@ impl Renderer {
             let failed = textures.state(handle) == Some(LoadState::Failed);
             Some((texture.id(), failed))
         };
-        self.texts.build(&frame.texts, &Server(assets));
+        let cull = frame.camera.cull_rect(self.virtual_size);
+        self.texts.build_culled(&frame.texts, &Server(assets), cull);
         self.batcher
             .build_with(&frame.sprites, &self.texts.quads, &frame.camera, |sprite| {
                 texture(sprite.texture)
@@ -463,6 +474,7 @@ impl Renderer {
             self.texts.texts,
             self.texts.skipped_texts,
             self.texts.skipped_glyphs,
+            self.texts.culled_glyphs,
         );
         self.texts.build(frame.ui.texts(), &Server(assets));
         self.ui.build(
@@ -476,9 +488,10 @@ impl Renderer {
         let view = View::new(&frame.camera, self.virtual_size);
         self.prepare_tiles(device, tiles, frame, &view, texture)?;
         let mut stats = self.batcher.stats();
-        let (texts, skipped_texts, skipped_glyphs) = world_texts;
+        let (texts, skipped_texts, skipped_glyphs, culled_glyphs) = world_texts;
         stats.skipped += skipped_glyphs + self.ui.skipped + self.texts.skipped_glyphs;
         stats.texts = texts;
+        stats.culled_glyphs = culled_glyphs;
         stats.skipped_texts = skipped_texts + self.texts.skipped_texts;
         stats.ui_sprites = self.ui.sprites;
         stats.ui_glyphs = self.ui.glyphs;

@@ -433,7 +433,9 @@ pub fn check_sized<T: std::fmt::Debug>(
     ADR-0115)
   - a whole tick of the facade for 5,000 colliding entities
     (`facade_tick_5k`, M4.4, ADR-0022), with a frame of 10,000 animated
-    sprites (`facade_frame_10k`, M4.6, ADR-0024)
+    sprites (`facade_frame_10k`, M4.6, ADR-0024), and a frame of 50,000
+    sprites, half of them turned and about 1% in view, which extraction
+    culls (`facade_cull_50k`, M14.6, ADR-0119)
   - the same tick and frame in a demo build, with every check of the
     `diagnostics` feature at work and finding nothing
     (`diagnostics_tick_5k`, `diagnostics_frame_10k`, M12.4, ADR-0113),

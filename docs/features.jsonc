@@ -341,8 +341,9 @@
     {
       "name": "Large scenes: culling, free zoom and larger worlds",
       "area": "Graphics",
-      "summary": "Sprites, texts, and effects outside the camera's view will be skipped before they are sorted and drawn. A native-resolution camera mode will zoom freely, with limits, smooth follow, and zoom to fit, beside the pixel-perfect mode; atlas groups will choose linear filtering and mipmaps for art drawn small. Collision queries will stay exact farther from the origin.",
-      "tasks": ["M14.6", "M18.6", "M18.7", "M19.6"]
+      "summary": "Sprites and the world's texts outside the camera's view are skipped before they are sorted and drawn, turned sprites by the box round their turned quad, and the F1 stats count what was skipped. A native-resolution camera mode will zoom freely, with limits, smooth follow, and zoom to fit, beside the pixel-perfect mode; atlas groups will choose linear filtering and mipmaps for art drawn small. Collision queries will stay exact farther from the origin.",
+      "tasks": ["M14.6", "M18.6", "M18.7", "M19.6"],
+      "ticked": ["M14.6"]
     },
     {
       "name": "Debug drawing for games",

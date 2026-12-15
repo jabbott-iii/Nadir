@@ -334,7 +334,8 @@ M7.12's (ADR-0061, below).
 ```rust
 // nadir-debug:
 #[non_exhaustive] pub struct Stats { frame_rate, frame_time, tick_time, ticks, draw_calls,
-                                     sprites, entities, allocations, allocated_bytes,
+                                     sprites, culled_sprites, culled_glyphs, entities,
+                                     allocations, allocated_bytes,
                                      voices, underruns }       // Default; show(&self, ui)
 pub const PROFILER_FRAMES: usize = 300;
 pub const PROFILER_RECORDS: usize = 32_768;
@@ -352,7 +353,10 @@ pub struct Profiler;   // new, push(timing, records), len, is_empty, frames, fra
   they took (`TickStats`, set before the window is filled); the draw calls
   of the last frame drawn (`batches + chunks +
   ui_batches` of `FrameStats`: the blit onto the window is not counted);
-  the world's sprites drawn; the entities alive (`World::entity_count`);
+  the world's sprites drawn; since M14.6 (ADR-0119), the sprites that
+  `nadir::extract_sprites` culled this frame and the world's glyphs the
+  last frame drawn culled (`FrameStats::culled_glyphs`), on one line,
+  `culled 9880 sprites, 31 glyphs`; the entities alive (`World::entity_count`);
   the last frame's allocations and their bytes (`FrameAllocs`); the
   voices sounding and the underruns so far (`Audio::stats`), underruns in
   amber once there are some. nadir-debug takes plain numbers: the facade
@@ -764,7 +768,7 @@ sees.
 
 | Tool | Toggle | Function |
 | :- | :- | :- |
-| Stats overlay | F1 | FPS, frame ms (CPU), tick ms, ticks this frame, draw calls, sprites, entities, allocations/frame, bytes allocated, audio voices, underruns |
+| Stats overlay | F1 | FPS, frame ms (CPU), tick ms, ticks this frame, draw calls, sprites, sprites and glyphs culled, entities, allocations/frame, bytes allocated, audio voices, underruns |
 | Inspector | F2 | Entity list (filter by name/component), selection highlight in world, component editors via `Reflect`, add/remove component, despawn, "save as prefab" (writes JSONC) |
 | Console | ` (backtick) | Command line with history and Tab completion; output from the log ring buffer |
 | Profiler | F3 | Frame-time graph (300 frames), click a frame for its scope tree with durations, `profile dump` writes Chrome trace JSON |

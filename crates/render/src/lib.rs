@@ -61,6 +61,14 @@
 //! [`TextList`], the UI in a [`UiList`], and the time that animated tiles
 //! show.
 //!
+//! **Culling.** [`SpriteDraw::bounds`] is the box round a sprite's quad as
+//! drawn, and [`Camera2D::cull_rect`] the camera's view grown by half a
+//! virtual pixel: a sprite whose box does not overlap it draws no pixel,
+//! so it can be skipped before it is sorted. The renderer skips the glyphs
+//! of the world's texts that way, and counts them in
+//! [`FrameStats::culled_glyphs`]; it draws every sprite it is given, which
+//! the engine's facade culls as it extracts them.
+//!
 //! **The UI.** A [`UiList`] holds sprites and texts in UI units, drawn on
 //! the output after the world, in the order they are pushed, each in the
 //! [`UiView`] set before it: a [`UiScale`], pixel UI or a free scale, and a

@@ -8468,8 +8468,43 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Verify: `cargo test -p nadir-render -p nadir_engine`;
     `cargo xtask golden`
 
-- [ ] **M14.6 — facade: culling what the view misses**
+- [x] **M14.6 — facade: culling what the view misses**
   - Note (2026-12-11): the study's G12 (ADR-0104).
+  - Note (2026-12-15, the user's choice, ADR-0119): the facade extracts no
+    world texts, which games push into `RenderFrame::texts` themselves,
+    so nadir-render's text pass culls the world's glyphs one by one, and
+    counts them in a new `FrameStats::culled_glyphs`. That breaks struct
+    literals of `FrameStats`.
+  - Note (2026-12-15): built as ADR-0119 says. `Camera2D::cull_rect` is
+    the view as the renderer draws it, shake included, grown by half a
+    virtual pixel, and `SpriteDraw::bounds` the box round a sprite's
+    quad, turned, mirrored and placed by its pivot. `nadir::extract_sprites`
+    skips each sprite whose box misses the rect, for
+    `Config::virtual_resolution`, and F1 adds a line such as `culled 9880
+    sprites, 31 glyphs`. Every golden scene is unchanged.
+  - Note (2026-12-15, the user's choice, ADR-0119): the user accepted the
+    two details the task chose itself: the half-pixel margin, and the
+    view moved by its shake rather than grown by it.
+  - Note (2026-12-15): four tests drew sprites outside the default
+    480 × 270 view, which now culls them. Each keeps its assertions, and
+    looks where its sprites are instead: the facade's interpolation test
+    looks from (150, 0); the teleport test jumps to x = 200, not 500; the
+    sandbox's field and stress-entities frame tests draw on virtual
+    images of 2,048 × 1,536 and 4,096 × 4,096, which hold their whole
+    level. `facade_frame_10k`'s crowd now stands 4.5 × 2.4 px apart, not
+    5 × 3, with the camera on it, so that all 10,000 sprites are still
+    extracted. Two literals of `FrameStats` gained `culled_glyphs: 0`.
+  - Note (2026-12-15): benchmarks on this x86_64 Linux machine, under a
+    load average of 7 to 15: `facade_cull_50k` took 729 to 845 µs (no
+    baseline yet). In alternating runs, `facade_frame_10k` took 395 to
+    450 µs with culling and 389 to 403 µs at HEAD, both far over the
+    baseline's 296 µs, which the load explains; `bench/baseline.json` is
+    unchanged.
+  - Note (2026-12-15): of 22 bugs planted by hand, one at a time, in the
+    margin, the cull rect, the bounds, the glyph pass, extraction and F1,
+    the tests caught 21 at first; the one missed looked a culled glyph's
+    page up before culling it, so the text pass's test library now counts
+    its lookups, and catches it too.
   - Depends: M14.1, M7.3
   - Do:
     - `nadir::extract_sprites` skips a sprite whose bounds, from its
@@ -8505,6 +8540,11 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Note (2026-12-11): the game the user chose to pull in M14 to M19
     (ADR-0104). It takes the studies' mechanics, not their content: its
     own setting, names, art and maps.
+  - Note (from M14.6, ADR-0119): F1's line `culled … sprites, … glyphs`
+    shows what M14's exit criteria ask. Extraction culls the entities'
+    sprites only: a sprite the game pushes into `RenderFrame::sprites`
+    itself is drawn wherever it is, unless the game skips it with
+    `Camera2D::cull_rect` and `SpriteDraw::bounds`.
   - Note (from M14.1): nadir-core has no `atan2` of its own, and ADR-0025
     bars std's from the tick. To turn a ship toward a target, take the
     sign of the cross product of its heading and the direction to the
@@ -8587,6 +8627,9 @@ round each other; saved timers that schedule a game's work.
 
 - [ ] **M15.3 — facade: particle emitters and bursts**
   - Note (2026-12-11): the study's G9, second part (ADR-0104).
+  - Note (from M14.6, ADR-0119): cull particles with
+    `Camera2D::cull_rect`, as `nadir::extract_sprites` culls sprites: a
+    box that only touches the rect is culled.
   - Depends: M15.2, M14.1, M14.6, M5.8
   - Do: a `ParticleEmitter` component that follows its entity and its
     rotation; `Particles::burst(def, position, direction)`; particles run
@@ -8619,6 +8662,8 @@ round each other; saved timers that schedule a game's work.
 
 - [ ] **M15.5 — facade: trails, and debug drawing on strips**
   - Note (2026-12-11): the study's G10, second part (ADR-0104).
+  - Note (from M14.6, ADR-0119): cull strips by their box with
+    `Camera2D::cull_rect`, as sprites are culled.
   - Depends: M15.4, M14.7
   - Do: a `Trail` component that keeps an entity's last positions, one a
     tick, in a ring buffer, drawn as a strip that narrows and fades;

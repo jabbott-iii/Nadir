@@ -12,11 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The renderer on a GPU: order, batches, snapping, placeholders, upscale.
+//! The renderer on a GPU: order, batches, snapping, placeholders, upscale,
+//! and the sprites a cull rect misses.
 
-use nadir_core::{Color, Rect, UVec2, Vec2};
+use std::f32::consts::PI;
+
+use nadir_assets::Handle;
+use nadir_core::{Color, Pcg32, Rect, UVec2, Vec2};
 use nadir_gfx::GfxError;
-use nadir_render::{Camera2D, RenderConfig, RenderError, RenderFrame, Renderer, SpriteDraw};
+use nadir_render::{
+    Camera2D, Flip, RenderConfig, RenderError, RenderFrame, Renderer, SpriteDraw, Texture,
+};
 
 use crate::common::{Stage, device, near, solid};
 
@@ -316,4 +322,85 @@ fn a_positive_rotation_turns_clockwise_on_screen() {
         [CLEAR; 3],
         "not right, above or left"
     );
+}
+
+/// Sprites, turned or not, mirrored or not, each placed so that its
+/// bounds touch the camera's cull rect from outside, at zoom `zoom` and a
+/// shake of a fraction of a pixel; then one more, unturned, a pixel into
+/// the view.
+fn touching(
+    rng: &mut Pcg32,
+    white: Handle<Texture>,
+    camera: &Camera2D,
+    size: UVec2,
+) -> RenderFrame {
+    let cull = camera.cull_rect(size);
+    let mut frame = RenderFrame::new();
+    frame.camera = *camera;
+    for _ in 0..400 {
+        let mut sprite = SpriteDraw::new(
+            white,
+            Vec2::ZERO,
+            Vec2::new(rng.range(1.0..10.0), rng.range(1.0..10.0)),
+        );
+        sprite.pivot = Vec2::new(rng.next_f32(), rng.next_f32());
+        sprite.flip = Flip {
+            x: rng.range(0..2u32) == 1,
+            y: rng.range(0..2u32) == 1,
+        };
+        if rng.range(0..2u32) == 1 {
+            sprite.rotation = rng.range(-PI..PI);
+        }
+        let at = sprite.bounds();
+        let along = Vec2::new(
+            rng.range(cull.min.x..cull.max.x),
+            rng.range(cull.min.y..cull.max.y),
+        );
+        sprite.position = match rng.range(0..4u32) {
+            0 => Vec2::new(cull.min.x - at.max.x, along.y),
+            1 => Vec2::new(cull.max.x - at.min.x, along.y),
+            2 => Vec2::new(along.x, cull.min.y - at.max.y),
+            _ => Vec2::new(along.x, cull.max.y - at.min.y),
+        };
+        // Rounding may leave it overlapping by a hair: nudge it out.
+        let out = (sprite.bounds().center() - cull.center()) * 1e-5;
+        while sprite.bounds().intersects(cull) {
+            sprite.position += out;
+        }
+        frame.sprites.push(sprite);
+    }
+    frame
+}
+
+#[test]
+fn a_sprite_the_cull_rect_misses_draws_no_pixel() {
+    let size = UVec2::new(24, 16);
+    let Some(mut stage) = Stage::new("culled", size) else {
+        return;
+    };
+    let white = stage.image("white.qoi", 1, 1, &[[255, 255, 255, 255]]);
+    stage.finish();
+    let mut rng = Pcg32::new(14, 6);
+    for zoom in [1.0, 2.0, 3.0] {
+        let camera = Camera2D {
+            position: Vec2::new(40.3, -7.6),
+            zoom,
+            shake: Vec2::new(0.45, -0.3),
+        };
+        let mut frame = touching(&mut rng, white, &camera, size);
+        // The renderer draws every sprite it is given: none of them lands
+        // on a pixel.
+        let (stats, pixels) = stage.draw(&frame, size);
+        assert_eq!(stats.sprites, 400, "zoom {zoom}");
+        let lit = pixels.iter().filter(|&&pixel| pixel != CLEAR).count();
+        assert_eq!(lit, 0, "zoom {zoom}: {lit} pixels drawn");
+        // A sprite that reaches a pixel into the view does.
+        let cull = camera.cull_rect(size);
+        let mut inside = SpriteDraw::new(white, Vec2::ZERO, Vec2::splat(4.0));
+        inside.pivot = Vec2::new(1.0, 0.0);
+        inside.position = Vec2::new(cull.min.x + 1.5 / zoom, cull.min.y + 4.0);
+        frame.sprites.push(inside);
+        let (_, pixels) = stage.draw(&frame, size);
+        assert!(pixels.contains(&[255, 255, 255, 255]), "zoom {zoom}");
+    }
 }

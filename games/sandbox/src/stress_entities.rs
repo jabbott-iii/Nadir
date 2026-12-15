@@ -21,11 +21,12 @@
 //! The maze is 128 × 128 tiles of 16 pixels, about one in five solid, with
 //! a wall all round. Each person collides at their feet, turns now and
 //! then, and walks 1 to 3 pixels a tick; a tenth of them are triggers,
-//! which walk through the others and notice them. The people are drawn from
-//! the cooked atlas, in 1 batch, walking as in `stress-sprites`, and the walls are
-//! a tile layer of stone, drawn a
-//! chunk at a time: the 4 chunks or fewer of 32 × 32 tiles in view. The
-//! camera follows the player, tinted yellow, who walks through everything.
+//! which walk through the others and notice them. The people in view are
+//! drawn from the cooked atlas, in 1 batch, walking as in `stress-sprites`;
+//! extraction culls the rest, which F1 counts. The walls are a tile layer
+//! of stone, drawn a chunk at a time: the 4 chunks or fewer of 32 × 32
+//! tiles in view. The camera follows the player, tinted yellow, who walks
+//! through everything.
 
 use nadir::prelude::*;
 
@@ -154,7 +155,7 @@ fn face_crowd(world: &World, _tick: &Tick) {
 mod tests {
     use super::*;
     use crate::Scene;
-    use crate::tests::{TICK, player, scene};
+    use crate::tests::{TICK, player, scene, scene_seen_whole};
 
     #[test]
     fn the_people_jostle_inside_the_maze() {
@@ -228,7 +229,9 @@ mod tests {
 
     #[test]
     fn a_frame_draws_the_people_from_the_atlas_and_the_walls_as_tiles() {
-        let mut app = scene(Scene::StressEntities);
+        // A view of 4,096 × 4,096 about the player holds the whole maze, so
+        // that every person is drawn.
+        let mut app = scene_seen_whole(Scene::StressEntities, UVec2::new(4096, 4096));
         app.update(TICK, &[]);
         let world = app.world();
         let out = world.resource::<RenderFrame>();

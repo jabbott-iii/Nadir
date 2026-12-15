@@ -1369,6 +1369,24 @@ mod tests {
         app
     }
 
+    /// [`scene`], drawn on a virtual image of `size`: large enough for the
+    /// camera, wherever it follows the person, to see every sprite, so that
+    /// extraction culls none.
+    pub(crate) fn scene_seen_whole(scene: Scene, size: UVec2) -> App {
+        let mut app = game(
+            App::new(Config {
+                assets: COOKED.into(),
+                virtual_resolution: size,
+                ..Config::default()
+            }),
+            scene,
+            Start::Playing,
+        )
+        .unwrap_or_else(|error| panic!("the sandbox does not set up: {error}"));
+        in_game(&mut app);
+        app
+    }
+
     /// Runs frames with no tick until the game is in `InGame`: the field's
     /// loading takes two, the first showing its screen, the second loading
     /// the level and entering the game, whose systems spawn the person and
@@ -1802,8 +1820,39 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_draws_the_map_its_walls_and_props_and_the_person() {
+    fn the_game_s_view_draws_only_the_sprites_it_sees() {
+        // The field is 1,024 × 768 pixels, and the view 480 × 270 about the
+        // person.
         let mut app = sandbox();
+        // Half a tick: drawn where everything is, with no tick yet.
+        app.update(8 * MS, &[]);
+        let world = app.world();
+        let out = world.resource::<RenderFrame>();
+        let cull = out
+            .camera
+            .cull_rect(world.resource::<nadir::VirtualResolution>().0);
+        let transforms = world.read::<Transform>();
+        let (mut seen, mut all) = (0, 0);
+        for (entity, sprite) in world.read::<Sprite>().iter() {
+            let transform = transforms.get(entity).expect("placed");
+            let mut draw = sprite.draw(transform.position);
+            draw.rotation += transform.rotation;
+            all += 1;
+            seen += usize::from(draw.bounds().intersects(cull));
+        }
+        assert!(seen > 0 && seen < all, "{seen} of {all} in view");
+        assert_eq!(out.sprites.len(), seen);
+        assert!(
+            out.sprites
+                .iter()
+                .all(|sprite| sprite.bounds().intersects(cull))
+        );
+    }
+
+    #[test]
+    fn a_frame_draws_the_map_its_walls_and_props_and_the_person() {
+        // A view of 2,048 × 1,536 about the person holds the whole field.
+        let mut app = scene_seen_whole(Scene::Field, UVec2::new(2048, 1536));
         // Half a tick: drawn where everything is, with no tick yet.
         app.update(8 * MS, &[]);
         let world = app.world();

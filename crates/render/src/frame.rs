@@ -19,9 +19,14 @@ use std::ops::Range;
 use std::time::Duration;
 
 use nadir_assets::Handle;
-use nadir_core::{Color, Rect, Vec2};
+use nadir_core::{Color, Rect, UVec2, Vec2};
 
+use crate::view::View;
 use crate::{Font, TextLayout, Texture, TileLayerDraw, UiList};
+
+/// How far past the edges of the view, in virtual pixels, a sprite or a
+/// glyph is still drawn ([`Camera2D::cull_rect`]).
+const CULL_MARGIN: f32 = 0.5;
 
 /// The view of the world: what is at the center of the screen, and how
 /// large.
@@ -34,6 +39,38 @@ pub struct Camera2D {
     pub zoom: f32,
     /// An offset added to the position, for screen shake.
     pub shake: Vec2,
+}
+
+impl Camera2D {
+    /// The part of the world worth drawing in a virtual image
+    /// `virtual_size` large, for culling: skipping what the view misses
+    /// before it is sorted and drawn. It is the view the renderer draws,
+    /// centered on the position moved by the shake, at the zoom rounded to
+    /// a whole number as pixel-perfect rendering rounds it, with its
+    /// top-left corner on a whole virtual pixel; grown by half a virtual
+    /// pixel on every side.
+    ///
+    /// A sprite whose [`SpriteDraw::bounds`] do not overlap it, by
+    /// [`Rect::intersects`], draws no pixel, and neither does a glyph whose
+    /// quad does not. The facade's `nadir::extract_sprites` skips such
+    /// sprites, and [`Renderer::render`](crate::Renderer::render) such
+    /// glyphs of the world's texts, counting them in
+    /// [`FrameStats::culled_glyphs`](crate::FrameStats::culled_glyphs). A
+    /// game that pushes its own sprites can skip them the same way.
+    ///
+    /// The half pixel is room for rounding: a turned quad's corners on the
+    /// GPU, whose sine and cosine differ a little from the processor's,
+    /// and an unturned quad's corner, which the renderer moves to the
+    /// nearest whole virtual pixel. That move takes a quad that only
+    /// touches the view at most half a pixel into it, short of the centers
+    /// of the pixels at its edge, so the quad still draws nothing there.
+    /// A sprite one virtual pixel or more outside the view is culled.
+    pub fn cull_rect(&self, virtual_size: UVec2) -> Rect {
+        let view = View::new(self, virtual_size);
+        let shown = view.world_rect();
+        let margin = Vec2::splat(CULL_MARGIN / view.zoom());
+        Rect::new(shown.min - margin, shown.max + margin)
+    }
 }
 
 impl Default for Camera2D {
@@ -141,6 +178,41 @@ impl SpriteDraw {
             flip: Flip::default(),
             blend: SpriteBlend::Alpha,
         }
+    }
+
+    /// The box round its quad as it is drawn, in the world: `size` placed
+    /// by the pivot, mirrored by the flip, and turned by `rotation` about
+    /// the pivot, as the sprite shader turns it. A turned sprite's box is
+    /// the smallest one, aligned with the axes, that holds its four
+    /// corners. The renderer then moves an unturned sprite's corner to the
+    /// nearest whole virtual pixel, which this box leaves out:
+    /// [`Camera2D::cull_rect`] has room for it.
+    pub fn bounds(&self) -> Rect {
+        let mut pivot = self.pivot;
+        if self.flip.x {
+            pivot.x = 1.0 - pivot.x;
+        }
+        if self.flip.y {
+            pivot.y = 1.0 - pivot.y;
+        }
+        if self.rotation == 0.0 {
+            let corner = self.position - pivot * self.size;
+            let far = corner + self.size;
+            return Rect::new(corner.min(far), corner.max(far));
+        }
+        // The quad's center from the pivot, turned, and half its extent
+        // along each axis once turned.
+        let (sin, cos) = self.rotation.sin_cos();
+        let center = (Vec2::splat(0.5) - pivot) * self.size;
+        let center = Vec2::new(
+            center.x * cos - center.y * sin,
+            center.x * sin + center.y * cos,
+        );
+        let half = (self.size * 0.5).abs();
+        let (sin, cos) = (sin.abs(), cos.abs());
+        let half = Vec2::new(half.x * cos + half.y * sin, half.x * sin + half.y * cos);
+        let center = self.position + center;
+        Rect::new(center - half, center + half)
     }
 }
 
@@ -343,6 +415,7 @@ impl Default for RenderFrame {
 #[cfg(test)]
 mod tests {
     use nadir_core::GenIndex;
+    use nadir_core::testing::check;
 
     use super::*;
 
@@ -431,5 +504,160 @@ mod tests {
         let sprite = SpriteDraw::new(texture, Vec2::ZERO, Vec2::ONE);
         assert_eq!(sprite.blend, SpriteBlend::Alpha);
         assert_eq!(SpriteBlend::default(), SpriteBlend::Alpha);
+    }
+
+    // -- culling ------------------------------------------------------------
+
+    /// How far apart `a` and `b` are along the axis they differ most on.
+    fn apart(a: Vec2, b: Vec2) -> f32 {
+        let off = (a - b).abs();
+        off.x.max(off.y)
+    }
+
+    fn sprite(position: Vec2, size: Vec2) -> SpriteDraw {
+        let texture = Handle::new(GenIndex::new(0, std::num::NonZeroU32::MIN));
+        SpriteDraw::new(texture, position, size)
+    }
+
+    #[test]
+    fn the_cull_rect_is_the_shaken_view_grown_by_half_a_virtual_pixel() {
+        // The view of `view.rs`'s test: (87, 40) to (119, 58) at zoom 2,
+        // whose half pixel is a quarter of a world unit.
+        let camera = Camera2D {
+            position: Vec2::new(100.0, 50.0),
+            zoom: 2.0,
+            shake: Vec2::new(3.0, -1.0),
+        };
+        assert_eq!(
+            camera.cull_rect(UVec2::new(64, 36)),
+            Rect::new(Vec2::new(86.75, 39.75), Vec2::new(119.25, 58.25))
+        );
+    }
+
+    #[test]
+    fn the_cull_rect_rounds_the_zoom_as_the_view_does() {
+        // Zoom 2.6 draws at 3, and 0.2 at 1: a 60 × 30 image shows 20 × 10
+        // world units, then 60 × 30.
+        let mut camera = Camera2D {
+            zoom: 2.6,
+            ..Camera2D::default()
+        };
+        let size = UVec2::new(60, 30);
+        let third = Vec2::splat(0.5 / 3.0);
+        assert_eq!(
+            camera.cull_rect(size),
+            Rect::new(Vec2::new(-10.0, -5.0) - third, Vec2::new(10.0, 5.0) + third)
+        );
+        camera.zoom = 0.2;
+        assert_eq!(
+            camera.cull_rect(size),
+            Rect::new(Vec2::new(-30.5, -15.5), Vec2::new(30.5, 15.5))
+        );
+    }
+
+    #[test]
+    fn an_unturned_sprite_s_bounds_are_its_quad_from_its_pivot() {
+        // 12 × 20 with its feet at (100, 50).
+        let mut sprite = sprite(Vec2::new(100.0, 50.0), Vec2::new(12.0, 20.0));
+        assert_eq!(
+            sprite.bounds(),
+            Rect::new(Vec2::new(94.0, 30.0), Vec2::new(106.0, 50.0))
+        );
+        // A pivot a quarter of the way across mirrors to three quarters.
+        sprite.pivot = Vec2::new(0.25, 1.0);
+        assert_eq!(
+            sprite.bounds(),
+            Rect::new(Vec2::new(97.0, 30.0), Vec2::new(109.0, 50.0))
+        );
+        sprite.flip.x = true;
+        assert_eq!(
+            sprite.bounds(),
+            Rect::new(Vec2::new(91.0, 30.0), Vec2::new(103.0, 50.0))
+        );
+        // Mirrored top to bottom, it hangs below its feet.
+        sprite.flip.y = true;
+        assert_eq!(
+            sprite.bounds(),
+            Rect::new(Vec2::new(91.0, 50.0), Vec2::new(103.0, 70.0))
+        );
+    }
+
+    #[test]
+    fn a_turned_sprite_s_bounds_hold_its_turned_corners() {
+        // A quarter turn clockwise about its feet: the body, 20 tall, lies
+        // to the right of the feet, 12 wide across them.
+        let mut sprite = sprite(Vec2::new(100.0, 50.0), Vec2::new(12.0, 20.0));
+        sprite.rotation = std::f32::consts::FRAC_PI_2;
+        let bounds = sprite.bounds();
+        for (found, expected) in [
+            (bounds.min, Vec2::new(100.0, 44.0)),
+            (bounds.max, Vec2::new(120.0, 56.0)),
+        ] {
+            assert!(apart(found, expected) < 1e-4, "{bounds:?}");
+        }
+        // An eighth of a turn about its center: a square 10 wide spans its
+        // diagonal, 10√2, on each axis.
+        let mut square = self::sprite(Vec2::ZERO, Vec2::splat(10.0));
+        square.pivot = Vec2::splat(0.5);
+        square.rotation = std::f32::consts::FRAC_PI_4;
+        let half = 5.0 * std::f32::consts::SQRT_2;
+        let bounds = square.bounds();
+        assert!(
+            apart(bounds.max, Vec2::splat(half)) < 1e-4
+                && apart(bounds.min, Vec2::splat(-half)) < 1e-4,
+            "{bounds:?}"
+        );
+    }
+
+    #[test]
+    fn bounds_are_the_smallest_box_round_the_corners_the_shader_draws() {
+        check(
+            "bounds hold the corners and touch them",
+            5_000,
+            |rng| {
+                let mut sprite = sprite(
+                    Vec2::new(rng.range(-500.0..500.0), rng.range(-500.0..500.0)),
+                    Vec2::new(rng.range(-64.0..64.0), rng.range(-64.0..64.0)),
+                );
+                sprite.pivot = Vec2::new(rng.range(-0.5..1.5), rng.range(-0.5..1.5));
+                sprite.flip = Flip {
+                    x: rng.range(0..2u32) == 1,
+                    y: rng.range(0..2u32) == 1,
+                };
+                if rng.range(0..2u32) == 1 {
+                    sprite.rotation = rng.range(-10.0..10.0);
+                }
+                sprite
+            },
+            |sprite| {
+                // `sprite.vert.glsl`, with the pivot mirrored as
+                // `instance.rs` mirrors it.
+                let mut pivot = sprite.pivot;
+                if sprite.flip.x {
+                    pivot.x = 1.0 - pivot.x;
+                }
+                if sprite.flip.y {
+                    pivot.y = 1.0 - pivot.y;
+                }
+                let (s, c) = sprite.rotation.sin_cos();
+                let corners = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE].map(|corner| {
+                    let local = (corner - pivot) * sprite.size;
+                    sprite.position
+                        + Vec2::new(local.x * c - local.y * s, local.x * s + local.y * c)
+                });
+                let min = corners
+                    .iter()
+                    .fold(corners[0], |at, &corner| at.min(corner));
+                let max = corners
+                    .iter()
+                    .fold(corners[0], |at, &corner| at.max(corner));
+                let bounds = sprite.bounds();
+                if apart(bounds.min, min).max(apart(bounds.max, max)) < 1e-3 {
+                    Ok(())
+                } else {
+                    Err(format!("{bounds:?}, not {min:?} to {max:?}"))
+                }
+            },
+        );
     }
 }

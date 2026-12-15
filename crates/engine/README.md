@@ -32,7 +32,8 @@ Built:
 - an OpenGL 3.3 renderer: y-sorted sprite batches, tile layers with
   animated tiles, bitmap text in the world, sprites and texts that blend
   additively for glows or by multiplying for shadows, and a
-  pixel-perfect camera;
+  pixel-perfect camera; sprites and the world's glyphs that the camera's
+  view misses are left out before they are sorted (culled);
 - kinematic collision: boxes, circles and convex polygons of up to 16
   points, which turn with their entity, and hulls of up to 32 convex parts
   on one entity, which a hit names by entity and part; a grid of solid
@@ -468,7 +469,7 @@ adds its own first in their stages:
 | tick `PostMovement` | `nadir::navigation` | Searches the paths asked of `Navigation`, within its budget of expansions a tick |
 | frame `Animate` | `nadir::animate` | Advances each `Animator`, writes its frame into its `Sprite`, and mirrors the sprites that face left |
 | frame `Extract` | `nadir::sound` | Puts the listener at the `AudioListener` or the camera, plays each `AudioEmitter` at its entity, and sends the track of the `MusicArea` the listener is in |
-| frame `Extract` | `nadir::extract_sprites` | Draws each `Sprite` into the `RenderFrame`, between the last two ticks |
+| frame `Extract` | `nadir::extract_sprites` | Draws each `Sprite` into the `RenderFrame`, between the last two ticks, and leaves out (culls) those the camera's view misses |
 | frame `Extract` | `nadir::extract_level` | Draws the `CurrentLevel`'s tile layers, with its background as the clear color |
 
 So a game sets velocities in `Gameplay`, and reacts to the moves after the

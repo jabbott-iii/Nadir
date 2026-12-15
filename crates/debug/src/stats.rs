@@ -41,6 +41,12 @@ pub struct Stats {
     pub draw_calls: u32,
     /// The world's sprites it drew.
     pub sprites: u32,
+    /// The world's sprites the frame left out because the camera's view
+    /// misses them (culled), before they were sorted and drawn.
+    pub culled_sprites: u32,
+    /// The glyphs of the world's texts the frame left out because the
+    /// camera's view misses them.
+    pub culled_glyphs: u32,
     /// The entities alive.
     pub entities: usize,
     /// The heap allocations of the last frame, on the main thread.
@@ -66,6 +72,10 @@ impl Stats {
         ));
         ui.label(format_args!("draw calls {}", self.draw_calls));
         ui.label(format_args!("sprites {}", self.sprites));
+        ui.label(format_args!(
+            "culled {} sprites, {} glyphs",
+            self.culled_sprites, self.culled_glyphs
+        ));
         ui.label(format_args!("entities {}", self.entities));
         ui.label(format_args!(
             "allocs {} ({} bytes)",

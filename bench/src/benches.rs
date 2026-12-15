@@ -75,6 +75,7 @@ pub(crate) const ALL: &[Benchmark] = &[
     Benchmark::plain("astar_256", collision::astar),
     Benchmark::plain("facade_tick_5k", facade::tick),
     Benchmark::plain("facade_frame_10k", facade::frame),
+    Benchmark::plain("facade_cull_50k", facade::cull),
     Benchmark::plain("mixer_32_voices", mixer::voices),
     Benchmark {
         name: "diagnostics_tick_5k",
@@ -138,6 +139,7 @@ mod tests {
                 ("astar_256", !with),
                 ("facade_tick_5k", !with),
                 ("facade_frame_10k", !with),
+                ("facade_cull_50k", !with),
                 ("mixer_32_voices", !with),
                 ("diagnostics_tick_5k", with),
                 ("diagnostics_frame_10k", with),

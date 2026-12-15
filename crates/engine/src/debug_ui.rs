@@ -766,6 +766,8 @@ fn stats(world: &World, profiler: &Profiler, work: Duration) -> Stats {
     stats.ticks = ticks.ticks;
     stats.draw_calls = drawn.batches + drawn.chunks + drawn.ui_batches;
     stats.sprites = drawn.sprites;
+    stats.culled_sprites = world.resource::<crate::glue::Culling>().culled;
+    stats.culled_glyphs = drawn.culled_glyphs;
     stats.entities = world.entity_count();
     stats.allocations = allocs.allocations;
     stats.allocated_bytes = allocs.bytes;
@@ -1860,6 +1862,28 @@ mod tests {
             shown
                 .iter()
                 .any(|text| text == "Traces are written only by App::run."),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn f1_counts_the_sprites_extraction_culled_and_the_glyphs_the_renderer_did() {
+        // Two sprites out of the default view, 480 × 270 about the origin,
+        // and one in it; the renderer, which App::run drives, said 7.
+        let mut app = app();
+        for x in [0.0, 300.0, -300.0] {
+            app.world_mut()
+                .spawn()
+                .with(crate::Transform::at(Vec2::new(x, 0.0)))
+                .with(crate::Sprite::new(game_box(), Vec2::splat(8.0)));
+        }
+        app.world().resource_mut::<FrameStats>().culled_glyphs = 7;
+        app.update(TICK, &tap(Key::F1));
+        let shown = texts(&app);
+        assert!(
+            shown
+                .iter()
+                .any(|text| text == "culled 2 sprites, 7 glyphs"),
             "{shown:?}"
         );
     }

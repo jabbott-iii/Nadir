@@ -12284,3 +12284,110 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   modes taking the draws past the 30-call budget of
   `docs/00-overview.md`; or M10.3 finds that Metal's two variants cannot
   share one source.
+
+## ADR-0119 — Extraction culls sprites, and the renderer the world's glyphs, by the view grown by half a pixel; `FrameStats` gains `culled_glyphs`
+
+- **Status:** Accepted: the user chose on 2026-12-15 to cull the world's
+  texts glyph by glyph in nadir-render's text pass; the rest is M14.6's
+  plan, which the user approved with the roadmap's M14 (ADR-0104). Two
+  details are the task's own, which the user accepted on 2026-12-15:
+  the margin of half a virtual pixel, and a view moved by its shake
+  rather than grown by it.
+- **Date:** 2026-12-15
+- **Context:**
+  - M14.6 builds the space fleet study's G12
+    (`docs/space-fleet-games.md`): skip what the camera's view misses
+    before it is sorted and drawn. Until now, `nadir::extract_sprites`
+    pushed every entity's sprite into the `RenderFrame` each frame, and
+    the renderer sorted and packed them all; only tile chunks were
+    culled to the view (M4.5). Sorting and batching 10,000 sprites takes
+    744 µs in `sprite_sort_batch`'s baseline.
+  - The facade extracts no world texts: a game pushes each `TextDraw`
+    into `RenderFrame::texts`, and nadir-render lays it out in its font.
+    So the roadmap's "texts get the same test" could not happen in
+    extraction, which knows neither the texts nor their fonts.
+  - Rendering is pixel-perfect: the view's top-left corner lies on a
+    whole virtual pixel, and the renderer moves an unturned sprite's
+    corner to the nearest whole virtual pixel, halves up (M3.3). A quad
+    draws a pixel only where it covers the pixel's center.
+  - `FrameStats` is an exhaustive struct with public fields.
+- **Decision** (the user chose culling glyphs in the text pass on
+  2026-12-15):
+  - nadir-render gains `Camera2D::cull_rect(virtual_size)`, the view the
+    renderer draws (the position moved by the shake, the zoom rounded to
+    a whole number, the corner on a whole virtual pixel) grown by half a
+    virtual pixel on every side, and `SpriteDraw::bounds`, the box round
+    a sprite's quad as drawn: its size placed by its pivot, mirrored by
+    its flip, and turned by its rotation. A sprite or glyph is culled
+    when its box does not overlap the cull rect with a nonzero area
+    (`Rect::intersects`).
+  - The facade's `nadir::extract_sprites` skips each sprite whose box
+    misses the cull rect of the frame's camera, as the game's `Camera`
+    stage left it, for `Config::virtual_resolution`, the size the
+    renderer is made with. It counts them in a resource of its own,
+    which the stats overlay (F1) shows.
+  - The renderer leaves out each glyph of the world's texts whose quad
+    misses the cull rect, before it looks up the glyph's page, and counts
+    them in a new field, `FrameStats::culled_glyphs`. A text wholly out
+    of view is still laid out, and counted in `texts`. The UI's texts are
+    not culled by the world's view: their views' clips cut them, as
+    before. The renderer still draws every sprite it is given, so a game
+    that pushes sprites of its own can cull them with the same two
+    functions.
+  - nadir-debug's `Stats`, which is `#[non_exhaustive]`, gains
+    `culled_sprites` and `culled_glyphs`, shown as one line,
+    `culled 9880 sprites, 31 glyphs`.
+  - The change to nadir-render's public API, which the 0.5 series allows
+    with this record: a struct literal of `FrameStats` that names every
+    field and no `..` stops compiling. The rest only adds.
+- **Consequences:**
+  - Good: a sprite out of view costs its box and an overlap test, not a
+    push, a sort and a pack. `facade_cull_50k` (50,000 sprites, half of
+    them turned, about 1% in view) took 729 to 845 µs a frame in
+    `cargo xtask bench` on December 15, 2026, on this x86_64 Linux
+    machine under a load average of 7 to 15.
+  - Good: the golden scenes do not change: they draw through the
+    renderer, which culls no sprite, and none of their glyphs lies out of
+    view. A headless test draws 1,200 sprites, turned or not and mirrored
+    or not, each touching the cull rect from outside at zooms 1 to 3, on
+    llvmpipe, and none lights a pixel.
+  - Bad: testing a sprite costs about 3 ns when all are in view: in
+    alternating runs on the machine above, `facade_frame_10k` took 395
+    to 450 µs with the test and 389 to 403 µs without it.
+  - Bad: the struct literals of `FrameStats` break. Tests that drew
+    sprites outside the default 480 × 270 view now look where their
+    sprites are, or draw on a larger virtual image.
+  - Bad: laying out a text out of view still costs what it did; only its
+    glyphs' sort, packing and page lookups are saved.
+  - Bad: a turned sprite thousands of pixels long, at a large angle,
+    could have the GPU's sine and cosine round its corners by more than
+    the half pixel, and lose a pixel at the view's edge. No test has a
+    sprite that long.
+  - Follow-up: particles (M15.3) and strips (M15.5) take the same test,
+    as the study says. A spatial index for sprites that never move waits
+    for the backlog's ECS change detection.
+- **Alternatives considered:**
+  - Culling the world's texts in the facade: it has no text component,
+    and measuring a text needs its font, which only the renderer reads.
+  - Culling whole texts by their laid-out block: a glyph's offset can
+    reach past its block, so the box would need a margin that guesses at
+    the font.
+  - Sprites only, with texts later (M15): a smaller change, but it
+    rescoped the task; the user chose the text pass.
+  - Culling sprites in the renderer as well: the facade would still push
+    every sprite, which the study puts extraction's test in place of; a
+    game's own sprites can use the same functions.
+  - A margin of 0: exact for unturned sprites, since the corner's move
+    takes a quad that only touches the view at most half a pixel into
+    it, short of the centers of its edge pixels; but it leaves no room
+    for the GPU's rounding of turned quads. A margin of a pixel or more
+    keeps a sprite one pixel outside the view, which the task's
+    acceptance criteria cull.
+  - The view grown by the shake, as the study words it: the frame's
+    camera already holds the shake when extraction runs, so the exact
+    view is known, and growing it would only cull less while the camera
+    shakes.
+- **Revisit when:** a profile shows extraction's test taking more than
+  10% of a frame of `facade_frame_10k`; the free-zoom camera mode (M18.6)
+  changes what the view is; a game reports a missing edge pixel of a long
+  turned sprite; or particles and strips (M15.3, M15.5) take the test.

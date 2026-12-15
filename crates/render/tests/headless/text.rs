@@ -228,3 +228,28 @@ fn a_font_loaded_without_its_atlas_draws_nothing() {
     assert_eq!((stats.texts, stats.skipped_texts, stats.glyphs), (0, 2, 0));
     assert!(pixels.iter().all(|&pixel| pixel == CLEAR));
 }
+
+#[test]
+fn the_world_s_glyphs_out_of_view_are_culled_and_the_ui_s_are_not() {
+    let Some(mut stage) = Stage::new("text_culled", SIZE) else {
+        return;
+    };
+    let font = stage.font("ring", 4, &[RING], 'o', &[]);
+    stage.finish();
+    // Five rings from x = 10, every 5 pixels: the first two reach into the
+    // view, 16 wide; the last three lie past its cull rect, at 16.5.
+    let mut frame = frame();
+    frame.texts.push(text(font, 10.0, Color::WHITE), "ooooo");
+    let (stats, pixels) = stage.draw(&frame, SIZE);
+    let at = |x: u32, y: u32| pixels[(y * SIZE.x + x) as usize];
+    assert_eq!((stats.texts, stats.glyphs, stats.culled_glyphs), (1, 2, 3));
+    assert_eq!((at(11, 1), at(15, 1)), (WHITE, WHITE));
+    // The camera far away: the world's text is laid out and all of it
+    // culled, but the UI's, at the output's top left, is drawn.
+    frame.camera.position = Vec2::splat(1000.0);
+    frame.ui.text(text(font, 0.0, Color::WHITE), "o");
+    let (stats, pixels) = stage.draw(&frame, SIZE);
+    assert_eq!((stats.texts, stats.glyphs, stats.culled_glyphs), (1, 0, 5));
+    assert_eq!((stats.ui_texts, stats.ui_glyphs), (1, 1));
+    assert_eq!(pixels[(SIZE.x + 1) as usize], WHITE);
+}

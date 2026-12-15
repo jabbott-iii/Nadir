@@ -777,6 +777,7 @@ impl App {
         world.insert_resource(crate::WindowSize::default());
         world.insert_resource(crate::ScaleFactor::default());
         world.insert_resource(crate::VirtualResolution(config.virtual_resolution));
+        world.insert_resource(crate::glue::Culling::new(config.virtual_resolution));
         world.insert_resource(crate::DisplaySettings {
             fullscreen: config.fullscreen,
             vsync: config.vsync,
@@ -2774,6 +2775,9 @@ mod tests {
             .with(Velocity::default())
             .with(Sprite::new(texture(), Vec2::splat(8.0)))
             .id();
+        // The view, 480 wide, on the mover's way right, up to about 300 px,
+        // so that extraction never culls it.
+        app.world().resource_mut::<RenderFrame>().camera.position = Vec2::new(150.0, 0.0);
         app.insert_resource(Mover(mover))
     }
 
@@ -4742,6 +4746,7 @@ mod tests {
                     chunks: 4,
                     texts: 0,
                     glyphs: 0,
+                    culled_glyphs: 0,
                     skipped_texts: 0,
                     ui_sprites: 0,
                     ui_glyphs: 0,

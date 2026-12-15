@@ -32,6 +32,10 @@ Built:
 - pixel-perfect mode: the world drawn into an image of a fixed virtual
   resolution, scaled up into the window by a whole factor, with bars
   around it, and the mapping between screen and world for the mouse;
+- culling: the box round a sprite's quad (`SpriteDraw::bounds`) and the
+  camera's view grown by half a pixel (`Camera2D::cull_rect`), which the
+  renderer uses to leave out the glyphs of the world's texts out of view,
+  and which a game, or the engine's facade, uses to skip its sprites;
 - the `Texture` asset, a QOI file uploaded to the GPU, and the `Atlas`
   asset, a cooked atlas's sprites, frames and clips;
 - bitmap text in the world: the `Font` asset, a cooked BMFont whose glyphs

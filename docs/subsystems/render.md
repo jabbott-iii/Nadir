@@ -57,7 +57,7 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
   - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
   - planned for the space fleet milestones (ADR-0104), each in a section
-    below: culling (M14.6), particles (M15.2, M15.3), strips and vector shapes (M15.4), views inside the UI
+    below: particles (M15.2, M15.3), strips and vector shapes (M15.4), views inside the UI
     (M16.5), and lighting (M19.3, M19.4)
 
 ```rust
@@ -715,16 +715,50 @@ pub enum SpriteBlend { #[default] Alpha, Additive, Multiply }
 
 ## Culling
 
-Not built: M14.6 will build it (ADR-0104), from
-`docs/space-fleet-games.md`, G12. Today the facade's extraction pushes
-every sprite each frame, and only tile chunks are culled to the view.
+Built in M14.6 (ADR-0119: extraction culls sprites, and the renderer the
+world's glyphs, by the view grown by half a pixel), from
+`docs/space-fleet-games.md`, G12. Culling skips what the camera's view
+misses before it is sorted, packed and drawn, so a scene of thousands of
+sprites, most of them out of view, pays for the few it shows. Tile chunks
+were culled to the view before (M4.5, "Tilemaps" above).
 
-- Extraction will skip a sprite whose bounds miss the camera's view grown
-  by the shake and a margin. The bounds come from its size, pivot and
-  rotation: the box round the turned quad. Texts, particles and strips
-  will get the same test.
-- The frame's stats will count what was culled. A spatial index for
-  sprites that never move waits for the backlog's ECS change detection.
+```rust
+impl Camera2D  { pub fn cull_rect(&self, virtual_size: UVec2) -> Rect; }
+impl SpriteDraw { pub fn bounds(&self) -> Rect; }
+pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
+```
+
+- **The test:** a sprite or a glyph is culled when its box does not
+  overlap the cull rect with a nonzero area (`Rect::intersects`): a box
+  that only touches it is culled.
+- **The cull rect:** the view the renderer draws, the camera's position
+  moved by its shake, at the zoom rounded to a whole number, with its
+  top-left corner on a whole virtual pixel; grown by half a virtual pixel
+  on every side. An unturned quad whose box misses the view draws no
+  pixel even after the renderer moves its corner to a whole pixel: the
+  move takes it at most half a pixel in, short of the centers of the
+  pixels at the edge. The half pixel is room for rounding, chiefly the
+  GPU's sine and cosine on a turned quad's corners, which differ a little
+  from the processor's. A sprite one virtual pixel or more out of view is
+  culled.
+- **The box:** `SpriteDraw::bounds`, the sprite's size placed by its
+  pivot, mirrored by its flip, and turned by its rotation about the
+  pivot, as `sprite.vert.glsl` turns it; for a turned sprite, the
+  smallest box aligned with the axes that holds its four corners.
+- **Sprites:** the facade's `nadir::extract_sprites` skips each entity's
+  sprite whose box, where the frame draws it, misses the cull rect of
+  the frame's camera, which the game's `Camera` stage has set, for
+  `Config::virtual_resolution`. It counts them for the stats overlay
+  (F1). The renderer draws every sprite it is given: a game that pushes
+  its own can skip them with the same two functions.
+- **Texts:** the renderer leaves out each glyph of the world's texts
+  whose quad misses the cull rect, before it looks up the glyph's page,
+  and counts them in `FrameStats::culled_glyphs`. A text wholly out of
+  view is still laid out, and counted in `texts`. The UI's texts are cut
+  by their views' clips, not by the world's view.
+- Particles (M15.3) and strips (M15.5) will take the same test. A
+  spatial index for sprites that never move waits for the backlog's ECS
+  change detection.
 
 ## Particles
 
@@ -953,3 +987,24 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   opaque, each pixel as the modes' formulas give it in linear light;
   count the batches of modes that alternate, run in groups, or are all
   one; and draw texts and the UI in their own modes.
+- As built (M14.6, ADR-0119), culling's unit tests: the cull rect of a
+  shaken view at zoom 2, and of zooms that round; an unturned sprite's
+  box from its pivot and flips; a turned one's; a property test that the
+  box is the smallest round the corners the shader draws, for 5,000
+  sprites of any size, pivot, flip and turn; and the text pass leaving
+  out the glyphs that miss the rect or only touch it, still laying out a
+  text wholly out of view, never culling the UI's texts, and not looking
+  up a culled glyph's page. The headless tests draw 1,200 sprites that
+  touch the cull rect from outside, at zooms 1 to 3 with a shake of a
+  fraction of a pixel, and find no pixel lit, then one a pixel into the
+  view lit; and count a world text's culled glyphs while the UI's text
+  is drawn. The facade's tests (`glue.rs`, `debug_ui.rs`) extract a
+  sprite over each edge of the default view and a quarter of a pixel out,
+  and cull one a pixel out on each side and one that touches the cull
+  rect; cull turned bars by the turn of their entity, their sprite or
+  both, and a child where its parent draws it; follow the camera, its
+  zoom and its shake as the frame's `Camera` stage sets them; take the
+  virtual resolution the renderer is made with over a game's
+  `VirtualResolution`; and show the counts in F1. The sandbox's test
+  draws only what the field's 480 × 270 view overlaps, and nadir-bench's
+  `facade_cull_50k` times a frame of 50,000 sprites, about 1% in view.

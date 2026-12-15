@@ -21,7 +21,7 @@
 
 use nadir_assets::{AssetServer, Handle, LoadState};
 use nadir_core::log::warn;
-use nadir_core::{FastHashSet, GenIndex, IVec2, Vec2};
+use nadir_core::{FastHashSet, GenIndex, IVec2, Rect, Vec2};
 
 use crate::batcher::Pipe;
 use crate::plan::GlyphQuad;
@@ -89,6 +89,9 @@ pub(crate) struct TextPass<K> {
     pub(crate) skipped_texts: u32,
     /// The glyphs not drawn because their page is not ready.
     pub(crate) skipped_glyphs: u32,
+    /// The glyphs not drawn because their quad misses the view
+    /// ([`build_culled`](Self::build_culled)).
+    pub(crate) culled_glyphs: u32,
     /// The fonts' problems said.
     warned: FastHashSet<(GenIndex, Problem)>,
     /// The characters a font lacks, said.
@@ -104,22 +107,35 @@ impl<K: Copy> TextPass<K> {
             texts: 0,
             skipped_texts: 0,
             skipped_glyphs: 0,
+            culled_glyphs: 0,
             warned: FastHashSet::default(),
             missing: FastHashSet::default(),
         }
     }
 
     /// Lays out `texts`, each in its font, and finds their glyphs in their
-    /// atlases, into `quads`.
+    /// atlases, into `quads`: the UI's texts, which their views cut.
     pub(crate) fn build(&mut self, texts: &TextList, library: &impl Library<K>) {
+        self.build_with(texts, library, None);
+    }
+
+    /// Lays out `texts` as [`build`](Self::build) does, leaving out each
+    /// glyph whose quad does not overlap `cull`, the camera's
+    /// [`cull_rect`](crate::Camera2D::cull_rect): the world's texts.
+    pub(crate) fn build_culled(&mut self, texts: &TextList, library: &impl Library<K>, cull: Rect) {
+        self.build_with(texts, library, Some(cull));
+    }
+
+    fn build_with(&mut self, texts: &TextList, library: &impl Library<K>, cull: Option<Rect>) {
         self.quads.clear();
         self.texts = 0;
         self.skipped_texts = 0;
         self.skipped_glyphs = 0;
+        self.culled_glyphs = 0;
         // A frame of more than u32::MAX texts is far past any budget; such
         // texts are not drawn.
         for (index, (draw, text)) in (0..u32::MAX).zip(texts.iter()) {
-            if self.add(index, draw, text, library) {
+            if self.add(index, draw, text, library, cull) {
                 self.texts += 1;
             } else {
                 self.skipped_texts += 1;
@@ -128,8 +144,16 @@ impl<K: Copy> TextPass<K> {
     }
 
     /// Adds the glyphs of the `index`th text, `text` drawn as `draw` says,
-    /// or says why it cannot be laid out.
-    fn add(&mut self, index: u32, draw: &TextDraw, text: &str, library: &impl Library<K>) -> bool {
+    /// but for those whose quad misses `cull`, or says why it cannot be
+    /// laid out.
+    fn add(
+        &mut self,
+        index: u32,
+        draw: &TextDraw,
+        text: &str,
+        library: &impl Library<K>,
+        cull: Option<Rect>,
+    ) -> bool {
         let Found::Ready(font) = library.font(draw.font) else {
             return false;
         };
@@ -167,6 +191,7 @@ impl<K: Copy> TextPass<K> {
             pages,
             quads,
             skipped_glyphs,
+            culled_glyphs,
             warned,
             missing,
             ..
@@ -205,6 +230,21 @@ impl<K: Copy> TextPass<K> {
             if frame.is_empty() {
                 continue;
             }
+            let trim = frame.offset();
+            let pixels = IVec2::new(
+                glyph.position.x.saturating_add(trim.x as i32),
+                glyph.position.y.saturating_add(trim.y as i32),
+            );
+            let position = origin + pixels.as_vec2();
+            let size = frame.size().as_vec2();
+            // The box of an unturned quad whose pivot is its top-left
+            // corner, as `SpriteDraw::bounds` gives it.
+            if let Some(cull) = cull
+                && !Rect::new(position, position + size).intersects(cull)
+            {
+                *culled_glyphs += 1;
+                continue;
+            }
             let found = *slot.get_or_insert_with(|| library.page(page.path()));
             let (handle, texture, placeholder) = match found {
                 Found::Ready(page) => page,
@@ -225,11 +265,6 @@ impl<K: Copy> TextPass<K> {
                     continue;
                 }
             };
-            let trim = frame.offset();
-            let pixels = IVec2::new(
-                glyph.position.x.saturating_add(trim.x as i32),
-                glyph.position.y.saturating_add(trim.y as i32),
-            );
             // A page that failed shows its placeholder, which the mask
             // would make a solid block of the text's color.
             let pipe = if placeholder || draw.glyphs == GlyphMode::Rgba {
@@ -241,8 +276,8 @@ impl<K: Copy> TextPass<K> {
                 sprite: SpriteDraw {
                     texture: handle,
                     uv: frame.uv(),
-                    position: origin + pixels.as_vec2(),
-                    size: frame.size().as_vec2(),
+                    position,
+                    size,
                     pivot: Vec2::ZERO,
                     rotation: 0.0,
                     color: run_color(draw.color, glyph.run),
@@ -319,6 +354,7 @@ impl Library<nadir_gfx::TextureId> for Server<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::num::NonZeroU32;
 
     use nadir_core::{Color, Rect, log};
@@ -362,12 +398,14 @@ mod tests {
     }
 
     /// A library of one font (handle 1, at `path`), its atlas if any, and
-    /// each page's state: page `n` is texture `n`.
+    /// each page's state: page `n` is texture `n`. `asked` counts the
+    /// times each page was looked up.
     struct Shelf {
         path: &'static str,
         font: Font,
         atlas: Found<Atlas>,
         pages: [Found<bool>; 2],
+        asked: Cell<[u32; 2]>,
     }
 
     impl Shelf {
@@ -383,6 +421,7 @@ mod tests {
                 font: decoded(FONT).expect("a font"),
                 atlas: Found::Ready(atlas(I_FRAME)),
                 pages: [Found::Ready(false), Found::Ready(false)],
+                asked: Cell::new([0, 0]),
             }
         }
     }
@@ -421,6 +460,9 @@ mod tests {
                 "atlas/fonts_1.qoi" => 1,
                 _ => panic!("{path}"),
             };
+            let mut asked = self.asked.get();
+            asked[index] += 1;
+            self.asked.set(asked);
             match self.pages[index] {
                 Found::Ready(placeholder) => {
                     Found::Ready((handle(10 + index as u32), index as u32, placeholder))
@@ -478,6 +520,63 @@ mod tests {
         pass.build(&text(Vec2::ZERO, "BB"), &shelf);
         pass.build(&text(Vec2::ZERO, "B"), &shelf);
         assert_eq!(logged(&[shelf.path, "no glyph for 'B' (U+0042)"]), 1);
+    }
+
+    #[test]
+    fn glyphs_whose_quads_miss_the_cull_rect_are_left_out() {
+        // "AiB" at (100, 50): A from x = 101 to 103, i from 106 to 107,
+        // and the fallback from 107 to 110.
+        let shelf = Shelf::at("atlas/fonts/culled.font.kbj");
+        let mut pass = TextPass::new();
+        let texts = text(Vec2::new(100.0, 50.0), "AiB");
+        let from = |x: f32| Rect::new(Vec2::new(x, 0.0), Vec2::new(200.0, 100.0));
+        let drawn = |pass: &TextPass<u32>| -> Vec<f32> {
+            pass.quads
+                .iter()
+                .map(|quad| quad.sprite.position.x)
+                .collect()
+        };
+        // i reaches past 106.5.
+        pass.build_culled(&texts, &shelf, from(106.5));
+        assert_eq!(drawn(&pass), [106.0, 107.0]);
+        assert_eq!(
+            (pass.texts, pass.culled_glyphs, pass.skipped_glyphs),
+            (1, 1, 0)
+        );
+        // i only touches 107.
+        pass.build_culled(&texts, &shelf, from(107.0));
+        assert_eq!(drawn(&pass), [107.0]);
+        assert_eq!((pass.texts, pass.culled_glyphs), (1, 2));
+        // The whole text out of view is still laid out.
+        pass.build_culled(&texts, &shelf, from(150.0));
+        assert_eq!(
+            (pass.quads.len(), pass.texts, pass.culled_glyphs),
+            (0, 1, 3)
+        );
+        // The UI's texts are never culled.
+        pass.build(&texts, &shelf);
+        assert_eq!(drawn(&pass), [101.0, 106.0, 107.0]);
+        assert_eq!(pass.culled_glyphs, 0);
+    }
+
+    #[test]
+    fn a_culled_glyph_is_not_skipped_for_its_page() {
+        // A and i are on page 0, which is not loaded; only the fallback,
+        // on page 1, is in view.
+        let mut shelf = Shelf::at("atlas/fonts/culled_page.font.kbj");
+        shelf.pages[0] = Found::Absent;
+        let mut pass = TextPass::new();
+        pass.build_culled(
+            &text(Vec2::new(100.0, 50.0), "AiB"),
+            &shelf,
+            Rect::new(Vec2::new(107.0, 0.0), Vec2::new(200.0, 100.0)),
+        );
+        assert_eq!(
+            (pass.quads.len(), pass.culled_glyphs, pass.skipped_glyphs),
+            (1, 2, 0)
+        );
+        assert_eq!(shelf.asked.get(), [0, 1], "page 0 not asked for");
+        assert_eq!(logged(&[shelf.path, "is not loaded"]), 0);
     }
 
     #[test]

@@ -24,10 +24,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nadir_core::Vec2;
 use nadir_core::log::warn;
 use nadir_core::math::angle_delta;
 use nadir_core::time::{Frame, Tick};
+use nadir_core::{UVec2, Vec2};
 use nadir_ecs::{Entity, Events, SparseSet, World};
 use nadir_render::RenderFrame;
 
@@ -192,24 +192,56 @@ pub(crate) fn animate(world: &World, _frame: &Frame) {
     }
 }
 
+/// What `nadir::extract_sprites` culls by, and what it culled: a
+/// resource of the engine's alone, which the stats overlay reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Culling {
+    /// The virtual image's size, as the renderer was made with it:
+    /// [`Config::virtual_resolution`](crate::Config::virtual_resolution),
+    /// whatever a game puts in [`VirtualResolution`](crate::VirtualResolution).
+    pub(crate) virtual_size: UVec2,
+    /// The sprites the last frame left out.
+    pub(crate) culled: u32,
+}
+
+impl Culling {
+    pub(crate) fn new(virtual_size: UVec2) -> Self {
+        Self {
+            virtual_size,
+            culled: 0,
+        }
+    }
+}
+
 /// `nadir::extract_sprites`, first in the frame's `Extract` stage: draws
 /// every entity with a [`Sprite`] and a [`Transform`], the frame's `alpha`
 /// of the way from its [`PrevTransform`], turned by its rotation plus the
 /// sprite's own. A child is drawn where its parent is drawn, by its offset
-/// and rotation ([`drawn`]).
+/// and rotation ([`drawn`]). A sprite whose bounds miss the camera's view,
+/// its [`cull_rect`](nadir_render::Camera2D::cull_rect) for the frame's
+/// camera, which the game's `Camera` stage has set, is left out and
+/// counted in [`Culling`].
 pub(crate) fn extract_sprites(world: &World, frame: &Frame) {
     let sprites = world.read::<Sprite>();
     let transforms = world.read::<Transform>();
     let previous = world.read::<PrevTransform>();
     let parents = world.read::<Parent>();
+    let mut culling = world.resource_mut::<Culling>();
     let mut out = world.resource_mut::<RenderFrame>();
+    let view = out.camera.cull_rect(culling.virtual_size);
+    let mut culled = 0u32;
     for (entity, sprite) in sprites.iter() {
         if let Some(place) = drawn(&transforms, &previous, &parents, entity, frame.alpha) {
             let mut draw = sprite.draw(place.position);
             draw.rotation += place.rotation;
-            out.sprites.push(draw);
+            if draw.bounds().intersects(view) {
+                out.sprites.push(draw);
+            } else {
+                culled = culled.saturating_add(1);
+            }
         }
     }
+    culling.culled = culled;
 }
 
 /// Where `entity` is drawn, and how far turned, in a frame `alpha` of the
@@ -311,7 +343,7 @@ mod tests {
     use nadir_collision::{LayerMask, Shape, TileGrid};
     use nadir_core::{GenIndex, IVec2, Rect};
     use nadir_ecs::{FixedStage, FrameStage};
-    use nadir_render::{Flip, Texture};
+    use nadir_render::{Camera2D, Flip, Texture};
 
     use super::*;
     use crate::{App, Clip, ClipFrame, Config, Hull, Placement, Playback};
@@ -1286,7 +1318,9 @@ mod tests {
     fn a_teleport_that_writes_both_transforms_draws_nothing_on_the_way() {
         fn teleport(world: &World, tick: &Tick) {
             if tick.index == world.resource::<TeleportAt>().0 {
-                let jump = Transform::at(Vec2::new(500.0, 0.0));
+                // Far from 0 to 6, and still in the view, 480 wide about
+                // the origin, which culls what it misses.
+                let jump = Transform::at(Vec2::new(200.0, 0.0));
                 let parents = world.read::<Parent>();
                 for (entity, transform) in world.write::<Transform>().iter_mut() {
                     if !parents.contains(entity) {
@@ -1324,11 +1358,11 @@ mod tests {
                 app.update(4 * MS, &[]);
                 let x = last_drawn(&app)[0].x;
                 assert!(
-                    x <= 6.0 + 1e-3 || x >= 500.0 - 1e-3,
+                    x <= 6.0 + 1e-3 || x >= 200.0 - 1e-3,
                     "tick {tick}, drawn root {drawn_root}: drawn at {x}"
                 );
             }
-            assert!(last_drawn(&app)[0].x >= 500.0, "the teleport ran");
+            assert!(last_drawn(&app)[0].x >= 200.0, "the teleport ran");
         }
     }
 
@@ -1493,6 +1527,238 @@ mod tests {
         assert_near(position(&app, root), Vec2::ZERO);
         let child = app.world().read::<Parent>().entities()[0];
         assert_near(position(&app, child), Vec2::new(0.0, 10.0));
+    }
+
+    // -- culling ------------------------------------------------------------------
+
+    /// Where the last frame drew its sprites, in order.
+    fn extracted(app: &App) -> Vec<Vec2> {
+        app.world()
+            .resource::<RenderFrame>()
+            .sprites
+            .iter()
+            .map(|sprite| sprite.position)
+            .collect()
+    }
+
+    fn culled(app: &App) -> u32 {
+        app.world().resource::<Culling>().culled
+    }
+
+    /// An entity at (`x`, `y`) with a sprite 8 × 8 from its feet.
+    fn standing(app: &mut App, x: f32, y: f32) -> Entity {
+        app.world_mut()
+            .spawn()
+            .with(at(x, y))
+            .with(Sprite::new(texture(), Vec2::splat(8.0)))
+            .id()
+    }
+
+    #[test]
+    fn a_sprite_a_pixel_out_of_view_is_culled_and_one_over_its_edge_is_drawn() {
+        // The default view, 480 × 270 about the origin: from (−240, −135)
+        // to (240, 135). Each sprite is 8 × 8, its feet at its position.
+        let mut app = app();
+        let kept = [
+            // Over the left edge, and over the bottom one.
+            Vec2::new(-240.0, 0.0),
+            Vec2::new(0.0, 138.0),
+            // A quarter of a pixel out, left and below: inside the cull
+            // rect's margin of half a pixel.
+            Vec2::new(-244.25, 0.0),
+            Vec2::new(0.0, 143.25),
+        ];
+        let out = [
+            // A pixel out on each side: left, right, above and below.
+            Vec2::new(-245.0, 0.0),
+            Vec2::new(245.0, 0.0),
+            Vec2::new(0.0, -136.0),
+            Vec2::new(0.0, 144.0),
+            // Half a pixel out: it touches the cull rect, and does not
+            // overlap it.
+            Vec2::new(-244.5, 0.0),
+            // Far out.
+            Vec2::new(-5000.0, 3000.0),
+        ];
+        for place in kept.iter().chain(&out) {
+            standing(&mut app, place.x, place.y);
+        }
+        app.update(5 * MS, &[]);
+        assert_eq!(extracted(&app), kept);
+        assert_eq!(culled(&app), 6);
+        // Counted afresh each frame.
+        app.update(5 * MS, &[]);
+        assert_eq!(culled(&app), 6);
+    }
+
+    #[test]
+    fn a_turned_sprite_is_culled_by_the_box_round_its_turned_quad() {
+        // A bar 100 long and 2 high, from its left end, 40 px left of the
+        // view: it reaches 60 px into it pointing right, and away from it
+        // pointing left, turned half a turn by its entity, its sprite, or
+        // both by a quarter.
+        let mut app = app();
+        let mut bar = Sprite::new(texture(), Vec2::new(100.0, 2.0));
+        bar.pivot = Vec2::new(0.0, 0.5);
+        let world = app.world_mut();
+        let right = world.spawn().with(at(-280.0, 0.0)).with(bar).id();
+        let by_entity = world.spawn().with(turned(-280.0, 10.0, PI)).with(bar).id();
+        let by_sprite = world
+            .spawn()
+            .with(at(-280.0, 20.0))
+            .with(Sprite {
+                rotation: PI,
+                ..bar
+            })
+            .id();
+        let by_both = world
+            .spawn()
+            .with(turned(-280.0, 30.0, FRAC_PI_2))
+            .with(Sprite {
+                rotation: FRAC_PI_2,
+                ..bar
+            })
+            .id();
+        // Below the view, pointing up the screen, it reaches 80 px into it.
+        let up = world
+            .spawn()
+            .with(turned(0.0, 180.0, -FRAC_PI_2))
+            .with(bar)
+            .id();
+        app.update(5 * MS, &[]);
+        assert_eq!(
+            extracted(&app),
+            [Vec2::new(-280.0, 0.0), Vec2::new(0.0, 180.0)]
+        );
+        assert_eq!(culled(&app), 3);
+        // Turned the other way, each swaps.
+        let mut transforms = app.world().write::<Transform>();
+        for (entity, rotation) in [
+            (right, PI),
+            (by_entity, 0.0),
+            (by_both, -FRAC_PI_2),
+            (up, FRAC_PI_2),
+        ] {
+            transforms.get_mut(entity).expect("placed").rotation = rotation;
+        }
+        app.world()
+            .write::<Sprite>()
+            .get_mut(by_sprite)
+            .expect("drawn")
+            .rotation = 0.0;
+        drop(transforms);
+        // Turned by a teleport, as no tick has run: drawn where it is.
+        app.update(5 * MS, &[]);
+        assert_eq!(
+            extracted(&app),
+            [
+                Vec2::new(-280.0, 10.0),
+                Vec2::new(-280.0, 20.0),
+                Vec2::new(-280.0, 30.0)
+            ]
+        );
+        assert_eq!(culled(&app), 2);
+    }
+
+    #[test]
+    fn a_child_is_culled_where_its_parent_draws_it() {
+        // A root out of view to the right, its child offset back into it,
+        // and a root in view whose child it turns out of view.
+        let mut app = app();
+        let far = standing(&mut app, 400.0, 0.0);
+        let near = standing(&mut app, 200.0, 0.0);
+        let world = app.world_mut();
+        world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(Sprite::new(texture(), Vec2::splat(8.0)))
+            .with(Parent {
+                entity: far,
+                offset: Vec2::new(-300.0, 0.0),
+                rotation: 0.0,
+            });
+        world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(Sprite::new(texture(), Vec2::splat(8.0)))
+            .with(Parent {
+                entity: near,
+                offset: Vec2::new(0.0, 100.0),
+                rotation: 0.0,
+            });
+        app.world()
+            .write::<Transform>()
+            .get_mut(near)
+            .expect("placed")
+            .rotation = -FRAC_PI_2;
+        app.update(5 * MS, &[]);
+        // The near root, and the far one's child at 400 − 300; the near
+        // one's child is 100 px to its right, turned with it, at x = 300.
+        let mut drawn = extracted(&app);
+        drawn.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(drawn.len(), 2, "{drawn:?}");
+        assert_near(drawn[0], Vec2::new(100.0, 0.0));
+        assert_near(drawn[1], Vec2::new(200.0, 0.0));
+        assert_eq!(culled(&app), 2);
+    }
+
+    #[test]
+    fn culling_follows_the_camera_its_zoom_and_its_shake_as_this_frame_sets_them() {
+        fn aim(world: &World, _: &Frame) {
+            let aim = *world.resource::<Camera2D>();
+            world.resource_mut::<RenderFrame>().camera = aim;
+        }
+        let mut app = app()
+            .insert_resource(Camera2D {
+                position: Vec2::new(1000.0, 0.0),
+                ..Camera2D::default()
+            })
+            .add_frame_system(FrameStage::Camera, "aim", aim);
+        // The view about x = 1000 from the frame's `Camera` stage.
+        for x in [0.0, 1000.0, 1236.0, 1250.0] {
+            standing(&mut app, x, 0.0);
+        }
+        app.update(5 * MS, &[]);
+        assert_eq!(
+            extracted(&app),
+            [Vec2::new(1000.0, 0.0), Vec2::new(1236.0, 0.0)]
+        );
+        // At zoom 2 the view is 240 wide, to x = 1120.
+        app.world().resource_mut::<Camera2D>().zoom = 2.0;
+        app.update(5 * MS, &[]);
+        assert_eq!(extracted(&app), [Vec2::new(1000.0, 0.0)]);
+        // Shaken 20 px right, back at zoom 1, to x = 1260.
+        *app.world().resource_mut::<Camera2D>() = Camera2D {
+            position: Vec2::new(1000.0, 0.0),
+            zoom: 1.0,
+            shake: Vec2::new(20.0, 0.0),
+        };
+        app.update(5 * MS, &[]);
+        assert_eq!(
+            extracted(&app),
+            [
+                Vec2::new(1000.0, 0.0),
+                Vec2::new(1236.0, 0.0),
+                Vec2::new(1250.0, 0.0)
+            ]
+        );
+        assert_eq!(culled(&app), 1);
+    }
+
+    #[test]
+    fn culling_takes_the_virtual_resolution_the_renderer_is_made_with() {
+        // A view of 64 × 36, about the origin: to x = 32. A game's own
+        // `VirtualResolution` changes what its systems read, not the view.
+        let mut app = App::new(Config {
+            virtual_resolution: UVec2::new(64, 36),
+            ..Config::default()
+        })
+        .insert_resource(crate::VirtualResolution(UVec2::new(480, 270)));
+        standing(&mut app, 20.0, 0.0);
+        standing(&mut app, 100.0, 0.0);
+        app.update(5 * MS, &[]);
+        assert_eq!(extracted(&app), [Vec2::new(20.0, 0.0)]);
+        assert_eq!(culled(&app), 1);
     }
 
     // -- animation ----------------------------------------------------------------

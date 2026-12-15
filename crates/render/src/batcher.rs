@@ -123,6 +123,7 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
             chunks: 0,
             texts: 0,
             glyphs: self.plan.glyphs,
+            culled_glyphs: 0,
             skipped_texts: 0,
             ui_sprites: 0,
             ui_glyphs: 0,

@@ -124,6 +124,7 @@ mod tests {
                 chunks: 0,
                 texts: 0,
                 glyphs: 0,
+                culled_glyphs: 0,
                 skipped_texts: 0,
                 ui_sprites: 0,
                 ui_glyphs: 0,
