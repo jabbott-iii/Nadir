@@ -716,8 +716,8 @@ pub mod prelude {
     };
     pub use nadir_render::{
         Atlas, AtlasClip, AtlasClipFrame, AtlasFrame, AtlasPage, AtlasSprite, Camera2D, Flip,
-        FrameStats, RenderFrame, SortMode, SpriteDraw, Texture, Tile, TileLayer, TileLayerDraw,
-        TileLayers, TileSet,
+        FrameStats, RenderFrame, SortMode, SpriteBlend, SpriteDraw, Texture, Tile, TileLayer,
+        TileLayerDraw, TileLayers, TileSet,
     };
     pub use nadir_scene::{GameState, LevelId, StateKind, StateMachine, Transition};
 

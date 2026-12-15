@@ -21,7 +21,7 @@ use nadir_audio::{Bus, Music, PlayParams, Sound};
 use nadir_collision::Shape;
 use nadir_core::{Color, Rect, Vec2};
 use nadir_ecs::{Component, Entity};
-use nadir_render::{AtlasSprite, Flip, SortMode, SpriteDraw, Texture};
+use nadir_render::{AtlasSprite, Flip, SortMode, SpriteBlend, SpriteDraw, Texture};
 
 nadir_scene::reflect_struct! {
     /// Where an entity is, in world pixels (+Y down), and how far it is
@@ -119,12 +119,17 @@ pub struct Sprite {
     /// Which way it is mirrored, about its pivot (render's
     /// [`SpriteDraw::flip`]).
     pub flip: Flip,
+    /// How its color meets what is drawn under it: painted over, light
+    /// added for glows, or darkening for shadows ([`SpriteBlend`]). A
+    /// batch of sprites breaks where the mode changes, so give effects a
+    /// layer of their own.
+    pub blend: SpriteBlend,
 }
 
 impl Sprite {
     /// A sprite of all of `texture`, `size` large, with its feet at the
-    /// entity's position: untinted, unrotated, y-sorted in layer 0, as
-    /// [`SpriteDraw::new`] makes one.
+    /// entity's position: untinted, unrotated, y-sorted in layer 0, painted
+    /// over with [`SpriteBlend::Alpha`], as [`SpriteDraw::new`] makes one.
     pub fn new(texture: Handle<Texture>, size: Vec2) -> Self {
         let draw = SpriteDraw::new(texture, Vec2::ZERO, size);
         Self {
@@ -137,6 +142,7 @@ impl Sprite {
             layer: draw.layer,
             sort: draw.sort,
             flip: draw.flip,
+            blend: draw.blend,
         }
     }
 
@@ -180,6 +186,7 @@ impl Sprite {
             layer: self.layer,
             sort: self.sort,
             flip: self.flip,
+            blend: self.blend,
         }
     }
 }

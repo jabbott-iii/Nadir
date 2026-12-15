@@ -1435,6 +1435,38 @@ mod tests {
     }
 
     #[test]
+    fn a_sprite_is_drawn_in_its_blend_mode() {
+        let mut app = app();
+        let mut glow = Sprite::new(texture(), Vec2::ONE);
+        glow.blend = nadir_render::SpriteBlend::Additive;
+        let mut shadow = glow;
+        shadow.blend = nadir_render::SpriteBlend::Multiply;
+        let world = app.world_mut();
+        world.spawn().with(at(0.0, 0.0)).with(glow);
+        world.spawn().with(at(0.0, 4.0)).with(shadow);
+        world
+            .spawn()
+            .with(at(0.0, 8.0))
+            .with(Sprite::new(texture(), Vec2::ONE));
+        app.update(TICK, &[]);
+        let blends: Vec<nadir_render::SpriteBlend> = app
+            .world()
+            .resource::<RenderFrame>()
+            .sprites
+            .iter()
+            .map(|sprite| sprite.blend)
+            .collect();
+        assert_eq!(
+            blends,
+            [
+                nadir_render::SpriteBlend::Additive,
+                nadir_render::SpriteBlend::Multiply,
+                nadir_render::SpriteBlend::Alpha,
+            ]
+        );
+    }
+
+    #[test]
     fn a_child_is_drawn_turned_with_its_parent_between_ticks() {
         let mut app = turning_app(FRAC_PI_2);
         let world = app.world_mut();

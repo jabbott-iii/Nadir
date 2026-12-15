@@ -266,6 +266,17 @@ impl Device {
         self.gl.destroy(resource);
     }
 
+    /// How many pipelines the device holds: those that
+    /// [`Device::create_pipeline`] made and [`Device::destroy`] has not
+    /// destroyed. A pipeline that failed to build is not one of them.
+    ///
+    /// It reads no GPU state, so it answers on a lost device too. Tests use
+    /// it to check that code which rebuilds pipelines destroys the ones it
+    /// replaces, and those it made before a later one failed.
+    pub fn live_pipelines(&self) -> usize {
+        self.gl.live_pipelines()
+    }
+
     /// Starts a frame on `surface`, which must be the one the device was
     /// made for.
     ///

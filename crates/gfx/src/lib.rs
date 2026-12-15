@@ -44,7 +44,9 @@
 //!   [`Device::write_buffer`]; [`BufferId`]
 //! - render targets, textures that passes draw into:
 //!   [`Device::create_render_target`]; [`RenderTargetId`]
-//! - pipelines: [`Device::create_pipeline`]; [`PipelineId`]
+//! - pipelines: [`Device::create_pipeline`]; [`PipelineId`];
+//!   [`Device::live_pipelines`] counts those not yet destroyed, which
+//!   tests use to find a pipeline that leaks
 //! - timers, which measure the GPU's time over the work of a frame between
 //!   [`Device::begin_timer`] and [`Device::end_timer`]:
 //!   [`Device::create_timer`], on a device with [`Caps::timer_queries`].

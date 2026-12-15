@@ -24,7 +24,7 @@ use nadir_codec::{Limits, json, kbj};
 use nadir_core::UVec2;
 use nadir_gfx::{Device, GfxError, RenderTargetId, TextureFormat};
 use nadir_render::{
-    Font, FrameStats, Output, RenderConfig, RenderFrame, Renderer, Texture, TileLayers,
+    Font, FrameStats, Output, RenderConfig, RenderFrame, Renderer, SpriteBlend, Texture, TileLayers,
 };
 
 /// Names a part of the renderer, such as `llvmpipe`, that the context must
@@ -371,4 +371,41 @@ pub(crate) fn solid(n: usize, texel: [u8; 4]) -> Vec<[u8; 4]> {
 /// Whether two pixels are within `tolerance` in every channel.
 pub(crate) fn near(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
     a.iter().zip(b).all(|(&a, b)| a.abs_diff(b) <= tolerance)
+}
+
+/// The linear light of an sRGB byte.
+fn to_linear(byte: u8) -> f32 {
+    let c = f32::from(byte) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The sRGB byte of linear light, clamped to 0 to 1.
+fn to_srgb(linear: f32) -> u8 {
+    let l = linear.clamp(0.0, 1.0);
+    let c = if l <= 0.003_130_8 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    };
+    (c * 255.0).round() as u8
+}
+
+/// The pixel the color `src`, sRGB with a straight alpha, makes over the
+/// opaque `dst` in `mode`, worked out in linear light by the formulas of
+/// `docs/subsystems/render.md` ("Blend modes"), apart from the renderer.
+pub(crate) fn blended(mode: SpriteBlend, src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
+    let a = f32::from(src[3]) / 255.0;
+    let channel = |i: usize| {
+        let (s, d) = (to_linear(src[i]), to_linear(dst[i]));
+        to_srgb(match mode {
+            SpriteBlend::Alpha => s * a + d * (1.0 - a),
+            SpriteBlend::Additive => d + s * a,
+            SpriteBlend::Multiply => d * (1.0 - a + s * a),
+        })
+    };
+    [channel(0), channel(1), channel(2), dst[3]]
 }

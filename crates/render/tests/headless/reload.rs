@@ -167,7 +167,7 @@ fn sources_that_do_not_build_are_refused_and_the_last_program_stays() {
     let last = draw(&mut stage, &scene);
     assert_eq!(last, [BLUE, RED, RED, CLEAR]);
 
-    let broken_fragment = fragment.replace("out_color = texture(", "out_color = = texture(");
+    let broken_fragment = fragment.replace("vec4 color = texture(", "vec4 color = = texture(");
     let broken_vertex = vertex.replace("v_color = color;", "v_color = color");
     // A fragment shader without `main` compiles, and does not link.
     let unlinked = fragment.replace("void main()", "void color()");

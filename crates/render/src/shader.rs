@@ -121,6 +121,9 @@ pub(crate) struct Interface {
     pub(crate) vertex_attributes: &'static [Attribute],
     pub(crate) uniform_blocks: &'static [UniformBlockDesc<'static>],
     pub(crate) textures: &'static [&'static str],
+    /// The blend mode of its pipeline. The sprite and text programs have a
+    /// pipeline in each [`SpriteBlend`](crate::SpriteBlend) instead, the
+    /// renderer's, and theirs says `Alpha`, the default mode.
     pub(crate) blend: BlendMode,
 }
 
@@ -1415,8 +1418,8 @@ void main() { in_body(); { gl_Position = vec4(0.0); } }
         // another way change no declaration.
         assert_eq!(
             sprite_with(
-                "out_color = texture(sprite_texture, v_uv) * v_color;",
-                "out_color = tint(texture(sprite_texture, v_uv)) * v_color; // brighter"
+                "vec4 color = texture(sprite_texture, v_uv) * v_color;",
+                "vec4 color = tint(texture(sprite_texture, v_uv)) * v_color; // brighter"
             ),
             Ok(())
         );

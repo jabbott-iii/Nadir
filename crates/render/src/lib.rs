@@ -56,9 +56,10 @@
 //! `dev` feature (roadmap M5.8).
 //!
 //! **What a frame draws.** A [`RenderFrame`] holds the [`Camera2D`], the
-//! clear color, the [`SpriteDraw`]s (each with a [`SortMode`] and a
-//! [`Flip`]), the [`TileLayerDraw`]s, the texts in a [`TextList`], the UI
-//! in a [`UiList`], and the time that animated tiles show.
+//! clear color, the [`SpriteDraw`]s (each with a [`SortMode`], a [`Flip`]
+//! and a [`SpriteBlend`]), the [`TileLayerDraw`]s, the texts in a
+//! [`TextList`], the UI in a [`UiList`], and the time that animated tiles
+//! show.
 //!
 //! **The UI.** A [`UiList`] holds sprites and texts in UI units, drawn on
 //! the output after the world, in the order they are pushed, each in the
@@ -466,7 +467,9 @@ pub use atlas::{Atlas, AtlasClip, AtlasClipFrame, AtlasFrame, AtlasPage, AtlasSp
 pub use batcher::SpriteBatcher;
 pub use error::RenderError;
 pub use font::{Font, Glyph};
-pub use frame::{Camera2D, Flip, GlyphMode, RenderFrame, SortMode, SpriteDraw, TextDraw, TextList};
+pub use frame::{
+    Camera2D, Flip, GlyphMode, RenderFrame, SortMode, SpriteBlend, SpriteDraw, TextDraw, TextList,
+};
 pub use instance::SPRITE_INSTANCE_FLOATS;
 pub use renderer::{FrameStats, Output, RenderConfig, Renderer};
 pub use shader::{Program, SHADER_DIR};

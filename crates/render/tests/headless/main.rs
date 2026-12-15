@@ -26,6 +26,7 @@
 //! Where libglvnd also has NVIDIA's EGL, add
 //! `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`.
 
+mod blend;
 mod common;
 mod golden;
 mod reload;

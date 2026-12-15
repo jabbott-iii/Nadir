@@ -6676,6 +6676,12 @@ by the batched sprite renderer.
     lights (M19.4). Those that come before this task are GLSL only, and
     this task writes their `.metal` sources too; one that comes after it
     writes its own, with the parity test (`.claude/rules/shaders.md`).
+  - Note (from M14.5, ADR-0118): `sprite.frag.glsl` and `text.frag.glsl`
+    have an `#ifdef NADIR_MULTIPLY` branch that mixes the color toward
+    white by its alpha, which the multiply pipelines turn on with a
+    define after the `#version` line (`with_multiply` in
+    `crates/render/src/renderer.rs`). Their MSL twins need the same
+    variant, as a function constant or a second entry point.
   - Depends: M10.2
   - Do: write a `.metal` source for every program; extend the parity test
     to parse MSL attributes.
@@ -8411,8 +8417,44 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
     loads; F4 draws it.
   - Verify: `cargo test -p nadir_engine`; `cargo xtask ci`
 
-- [ ] **M14.5 — render and facade: blend modes per sprite**
+- [x] **M14.5 — render and facade: blend modes per sprite**
   - Note (2026-12-11): the study's G8 (ADR-0104).
+  - Note (2026-12-15, the user's choice, ADR-0118): nadir-gfx's
+    `Multiply` is `src × dst` and ignores alpha, so clear texels would
+    draw black. The sprite and text fragment shaders mix their color
+    toward white by its alpha in an `#ifdef NADIR_MULTIPLY` branch, and
+    the renderer makes the multiply pipelines from the same files with
+    `#define NADIR_MULTIPLY` added after the `#version` line. The sprite
+    and text programs have three pipelines each, eight in all, and a
+    reload rebuilds all three or keeps all three.
+  - Note (2026-12-15): built as ADR-0118 says. `SpriteBlend` is on
+    `SpriteDraw`, `TextDraw` (the UI's too) and the facade's `Sprite`,
+    which prefabs read and write as `"blend": "Additive"`.
+    The struct literals of `SpriteDraw` and `Sprite` break; `TextDraw` is
+    `#[non_exhaustive]`. The golden scene `blend_modes` is new, and the
+    other 18 scenes are unchanged. `tests/determinism/hashes.txt` did not
+    change: the test's game has no sprites. Two tests edit the sprite's
+    fragment shader, which no longer writes `out_color` from the texture
+    directly, so they now edit the line `vec4 color = texture(...)`, with
+    the same assertions: `an_edit_inside_the_interface_is_taken`
+    (`shader.rs`) still expects the edit to be taken, and
+    `sources_that_do_not_build_are_refused_and_the_last_program_stays`
+    (`tests/headless/reload.rs`) still expects the broken source refused
+    at the fragment stage.
+  - Note (2026-12-15): planted bugs, each applied and compiled alone: 17
+    in nadir-render (the shaders' mix, the pipelines' modes and define,
+    the reload, the batcher, the glyphs, the UI, `SpriteDraw::new`) and 6
+    in the facade (`Sprite::draw` and the reflection). The tests caught
+    22 of 23. The other, a reload whose multiply pipeline fails leaking
+    the additive pipeline it made, no test could see, as nadir-gfx had
+    no count of live pipelines. `Device::live_pipelines` now counts them
+    (the user's choice, the same day), and the renderer's reload tests
+    check that the device holds its eight pipelines and no more. Of seven
+    bugs planted in the count and the reload, that leak among them, the
+    tests catch six.
+    The seventh leaks the alpha pipeline when the additive one fails,
+    which no test can cause: the two build from the same sources and
+    differ only in their blend mode.
   - Depends: M3.5, M7.8
   - Do:
     - `Sprite::blend: SpriteBlend { Alpha, Additive, Multiply }`, `Alpha`

@@ -19,7 +19,8 @@
 //!
 //! - **`Sprite`** is an object of its fields: `texture` (its page's path),
 //!   `uv`, `size`, `pivot`, `rotation`, `color`, `layer`, `sort` (`"YSort"`
-//!   or `{"Fixed": n}`) and `flip` (`{"x": false, "y": false}`). Read, a
+//!   or `{"Fixed": n}`), `flip` (`{"x": false, "y": false}`) and `blend`
+//!   (`"Alpha"`, `"Additive"` or `"Multiply"`; ADR-0118). Read, a
 //!   sprite may instead name a frame of a cooked atlas, `{"atlas":
 //!   "atlas/sprites.kbj", "sprite": "sprites/hero", "frame": 0}`, which
 //!   loads the atlas and gives the frame's page, region, size and pivot, as
@@ -53,7 +54,7 @@ use nadir_assets::{AssetServer, FinalizeCtx, Handle, Scope};
 use nadir_collision::{ColliderKind, ConvexPolygon, LayerMask, Shape, ShapeError};
 use nadir_core::{Color, Vec2};
 use nadir_ecs::{Entity, World};
-use nadir_render::{Atlas, Flip, SortMode, Texture};
+use nadir_render::{Atlas, Flip, SortMode, SpriteBlend, Texture};
 use nadir_scene::{
     FieldInfo, FromValue, Reflect, ReflectContext, ReflectError, ReflectErrorKind, ReflectKind,
     Value,
@@ -280,6 +281,37 @@ fn sort_from_value(value: &Value, cx: &mut ReflectContext<'_>) -> Result<SortMod
     }
 }
 
+/// The names of a [`SpriteBlend`]'s variants, as a value writes them.
+const BLENDS: &[&str] = &["Alpha", "Additive", "Multiply"];
+
+fn blend_to_value(blend: SpriteBlend) -> Value {
+    let name = match blend {
+        SpriteBlend::Alpha => "Alpha",
+        SpriteBlend::Additive => "Additive",
+        SpriteBlend::Multiply => "Multiply",
+    };
+    Value::String(name.to_string())
+}
+
+fn blend_from_value(
+    value: &Value,
+    cx: &mut ReflectContext<'_>,
+) -> Result<SpriteBlend, ReflectError> {
+    let Value::String(name) = value else {
+        return Err(cx.expected("`\"Alpha\"`, `\"Additive\"` or `\"Multiply\"`", value));
+    };
+    match name.as_str() {
+        "Alpha" => Ok(SpriteBlend::Alpha),
+        "Additive" => Ok(SpriteBlend::Additive),
+        "Multiply" => Ok(SpriteBlend::Multiply),
+        _ => Err(cx.error(ReflectErrorKind::UnknownVariant {
+            type_name: "SpriteBlend",
+            found: name.clone(),
+            variants: BLENDS,
+        })),
+    }
+}
+
 fn apply_flip(
     flip: &mut Flip,
     value: &Value,
@@ -378,6 +410,7 @@ impl Sprite {
                 "layer" => self.layer = cx.field("layer", |cx| u8::from_value(member, cx))?,
                 "sort" => self.sort = cx.field("sort", |cx| sort_from_value(member, cx))?,
                 "flip" => cx.field("flip", |cx| apply_flip(&mut self.flip, member, cx))?,
+                "blend" => self.blend = cx.field("blend", |cx| blend_from_value(member, cx))?,
                 _ => cx.unknown_field("Sprite", key),
             }
         }
@@ -411,7 +444,7 @@ impl Reflect for Sprite {
     opaque!("Sprite");
 
     fn to_value(&self, cx: &mut ReflectContext<'_>) -> Value {
-        let mut members = Vec::with_capacity(9);
+        let mut members = Vec::with_capacity(10);
         if !cx.is_hashing() {
             let texture = cx.field("texture", |cx| self.texture.to_value(cx));
             members.push(pair("texture", texture));
@@ -429,6 +462,7 @@ impl Reflect for Sprite {
         }
         flip.push(pair("y", Value::Bool(self.flip.y)));
         members.push(pair("flip", Value::Object(flip)));
+        members.push(pair("blend", blend_to_value(self.blend)));
         Value::Object(members)
     }
 
@@ -1038,6 +1072,88 @@ mod tests {
         assert!(
             matches!(error.kind, ReflectErrorKind::NoContext { .. }),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn a_sprite_s_blend_mode_is_read_written_back_and_hashed() {
+        let mut server = server();
+        let mut cx = ReflectContext::new("prefab").loading(&mut server, Scope::Level);
+        let page = r#""texture": "atlas/sprites_0.qoi""#;
+        let glow = Sprite::from_value(
+            &value(&format!(r#"{{ {page}, "blend": "Additive" }}"#)),
+            &mut cx,
+        )
+        .expect("a glow");
+        assert_eq!(glow.blend, SpriteBlend::Additive);
+        // Left out, it is `Alpha`; a layer over a sprite may change it.
+        let mut sprite =
+            Sprite::from_value(&value(&format!("{{ {page} }}")), &mut cx).expect("a sprite");
+        assert_eq!(sprite.blend, SpriteBlend::Alpha);
+        sprite
+            .apply_value(&value(r#"{ "blend": "Multiply" }"#), &mut cx)
+            .expect("a shadow");
+        assert_eq!(sprite.blend, SpriteBlend::Multiply);
+        // Each mode is written by its name, and read back over a sprite in
+        // another mode.
+        let modes = [
+            (SpriteBlend::Alpha, "Alpha"),
+            (SpriteBlend::Additive, "Additive"),
+            (SpriteBlend::Multiply, "Multiply"),
+        ];
+        for (blend, name) in modes {
+            let written = Sprite { blend, ..glow }.to_value(&mut cx);
+            assert_eq!(written.get("blend"), Some(&Value::String(name.into())));
+            let mut other = Sprite {
+                blend: if blend == SpriteBlend::Alpha {
+                    SpriteBlend::Additive
+                } else {
+                    SpriteBlend::Alpha
+                },
+                ..glow
+            };
+            other.apply_value(&written, &mut cx).expect("written back");
+            assert_eq!(other, Sprite { blend, ..glow }, "{name}");
+        }
+        drop(cx);
+        // The hash covers it, as it covers the tint.
+        let mut cx = ReflectContext::new("test").with_assets(&server).hashing();
+        assert_eq!(
+            glow.to_value(&mut cx).get("blend"),
+            Some(&Value::String("Additive".into()))
+        );
+    }
+
+    #[test]
+    fn a_blend_mode_that_is_no_mode_s_name_is_an_error_naming_the_modes() {
+        let mut server = server();
+        let mut cx = ReflectContext::new("prefab").loading(&mut server, Scope::Level);
+        let error = Sprite::from_value(
+            &value(r#"{ "texture": "atlas/sprites_0.qoi", "blend": "Screen" }"#),
+            &mut cx,
+        )
+        .expect_err("no such mode");
+        assert_eq!(error.path, "blend");
+        assert_eq!(
+            error.kind,
+            ReflectErrorKind::UnknownVariant {
+                type_name: "SpriteBlend",
+                found: "Screen".to_string(),
+                variants: &["Alpha", "Additive", "Multiply"],
+            }
+        );
+        let error = Sprite::from_value(
+            &value(r#"{ "texture": "atlas/sprites_0.qoi", "blend": { "Additive": 1 } }"#),
+            &mut cx,
+        )
+        .expect_err("not a name");
+        assert_eq!(error.path, "blend");
+        assert_eq!(
+            error.kind,
+            ReflectErrorKind::Expected {
+                expected: r#"`"Alpha"`, `"Additive"` or `"Multiply"`"#,
+                found: "an object",
+            }
         );
     }
 

@@ -30,7 +30,9 @@ Built:
   each pad's family, with a table of what each family prints on its
   buttons, for button prompts;
 - an OpenGL 3.3 renderer: y-sorted sprite batches, tile layers with
-  animated tiles, bitmap text in the world, and a pixel-perfect camera;
+  animated tiles, bitmap text in the world, sprites and texts that blend
+  additively for glows or by multiplying for shadows, and a
+  pixel-perfect camera;
 - kinematic collision: boxes, circles and convex polygons of up to 16
   points, which turn with their entity, and hulls of up to 32 convex parts
   on one entity, which a hit names by entity and part; a grid of solid

@@ -49,13 +49,15 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
   `UiView`, `UiScale`, `UiSpace`, and the golden scene `ui_pass`
 - M7.11: the GPU's time over the two passes (ADR-0060), in "GPU timings"
   below: `Renderer::set_gpu_timing`, `gpu_times` and `GpuTimes`
+- M14.5: blend modes per sprite, text and UI quad (ADR-0118), in "Blend
+  modes" below: `SpriteBlend`, three pipelines each for the sprite and
+  text programs, and the golden scene `blend_modes`
 - Not built yet:
   - debug draw, and post-processing (M19.1, M19.2)
   - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
   - planned for the space fleet milestones (ADR-0104), each in a section
-    below: blend modes per sprite (M14.5), culling (M14.6), particles
-    (M15.2, M15.3), strips and vector shapes (M15.4), views inside the UI
+    below: culling (M14.6), particles (M15.2, M15.3), strips and vector shapes (M15.4), views inside the UI
     (M16.5), and lighting (M19.3, M19.4)
 
 ```rust
@@ -175,6 +177,7 @@ pub struct SpriteDraw {
     pub layer: u8,
     pub sort: SortMode,                   // YSort | Fixed(u32)
     pub flip: Flip,                       // mirrors about the pivot (ADR-0035)
+    pub blend: SpriteBlend,               // Alpha | Additive | Multiply (M14.5, ADR-0118)
 }
 ```
 
@@ -215,7 +218,8 @@ Every world sprite gets a `u64` key, and the keys are sorted with
   sprite of its layer. In-world UI goes in a higher layer.
 - **Batching:**
   - Consecutive sprites with the same texture and pipeline go into one
-    instanced draw.
+    instanced draw. Since M14.5 the pipeline is the program and the
+    sprite's blend mode, which the sort does not look at (ADR-0118).
   - Y-sorting interleaves textures, so **atlasing is what keeps draw
     counts low.** The cook tool packs each atlas group's sprites, a
     folder's by default, into as few atlas pages as possible.
@@ -474,6 +478,13 @@ impl Program {
   with the stage and the driver's log. `RenderError` is exhaustive (as
   of 0.4), so a refusal has no variant of its own; its message reads "the
   shaders do not fit their pipeline" for an `Interface` one.
+- **The sprite and text programs** have a pipeline in each blend mode
+  (M14.5, ADR-0118), which a reload rebuilds together: the multiply one
+  from the sources with `#define NADIR_MULTIPLY` after their first line,
+  so a driver's log of that pipeline numbers the lines after the first
+  one more than the file does. If any of the three fails, the reload
+  destroys those it made and keeps the three it had, which its tests
+  check with nadir-gfx's `Device::live_pipelines`.
 - **A success:** the next `render` draws with the new program, and the
   old one is destroyed at once; OpenGL deletes a program in use once it is
   no longer current. Metal (M10) may need to keep it until the GPU is done
@@ -517,7 +528,8 @@ pub struct Escaped<'a>(pub &'a str);         // Display doubles each `{`
 #[non_exhaustive] #[derive(Clone, Copy)]
 pub struct TextDraw { pub font: Handle<Font>, pub position: Vec2, pub pivot: Vec2 /* (0, 0) */,
                       pub layout: TextLayout, pub color: Color, pub glyphs: GlyphMode /* Mask */,
-                      pub layer: u8, pub sort: SortMode }
+                      pub layer: u8, pub sort: SortMode,
+                      pub blend: SpriteBlend /* Alpha; M14.5 */ }
 pub enum GlyphMode { Mask, Rgba }
 impl TextList { push(draw, &str), write(draw, fmt::Arguments), iter() -> (&TextDraw, &str),
                 len(), is_empty(), clear() }
@@ -664,20 +676,42 @@ impl UiSpace { new(scale, virtual_resolution, output_size), to_ui(screen), to_sc
 
 ## Blend modes
 
-Not built: M14.5 will build them (ADR-0104), from
-`docs/space-fleet-games.md`, G8. `nadir-gfx` has `Opaque`, `Alpha`,
-`PremultipliedAlpha`, `Additive` and `Multiply`, but every sprite, glyph
-and UI quad is drawn with `Alpha`.
+Built in M14.5 (ADR-0118: a multiply texel mixes toward white by its
+alpha), from `docs/space-fleet-games.md`, G8 (ADR-0104). Before it, every
+sprite, glyph and UI quad was drawn with nadir-gfx's `Alpha`.
 
-- `SpriteDraw` and the UI's quads will carry a `SpriteBlend { Alpha,
-  Additive, Multiply }`, `Alpha` by default. Additive blending makes lasers,
-  glows and explosions add light; multiply makes shadows.
-- One sprite pipeline per mode, from the same shaders, so no new shader
-  source is needed. The sort order stays layer, then depth; a batch breaks
-  where the mode changes, as it does where the texture does, so effects
-  belong in a layer of their own.
-- Blending stays in linear space (`gfx.md`), so additive light sums
-  correctly.
+```rust
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SpriteBlend { #[default] Alpha, Additive, Multiply }
+// SpriteDraw::blend and TextDraw::blend; the facade's Sprite::blend,
+// which prefabs hold as "Alpha", "Additive" or "Multiply".
+```
+
+- **What each mode does,** in linear light (`gfx.md`), with `src` the
+  sprite's color (its texel times its tint), `a` its alpha and `dst` what
+  is under it:
+  - `Alpha` paints over: `src × a + dst × (1 − a)`.
+  - `Additive` adds light, for lasers, glows and explosions:
+    `src × a + dst`.
+  - `Multiply` darkens, for shadows: `dst × (1 − a + src × a)`. nadir-gfx's
+    `Multiply` is `src × dst`, so the multiply pipelines' fragment shader
+    first mixes its color toward white by its alpha. A clear texel then
+    leaves what is under it, and an opaque one multiplies it.
+  - `Additive` and `Multiply` keep the target's alpha.
+- **Where it applies:** world sprites, texts and the UI's sprites and
+  texts each carry their own mode. A text's glyphs take its mode, in the
+  sprite program (RGBA glyphs, and a failed page's placeholder) or the
+  text program (masks). Tile layers are drawn with `Alpha`.
+- **The pipelines:** the sprite and text programs have three pipelines
+  each, one per mode, from one pair of files. The multiply ones are made
+  from the files with `#define NADIR_MULTIPLY` added after the first
+  line, the `#version` line, which turns on the fragment shaders'
+  `#ifdef NADIR_MULTIPLY` branch, the mix toward white. That makes eight
+  pipelines in all, with `tile_chunk` and `blit`.
+- **Batches:** a batch is one texture, program and mode. The sort order
+  stays layer, then depth; the mode is not in it, so a batch breaks where
+  the mode changes, as it does where the texture does. Effects belong in a
+  layer of their own.
 
 ## Culling
 
@@ -848,6 +882,9 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
     odd bars, a clip through a glyph, a sprite cut at the image's corner,
     a later view at a free scale over it and the bars)
   - pixel-perfect upscale at 3 window sizes
+  - blend modes (`blend_modes`, M14.5: each mode's sprites, texts and UI
+    quads over a dark and a light background, their texels clear, half
+    clear and opaque)
   - debug draw primitives, once render's own debug draw is built (it is
     not yet)
 - **Benchmarks:** sort+batch for 10k sprites; chunk rebuild
@@ -872,7 +909,13 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
     a block, uniforms with values, and an attribute or sampler left out
     are taken.
 - A GPU unit test checks that a reload destroys the program it replaces,
-  and no other, and that a refused one destroys nothing.
+  and no other, and that a refused one destroys nothing; since M14.5,
+  every pipeline of the sprite and text programs, and a reload whose
+  multiply pipeline alone fails keeps all three. These tests also check,
+  with `Device::live_pipelines`, that the device holds the renderer's
+  eight pipelines and no more after each reload and each refusal. A unit
+  test puts the define after the first line, whatever its newline, or at
+  the end of a source of one line or none.
 - The headless tests rebuild each program with its colors swapped, drawn
   from the next frame, then rebuild it from its files as they are, which
   brings the colors back; refuse sources that do not compile (each
@@ -901,3 +944,12 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   place, texts with both programs after the world, a texture loading and
   a failed one, each texel on its pixels, and the world's and the UI's
   instances sharing a buffer that grows.
+- As built (M14.5, ADR-0118), the blend modes' unit tests: a new sprite
+  or text paints over with `Alpha`; a batch breaks at each change of mode
+  and holds while it does not, the mode changing no order and a
+  placeholder keeping it; a text's glyphs take its mode in either
+  program; and the UI's batches are one mode each. The headless tests
+  draw each mode over a background with texels clear, half clear and
+  opaque, each pixel as the modes' formulas give it in linear light;
+  count the batches of modes that alternate, run in groups, or are all
+  one; and draw texts and the UI in their own modes.

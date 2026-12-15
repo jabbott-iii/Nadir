@@ -17,21 +17,22 @@
 use crate::instance::push_instance;
 use crate::plan::{Batch, GlyphQuad, Plan, Resolved};
 use crate::view::pixel_zoom;
-use crate::{Camera2D, FrameStats, SpriteDraw};
+use crate::{Camera2D, FrameStats, SpriteBlend, SpriteDraw};
 
-/// The program a batch draws with.
+/// The program a batch draws with, and the blend mode of its pipeline: a
+/// batch breaks where either changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Pipe {
     /// The `sprite` program: sprites, and the glyphs of
     /// [`GlyphMode::Rgba`](crate::GlyphMode::Rgba) texts and of pages that
     /// show their placeholder.
-    Sprite,
+    Sprite(SpriteBlend),
     /// The `text` program: glyphs whose alpha is a mask.
-    Text,
+    Text(SpriteBlend),
 }
 
-/// Sorts a frame's sprites, groups them into batches by texture, and packs
-/// the instance of each one drawn: what the [`Renderer`](crate::Renderer)
+/// Sorts a frame's sprites, groups them into batches by texture and blend
+/// mode, and packs the instance of each one drawn: what the [`Renderer`](crate::Renderer)
 /// does on the CPU before it uploads the instances and draws. It is public
 /// so that this work can be measured without a GPU. The renderer gives it
 /// the frame's texts' glyphs too, laid out, which it plans with the
@@ -73,7 +74,7 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
 
     /// Builds `sprites` and the texts' `glyphs`, whose textures and
     /// programs are found, as [`SpriteBatcher::build`] builds sprites: a
-    /// batch is one texture and one program.
+    /// batch is one texture, one program and one blend mode.
     pub(crate) fn build_with(
         &mut self,
         sprites: &[SpriteDraw],
@@ -84,8 +85,10 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
         self.plan
             .build_with(sprites, glyphs, |sprite| match texture(sprite) {
                 None => Resolved::Skip,
-                Some((texture, false)) => Resolved::Draw((texture, Pipe::Sprite)),
-                Some((texture, true)) => Resolved::Placeholder((texture, Pipe::Sprite)),
+                Some((texture, false)) => Resolved::Draw((texture, Pipe::Sprite(sprite.blend))),
+                Some((texture, true)) => {
+                    Resolved::Placeholder((texture, Pipe::Sprite(sprite.blend)))
+                }
             });
         let zoom = pixel_zoom(camera.zoom);
         self.packed.clear();
@@ -153,6 +156,7 @@ mod tests {
 
     use super::*;
     use crate::SPRITE_INSTANCE_FLOATS;
+    use crate::SpriteBlend::{Additive, Alpha, Multiply};
 
     fn sprite(texture: u32, y: f32) -> SpriteDraw {
         let id = GenIndex::new(texture, std::num::NonZeroU32::MIN);
@@ -196,7 +200,7 @@ mod tests {
             batcher
                 .batches()
                 .iter()
-                .all(|batch| batch.texture.1 == Pipe::Sprite)
+                .all(|batch| batch.texture.1 == Pipe::Sprite(SpriteBlend::Alpha))
         );
         assert_eq!(batcher.instances().len(), 3 * SPRITE_INSTANCE_FLOATS);
 
@@ -219,7 +223,7 @@ mod tests {
             texture: (0, pipe),
             placeholder: false,
         };
-        let glyphs = [glyph(Pipe::Text), glyph(Pipe::Sprite)];
+        let glyphs = [glyph(Pipe::Text(Alpha)), glyph(Pipe::Sprite(Alpha))];
         let mut batcher = SpriteBatcher::new();
         batcher.build_with(&[panel], &glyphs, &Camera2D::default(), |_| {
             Some((0, false))
@@ -229,10 +233,94 @@ mod tests {
         let batches: Vec<(u32, Pipe)> = batcher.batches().iter().map(|b| b.texture).collect();
         assert_eq!(
             batches,
-            [(0, Pipe::Sprite), (0, Pipe::Text), (0, Pipe::Sprite)]
+            [
+                (0, Pipe::Sprite(Alpha)),
+                (0, Pipe::Text(Alpha)),
+                (0, Pipe::Sprite(Alpha))
+            ]
         );
         // The glyph's instance is its own quad's: its corner at (40, 7).
         let second = &batcher.instances()[SPRITE_INSTANCE_FLOATS..];
         assert_eq!(second[..2], [40.0, 7.0]);
+    }
+    #[test]
+    fn a_batch_breaks_where_the_blend_mode_changes() {
+        // Six sprites of one texture down the screen, their modes
+        // alternating: a batch for each run of one mode, drawn with that
+        // mode's pipeline.
+        let modes = [Alpha, Additive, Alpha, Multiply, Additive, Additive];
+        let mut sprites: Vec<SpriteDraw> = (0u8..)
+            .zip(modes)
+            .map(|(y, blend)| SpriteDraw {
+                blend,
+                ..sprite(0, f32::from(y))
+            })
+            .collect();
+        let mut batcher = SpriteBatcher::new();
+        batcher.build(&sprites, &Camera2D::default(), |_| Some((0, false)));
+        let batches: Vec<(Pipe, u32, u32)> = batcher
+            .batches()
+            .iter()
+            .map(|batch| (batch.texture.1, batch.start, batch.count))
+            .collect();
+        assert_eq!(
+            batches,
+            [
+                (Pipe::Sprite(Alpha), 0, 1),
+                (Pipe::Sprite(Additive), 1, 1),
+                (Pipe::Sprite(Alpha), 2, 1),
+                (Pipe::Sprite(Multiply), 3, 1),
+                (Pipe::Sprite(Additive), 4, 2),
+            ]
+        );
+        assert_eq!(batcher.stats().batches, 5);
+
+        // In one mode, the six are one batch.
+        for sprite in &mut sprites {
+            sprite.blend = Multiply;
+        }
+        batcher.build(&sprites, &Camera2D::default(), |_| Some((0, false)));
+        assert_eq!(batcher.stats().batches, 1);
+        assert_eq!(batcher.batches()[0].texture, (0, Pipe::Sprite(Multiply)));
+    }
+
+    #[test]
+    fn the_blend_mode_changes_no_order_and_a_placeholder_keeps_it() {
+        // At one depth, sprites still go by texture, then in the order they
+        // were submitted: their modes are not sorted on, so modes that
+        // alternate there break batches too.
+        let at = |texture, blend| SpriteDraw {
+            sort: crate::SortMode::Fixed(4),
+            blend,
+            ..sprite(texture, 0.0)
+        };
+        let sprites = [
+            at(1, Alpha),
+            at(1, Additive),
+            at(0, Additive),
+            at(1, Alpha),
+            at(2, Multiply),
+        ];
+        let mut batcher = SpriteBatcher::new();
+        // Texture 2 failed, and shows its placeholder.
+        batcher.build(&sprites, &Camera2D::default(), |sprite| {
+            let texture = sprite.texture.id().index();
+            Some((texture, texture == 2))
+        });
+        let batches: Vec<((u32, Pipe), u32)> = batcher
+            .batches()
+            .iter()
+            .map(|batch| (batch.texture, batch.count))
+            .collect();
+        assert_eq!(
+            batches,
+            [
+                ((0, Pipe::Sprite(Additive)), 1),
+                ((1, Pipe::Sprite(Alpha)), 1),
+                ((1, Pipe::Sprite(Additive)), 1),
+                ((1, Pipe::Sprite(Alpha)), 1),
+                ((2, Pipe::Sprite(Multiply)), 1),
+            ]
+        );
     }
 }

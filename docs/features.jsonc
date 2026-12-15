@@ -334,8 +334,9 @@
     {
       "name": "Blend modes, particles, trails and shapes",
       "area": "Graphics",
-      "summary": "Sprites will choose additive or multiply blending, so lasers and explosions add light and shadows darken. Particle emitters, defined in cooked data files, will make sparks, smoke, and engine trails without an entity each, and strips will draw trails, beams, arcs, rings, and other vector shapes in the world and in the UI.",
-      "tasks": ["M14.5", "M15.2", "M15.3", "M15.4", "M15.5"]
+      "summary": "Sprites, texts, and UI quads choose how they blend with what is under them: painted over, light added so lasers and explosions glow, or multiplied so shadows darken, each weighed by its texels' alpha, and set in prefabs too. Particle emitters, defined in cooked data files, will make sparks, smoke, and engine trails without an entity each, and strips will draw trails, beams, arcs, rings, and other vector shapes in the world and in the UI.",
+      "tasks": ["M14.5", "M15.2", "M15.3", "M15.4", "M15.5"],
+      "ticked": ["M14.5"]
     },
     {
       "name": "Large scenes: culling, free zoom and larger worlds",

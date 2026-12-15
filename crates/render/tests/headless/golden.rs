@@ -35,11 +35,11 @@ use std::time::Duration;
 use nadir_core::{Color, IVec2, Rect, UVec2, Vec2};
 use nadir_gfx::Device;
 use nadir_render::{
-    Align, Camera2D, Flip, FrameStats, GlyphMode, RenderFrame, SortMode, SpriteDraw, TextDraw,
-    Tile, TileLayer, TileLayerDraw, TileSet, UiScale, UiView, Upscale,
+    Align, Camera2D, Flip, FrameStats, GlyphMode, RenderFrame, SortMode, SpriteBlend, SpriteDraw,
+    TextDraw, Tile, TileLayer, TileLayerDraw, TileSet, UiScale, UiView, Upscale,
 };
 
-use crate::common::{Art, EXPECT_RENDERER, Stage, near};
+use crate::common::{Art, EXPECT_RENDERER, Stage, blended, near};
 
 /// Names the directory the scenes write their pixels to.
 const DIR_VAR: &str = "NADIR_GOLDEN_DIR";
@@ -923,6 +923,114 @@ scene! {
         checks.pixel(&shot, (17, 71), GOLD);
         checks.pixel(&shot, (12, 72), GOLD);
         checks.pixel(&shot, (9, 72), MAROON);
+        shot
+    }
+}
+
+const DUSK: [u8; 4] = opaque(24, 32, 64);
+const SAND: [u8; 4] = opaque(224, 216, 192);
+const ORANGE: [u8; 4] = opaque(255, 140, 0);
+const AZURE: [u8; 4] = opaque(0, 160, 255);
+/// Transparent, but white: what a mode that read the color alone would
+/// show.
+const WHITE_CLEAR: [u8; 4] = [255, 255, 255, 0];
+
+/// A spot, 8×8: a ring of clear white, a ring of clear black, and a middle
+/// of orange beside azure.
+fn spot() -> Vec<[u8; 4]> {
+    (0..8 * 8)
+        .map(|i| match (i % 8, i / 8) {
+            (0 | 7, _) | (_, 0 | 7) => WHITE_CLEAR,
+            (1 | 6, _) | (_, 1 | 6) => CLEAR_PIXEL,
+            (2..4, _) => ORANGE,
+            _ => AZURE,
+        })
+        .collect()
+}
+
+/// A glyph 4×4: a ring with a clear middle.
+const RING: Art = Art {
+    id: 'o',
+    rows: &["####", "#..#", "#..#", "####"],
+    offset: (0, 0),
+    advance: 5,
+};
+
+scene! {
+    /// Each blend mode, a row each (alpha, additive, multiply), over a dark
+    /// half and a light half: in each half a sprite in the world, a text in
+    /// yellow, and a sprite in the UI. The sprites' rings are clear, white
+    /// outside and black inside, and show the background in every mode;
+    /// their middles are orange and azure, painted, added, then
+    /// multiplied.
+    fn blend_modes(stage: UVec2::new(96, 72), checks) {
+        let font = stage.font("ring", 4, &[RING], 'o', &[]);
+        let back = stage.image("back.qoi", 2, 1, &[DUSK, SAND]);
+        let spot = stage.image("spot.qoi", 8, 8, &spot());
+        stage.finish();
+
+        let rect = |texture, x: f32, y: f32, w: f32, h: f32| {
+            let mut sprite = SpriteDraw::new(texture, Vec2::new(x, y), Vec2::new(w, h));
+            sprite.pivot = Vec2::ZERO;
+            sprite.sort = SortMode::Fixed(1);
+            sprite
+        };
+        let mut frame = RenderFrame::new();
+        frame.camera = Camera2D {
+            position: Vec2::new(48.0, 36.0),
+            ..Camera2D::default()
+        };
+        let mut ground = rect(back, 0.0, 0.0, 96.0, 72.0);
+        ground.sort = SortMode::Fixed(0);
+        frame.sprites.push(ground);
+        let modes = [SpriteBlend::Alpha, SpriteBlend::Additive, SpriteBlend::Multiply];
+        for (row, blend) in (0u8..).zip(modes) {
+            let y = 4.0 + 24.0 * f32::from(row);
+            for x in [0.0, 48.0] {
+                frame.sprites.push(SpriteDraw {
+                    blend,
+                    ..rect(spot, x + 4.0, y, 16.0, 16.0)
+                });
+                let mut text = TextDraw::new(font, Vec2::new(x + 22.0, y + 6.0));
+                text.color = Color::rgb(YELLOW[0], YELLOW[1], YELLOW[2]);
+                text.sort = SortMode::Fixed(1);
+                text.blend = blend;
+                frame.texts.push(text, "o");
+                frame.ui.sprite(SpriteDraw {
+                    blend,
+                    ..rect(spot, x + 28.0, y, 16.0, 16.0)
+                });
+            }
+        }
+
+        let (shot, stats) = shoot_counting(stage, &frame, UVec2::new(96, 72));
+        checks.that(
+            (stats.sprites, stats.glyphs, stats.batches, stats.ui_sprites, stats.ui_batches)
+                == (7, 6, 7, 6, 3),
+            &format!("a batch a run of one mode: {stats:?}"),
+        );
+        for (row, blend) in (0..).zip(modes) {
+            let y = 4 + 24 * row;
+            for (x, back) in [(0, DUSK), (48, SAND)] {
+                let mode = |color| blended(blend, color, back);
+                // The world's sprite: its rings, then its middle.
+                checks.pixel(&shot, (x + 4, y + 6), back);
+                checks.pixel(&shot, (x + 7, y + 6), back);
+                checks.pixel(&shot, (x + 9, y + 6), mode(ORANGE));
+                checks.pixel(&shot, (x + 13, y + 10), mode(AZURE));
+                // The ring of the text, and its clear middle.
+                checks.pixel(&shot, (x + 22, y + 6), mode(YELLOW));
+                checks.pixel(&shot, (x + 25, y + 9), mode(YELLOW));
+                checks.pixel(&shot, (x + 23, y + 7), back);
+                // The UI's sprite.
+                checks.pixel(&shot, (x + 28, y + 6), back);
+                checks.pixel(&shot, (x + 31, y + 6), back);
+                checks.pixel(&shot, (x + 33, y + 6), mode(ORANGE));
+                checks.pixel(&shot, (x + 37, y + 10), mode(AZURE));
+                // Between the rows, the background.
+                checks.pixel(&shot, (x + 12, y + 18), back);
+            }
+        }
         shot
     }
 }

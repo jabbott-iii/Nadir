@@ -68,6 +68,28 @@ pub struct Flip {
     pub y: bool,
 }
 
+/// How a sprite's, a text's or a UI quad's color meets what is drawn under
+/// it. Each mode is blended in linear light, so light added sums as light
+/// does (`docs/subsystems/render.md`, "Blend modes", ADR-0118).
+///
+/// Sprites are planned by layer and depth whatever their mode, and a batch
+/// breaks where the mode changes, as it does where the texture does: put
+/// effects in a layer of their own to keep the batches few.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SpriteBlend {
+    /// Painted over: the color, by its alpha, over what is there.
+    #[default]
+    Alpha,
+    /// Light added: the color times its alpha added to what is there, for
+    /// lasers, glows and explosions. A transparent texel adds nothing.
+    Additive,
+    /// Darkening: what is there times the color, for shadows. The color is
+    /// mixed toward white by its alpha first, so a transparent texel leaves
+    /// what is there as it is, and a half-transparent one darkens half as
+    /// much.
+    Multiply,
+}
+
 /// One sprite to draw in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpriteDraw {
@@ -97,11 +119,14 @@ pub struct SpriteDraw {
     /// of its width mirrors in place left to right, and one with its pivot
     /// at its feet hangs below them when mirrored top to bottom.
     pub flip: Flip,
+    /// How its color meets what is under it.
+    pub blend: SpriteBlend,
 }
 
 impl SpriteDraw {
     /// A sprite of all of `texture`, `size` large, with its feet at
-    /// `position`: untinted, unrotated, y-sorted in layer 0.
+    /// `position`: untinted, unrotated, y-sorted in layer 0, painted over
+    /// with [`SpriteBlend::Alpha`].
     pub fn new(texture: Handle<Texture>, position: Vec2, size: Vec2) -> Self {
         Self {
             texture,
@@ -114,6 +139,7 @@ impl SpriteDraw {
             layer: 0,
             sort: SortMode::YSort,
             flip: Flip::default(),
+            blend: SpriteBlend::Alpha,
         }
     }
 }
@@ -166,12 +192,15 @@ pub struct TextDraw {
     /// under its text needs the same depth, pushed first: one pixel lower,
     /// a y-sorted shadow would be in front.
     pub sort: SortMode,
+    /// How its glyphs' color meets what is under them, in either
+    /// [`GlyphMode`].
+    pub blend: SpriteBlend,
 }
 
 impl TextDraw {
     /// A text in `font` with its block's top-left corner at `position`:
     /// laid out with [`TextLayout::new`], white, its glyphs a mask, y-sorted
-    /// in layer 0.
+    /// in layer 0, painted over with [`SpriteBlend::Alpha`].
     pub fn new(font: Handle<Font>, position: Vec2) -> Self {
         Self {
             font,
@@ -182,6 +211,7 @@ impl TextDraw {
             glyphs: GlyphMode::Mask,
             layer: 0,
             sort: SortMode::YSort,
+            blend: SpriteBlend::Alpha,
         }
     }
 }
@@ -392,5 +422,14 @@ mod tests {
         );
         assert_eq!((text.layer, text.sort), (0, SortMode::YSort));
         assert_eq!(text.layout, TextLayout::new());
+        assert_eq!(text.blend, SpriteBlend::Alpha);
+    }
+
+    #[test]
+    fn a_new_sprite_is_painted_over_with_alpha() {
+        let texture = Handle::new(GenIndex::new(0, std::num::NonZeroU32::MIN));
+        let sprite = SpriteDraw::new(texture, Vec2::ZERO, Vec2::ONE);
+        assert_eq!(sprite.blend, SpriteBlend::Alpha);
+        assert_eq!(SpriteBlend::default(), SpriteBlend::Alpha);
     }
 }

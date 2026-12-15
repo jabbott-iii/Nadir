@@ -12196,3 +12196,91 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   checks make `collision_slide_5k` or `collision_hash_5k` more than 10%
   slower than the code before them (M14.3's), the two built apart and run
   in alternating rounds on one machine.
+
+## ADR-0118 — Sprites, texts and UI quads blend in one of three modes; multiply mixes a texel toward white by its alpha, through a `NADIR_MULTIPLY` branch in the sprite and text shaders
+
+- **Status:** Accepted: the user chose how multiply treats a texel's
+  alpha on 2026-12-15; the rest is M14.5's plan, which the user approved
+  with the roadmap's M14 (ADR-0104).
+- **Date:** 2026-12-15
+- **Context:**
+  - M14.5 builds the space fleet study's G8
+    (`docs/space-fleet-games.md`): additive blending for lasers, glows
+    and explosions, which add light, and multiply blending for shadows,
+    which darken. Until now every sprite, glyph and UI quad was drawn
+    with nadir-gfx's `Alpha`.
+  - nadir-gfx's modes blend in linear light (sRGB targets). `Additive`
+    is `src × a + dst`, and `Multiply` is `src × dst`; both keep the
+    target's alpha. The sprite and text shaders write straight alpha:
+    their color is not multiplied by their alpha.
+  - The study planned one pipeline per mode "from the same shaders", with
+    no new shader source. But `Multiply` does not look at alpha, so a
+    clear texel would multiply what is under it by its color: the clear
+    texels of a cooked atlas, its padding and the trimmed edges, are
+    `(0, 0, 0, 0)`, and would draw black.
+- **Decision** (the user chose mixing toward white on 2026-12-15):
+  - nadir-render gains `SpriteBlend { Alpha, Additive, Multiply }`,
+    `Alpha` by default, and a `blend` field on `SpriteDraw` and
+    `TextDraw`, which the UI's sprites and texts use too. The facade's
+    `Sprite` gains `blend`, which `Sprite::draw` passes on, and which
+    prefabs and the inspector read and write as `"Alpha"`, `"Additive"`
+    or `"Multiply"` (saves do not hold sprites). A text's glyphs take its text's mode, in either glyph
+    program.
+  - The sprite and text programs have three pipelines each, made from one
+    pair of files, blending with nadir-gfx's `Alpha`, `Additive` and
+    `Multiply`. The multiply pipelines are made from the files with
+    `#define NADIR_MULTIPLY` added after their first line, the `#version`
+    line, and both fragment shaders mix their color toward white by its
+    alpha in an `#ifdef NADIR_MULTIPLY` branch:
+    `color.rgb = mix(vec3(1.0), color.rgb, color.a)`. The result is
+    `dst × (1 − a + src × a)`: a clear texel leaves what is under it, and
+    an opaque one multiplies it.
+  - A batch is one texture, one program and one mode. The sort does not
+    look at the mode, so a batch breaks wherever the mode changes, as it
+    does where the texture changes.
+  - `Renderer::reload_program` rebuilds a program's three pipelines from
+    the new sources, and if any of them fails, it destroys those it made
+    and keeps the three it had.
+  - The change to nadir-render's and the facade's public API, which the
+    0.5 series allows with this record: `SpriteDraw` and the facade's
+    `Sprite` are exhaustive structs with public fields, so a struct
+    literal that names every field and no `..` stops compiling.
+    `TextDraw` is `#[non_exhaustive]`, so its new field breaks nothing.
+- **Consequences:**
+  - Good: one pair of files for each program, which the interface check
+    reads once. Alpha draws exactly as it did: the 18 golden scenes
+    before this task are unchanged.
+  - Good: multiply honors every texel's alpha, partly clear ones
+    included, so a shadow sprite cut from an atlas darkens only where its
+    texels are.
+  - Bad: the struct literals above break.
+  - Bad: eight OpenGL programs instead of four (the sprite's three, the
+    text's three, `tile_chunk` and `blit`), so the renderer compiles four
+    more at startup, and a reload of the sprite or text program compiles
+    three. `.claude/rules/shaders.md` keeps the count under 20.
+  - Bad: a driver's log for a multiply pipeline numbers the lines after
+    the first one more than the file does.
+  - Bad: sprites that alternate modes at one layer and depth cost a draw
+    each, so effects belong in a layer of their own.
+  - Bad: `nadir::world_hash` reads the new member, so a world with sprites
+    hashes differently from what the code before this gave.
+  - Follow-up: M10.3 writes the Metal sources, which need the same
+    variant, as a function constant or a second entry point. Particles
+    (M15.2, M15.3) and strips (M15.4) take the same field, as the study
+    says.
+- **Alternatives considered:**
+  - nadir-gfx's `Multiply` weighted by alpha, `dst × src_color +
+    dst × (1 − a)`: this is right only when the shader multiplies its
+    color by its alpha first, so it needs a shader variant all the same,
+    and it changes what nadir-gfx's public mode means.
+  - `Multiply` as nadir-gfx has it, with art asked to be white where it is
+    clear: the cook's clear padding and trimmed edges would still draw
+    black.
+  - A uniform that turns the mix on at run time: the three pipelines are
+    needed anyway, since a pipeline holds its blend state, and each
+    multiply batch would set the uniform too.
+- **Revisit when:** a game needs a fourth mode, such as screen or
+  premultiplied alpha; a profile of a real scene shows breaks between
+  modes taking the draws past the 30-call budget of
+  `docs/00-overview.md`; or M10.3 finds that Metal's two variants cannot
+  share one source.

@@ -30,6 +30,8 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   - a fixed 60 Hz simulation, which rendering interpolates between ticks;
   - an OpenGL 3.3 renderer, with:
     - y-sorted, instanced sprite batches;
+    - blend modes for sprites, texts and the UI: alpha, additive and
+      multiply;
     - tilemaps;
     - animation;
     - a pixel-perfect camera;

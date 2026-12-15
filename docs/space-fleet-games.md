@@ -486,7 +486,9 @@ Every design here keeps Nadir's rules:
   only the Metal pipeline states differ. The sort order stays layer then depth; a batch breaks
   where the mode changes, as it does where the texture changes, so effects belong in a layer of
   their own. Blending happens in linear space (sRGB framebuffers), so additive light sums
-  correctly. Particles (G9), strips (G10), and the UI take the same field.
+  correctly. Particles (G9), strips (G10), and the UI take the same field. As built in M14.5,
+  multiply needed one shader change: ADR-0118 (a multiply texel mixes toward white by its alpha,
+  in a branch that a define turns on in the sprite and text shaders) explains why.
 - **Tests.** A golden scene of each mode over dark and light backgrounds; batch counts when modes
   alternate; the pipeline parity test.
 - **Size.** S.

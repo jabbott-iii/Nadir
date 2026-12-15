@@ -13,10 +13,12 @@
 // limitations under the License.
 
 //! Building pipelines: what a shader that does not compile or link says,
-//! and descriptions that do not match their shaders.
+//! descriptions that do not match their shaders, and how many pipelines a
+//! device holds.
 
 use nadir_gfx::{
-    BlendMode, GfxError, PipelineDesc, ShaderStage, TextureFormat, Topology, UniformBlockDesc,
+    BlendMode, BufferDesc, BufferKind, BufferUsage, GfxError, PipelineDesc, ShaderStage,
+    TextureFormat, Topology, UniformBlockDesc,
 };
 
 use crate::common::{
@@ -101,6 +103,50 @@ fn shaders_that_do_not_link_give_the_linkers_log() {
     assert_eq!(stage, ShaderStage::Link);
     assert!(log.contains("helper_never_defined"), "{log}");
     assert!(message.contains("did not link"), "{message}");
+}
+
+#[test]
+fn the_device_counts_the_pipelines_made_and_not_destroyed() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    assert_eq!(gpu.device.live_pipelines(), 0);
+    let first = color_pipeline(&mut gpu, TextureFormat::Rgba8, BlendMode::Opaque);
+    let second = color_pipeline(&mut gpu, TextureFormat::Rgba8, BlendMode::Alpha);
+    assert_eq!(gpu.device.live_pipelines(), 2);
+
+    // A pipeline that does not build is not counted, whatever stops it.
+    failure(&mut gpu, &desc(BAD_VS, COLOR_FS, &COLOR_BLOCK));
+    failure(&mut gpu, &desc(POSITION_VS, BAD_FS, &[]));
+    failure(&mut gpu, &desc(UNLINKED_VS, COLOR_FS, &COLOR_BLOCK));
+    interface_error(&mut gpu, &desc("void main() {}", COLOR_FS, &COLOR_BLOCK));
+    assert_eq!(gpu.device.live_pipelines(), 2);
+
+    gpu.device.destroy(first);
+    assert_eq!(gpu.device.live_pipelines(), 1);
+    // A second destroy of it destroys nothing more.
+    gpu.device.destroy(first);
+    assert_eq!(gpu.device.live_pipelines(), 1);
+
+    // A lost device still counts what it holds, and destroying it still
+    // takes it off the count.
+    let huge = BufferDesc {
+        label: "huge",
+        kind: BufferKind::Vertex,
+        usage: BufferUsage::Static,
+        size: 1 << 40,
+    };
+    assert_eq!(
+        gpu.device.create_buffer(&huge).map(drop),
+        Err(GfxError::OutOfMemory("a buffer"))
+    );
+    assert_eq!(
+        gpu.device
+            .create_pipeline(&desc(POSITION_VS, COLOR_FS, &COLOR_BLOCK))
+            .map(drop),
+        Err(GfxError::ContextLost)
+    );
+    assert_eq!(gpu.device.live_pipelines(), 1);
+    gpu.device.destroy(second);
+    assert_eq!(gpu.device.live_pipelines(), 0);
 }
 
 fn interface_error(gpu: &mut Gpu, desc: &PipelineDesc<'_>) -> String {

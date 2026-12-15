@@ -22,9 +22,9 @@ use std::time::Instant;
 use nadir_assets::{AssetServer, LoadState};
 use nadir_core::{IRect, IVec2, UVec2, Vec2};
 use nadir_gfx::{
-    BufferDesc, BufferId, BufferKind, BufferUsage, Device, GfxError, PassTarget, PipelineDesc,
-    PipelineId, RenderTargetId, Sampler, ShaderSource, TextureFormat, TextureId, TimerId, Topology,
-    VertexLayout, VertexStep,
+    BlendMode, BufferDesc, BufferId, BufferKind, BufferUsage, Device, GfxError, PassTarget,
+    PipelineDesc, PipelineId, RenderTargetId, Sampler, ShaderSource, TextureFormat, TextureId,
+    TimerId, Topology, VertexLayout, VertexStep,
 };
 
 use crate::batcher::Pipe;
@@ -35,8 +35,8 @@ use crate::timing::{GpuTimes, TimerRing};
 use crate::ui::UiPass;
 use crate::view::{self, Upscale, View};
 use crate::{
-    Camera2D, RenderError, RenderFrame, SPRITE_INSTANCE_FLOATS, SpriteBatcher, Texture, TileLayers,
-    UiScale, UiSpace,
+    Camera2D, RenderError, RenderFrame, SPRITE_INSTANCE_FLOATS, SpriteBatcher, SpriteBlend,
+    Texture, TileLayers, UiScale, UiSpace,
 };
 
 /// How the renderer draws.
@@ -151,27 +151,48 @@ struct ReadyLayer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bound {
     Nothing,
-    Sprites,
-    Text,
+    /// The sprite or text program, in a blend mode.
+    Pipe(Pipe),
     Tiles,
+}
+
+/// The macro the multiply pipelines' sources define: their fragment
+/// shaders mix the color toward white by its alpha (ADR-0118).
+const MULTIPLY_DEFINE: &str = "#define NADIR_MULTIPLY\n";
+
+/// A program's pipelines, one in each [`SpriteBlend`] (alpha, additive,
+/// then multiply), from the same sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Modes([PipelineId; 3]);
+
+impl Modes {
+    /// The pipeline of `blend`.
+    fn get(&self, blend: SpriteBlend) -> PipelineId {
+        let [alpha, additive, multiply] = self.0;
+        match blend {
+            SpriteBlend::Alpha => alpha,
+            SpriteBlend::Additive => additive,
+            SpriteBlend::Multiply => multiply,
+        }
+    }
 }
 
 /// The 2D renderer.
 ///
 /// Each frame, [`Renderer::render`] draws the sprites, texts and tile
 /// layers into a render target of the virtual resolution: the sprites and
-/// the texts' glyphs sorted by layer and depth and batched by texture and
-/// program, each tile layer at its own layer and depth among them, a chunk
-/// at a time. It then scales that image up into the output by the largest
+/// the texts' glyphs sorted by layer and depth and batched by texture,
+/// program and [`SpriteBlend`], each tile layer at its own layer and depth
+/// among them, a chunk at a time. It then scales that image up into the output by the largest
 /// whole factor that fits, with bars in the clear color around it, and
 /// draws the frame's [`UiList`](crate::UiList) on the output, at its
 /// resolution.
 pub struct Renderer {
     virtual_size: UVec2,
-    sprite: PipelineId,
+    sprite: Modes,
     tile_chunk: PipelineId,
     blit: PipelineId,
-    text: PipelineId,
+    text: Modes,
     quad: BufferId,
     blit_quad: BufferId,
     instances: BufferId,
@@ -207,10 +228,10 @@ impl Renderer {
             return Err(RenderError::BadConfig("the virtual resolution is empty"));
         }
 
-        let sprite = pipeline(device, &SPRITE, SPRITE.source())?;
-        let tile_chunk = pipeline(device, &TILE_CHUNK, TILE_CHUNK.source())?;
-        let blit = pipeline(device, &BLIT, BLIT.source())?;
-        let text = pipeline(device, &TEXT, TEXT.source())?;
+        let sprite = pipelines(device, &SPRITE, SPRITE.source())?;
+        let tile_chunk = pipeline(device, &TILE_CHUNK, TILE_CHUNK.blend, TILE_CHUNK.source())?;
+        let blit = pipeline(device, &BLIT, BLIT.blend, BLIT.source())?;
+        let text = pipelines(device, &TEXT, TEXT.source())?;
 
         let quad = device.create_buffer(&BufferDesc {
             label: "unit quad",
@@ -296,7 +317,12 @@ impl Renderer {
     /// Builds `program` again from `source`, for shaders edited while the
     /// game runs: the next [`Renderer::render`] draws with it, and the
     /// program it replaces is destroyed. Call it between frames, or in one
-    /// before `render`.
+    /// before `render`. The sprite and text programs have a pipeline in
+    /// each [`SpriteBlend`], all rebuilt: the multiply one from `source`
+    /// with `#define NADIR_MULTIPLY` added after its first line, the
+    /// `#version` line (ADR-0118), so that a driver's log of that
+    /// pipeline counts the lines after the first one more than the file
+    /// does.
     ///
     /// The sources may change anything but the program's interface, which
     /// the sources it was compiled with declare, its files under
@@ -343,14 +369,28 @@ impl Renderer {
                 label: interface.name.to_string(),
                 reason,
             })?;
-        let rebuilt = pipeline(device, interface, source)?;
-        let slot = match program {
-            Program::Sprite => &mut self.sprite,
-            Program::TileChunk => &mut self.tile_chunk,
-            Program::Blit => &mut self.blit,
-            Program::Text => &mut self.text,
-        };
-        device.destroy(mem::replace(slot, rebuilt));
+        match program {
+            Program::Sprite => {
+                let rebuilt = pipelines(device, interface, source)?;
+                for old in mem::replace(&mut self.sprite, rebuilt).0 {
+                    device.destroy(old);
+                }
+            }
+            Program::Text => {
+                let rebuilt = pipelines(device, interface, source)?;
+                for old in mem::replace(&mut self.text, rebuilt).0 {
+                    device.destroy(old);
+                }
+            }
+            Program::TileChunk => {
+                let rebuilt = pipeline(device, interface, interface.blend, source)?;
+                device.destroy(mem::replace(&mut self.tile_chunk, rebuilt));
+            }
+            Program::Blit => {
+                let rebuilt = pipeline(device, interface, interface.blend, source)?;
+                device.destroy(mem::replace(&mut self.blit, rebuilt));
+            }
+        }
         Ok(())
     }
 
@@ -478,15 +518,11 @@ impl Renderer {
                         // A tile layer between two batches, or in one,
                         // leaves its own program and buffers bound. The
                         // sprite and text programs share the instances.
-                        let (wanted, pipeline) = match pipe {
-                            Pipe::Sprite => (Bound::Sprites, self.sprite),
-                            Pipe::Text => (Bound::Text, self.text),
-                        };
-                        if bound != wanted {
-                            pass.set_pipeline(pipeline)?;
+                        if bound != Bound::Pipe(pipe) {
+                            pass.set_pipeline(self.pipeline_of(pipe))?;
                             pass.set_vertex_buffer(0, self.instances, 0)?;
                             pass.set_vertex_buffer(1, self.quad, 0)?;
-                            bound = wanted;
+                            bound = Bound::Pipe(pipe);
                         }
                         pass.set_texture(0, texture, Sampler::NearestClamp)?;
                         pass.draw(0..4, start..start + count)?;
@@ -535,15 +571,11 @@ impl Renderer {
                 let mut view = None;
                 for batch in &self.ui.batches {
                     let (texture, pipe) = batch.texture;
-                    let (wanted, pipeline) = match pipe {
-                        Pipe::Sprite => (Bound::Sprites, self.sprite),
-                        Pipe::Text => (Bound::Text, self.text),
-                    };
-                    if bound != wanted {
-                        pass.set_pipeline(pipeline)?;
+                    if bound != Bound::Pipe(pipe) {
+                        pass.set_pipeline(self.pipeline_of(pipe))?;
                         pass.set_vertex_buffer(0, self.instances, 0)?;
                         pass.set_vertex_buffer(1, self.quad, 0)?;
-                        bound = wanted;
+                        bound = Bound::Pipe(pipe);
                     }
                     if view != Some(batch.view) {
                         pass.set_scissor(self.ui.scissor(batch.view));
@@ -618,6 +650,15 @@ impl Renderer {
         Ok(())
     }
 
+    /// The pipeline that draws batches of `pipe`: its program's, in its
+    /// blend mode.
+    fn pipeline_of(&self, pipe: Pipe) -> PipelineId {
+        match pipe {
+            Pipe::Sprite(blend) => self.sprite.get(blend),
+            Pipe::Text(blend) => self.text.get(blend),
+        }
+    }
+
     /// Where the virtual image lands in an output of `size`.
     pub fn upscale(&self, size: UVec2) -> Upscale {
         Upscale::new(self.virtual_size, size)
@@ -645,12 +686,61 @@ impl Renderer {
     }
 }
 
-/// Makes the pipeline of the program `interface` from `source`: its
-/// instances, if it has any, in vertex buffer slot 0, and its vertices in
-/// the next.
+/// Makes the pipelines of the program `interface` from `source`, one in
+/// each [`SpriteBlend`]: the multiply one from the sources with
+/// [`MULTIPLY_DEFINE`] after their first line. If one fails, those made
+/// before it are destroyed.
+fn pipelines(
+    device: &mut Device,
+    interface: &Interface,
+    source: ShaderSource<'_>,
+) -> Result<Modes, RenderError> {
+    let alpha = pipeline(device, interface, BlendMode::Alpha, source)?;
+    let additive = match pipeline(device, interface, BlendMode::Additive, source) {
+        Ok(additive) => additive,
+        Err(error) => {
+            device.destroy(alpha);
+            return Err(error);
+        }
+    };
+    let vertex = with_multiply(source.glsl_vs);
+    let fragment = with_multiply(source.glsl_fs);
+    let source = ShaderSource {
+        glsl_vs: &vertex,
+        glsl_fs: &fragment,
+        msl: source.msl,
+    };
+    match pipeline(device, interface, BlendMode::Multiply, source) {
+        Ok(multiply) => Ok(Modes([alpha, additive, multiply])),
+        Err(error) => {
+            device.destroy(alpha);
+            device.destroy(additive);
+            Err(error)
+        }
+    }
+}
+
+/// `source` with [`MULTIPLY_DEFINE`] after its first line, which a GLSL
+/// source's `#version` must be; at its end, if it has no other.
+fn with_multiply(source: &str) -> String {
+    let split = source.find('\n').map_or(source.len(), |end| end + 1);
+    let (first, rest) = source.split_at(split);
+    let newline = if first.ends_with('\n') { "" } else { "\n" };
+    let mut out = String::with_capacity(source.len() + MULTIPLY_DEFINE.len() + 1);
+    out.push_str(first);
+    out.push_str(newline);
+    out.push_str(MULTIPLY_DEFINE);
+    out.push_str(rest);
+    out
+}
+
+/// Makes the pipeline of the program `interface` from `source`, blending
+/// with `blend`: its instances, if it has any, in vertex buffer slot 0, and
+/// its vertices in the next.
 fn pipeline(
     device: &mut Device,
     interface: &Interface,
+    blend: BlendMode,
     source: ShaderSource<'_>,
 ) -> Result<PipelineId, RenderError> {
     let (instance, instance_stride) = packed::<ATTRIBUTES>(interface.instance);
@@ -691,7 +781,7 @@ fn pipeline(
         vertex_layouts,
         uniform_blocks: interface.uniform_blocks,
         textures: interface.textures,
-        blend: interface.blend,
+        blend,
         topology: Topology::TriangleStrip,
         target_format: TextureFormat::Rgba8Srgb,
     })?)
@@ -714,14 +804,35 @@ mod gpu_tests {
     use super::*;
     use crate::gpu_test::device;
 
-    /// The renderer's programs, in the order of `Program::ALL`.
-    fn programs(renderer: &Renderer) -> [PipelineId; 4] {
+    /// How many pipelines a renderer makes: the sprite's and the text's
+    /// three, one in each blend mode, and the tile chunks' and the blit's
+    /// one.
+    const PIPELINES: usize = 8;
+
+    /// The renderer's pipelines, by program in the order of
+    /// `Program::ALL`: the sprite's and the text's one in each blend mode.
+    fn programs(renderer: &Renderer) -> [Vec<PipelineId>; 4] {
         [
-            renderer.sprite,
-            renderer.tile_chunk,
-            renderer.blit,
-            renderer.text,
+            renderer.sprite.0.to_vec(),
+            vec![renderer.tile_chunk],
+            vec![renderer.blit],
+            renderer.text.0.to_vec(),
         ]
+    }
+
+    /// Whether `pipeline` can still be bound on `device`.
+    fn alive(device: &mut Device, target: RenderTargetId, pipeline: PipelineId) -> bool {
+        device.begin_offscreen_frame().expect("a frame");
+        let set = device
+            .begin_pass(target.into(), None)
+            .expect("a pass")
+            .set_pipeline(pipeline);
+        device.end_offscreen_frame().expect("the end of the frame");
+        match set {
+            Ok(()) => true,
+            Err(GfxError::StaleHandle(ResourceKind::Pipeline)) => false,
+            Err(error) => panic!("{error}"),
+        }
     }
 
     #[test]
@@ -738,20 +849,8 @@ mod gpu_tests {
         let target = device
             .create_render_target(size, TextureFormat::Rgba8Srgb)
             .expect("a target");
-        let alive = |device: &mut Device, pipeline: PipelineId| {
-            device.begin_offscreen_frame().expect("a frame");
-            let set = device
-                .begin_pass(target.into(), None)
-                .expect("a pass")
-                .set_pipeline(pipeline);
-            device.end_offscreen_frame().expect("the end of the frame");
-            match set {
-                Ok(()) => true,
-                Err(GfxError::StaleHandle(ResourceKind::Pipeline)) => false,
-                Err(error) => panic!("{error}"),
-            }
-        };
         assert_eq!(Program::ALL.len(), 4);
+        assert_eq!(device.live_pipelines(), PIPELINES);
         for (index, &program) in Program::ALL.iter().enumerate() {
             let before = programs(&renderer);
             let source = program.interface().source();
@@ -761,13 +860,22 @@ mod gpu_tests {
             let after = programs(&renderer);
             for (slot, (old, new)) in before.iter().zip(&after).enumerate() {
                 if slot == index {
-                    assert_ne!(old, new, "{}", program.name());
-                    assert!(!alive(&mut device, *old), "{}: the old one", program.name());
+                    for (old, new) in old.iter().zip(new) {
+                        assert_ne!(old, new, "{}", program.name());
+                        assert!(
+                            !alive(&mut device, target, *old),
+                            "{}: an old one",
+                            program.name()
+                        );
+                    }
                 } else {
                     assert_eq!(old, new, "{}: another program", program.name());
                 }
-                assert!(alive(&mut device, *new));
+                for &new in new {
+                    assert!(alive(&mut device, target, new));
+                }
             }
+            assert_eq!(device.live_pipelines(), PIPELINES, "{}", program.name());
 
             let broken = ShaderSource {
                 glsl_fs: "#version 330 core\nout vec4 out_color;\nvoid main() { oops }",
@@ -778,7 +886,86 @@ mod gpu_tests {
                 Err(RenderError::Gfx(GfxError::Shader { .. }))
             ));
             assert_eq!(programs(&renderer), after, "{}: refused", program.name());
-            assert!(alive(&mut device, after[index]));
+            for &kept in &after[index] {
+                assert!(alive(&mut device, target, kept));
+            }
+            assert_eq!(
+                device.live_pipelines(),
+                PIPELINES,
+                "{}: refused",
+                program.name()
+            );
         }
+    }
+
+    #[test]
+    fn a_reload_whose_multiply_pipeline_fails_keeps_every_pipeline() {
+        let Some(mut device) = device() else { return };
+        let size = UVec2::new(4, 4);
+        let mut renderer = Renderer::new(
+            &mut device,
+            &RenderConfig {
+                virtual_resolution: size,
+            },
+        )
+        .expect("a renderer");
+        let target = device
+            .create_render_target(size, TextureFormat::Rgba8Srgb)
+            .expect("a target");
+        assert_eq!(device.live_pipelines(), PIPELINES);
+        for program in [Program::Sprite, Program::Text] {
+            let before = programs(&renderer);
+            let source = program.interface().source();
+            // Only the multiply pipeline compiles this line.
+            let branch = "#ifdef NADIR_MULTIPLY\n";
+            let fragment = source
+                .glsl_fs
+                .replace(branch, "#ifdef NADIR_MULTIPLY\n    oops\n");
+            assert_ne!(fragment, source.glsl_fs, "{}", program.name());
+            let broken = ShaderSource {
+                glsl_fs: &fragment,
+                ..source
+            };
+            assert!(
+                matches!(
+                    renderer.reload_program(&mut device, program, broken),
+                    Err(RenderError::Gfx(GfxError::Shader { .. }))
+                ),
+                "{}",
+                program.name()
+            );
+            assert_eq!(programs(&renderer), before, "{}", program.name());
+            for pipeline in before.iter().flatten() {
+                assert!(alive(&mut device, target, *pipeline));
+            }
+            // The alpha and additive pipelines that built before the
+            // multiply one failed were destroyed.
+            assert_eq!(device.live_pipelines(), PIPELINES, "{}", program.name());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_multiply_define_goes_after_the_first_line() {
+        let define = "#define NADIR_MULTIPLY\n";
+        assert_eq!(
+            with_multiply("#version 330 core\nvoid main() {}\n"),
+            format!("#version 330 core\n{define}void main() {{}}\n")
+        );
+        // After a line that ends in CR LF too, and at the end of a source
+        // of one line, or none.
+        assert_eq!(
+            with_multiply("#version 330 core\r\nvoid main() {}"),
+            format!("#version 330 core\r\n{define}void main() {{}}")
+        );
+        assert_eq!(
+            with_multiply("#version 330 core"),
+            format!("#version 330 core\n{define}")
+        );
+        assert_eq!(with_multiply(""), format!("\n{define}"));
     }
 }

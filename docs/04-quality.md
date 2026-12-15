@@ -108,6 +108,10 @@ pub fn check_sized<T: std::fmt::Debug>(
       label, a text clipped through a glyph, and a sprite cut at the
       image's corner; at a free scale of 3, pushed later, a panel over a
       pixel-UI sprite and over the bars, with its label
+    - `blend_modes` (M14.5, ADR-0118): a row for each blend mode, alpha,
+      additive and multiply, over a dark half and a light half, each with
+      a world sprite, a yellow text and a UI sprite; the sprites' texels
+      are clear black, clear white, and opaque orange and blue
 
     Each sprite is drawn at a whole number of pixels per texel, with its
     corner on a whole pixel, so that every GPU draws it alike.

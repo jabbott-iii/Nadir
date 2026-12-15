@@ -233,9 +233,9 @@ impl<K: Copy> TextPass<K> {
             // A page that failed shows its placeholder, which the mask
             // would make a solid block of the text's color.
             let pipe = if placeholder || draw.glyphs == GlyphMode::Rgba {
-                Pipe::Sprite
+                Pipe::Sprite(draw.blend)
             } else {
-                Pipe::Text
+                Pipe::Text(draw.blend)
             };
             quads.push(GlyphQuad {
                 sprite: SpriteDraw {
@@ -249,6 +249,7 @@ impl<K: Copy> TextPass<K> {
                     layer: draw.layer,
                     sort: SortMode::Fixed(depth),
                     flip: Flip::default(),
+                    blend: draw.blend,
                 },
                 text: index,
                 texture: (texture, pipe),
@@ -323,7 +324,11 @@ mod tests {
     use nadir_core::{Color, Rect, log};
 
     use super::*;
+    use crate::SpriteBlend::{self, Additive, Alpha, Multiply};
     use crate::font::tests::{FONT, decoded, kbj};
+
+    /// The program of a mask's glyphs, painted over.
+    const MASK: Pipe = Pipe::Text(Alpha);
 
     fn handle<T>(index: u32) -> Handle<T> {
         Handle::new(GenIndex::new(index, NonZeroU32::MIN))
@@ -451,11 +456,11 @@ mod tests {
             quads,
             [
                 // A: offset (0, 1), trimmed 1 from the left.
-                (Vec2::new(101.0, 51.0), Vec2::new(2.0, 4.0), (0, Pipe::Text)),
+                (Vec2::new(101.0, 51.0), Vec2::new(2.0, 4.0), (0, MASK)),
                 // i: the pen at 4, offset (1, 1), trimmed 1.
-                (Vec2::new(106.0, 51.0), Vec2::new(1.0, 4.0), (0, Pipe::Text)),
+                (Vec2::new(106.0, 51.0), Vec2::new(1.0, 4.0), (0, MASK)),
                 // B is missing: the fallback, on page 1, offset (0, 0).
-                (Vec2::new(107.0, 50.0), Vec2::new(3.0, 5.0), (1, Pipe::Text)),
+                (Vec2::new(107.0, 50.0), Vec2::new(3.0, 5.0), (1, MASK)),
             ]
         );
         let a = pass.quads[0].sprite;
@@ -534,7 +539,39 @@ mod tests {
         let colors: Vec<Color> = pass.quads.iter().map(|quad| quad.sprite.color).collect();
         let half = Color::rgba(255, 255, 255, 128);
         assert_eq!(colors, [half, Color::rgba(0, 0, 255, 128), half]);
-        assert_eq!(pass.quads[2].texture, (0, Pipe::Sprite));
+        assert_eq!(pass.quads[2].texture, (0, Pipe::Sprite(Alpha)));
+    }
+
+    #[test]
+    fn the_text_s_blend_mode_reaches_its_glyphs_in_either_program() {
+        let mut shelf = Shelf::at("atlas/fonts/blend.font.kbj");
+        // The fallback's page shows its placeholder.
+        shelf.pages[1] = Found::Ready(true);
+        let mut texts = TextList::new();
+        let mut draw = TextDraw::new(handle(1), Vec2::ZERO);
+        draw.blend = Additive;
+        texts.push(draw, "A");
+        draw.glyphs = GlyphMode::Rgba;
+        draw.blend = Multiply;
+        texts.push(draw, "A");
+        // B is missing: the fallback, a mask on a page that failed.
+        draw.glyphs = GlyphMode::Mask;
+        texts.push(draw, "B");
+        let mut pass = TextPass::new();
+        pass.build(&texts, &shelf);
+        let found: Vec<((u32, Pipe), SpriteBlend)> = pass
+            .quads
+            .iter()
+            .map(|quad| (quad.texture, quad.sprite.blend))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ((0, Pipe::Text(Additive)), Additive),
+                ((0, Pipe::Sprite(Multiply)), Multiply),
+                ((1, Pipe::Sprite(Multiply)), Multiply),
+            ]
+        );
     }
 
     #[test]
@@ -617,9 +654,9 @@ mod tests {
         // A placeholder draws with the sprite program, a mask or not.
         shelf.pages[1] = Found::Ready(true);
         pass.build(&text(Vec2::ZERO, "AB"), &shelf);
-        assert_eq!(pass.quads[1].texture, (1, Pipe::Sprite));
+        assert_eq!(pass.quads[1].texture, (1, Pipe::Sprite(Alpha)));
         assert!(pass.quads[1].placeholder);
-        assert_eq!(pass.quads[0].texture, (0, Pipe::Text));
+        assert_eq!(pass.quads[0].texture, (0, Pipe::Text(Alpha)));
     }
 
     #[test]

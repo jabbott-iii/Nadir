@@ -23,6 +23,9 @@ Built:
 - sprites, sorted by layer and then by the y of their pivot (their feet,
   by default) or a fixed depth, and drawn in instanced batches by texture;
 - mirrored and rotated sprites, tinted in linear light;
+- blend modes for sprites, texts and the UI: painted over (alpha), light
+  added (additive) for glows, or darkened (multiply) for shadows, which a
+  texel's alpha weighs;
 - tile layers of square cells, drawn in chunks of 32 × 32 cells, only those
   in view, with animated and mirrored tiles, among the sprites at a layer
   and depth of their own;

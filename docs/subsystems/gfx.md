@@ -56,6 +56,7 @@ impl Device {
     pub fn create_render_target(&mut self, size: UVec2, format: TextureFormat) -> Result<RenderTargetId, GfxError>;
     pub fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GfxError>;
     pub fn destroy(&mut self, res: impl Into<ResourceId>);
+    pub fn live_pipelines(&self) -> usize;               // made and not destroyed; reads no GPU state (tests)
 
     pub fn begin_frame(&mut self, surface: GpuSurface<'_>) -> Result<(), GfxError>;   // the drawable size; Metal: acquire drawable
     pub fn begin_pass(&mut self, target: PassTarget, clear: Option<LinearColor>) -> Result<Pass<'_>, GfxError>;
@@ -325,6 +326,11 @@ pub struct ShaderSource<'a> {
   `blit` program.
 - **Parity test** for shader interfaces (pure Rust; runs everywhere).
 - **Stale-handle test:** destroy, then use → error, not crash.
+- **Pipeline count:** `Device::live_pipelines` counts the pipelines made
+  and not destroyed, not one that failed to compile, link or match its
+  description, and counts on after the device is lost. Render's reload
+  tests use it to check that a reload destroys every pipeline it
+  replaces, and those it made before a later one failed (M14.5).
 - **GL tests (M2.3):** behind the `headless-test` feature, on an offscreen
   context: the draw checks, readback, orientation, samplers, sRGB,
   blending, instancing, uniforms, the state cache and shader errors. The

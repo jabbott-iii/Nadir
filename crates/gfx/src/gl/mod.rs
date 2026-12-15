@@ -407,6 +407,11 @@ impl GlDevice {
         &self.caps
     }
 
+    /// How many pipelines are made and not destroyed.
+    pub(crate) fn live_pipelines(&self) -> usize {
+        self.pipelines.len()
+    }
+
     /// How the device's calls are checked and counted.
     #[cfg(all(test, feature = "headless-test"))]
     pub(crate) fn status(&self) -> &Status {

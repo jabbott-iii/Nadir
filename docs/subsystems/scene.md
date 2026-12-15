@@ -146,7 +146,9 @@ pub trait FromValue: Reflect + Sized {
     - `Sprite` as its fields, `{"texture": "atlas/sprites_0.qoi", "uv":
       {...}, "size": [w, h], "pivot": [x, y], "rotation": 0.0, "color":
       "#ffffff", "layer": 0, "sort": "YSort", "flip": {"x": false, "y":
-      false}}`, `sort` also `{"Fixed": n}`; read, it may name a frame of a
+      false}, "blend": "Alpha"}`, `sort` also `{"Fixed": n}`, `blend`
+      also `"Additive"` or `"Multiply"` (M14.5, ADR-0118: blend modes per
+      sprite); read, it may name a frame of a
       cooked atlas instead, `{"atlas": "atlas/sprites.kbj", "sprite":
       "sprites/hero", "frame": 0}`, which gives its texture, uv, size and
       pivot (`Sprite::from_atlas`), the fields beside it applying over

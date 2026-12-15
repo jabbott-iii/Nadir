@@ -523,7 +523,13 @@ impl<K: Copy + Eq> UiPass<K> {
                 continue;
             };
             let key = (sprite.layer, depth(sprite.sort), place, 0);
-            self.push(key, (texture, Pipe::Sprite), item.view, false, instance);
+            self.push(
+                key,
+                (texture, Pipe::Sprite(sprite.blend)),
+                item.view,
+                false,
+                instance,
+            );
         }
         for glyph in glyphs {
             let Some(&place) = list.text_items.get(glyph.text as usize) else {
@@ -675,6 +681,7 @@ mod tests {
 
     use super::*;
     use crate::Flip;
+    use crate::SpriteBlend::{Additive, Alpha, Multiply};
 
     fn handle<T>(index: u32) -> Handle<T> {
         Handle::new(GenIndex::new(index, NonZeroU32::MIN))
@@ -952,7 +959,7 @@ mod tests {
         GlyphQuad {
             sprite: rect(page, x, y, 3.0, 5.0),
             text,
-            texture: (page, Pipe::Text),
+            texture: (page, Pipe::Text(Alpha)),
             placeholder: false,
         }
     }
@@ -999,11 +1006,11 @@ mod tests {
         assert_eq!(
             batches(&pass),
             [
-                (2, Pipe::Sprite, 0, 0, 1),
-                (5, Pipe::Text, 0, 1, 1),
-                (2, Pipe::Sprite, 0, 2, 1),
-                (5, Pipe::Text, 0, 3, 1),
-                (3, Pipe::Sprite, 0, 4, 1),
+                (2, Pipe::Sprite(Alpha), 0, 0, 1),
+                (5, Pipe::Text(Alpha), 0, 1, 1),
+                (2, Pipe::Sprite(Alpha), 0, 2, 1),
+                (5, Pipe::Text(Alpha), 0, 3, 1),
+                (3, Pipe::Sprite(Alpha), 0, 4, 1),
             ]
         );
         assert_eq!((pass.sprites, pass.glyphs, pass.skipped), (3, 2, 0));
@@ -1069,10 +1076,10 @@ mod tests {
         assert_eq!(
             batches(&pass),
             [
-                (5, Pipe::Text, 0, 0, 1),
-                (6, Pipe::Text, 0, 1, 2),
-                (2, Pipe::Sprite, 0, 3, 1),
-                (5, Pipe::Text, 0, 4, 1),
+                (5, Pipe::Text(Alpha), 0, 0, 1),
+                (6, Pipe::Text(Alpha), 0, 1, 2),
+                (2, Pipe::Sprite(Alpha), 0, 3, 1),
+                (5, Pipe::Text(Alpha), 0, 4, 1),
             ]
         );
         let xs: Vec<f32> = quads(&pass)[1..3].iter().map(|(p, _)| p.x).collect();
@@ -1090,7 +1097,44 @@ mod tests {
         ];
         assert_eq!(
             batches(&build(&list, &glyphs)),
-            [(3, Pipe::Text, 0, 0, 2), (far, Pipe::Text, 0, 2, 1)]
+            [
+                (3, Pipe::Text(Alpha), 0, 0, 2),
+                (far, Pipe::Text(Alpha), 0, 2, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_batch_is_one_blend_mode_and_the_mode_changes_no_order() {
+        // A panel, a glow over it, then its label: drawn in the order
+        // pushed, a batch for each mode, the glyphs' modes their text's.
+        let mut list = UiList::new();
+        list.sprite(rect(1, 0.0, 0.0, 20.0, 10.0));
+        list.sprite(SpriteDraw {
+            blend: Additive,
+            ..rect(1, 2.0, 2.0, 4.0, 4.0)
+        });
+        list.sprite(SpriteDraw {
+            blend: Additive,
+            ..rect(1, 8.0, 2.0, 4.0, 4.0)
+        });
+        let mut label = TextDraw::new(handle(9), Vec2::new(1.0, 1.0));
+        label.blend = Multiply;
+        list.text(label, "a");
+        list.sprite(rect(1, 14.0, 2.0, 4.0, 4.0));
+        let shadow = GlyphQuad {
+            texture: (5, Pipe::Text(Multiply)),
+            ..glyph(0, 5, 1.0, 1.0)
+        };
+        let pass = build(&list, &[shadow]);
+        assert_eq!(
+            batches(&pass),
+            [
+                (1, Pipe::Sprite(Alpha), 0, 0, 1),
+                (1, Pipe::Sprite(Additive), 0, 1, 2),
+                (5, Pipe::Text(Multiply), 0, 3, 1),
+                (1, Pipe::Sprite(Alpha), 0, 4, 1),
+            ]
         );
     }
 
@@ -1104,7 +1148,10 @@ mod tests {
         let pass = build(&list, &[]);
         assert_eq!(
             batches(&pass),
-            [(1, Pipe::Sprite, 0, 0, 2), (1, Pipe::Sprite, 1, 2, 1)]
+            [
+                (1, Pipe::Sprite(Alpha), 0, 0, 2),
+                (1, Pipe::Sprite(Alpha), 1, 2, 1)
+            ]
         );
         assert_eq!(pass.scissor(0), Some(irect(11, 9, 139, 81)));
         assert_eq!(pass.scissor(1), Some(irect(11, 9, 111, 81)));
@@ -1175,7 +1222,7 @@ mod tests {
         });
         assert_eq!((pass.sprites, pass.skipped), (1, 1));
         assert_eq!(pass.packed[6..10], [0.0, 0.0, 1.0, 1.0]);
-        assert_eq!(pass.batches[0].texture, (2, Pipe::Sprite));
+        assert_eq!(pass.batches[0].texture, (2, Pipe::Sprite(Alpha)));
     }
 
     /// Packs `sprite` in `space`, unclipped.

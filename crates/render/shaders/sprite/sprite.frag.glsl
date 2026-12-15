@@ -13,8 +13,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Straight alpha, for BlendMode::Alpha: the texel times the tint, which
-// arrives linear (ADR-0013).
+// Straight alpha, for BlendMode::Alpha and BlendMode::Additive: the texel
+// times the tint, which arrives linear (ADR-0013). The renderer builds the
+// multiply pipeline from this source with NADIR_MULTIPLY defined, for
+// BlendMode::Multiply, which multiplies what is there by the color and
+// ignores its alpha: the color is mixed toward white by its alpha first, so
+// that a transparent texel leaves what is there as it is (ADR-0118).
 uniform sampler2D sprite_texture;
 
 in vec2 v_uv;
@@ -22,5 +26,9 @@ in vec4 v_color;
 out vec4 out_color;
 
 void main() {
-    out_color = texture(sprite_texture, v_uv) * v_color;
+    vec4 color = texture(sprite_texture, v_uv) * v_color;
+#ifdef NADIR_MULTIPLY
+    color.rgb = mix(vec3(1.0), color.rgb, color.a);
+#endif
+    out_color = color;
 }
