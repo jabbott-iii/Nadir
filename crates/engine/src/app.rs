@@ -800,6 +800,7 @@ impl App {
         registry.register_saved_component::<Facing>();
         registry.register_component::<Sprite>();
         registry.register_component::<Collider>();
+        registry.register_component::<crate::Hull>();
         registry.register_component::<Animator>();
         registry.register_saved_component::<Parent>();
         registry.register_saved_resource::<crate::SavedLevel>();
@@ -808,6 +809,7 @@ impl App {
         world.register::<PrevTransform>();
         world.register::<Sprite>();
         world.register::<Collider>();
+        world.register::<crate::Hull>();
         world.register::<Parent>();
         world.register::<Animator>();
         world.register::<AudioListener>();
@@ -2279,7 +2281,7 @@ mod tests {
     }
 
     #[test]
-    fn the_engines_components_are_registered_and_nine_are_reflected() {
+    fn the_engines_components_are_registered_and_ten_are_reflected() {
         let app = app();
         let world = app.world();
         assert!(world.is_registered::<Transform>());
@@ -2287,6 +2289,7 @@ mod tests {
         assert!(world.is_registered::<Velocity>());
         assert!(world.is_registered::<Sprite>());
         assert!(world.is_registered::<Collider>());
+        assert!(world.is_registered::<crate::Hull>());
         assert!(world.is_registered::<Player>());
         assert!(world.is_registered::<Parent>());
         assert!(world.is_registered::<SaveId>());
@@ -2307,6 +2310,7 @@ mod tests {
                 "Facing",
                 "Sprite",
                 "Collider",
+                "Hull",
                 "Animator",
                 "Parent"
             ]

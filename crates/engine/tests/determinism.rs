@@ -214,6 +214,7 @@ fn each_type() -> Vec<TypeRegistry> {
         alone::<Facing>(),
         alone::<Sprite>(),
         alone::<Collider>(),
+        alone::<Hull>(),
         alone::<Animator>(),
         alone::<Parent>(),
         alone::<Score>(),

@@ -38,9 +38,10 @@ nadir_scene::reflect_struct! {
         /// How far the entity is turned, in radians, clockwise on screen
         /// from +X. Its [`Sprite`] is drawn turned by it, and a [`Parent`]'s
         /// children turn with it. Any value works: frames turn the short
-        /// way between ticks, across ±π too. Colliders do not turn: a box
+        /// way between ticks, across ±π too. A polygon in its [`Collider`]
+        /// or [`Hull`] turns with it, about the collider's center; a box
         /// stays aligned with the axes, and a collider's offset is not
-        /// turned.
+        /// turned (ADR-0106, ADR-0117).
         pub rotation: f32,
     }
 }
@@ -185,7 +186,14 @@ impl Sprite {
 
 /// What an entity collides with: a [`nadir_collision::Collider`], offset
 /// from its [`Transform`]. The engine builds the
-/// [`Collisions`](crate::Collisions) world from these each tick.
+/// [`Collisions`](crate::Collisions) world from these each tick, and from
+/// the parts of each [`Hull`]. It is the collider that moves its entity:
+/// an entity with a [`Velocity`] slides along what it meets.
+///
+/// A polygon turns with its entity's [`Transform::rotation`], about the
+/// collider's center, its entity's position plus its offset; the offset
+/// does not turn, and a box stays aligned with the axes (ADR-0106,
+/// ADR-0115).
 ///
 /// A child's solid collider ([`Parent`]) is in its own parent's way when
 /// the child's layer is in the parent's mask, as `Collider::solid` makes
@@ -215,6 +223,59 @@ impl Collider {
 impl From<nadir_collision::Collider> for Collider {
     fn from(collider: nadir_collision::Collider) -> Self {
         Self(collider)
+    }
+}
+
+/// More colliders on an entity: the parts of an outline that no one
+/// convex polygon fits, such as a ship's hull, each a [`Collider`] of its
+/// own (ADR-0117). The engine puts them in the
+/// [`Collisions`](crate::Collisions) world each tick, after the entity's
+/// own `Collider`, all with the entity's id.
+///
+/// - The parts are numbered from 1, in order: a hit on one names its
+///   entity, [`Collisions::entity`](crate::Collisions::entity), and its
+///   part, [`Collisions::part`](crate::Collisions::part), which is
+///   `parts()[part - 1]`. Part 0 is the entity's `Collider`.
+/// - They follow their entity and never move it: its `Collider` moves it,
+///   or it moves freely without one. They never stop its moves, never set
+///   off its own triggers, and a cast or a search that ignores the entity
+///   ignores them all.
+/// - Each turns with its entity's [`Transform::rotation`] about its own
+///   center, the entity's position plus its offset, and the offset does
+///   not turn. Give the parts of one outline their points from the
+///   entity's position, with no offset, so that they turn together.
+///
+/// It is reflected by hand, as `{"parts": [<collider>, ...]}` with each
+/// part as a `Collider` is written (`crate::reflected`), and not saved,
+/// as a `Collider` is not.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hull {
+    parts: Vec<Collider>,
+}
+
+impl Hull {
+    /// The most parts a hull holds.
+    pub const MAX_PARTS: usize = 32;
+
+    /// A hull of `parts`, in order: the first is part 1.
+    ///
+    /// # Panics
+    ///
+    /// If there are more than [`Hull::MAX_PARTS`] parts.
+    pub fn new(parts: impl IntoIterator<Item = Collider>) -> Self {
+        let parts: Vec<Collider> = parts.into_iter().collect();
+        assert!(
+            parts.len() <= Self::MAX_PARTS,
+            "a hull holds at most {} parts, not {}",
+            Self::MAX_PARTS,
+            parts.len()
+        );
+        Self { parts }
+    }
+
+    /// The parts, in order: part `n` is `parts()[n - 1]`.
+    pub fn parts(&self) -> &[Collider] {
+        &self.parts
     }
 }
 
@@ -391,6 +452,7 @@ impl Component for PrevTransform {}
 impl Component for Velocity {}
 impl Component for Sprite {}
 impl Component for Collider {}
+impl Component for Hull {}
 impl Component for Player {}
 impl Component for Facing {}
 impl Component for Parent {}

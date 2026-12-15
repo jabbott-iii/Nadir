@@ -893,3 +893,131 @@ fn a_steady_tick_of_turning_polygons_keeps_every_buffer() {
     let others = [out[0].capacity(), out[1].capacity(), contacts.capacity()];
     assert_eq!(capacities(&world, &triggers, others), warm);
 }
+
+/// A hull of two triangles with id 5, which a box with id 5 moves through
+/// and past, and a wall with id 6 beyond them: colliders with one id are
+/// one body (ADR-0117).
+fn hull_and_wall() -> CollisionWorld {
+    let mut world = CollisionWorld::new();
+    let mover = Collider::solid(Shape::Aabb { half: Vec2::ONE });
+    world.rebuild([
+        (5, Vec2::ZERO, mover),
+        (5, Vec2::new(10.0, 0.0), Collider::solid(triangle())),
+        (5, Vec2::new(20.0, 0.0), Collider::solid(triangle())),
+        (
+            6,
+            Vec2::new(40.0, 0.0),
+            Collider::solid(Shape::Aabb { half: Vec2::ONE }),
+        ),
+    ]);
+    world
+}
+
+#[test]
+fn a_move_passes_through_colliders_with_its_own_id_and_stops_at_others() {
+    let world = hull_and_wall();
+    let wall = Contact {
+        obstacle: Obstacle::Collider(3),
+        normal: Vec2::new(-1.0, 0.0),
+    };
+    // The gather, and the query on each sweep that more than 32 solids
+    // near a move fall back to.
+    for shortcuts in [BOTH, NEITHER] {
+        let mut contacts = Vec::new();
+        let end = move_with(
+            &world,
+            0,
+            Vec2::ZERO,
+            Vec2::new(60.0, 0.0),
+            &mut contacts,
+            shortcuts,
+        );
+        assert_eq!(end, Vec2::new(38.0, 0.0), "{shortcuts:?}");
+        assert_eq!(contacts, [wall], "{shortcuts:?}");
+    }
+    // The same parts with another id stop it at the first triangle's left
+    // side, which crosses y = 1 at x = 7.5.
+    let mut world = CollisionWorld::new();
+    let mover = Collider::solid(Shape::Aabb { half: Vec2::ONE });
+    world.rebuild([
+        (5, Vec2::ZERO, mover),
+        (7, Vec2::new(10.0, 0.0), Collider::solid(triangle())),
+    ]);
+    let mut contacts = Vec::new();
+    let end = move_and_slide(&world, 0, Vec2::ZERO, Vec2::new(60.0, 0.0), &mut contacts);
+    assert_eq!(end, Vec2::new(6.5, 0.0));
+}
+
+#[test]
+fn a_cast_that_ignores_a_collider_skips_every_collider_with_its_id() {
+    let world = hull_and_wall();
+    let first_hit = |ignore: Option<u32>| {
+        let segment = world.segment(
+            Vec2::new(-10.0, 0.0),
+            Vec2::new(60.0, 0.0),
+            LayerMask::ALL,
+            ignore,
+        );
+        let circle = world.sweep_circle(
+            Vec2::new(-10.0, 0.0),
+            0.5,
+            Vec2::new(70.0, 0.0),
+            LayerMask::ALL,
+            ignore,
+        );
+        let boxed = world.sweep_aabb(
+            Vec2::new(-10.0, 0.0),
+            Vec2::splat(0.5),
+            Vec2::new(70.0, 0.0),
+            LayerMask::ALL,
+            ignore,
+        );
+        [segment, circle, boxed].map(|hit| hit.map(|hit| hit.obstacle))
+    };
+    // Any of the body's colliders, ignored, skips all three.
+    for ignore in 0..3 {
+        assert_eq!(first_hit(Some(ignore)), [Some(Obstacle::Collider(3)); 3]);
+    }
+    // The wall ignored, or none, or an index the world has not got: the
+    // mover is first in the way.
+    for ignore in [Some(3), None, Some(4), Some(u32::MAX)] {
+        assert_eq!(
+            first_hit(ignore),
+            [Some(Obstacle::Collider(0)); 3],
+            "{ignore:?}"
+        );
+    }
+}
+
+#[test]
+fn nearest_skips_every_collider_with_the_ignored_one_s_id() {
+    let world = hull_and_wall();
+    let at = Vec2::new(-10.0, 0.0);
+    for ignore in 0..3 {
+        assert_eq!(
+            world.nearest(at, 100.0, LayerMask::ALL, Some(ignore)),
+            Some(3)
+        );
+    }
+    for ignore in [Some(3), None, Some(4)] {
+        assert_eq!(world.nearest(at, 100.0, LayerMask::ALL, ignore), Some(0));
+    }
+}
+
+#[test]
+fn overlap_queries_give_each_collider_of_a_body() {
+    let world = hull_and_wall();
+    let mut out = Vec::new();
+    world.aabb(
+        Rect::new(Vec2::new(-5.0, -5.0), Vec2::new(25.0, 5.0)),
+        LayerMask::ALL,
+        &mut out,
+    );
+    out.sort_unstable();
+    assert_eq!(out, [0, 1, 2]);
+    world.circle(Vec2::new(15.0, 0.0), 6.0, LayerMask::ALL, &mut out);
+    out.sort_unstable();
+    assert_eq!(out, [1, 2]);
+    world.point(Vec2::new(20.0, 2.0), LayerMask::ALL, &mut out);
+    assert_eq!(out, [2]);
+}

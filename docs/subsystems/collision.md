@@ -53,6 +53,13 @@ pub struct Collider {
   `rebuild` gives every collider rotation 0.
   - Each collider has an index, its place in the list, and an id from the
     caller that lasts across rebuilds.
+  - Colliders given one id are one body, such as an entity's `Collider`
+    and the parts of its `Hull` (ADR-0117): a move skips every collider
+    with the mover's id; the `ignore` of `segment`, the sweeps and
+    `nearest` skips every collider with the ignored one's id, and an index
+    the world has not got skips nothing; and a trigger never detects a
+    collider with its own id. The overlap queries give each collider of a
+    body that overlaps.
   - Beside each `Collider`, which a polygon's 16 points make 156 bytes
     long, the world keeps a record of 32 bytes: the layer, the mask, the
     kind, the offset, and the shape, a polygon by where its turned points
@@ -161,24 +168,53 @@ pub fn move_and_slide(
 - Because pairs are by id, a pair that keeps overlapping is not reported
   again when the rebuild order changes. A collider that leaves the world
   ends its pairs.
+- A trigger never detects a collider with its own id, and two colliders
+  of one id in a trigger are one pair (ADR-0117): an entity's hull is
+  never in its own trigger, and its parts enter and leave as one.
 
 ## The facade's glue
 
 The facade's systems drive the world each tick (ADR-0022):
 
-- `nadir::movement` (first in `Movement`) rebuilds the world from every
-  entity with a `Collider` and a `Transform`, with the entity's generation
-  and index as the collider's id. It then moves each of them that has a
-  `Velocity` with `move_and_slide`, in the collider storage's order, and
-  calls `set_position` after each move.
+- `nadir::movement` (first in `Movement`) rebuilds the world, with
+  `rebuild_turned`, from every entity with a `Transform` and a `Collider`,
+  a `Hull` or both, with the entity's generation and index as the id of
+  each of its colliders (ADR-0117):
+  - in the `Collider` storage's order, each entity's `Collider`, then its
+    `Hull`'s parts; then the entities with a `Hull` and no `Collider`, in
+    the `Hull` storage's order. An entity's colliders have neighboring
+    indices.
+  - each turned by its entity's `Transform::rotation`, which turns a
+    polygon about its center, the entity's position plus its offset; the
+    offset does not turn, and a box stays aligned with the axes (ADR-0106,
+    ADR-0115).
+
+  It then moves each entity that has a `Velocity` and a `Collider` with
+  `move_and_slide`, in the collider storage's order, and calls
+  `set_position` after each move for the `Collider` and the entity's
+  parts, so the movers after it meet its hull where it went. A `Hull`'s
+  parts never move their entity: one with a `Velocity` and no `Collider`
+  moves freely, and its parts go with it.
 - `nadir::triggers` (in `PostMovement`) first moves every collider to its
   entity's `Transform`, so that moves made after the engine's, by a game or
   by `nadir::parent_offsets`, reach the triggers. Then it sends the pairs
   that began and ended as `TriggerEnter` and `TriggerExit`, naming
   entities. An exit can name an entity despawned since.
 - The `Collisions` resource gives the world to systems for queries, with
-  `entity(index)` and `index(entity)`. Until the next tick's movement, its
-  colliders are the last tick's: check that an entity it gives is alive.
+  `entity(index)`, `part(index)` and `index(entity)`. Until the next
+  tick's movement, its colliders are the last tick's: check that an
+  entity it gives is alive.
+  - `part(index)` is 0 for an entity's `Collider` and `n` for the `n`th
+    part of its `Hull`, `Hull::parts()[n - 1]`, so a hit names its entity
+    and its part (ADR-0117).
+  - `index(entity)` is the index of the entity's first collider, its
+    `Collider`'s or else its `Hull`'s first part's. A cast or `nearest`
+    that ignores it ignores every collider of the entity.
+  - A hit's `point` is in world pixels; `(point - position).rotate(-rotation)`,
+    with the entity's `Transform`, gives it in the entity's own frame,
+    where a part with no offset has its points.
+- Trigger events name entities, not parts: the parts of a hull in a
+  trigger are one pair.
 - `nadir::navigation` (in `PostMovement`, after `nadir::triggers`) forgets
   the paths of entities despawned, then searches the requests of the
   `Navigation` resource across its own grid, if the game gave it one, or
@@ -190,19 +226,25 @@ The facade's systems drive the world each tick (ADR-0022):
 - A child's solid collider is in its parent's way when the child's layer is
   in the parent's mask, since the parent moves while the child is still
   where the last tick left it.
-- Colliders do not turn with their entity (M14.1, ADR-0106): the glue
-  reads a `Transform`'s position alone. A box stays aligned with the axes,
-  a circle needs no turning, and a collider's `offset` is not turned by
-  the entity's rotation. A child of a turned parent is still placed where
-  its turned offset puts it, so its collider goes there. The glue calls
-  `rebuild`, so a polygon does not turn with its entity either until
-  M14.4 has it call `rebuild_turned` with the entity's rotation
-  (ADR-0115).
+- A box does not turn with its entity, and a circle needs no turning
+  (M14.1, ADR-0106); a polygon turns with it (M14.4, ADR-0117). A
+  collider's `offset` is not turned by the entity's rotation, so the
+  parts of one outline give their points from the entity's position, with
+  no offset, to turn together. A child of a turned parent is still placed
+  where its turned offset puts it, so its collider goes there. Colliders
+  keep the turn of the rebuild until the next: `nadir::triggers` moves
+  them, but does not turn them again.
 - Prefabs and saves read and write a polygon as `{"Polygon": {"points":
   [[x, y], ...]}}`, its points clockwise on screen. Reading refuses an
   array of more than 16 points before reading them, and points that
-  `ConvexPolygon::new` refuses, naming what is wrong. F4's collider
-  overlay draws a polygon's outline, not turned until M14.4.
+  `ConvexPolygon::new` refuses, naming what is wrong.
+- Prefabs and levels give a `Hull` as `{"parts": [<collider>, ...]}`, each
+  part as a `Collider` is written, at most 32 (`Hull::MAX_PARTS`): a
+  longer array is refused before its parts are read, and a part's mistake
+  is named by its index, `parts[1].shape`. A save leaves a `Hull` out, as
+  it does a `Collider`; `Hull::new` panics on more than 32 parts.
+- F4's collider overlay draws each `Collider` and each `Hull` part, a
+  polygon's outline turned by its entity's rotation as the frame draws it.
 
 ## Queries
 
@@ -320,11 +362,10 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
 
 ## Polygons
 
-Built in M14.2 and M14.3 as described here: the shape, its checks, its
-rotation and the overlap queries (ADR-0115), and casts and moves against
-polygons (ADR-0116). Outlines of several parts (M14.4) are planned. The
-reasoning
-is in `docs/space-fleet-games.md`, G2. Boxes and circles stay as they
+Built in M14.2, M14.3 and M14.4 as described here: the shape, its checks,
+its rotation and the overlap queries (ADR-0115), casts and moves against
+polygons (ADR-0116), and outlines of several parts on one entity, turned
+with it (ADR-0117). The reasoning is in `docs/space-fleet-games.md`, G2. Boxes and circles stay as they
 are, and boxes stay axis-aligned when their entity turns (M14.1, "The
 facade's glue"): movement keeps using them, and polygons are for exact
 hits, as a hull's outline with a circle round it for the first, cheap
@@ -461,11 +502,16 @@ impl CollisionWorld {
     corners of its square (ADR-0116).
 - Left out: sweeps of a polygon that turns. Casts and moves meet a
   polygon as it was turned at the rebuild.
-- Planned, M14.4: the facade's glue will give each collider its entity's
-  rotation, and F4 will draw polygons turned. A concave outline will be
-  several convex parts on one entity, each its own collider with the
-  entity's id and a part number, and a hit will name both, in the same
-  order of results (by index, then part).
+- **Outlines of several parts** (M14.4, ADR-0117). A concave outline,
+  such as an L-shaped hull, is several convex parts on one entity, in the
+  facade's `Hull` component beside its `Collider`: each part a collider of
+  its own, with the entity's id. The world takes colliders of one id for
+  one body ("Broadphase"), so a hull never stops its own entity's moves,
+  never sets off its own triggers, and is skipped whole by a cast that
+  ignores the entity. A hit gives the index of the part it met, which
+  the facade turns into the entity and the part number ("The facade's
+  glue"); an entity's parts have neighboring indices, so results by index
+  give them in part order.
 - Polygons share the other shapes' `EPSILON` in casts and moves, and the
   bounds on rounding far from the origin ("Far from the origin").
 
@@ -544,6 +590,8 @@ aren't a battle's pixels, rather than one world.
   order.
 - A turned polygon is inside its collider's `bounds`, the square of its
   `half_extents`, at every rotation.
+- Colliders of one id are one body: no move, cast that ignores one of
+  them, or trigger meets another of them.
 - Results don't depend on hash-map iteration order.
 
 ## Tests
@@ -645,6 +693,24 @@ aren't a battle's pixels, rather than one world.
   exactly, at an edge, a point and a round corner, with the point and
   the edge each gives, turned and not; and a polygon moving as its
   square.
+- Bodies of several colliders (`src/tests.rs`, `src/trigger.rs`, ADR-0117):
+  a move passes through colliders with its own id and stops at others,
+  with the gather and with a query per sweep; casts and `nearest` that
+  ignore any collider of a body skip all of it, and an index the world
+  has not got skips nothing; the overlap queries give each collider of a
+  body; a trigger never detects its own body, and two parts in it are one
+  pair.
+- The facade's hulls (`crates/engine/src/glue.rs`, ADR-0117): a hit on an
+  L-shaped hull, turned, names its entity and part, its edge, and its
+  point, which the inverse of the entity's transform puts on the part's
+  own outline, in the notch too; a polygon `Collider` turns with its
+  entity; an entity's own hull never stops it and goes where it went for
+  the movers after it, and for a game's system before the triggers; a
+  hull with no `Collider` moves freely; a cast that ignores an entity
+  skips its whole hull; a hull in a trigger is one pair; a prefab's
+  polygon `Collider` and `Hull` spawn and collide, turned.
+  `crates/engine/src/reflected.rs` reads and writes a `Hull` and names
+  each mistake, and `debug_ui.rs` checks F4's turned outlines.
 - The shortcuts change no move (`src/tests.rs`, ADR-0026).
   - The test makes 15,000 random moves among tiles, crowds, turned
     polygons, colliders moved since the rebuild or to no number, negative
@@ -665,8 +731,9 @@ aren't a battle's pixels, rather than one world.
   tick of 1,000 colliders, most of them polygons turned at each rebuild,
   half of those triggers. The facade's
   allocation counter counts 0 allocations in a steady tick of 5,000
-  colliding entities, with triggers and entities spawned and despawned
-  (`steady_ticks` in `crates/engine/src/glue.rs`, feature `dev`), and in
+  colliding entities, with triggers, entities spawned and despawned, and
+  200 turned entities with a hull of two triangles (`steady_ticks` in
+  `crates/engine/src/glue.rs`, feature `dev`), and in
   ticks of casts and moves among 600 turned polygons
   (`crates/engine/tests/allocations.rs`).
 - **A\*** (`tests/paths.rs`, M9.5), against an oracle written apart from

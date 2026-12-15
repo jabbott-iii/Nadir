@@ -19,7 +19,7 @@ use nadir_collision::{CollisionWorld, Contact, TileGrid, Triggers, move_and_slid
 use nadir_core::Vec2;
 use nadir_ecs::{Entity, Events, SparseSet};
 
-use crate::{Collider, Transform, Velocity};
+use crate::{Collider, Hull, Transform, Velocity};
 
 /// A collider began to overlap a trigger, in this tick. The system
 /// `nadir::triggers` sends it, in the tick stage `PostMovement`.
@@ -46,14 +46,26 @@ pub struct TriggerExit {
 /// A slot of no collider.
 const NONE: u32 = u32::MAX;
 
-/// The colliders of the entities that have a [`Collider`] and a
-/// [`Transform`], in a [`CollisionWorld`]: a resource that the engine
-/// rebuilds each tick, in the system `nadir::movement`.
+/// The colliders of the entities that have a [`Transform`] and a
+/// [`Collider`], a [`Hull`] or both, in a [`CollisionWorld`]: a resource
+/// that the engine rebuilds each tick, in the system `nadir::movement`.
 ///
 /// Systems query it through [`Collisions::world`], whose answers are
-/// collider indices: [`Collisions::entity`] turns them into entities, and
+/// collider indices: [`Collisions::entity`] turns them into entities,
+/// [`Collisions::part`] into the part of the entity each is, and
 /// [`Collisions::index`] an entity into the index to `ignore` in a cast.
 /// The tile grid is set here too.
+///
+/// Each entity's colliders have the entity's id, so the world takes them
+/// for one body (ADR-0117): its `Collider`, part 0, then its `Hull`'s parts,
+/// 1 and up, at the indices after it. Each is turned by its entity's
+/// [`Transform::rotation`] as it was at the rebuild: a polygon turns about
+/// its center, the entity's position plus its offset, which does not turn,
+/// and a box stays aligned with the axes. A hit's `point` (a
+/// [`SweepHit`](nadir_collision::SweepHit)'s) is in world pixels:
+/// `(point - position).rotate(-rotation)`, with the entity's `Transform`,
+/// gives it in the entity's own coordinates, where a part with no offset
+/// has its points.
 ///
 /// What it holds during a tick:
 ///
@@ -78,6 +90,9 @@ pub struct Collisions {
     /// two rebuilds. A slot may be stale: it counts only when `entities`
     /// gives back the same entity.
     slots: [Vec<u32>; 2],
+    /// Each collider's part of its entity, by index, for the last rebuild:
+    /// 0 for its `Collider`, `n` for its `Hull`'s `n`th part.
+    parts: Vec<u32>,
     triggers: Triggers,
     /// What the last move touched. Nothing reads it yet.
     contacts: Vec<Contact>,
@@ -106,6 +121,7 @@ impl Collisions {
             world,
             entities: [Vec::new(), Vec::new()],
             slots: [Vec::new(), Vec::new()],
+            parts: Vec::new(),
             triggers: Triggers::new(),
             contacts: Vec::new(),
         }
@@ -147,43 +163,94 @@ impl Collisions {
         }
     }
 
-    /// The index of `entity`'s collider as of the last rebuild, or `None`
-    /// if it had none then.
+    /// The part of its entity that collider `index` is, as of the last
+    /// rebuild: 0 for the entity's [`Collider`], and `n` for the `n`th part
+    /// of its [`Hull`], `parts()[n - 1]` (ADR-0117).
+    ///
+    /// # Panics
+    ///
+    /// If there is no collider `index`.
+    pub fn part(&self, index: u32) -> u32 {
+        match self.parts.get(index as usize) {
+            Some(&part) => part,
+            None => panic!(
+                "there is no collider {index}: the world has {}",
+                self.parts.len()
+            ),
+        }
+    }
+
+    /// The index of `entity`'s first collider as of the last rebuild: its
+    /// [`Collider`]'s, or else its [`Hull`]'s first part's. Its other parts
+    /// follow it, at the next indices, and a cast or a search that ignores
+    /// it ignores them all. `None` if it had no collider then.
     pub fn index(&self, entity: Entity) -> Option<u32> {
         let index = *self.slots[0].get(entity.index() as usize)?;
         (self.entities[0].get(index as usize) == Some(&entity)).then_some(index)
     }
 
     /// Replaces the colliders with those of the entities that have a
-    /// `Collider` and a `Transform`, each at its entity's position.
+    /// `Transform` and a `Collider`, a `Hull` or both, each at its entity's
+    /// position and turned by its rotation.
     pub(crate) fn rebuild(
         &mut self,
         colliders: &SparseSet<Collider>,
+        hulls: &SparseSet<Hull>,
         transforms: &SparseSet<Transform>,
     ) {
         self.entities.swap(0, 1);
         self.slots.swap(0, 1);
         let entities = &mut self.entities[0];
         let slots = &mut self.slots[0];
+        let parts = &mut self.parts;
         entities.clear();
+        parts.clear();
         // In the colliders' order, which their insert and remove history
-        // fixes: the order the movers move in.
-        let colliders = colliders.iter().filter_map(|(entity, collider)| {
-            let transform = transforms.get(entity)?;
-            let at = entity.index() as usize;
-            if slots.len() <= at {
-                slots.resize(at + 1, NONE);
+        // fixes: the order the movers move in. Then the hulls of entities
+        // with no collider, in the hulls' order.
+        let with_collider = colliders
+            .iter()
+            .map(|(entity, collider)| (entity, Some(collider), hulls.get(entity)));
+        let hulls_alone = hulls
+            .iter()
+            .filter(|&(entity, _)| !colliders.contains(entity))
+            .map(|(entity, hull)| (entity, None, Some(hull)));
+        let bodies = with_collider
+            .chain(hulls_alone)
+            .filter_map(|(entity, collider, hull)| {
+                let transform = *transforms.get(entity)?;
+                let own = collider.map(|collider| (0, collider));
+                let hull = hull.map_or(&[][..], Hull::parts);
+                let colliders = own.into_iter().chain((1..).zip(hull));
+                Some(colliders.map(move |(part, collider)| (entity, transform, part, collider.0)))
+            })
+            .flatten();
+        let colliders = bodies.map(|(entity, transform, part, collider)| {
+            // An entity's colliders come one after another: its slot is the
+            // first's.
+            if entities.last() != Some(&entity) {
+                let at = entity.index() as usize;
+                if slots.len() <= at {
+                    slots.resize(at + 1, NONE);
+                }
+                slots[at] = u32::try_from(entities.len()).unwrap_or(NONE);
             }
-            slots[at] = u32::try_from(entities.len()).unwrap_or(NONE);
             entities.push(entity);
-            Some((bits(entity), transform.position, collider.0))
+            parts.push(part);
+            (
+                bits(entity),
+                transform.position,
+                transform.rotation,
+                collider,
+            )
         });
-        self.world.rebuild(colliders);
+        self.world.rebuild_turned(colliders);
     }
 
-    /// Moves every collider whose entity has a `Velocity` by its velocity
-    /// for `dt` seconds, sliding along what it meets, in index order: each
-    /// sees where the ones before it went. Writes their `Transform`s.
+    /// Moves every entity with a `Velocity` and a `Collider` by its
+    /// velocity for `dt` seconds, its `Collider` sliding along what it
+    /// meets, in index order: each sees where the ones before it went, its
+    /// `Hull`'s parts too. Writes their `Transform`s.
     pub(crate) fn move_colliders(
         &mut self,
         velocities: &SparseSet<Velocity>,
@@ -191,6 +258,10 @@ impl Collisions {
         dt: f32,
     ) {
         for (index, &entity) in (0u32..).zip(&self.entities[0]) {
+            // Only the `Collider` moves its entity.
+            if self.parts[index as usize] != 0 {
+                continue;
+            }
             let Some(velocity) = velocities.get(entity) else {
                 continue;
             };
@@ -208,9 +279,16 @@ impl Collisions {
                 delta,
                 &mut self.contacts,
             );
-            self.world.set_position(index, end);
+            follow(&mut self.world, &self.entities[0], index, end);
             transform.position = end;
         }
+    }
+
+    /// Moves the colliders of the entity whose first collider is `first`
+    /// to `position`: its `Hull`'s parts follow an entity that moves freely,
+    /// with no `Collider`.
+    pub(crate) fn follow(&mut self, first: u32, position: Vec2) {
+        follow(&mut self.world, &self.entities[0], first, position);
     }
 
     /// Moves every collider to its entity's position, where they differ.
@@ -267,6 +345,22 @@ impl Collisions {
 impl Default for Collisions {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Moves collider `first`, and the colliders after it of the same entity,
+/// to `position`, where they are elsewhere.
+fn follow(world: &mut CollisionWorld, entities: &[Entity], first: u32, position: Vec2) {
+    let Some(&entity) = entities.get(first as usize) else {
+        return;
+    };
+    let same = entities[first as usize..]
+        .iter()
+        .take_while(|&&other| other == entity);
+    for (index, _) in (first..).zip(same) {
+        if world.position(index) != position {
+            world.set_position(index, position);
+        }
     }
 }
 

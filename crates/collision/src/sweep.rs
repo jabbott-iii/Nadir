@@ -63,8 +63,9 @@ pub struct SweepHit {
 
 impl CollisionWorld {
     /// The first solid on a layer of `mask` that the segment from `start`
-    /// to `end` meets, other than collider `ignore`: a line of sight. See
-    /// [`sweep_aabb`](Self::sweep_aabb) for what counts.
+    /// to `end` meets, other than collider `ignore` and the colliders with
+    /// its id: a line of sight. See [`sweep_aabb`](Self::sweep_aabb) for
+    /// what counts.
     pub fn segment(
         &self,
         start: Vec2,
@@ -79,9 +80,10 @@ impl CollisionWorld {
     /// The first solid on a layer of `mask` that the box of half size
     /// `half`, its center moving from `center` by `delta`, meets: solid
     /// tiles if the grid's layer is in `mask`, and solid colliders other
-    /// than `ignore`. Thin walls stop it however fast it goes. A cast from
-    /// an entity, such as a projectile from its shooter, should ignore the
-    /// entity's own collider.
+    /// than `ignore` and the colliders with its id. Thin walls stop it
+    /// however fast it goes. A cast from an entity, such as a projectile
+    /// from its shooter, should ignore the entity's own collider, and so
+    /// every part of its hull (ADR-0117).
     ///
     /// - A shape it only grazes does not stop it.
     /// - A polygon stops it by its outline, as turned at the rebuild.
@@ -210,9 +212,10 @@ impl CollisionWorld {
         let half = shape.half_extents() + Vec2::splat(EPSILON);
         let end = center + delta;
         let swept = Rect::new(center.min(end) - half, center.max(end) + half);
+        let ignored = self.ignored(ignore);
         self.candidates(swept, |index| {
             let collider = self.kept(index);
-            if Some(index) == ignore
+            if ignored == Some(self.id(index))
                 || collider.kind != ColliderKind::Solid
                 || !collider.layer.intersects(mask)
             {

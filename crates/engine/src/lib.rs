@@ -124,7 +124,8 @@
 //! | :- | :- |
 //! | [`Transform`] | Where an entity is, in world pixels, +Y down, and how far it is turned |
 //! | [`Velocity`] | How fast it moves, in pixels a second: the engine moves it each tick |
-//! | [`Collider`] | What it collides with, solid or a trigger |
+//! | [`Collider`] | What it collides with, solid or a trigger, and what moves it |
+//! | [`Hull`] | More colliders on it, the convex parts of an outline: a hit names the part |
 //! | [`Sprite`] | What it looks like, drawn at its `Transform`, turned by it |
 //! | [`Animator`] | Plays a [`Clip`] on its `Sprite` |
 //! | [`Facing`] | Which way it faces: facing left mirrors its `Sprite` |
@@ -137,8 +138,8 @@
 //! | [`MusicArea`] | A box whose music plays while the listener is in it |
 //!
 //! [`Transform`], [`Velocity`], [`Player`], [`SaveId`], [`Facing`],
-//! [`Sprite`], [`Collider`] and [`Animator`] are reflected, so prefabs and
-//! levels can give them. [`Parent`] is reflected too, but names another
+//! [`Sprite`], [`Collider`], [`Hull`] and [`Animator`] are reflected, so
+//! prefabs and levels can give them. [`Parent`] is reflected too, but names another
 //! entity by its [`SaveId`], so only a save can give one. Saves keep
 //! [`Transform`], [`Player`], [`Facing`] and [`Parent`] ("Saves", below).
 //! [`AudioListener`], [`AudioEmitter`] and [`MusicArea`] are not
@@ -147,7 +148,8 @@
 //! [`Sprite`] is written with its texture's path, and a prefab may name a
 //! frame of a cooked atlas instead, `{"atlas": "atlas/sprites.kbj",
 //! "sprite": "sprites/hero", "frame": 0}`; a [`Collider`]'s layers by the
-//! names [`App::collision_layers`] gives them, `["World", "People"]`; an
+//! names [`App::collision_layers`] gives them, `["World", "People"]`, and a
+//! [`Hull`] as `{"parts": [...]}` of colliders written so; an
 //! [`Animator`] as its clip's name in the [`Clips`]. The world hash leaves
 //! out what `nadir::animate` writes: a sprite's texture, uv, size, pivot
 //! and `flip.x` (ADR-0038).
@@ -258,7 +260,9 @@
 //! rebuilds and moves each tick: systems query its
 //! [`world`](Collisions::world), a [`CollisionWorld`](collision::CollisionWorld),
 //! and turn the collider indices it gives into entities with
-//! [`Collisions::entity`]. Its tile grid, [`Collisions::set_grid`], is how
+//! [`Collisions::entity`], and into the part of the entity they are with
+//! [`Collisions::part`]: 0 for its [`Collider`], and 1 and up for the parts
+//! of its [`Hull`]. Its tile grid, [`Collisions::set_grid`], is how
 //! tiles collide. [`TriggerEnter`] and [`TriggerExit`] are the events of
 //! colliders that start and stop overlapping a trigger. [`collision`] has
 //! the shapes, the layers and the queries.
@@ -674,7 +678,7 @@ pub use animation::{
 pub use app::{App, Config, Offscreen, TICK_HZ, Volumes};
 pub use collisions::{Collisions, TriggerEnter, TriggerExit};
 pub use components::{
-    AudioEmitter, AudioListener, Collider, Facing, MusicArea, Parent, Player, PrevTransform,
+    AudioEmitter, AudioListener, Collider, Facing, Hull, MusicArea, Parent, Player, PrevTransform,
     Sprite, Transform, Velocity,
 };
 #[cfg(feature = "dev")]
@@ -720,7 +724,7 @@ pub mod prelude {
     pub use crate::{
         AnimationFinished, Animator, App, AudioEmitter, AudioListener, AudioState, ButtonPrompts,
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Facing, GamepadFamily,
-        Gamepads, MusicArea, Navigation, Parent, Placement, Playback, Player, PrevTransform,
+        Gamepads, Hull, MusicArea, Navigation, Parent, Placement, Playback, Player, PrevTransform,
         SaveEvent, SaveId, SaveIds, Saves, Sprite, TickStats, Transform, TriggerEnter, TriggerExit,
         Velocity, Volumes,
     };

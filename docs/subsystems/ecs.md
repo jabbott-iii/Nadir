@@ -275,9 +275,9 @@ pub struct Parent {
   choice, 2026-12-11): art drawn facing up the screen takes π/2, and a
   sprite that must not turn, such as a shadow, goes on an entity of its
   own.
-- Colliders do not turn: a box stays aligned with the axes, and a
-  collider's offset is not turned (`collision.md`). M14.4 gives polygon
-  colliders their entity's rotation.
+- A polygon collider turns with its entity, about its center, and so do
+  the polygon parts of a `Hull` (M14.4, ADR-0117); a box stays aligned
+  with the axes, and a collider's offset is not turned (`collision.md`).
 - The turning in the tick uses `Vec2::rotate`, whose sine and cosine are
   nadir-core's own `math::sin_cos`, the same bits on every system, so that a
   replay of turning entities hashes alike everywhere (ADR-0025, ADR-0106).

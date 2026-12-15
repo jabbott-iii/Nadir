@@ -327,9 +327,9 @@
     {
       "name": "Rotation and polygon hit shapes",
       "area": "Simulation",
-      "summary": "Entities turn: each has a rotation beside its position, drawn turning the short way round between ticks, and a child such as a turret sits at an offset turned by its parent's rotation and turns with it, along chains of parents. The engine computes its own sine and cosine, so turning entities hash and replay alike on every system. A collider can be a convex polygon of up to 16 points, which prefabs and saves hold, turned by a rotation given at each rebuild, and overlap queries and triggers test its turned outline exactly. Lines of sight and moving boxes and circles meet a polygon by its outline too, and say where they touch it and which edge they meet, as an armor grid needs, and polygons stop the boxes and circles that move against their outline. A concave hull will be several convex parts that turn with their entity.",
+      "summary": "Entities turn: each has a rotation beside its position, drawn turning the short way round between ticks, and a child such as a turret sits at an offset turned by its parent's rotation and turns with it, along chains of parents. The engine computes its own sine and cosine, so turning entities hash and replay alike on every system. A collider can be a convex polygon of up to 16 points, which prefabs and saves hold, turned by a rotation given at each rebuild, and overlap queries and triggers test its turned outline exactly. Lines of sight and moving boxes and circles meet a polygon by its outline too, and say where they touch it and which edge they meet, as an armor grid needs, and polygons stop the boxes and circles that move against their outline. A concave hull is several convex parts, up to 32, that turn and move with their entity and never stop it, and a hit names the entity and the part it struck.",
       "tasks": ["M14.1", "M14.2", "M14.3", "M14.4"],
-      "ticked": ["M14.1", "M14.2", "M14.3"]
+      "ticked": ["M14.1", "M14.2", "M14.3", "M14.4"]
     },
     {
       "name": "Blend modes, particles, trails and shapes",

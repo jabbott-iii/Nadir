@@ -2787,7 +2787,7 @@ mod tests {
     }
 
     #[test]
-    fn a_polygon_collider_is_drawn_as_its_outline_not_yet_turned() {
+    fn a_polygon_collider_is_drawn_as_its_outline_turned_with_its_entity() {
         use nadir_collision::{ConvexPolygon, Shape};
 
         let mut app = app();
@@ -2798,8 +2798,6 @@ mod tests {
         ];
         let polygon = ConvexPolygon::new(&points).expect("a triangle");
         let mut transform = Transform::at(Vec2::new(30.0, 20.0));
-        // Turned, the entity's collider is still drawn as it is given,
-        // until M14.4 gives colliders their entity's rotation.
         transform.rotation = 0.5;
         app.world_mut()
             .spawn()
@@ -2807,20 +2805,57 @@ mod tests {
             .with(Collider::solid(Shape::Polygon(polygon)));
         app.update(TICK, &tap(Key::F4));
         app.update(TICK, &[]);
-        // A line from each point to the next, round the outline.
+        // A line from each point to the next, round the outline, turned
+        // about the center as the entity is (ADR-0117).
         let center = Vec2::new(30.0, 20.0);
-        let expected: Vec<(Vec2, Vec2, f32)> = (0..3)
+        assert_eq!(colored(&app, draw::SOLID), outline(center, 0.5, &points));
+    }
+
+    /// The lines F4 draws round `points`, turned by `rotation` about
+    /// `center`: each from a point to the next, a world unit wide.
+    fn outline(center: Vec2, rotation: f32, points: &[Vec2]) -> Vec<(Vec2, Vec2, f32)> {
+        let turned = |index: usize| center + points[index % points.len()].rotate(rotation);
+        (0..points.len())
             .map(|index| {
-                let (from, to) = (points[index], points[(index + 1) % 3]);
+                let (from, to) = (turned(index), turned(index + 1));
                 let along = to - from;
-                (
-                    center + from,
-                    Vec2::new(along.length(), 1.0),
-                    along.y.atan2(along.x),
-                )
+                (from, Vec2::new(along.length(), 1.0), along.y.atan2(along.x))
             })
-            .collect();
-        assert_eq!(colored(&app, draw::SOLID), expected);
+            .collect()
+    }
+
+    #[test]
+    fn a_hull_s_parts_are_drawn_turned_each_in_its_kind_s_color() {
+        use nadir_collision::{ConvexPolygon, Shape};
+
+        use crate::Hull;
+
+        let mut app = app();
+        let square = [
+            Vec2::new(-10.0, -10.0),
+            Vec2::new(10.0, -10.0),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(-10.0, 10.0),
+        ];
+        let bar = [
+            Vec2::new(10.0, -10.0),
+            Vec2::new(30.0, -10.0),
+            Vec2::new(30.0, 0.0),
+            Vec2::new(10.0, 0.0),
+        ];
+        let part =
+            |points: &[Vec2]| Shape::Polygon(ConvexPolygon::new(points).expect("a convex polygon"));
+        let mut transform = Transform::at(Vec2::new(60.0, 40.0));
+        transform.rotation = -0.4;
+        app.world_mut().spawn().with(transform).with(Hull::new([
+            Collider::solid(part(&square)),
+            Collider::trigger(part(&bar)),
+        ]));
+        app.update(TICK, &tap(Key::F4));
+        app.update(TICK, &[]);
+        let center = Vec2::new(60.0, 40.0);
+        assert_eq!(colored(&app, draw::SOLID), outline(center, -0.4, &square));
+        assert_eq!(colored(&app, draw::TRIGGER), outline(center, -0.4, &bar));
     }
 
     #[test]

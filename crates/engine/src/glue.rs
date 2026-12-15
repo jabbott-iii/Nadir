@@ -82,19 +82,27 @@ pub(crate) fn snapshot(world: &World, _tick: &Tick) {
 /// `nadir::movement`, first in the tick's `Movement` stage: rebuilds the
 /// [`Collisions`] world, then moves every entity with a [`Velocity`]. One
 /// with a [`Collider`] slides along what it meets, and the ones after it
-/// see where it went; one without moves freely.
+/// see where it went; one without moves freely. A [`Hull`](crate::Hull)'s
+/// parts go where their entity goes.
 pub(crate) fn movement(world: &World, tick: &Tick) {
     let mut collisions = world.resource_mut::<Collisions>();
     let colliders = world.read::<Collider>();
+    let hulls = world.read::<crate::Hull>();
     let velocities = world.read::<Velocity>();
     let mut transforms = world.write::<Transform>();
-    collisions.rebuild(&colliders, &transforms);
+    collisions.rebuild(&colliders, &hulls, &transforms);
     collisions.move_colliders(&velocities, &mut transforms, tick.dt);
     for (entity, velocity) in velocities.iter() {
-        if collisions.index(entity).is_none()
-            && let Some(transform) = transforms.get_mut(entity)
-        {
+        // Part 0 is a `Collider`, which moved its entity.
+        let first = collisions.index(entity);
+        if first.is_some_and(|first| collisions.part(first) == 0) {
+            continue;
+        }
+        if let Some(transform) = transforms.get_mut(entity) {
             transform.position += velocity.0 * tick.dt;
+            if let Some(first) = first {
+                collisions.follow(first, transform.position);
+            }
         }
     }
 }
@@ -306,7 +314,7 @@ mod tests {
     use nadir_render::{Flip, Texture};
 
     use super::*;
-    use crate::{App, Clip, ClipFrame, Config, Placement, Playback};
+    use crate::{App, Clip, ClipFrame, Config, Hull, Placement, Playback};
 
     /// One tick's length, as a frame: it runs one tick.
     const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -719,6 +727,308 @@ mod tests {
         let index = index.expect("the child has a collider");
         assert_eq!(collisions.entity(index), child);
         assert_near(collisions.world().position(index), Vec2::new(30.0, 0.0));
+    }
+
+    // -- hulls ----------------------------------------------------------------
+
+    /// A part of `points`, solid on every layer.
+    fn polygon_part(points: &[Vec2]) -> Collider {
+        let polygon = nadir_collision::ConvexPolygon::new(points).expect("a convex polygon");
+        Collider::solid(Shape::Polygon(polygon))
+    }
+
+    /// An L of two parts round its entity's position: part 1 a square from
+    /// (-10, -10) to (10, 10), and part 2 a bar from (10, -10) to (30, 0).
+    /// The notch below the bar, from (10, 0) to (30, 10), is in neither.
+    /// Each part's edge 1 is its right side, and edge 2 its bottom.
+    fn l_hull() -> Hull {
+        let v = Vec2::new;
+        Hull::new([
+            polygon_part(&[
+                v(-10.0, -10.0),
+                v(10.0, -10.0),
+                v(10.0, 10.0),
+                v(-10.0, 10.0),
+            ]),
+            polygon_part(&[v(10.0, -10.0), v(30.0, -10.0), v(30.0, 0.0), v(10.0, 0.0)]),
+        ])
+    }
+
+    #[test]
+    fn a_hit_on_a_turned_hull_names_its_part_and_its_point_in_the_hull_s_own_frame() {
+        use nadir_collision::Obstacle;
+
+        let mut app = app();
+        let ship_at = turned(100.0, 50.0, 0.6);
+        // Its `Collider`, a circle round the hull on layer 1, which the
+        // shots' mask leaves out: what moves it.
+        let round = nadir_collision::Collider {
+            layer: LayerMask::bit(1),
+            ..nadir_collision::Collider::solid(Shape::Circle { radius: 32.0 })
+        };
+        let ship = app
+            .world_mut()
+            .spawn()
+            .with(ship_at)
+            .with(Collider(round))
+            .with(l_hull())
+            .id();
+        app.update(TICK, &[]);
+        let collisions = app.world().resource::<Collisions>();
+        let first = collisions.index(ship).expect("its colliders");
+        assert_eq!(collisions.world().len(), 3);
+        assert_eq!(
+            (0..3)
+                .map(|n| collisions.part(first + n))
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_eq!(
+            (0..3)
+                .map(|n| collisions.entity(first + n))
+                .collect::<Vec<_>>(),
+            [ship; 3]
+        );
+
+        let world_point = |own: Vec2| ship_at.position + own.rotate(ship_at.rotation);
+        let v = Vec2::new;
+        // Shots in the ship's own frame: from, to, the part and edge hit,
+        // and where.
+        let shots = [
+            (v(50.0, -5.0), v(-50.0, -5.0), 2, 1, v(30.0, -5.0)),
+            (v(50.0, 5.0), v(-50.0, 5.0), 1, 1, v(10.0, 5.0)),
+            // Up into the notch, to the bar's bottom.
+            (v(25.0, 40.0), v(25.0, -40.0), 2, 2, v(25.0, 0.0)),
+        ];
+        for (from, to, part, edge, point) in shots {
+            let hit = collisions
+                .world()
+                .segment(world_point(from), world_point(to), LayerMask::bit(0), None)
+                .expect("a hit");
+            let Obstacle::Collider(index) = hit.obstacle else {
+                panic!("a collider, not {hit:?}");
+            };
+            assert_eq!(
+                (collisions.entity(index), collisions.part(index)),
+                (ship, part)
+            );
+            assert_eq!(hit.edge, Some(edge), "{hit:?}");
+            // The inverse of the ship's transform puts the point in its
+            // own frame, where its parts' points are.
+            let own = (hit.point - ship_at.position).rotate(-ship_at.rotation);
+            assert_near(own, point);
+        }
+    }
+
+    #[test]
+    fn a_polygon_collider_turns_with_its_entity() {
+        let mut app = app();
+        let v = Vec2::new;
+        let bar = polygon_part(&[v(0.0, -1.0), v(40.0, -1.0), v(40.0, 1.0), v(0.0, 1.0)]);
+        app.world_mut()
+            .spawn()
+            .with(turned(0.0, 0.0, FRAC_PI_2))
+            .with(bar);
+        app.update(TICK, &[]);
+        let collisions = app.world().resource::<Collisions>();
+        let mut out = Vec::new();
+        // A quarter turn clockwise points the bar down, +Y.
+        collisions
+            .world()
+            .point(v(0.0, 30.0), LayerMask::ALL, &mut out);
+        assert_eq!(out, [0]);
+        collisions
+            .world()
+            .point(v(30.0, 0.0), LayerMask::ALL, &mut out);
+        assert_eq!(out, []);
+    }
+
+    #[test]
+    fn an_entity_s_own_hull_never_stops_it_and_follows_it_for_the_movers_after_it() {
+        let mut app = app();
+        let world = app.world_mut();
+        // Its `Collider` inside its own square part.
+        let ship = world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(per_tick(10.0))
+            .with(Collider::solid(square(2.0)))
+            .with(l_hull())
+            .id();
+        // Moved after the ship, toward where its bar went: the bar's right
+        // side, at x = 30 when the tick began, is at 40 after the ship's
+        // move.
+        let after = world
+            .spawn()
+            .with(at(60.0, -5.0))
+            .with(per_tick(-20.0))
+            .with(Collider::solid(square(1.0)))
+            .id();
+        app.update(TICK, &[]);
+        assert_near(position(&app, ship), Vec2::new(10.0, 0.0));
+        assert_near(position(&app, after), Vec2::new(41.0, -5.0));
+        let collisions = app.world().resource::<Collisions>();
+        let first = collisions.index(ship).expect("its colliders");
+        for index in first..first + 3 {
+            assert_eq!(collisions.world().position(index), position(&app, ship));
+        }
+    }
+
+    #[test]
+    fn a_hull_without_a_collider_moves_freely_and_its_parts_follow() {
+        /// Where the parts are for a game's system after the engine's
+        /// movement, before `nadir::triggers` puts every collider at its
+        /// entity again.
+        #[derive(Default)]
+        struct Between(Vec<Vec2>);
+
+        fn look(world: &World, _: &Tick) {
+            let collisions = world.resource::<Collisions>();
+            let parts = [1, 2].map(|index| collisions.world().position(index));
+            world.resource_mut::<Between>().0.extend(parts);
+        }
+
+        let mut app = app().insert_resource(Between::default()).add_fixed_system(
+            FixedStage::Movement,
+            "look",
+            look,
+        );
+        let world = app.world_mut();
+        let wall = world
+            .spawn()
+            .with(at(15.0, 0.0))
+            .with(Collider::solid(square(2.0)))
+            .id();
+        let drifter = world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(per_tick(10.0))
+            .with(l_hull())
+            .id();
+        app.update(TICK, &[]);
+        assert_near(position(&app, drifter), Vec2::new(10.0, 0.0));
+        assert_eq!(position(&app, wall), Vec2::new(15.0, 0.0));
+        // The colliders' entities first, then the hulls without one.
+        let collisions = app.world().resource::<Collisions>();
+        assert_eq!(collisions.index(wall), Some(0));
+        assert_eq!(collisions.index(drifter), Some(1));
+        assert_eq!([0, 1, 2].map(|index| collisions.part(index)), [0, 1, 2]);
+        assert_eq!(collisions.entity(2), drifter);
+        for index in [1, 2] {
+            assert_eq!(collisions.world().position(index), position(&app, drifter));
+        }
+        let drifted = position(&app, drifter);
+        assert_eq!(app.world().resource::<Between>().0, [drifted; 2]);
+    }
+
+    #[test]
+    fn a_cast_that_ignores_an_entity_skips_its_whole_hull() {
+        use nadir_collision::Obstacle;
+
+        let mut app = app();
+        let world = app.world_mut();
+        let ship = world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(Collider::solid(square(2.0)))
+            .with(l_hull())
+            .id();
+        let target = world
+            .spawn()
+            .with(at(60.0, -5.0))
+            .with(Collider::solid(square(2.0)))
+            .id();
+        app.update(TICK, &[]);
+        let collisions = app.world().resource::<Collisions>();
+        let shot = |ignore: Option<u32>| {
+            let hit = collisions.world().segment(
+                Vec2::new(-40.0, -5.0),
+                Vec2::new(100.0, -5.0),
+                LayerMask::ALL,
+                ignore,
+            );
+            match hit.map(|hit| hit.obstacle) {
+                Some(Obstacle::Collider(index)) => {
+                    Some((collisions.entity(index), collisions.part(index)))
+                }
+                _ => None,
+            }
+        };
+        assert_eq!(shot(None), Some((ship, 1)));
+        assert_eq!(shot(collisions.index(ship)), Some((target, 0)));
+    }
+
+    #[test]
+    fn a_hull_in_a_trigger_is_one_pair_and_never_sets_off_its_own_trigger() {
+        let mut app = recording_app();
+        let world = app.world_mut();
+        let zone = zone(world);
+        // Its bar enters the zone in tick 0, and its square in tick 2.
+        let ship = world
+            .spawn()
+            .with(at(60.0, 0.0))
+            .with(per_tick(10.0))
+            .with(l_hull())
+            .id();
+        // A hull whose trigger part overlaps its solid part, far away.
+        world.spawn().with(at(300.0, 300.0)).with(Hull::new([
+            Collider::trigger(square(10.0)),
+            Collider::solid(square(5.0)),
+        ]));
+        for _ in 0..3 {
+            app.update(TICK, &[]);
+        }
+        assert_eq!(position(&app, ship), Vec2::new(90.0, 0.0));
+        assert_eq!(app.world().resource::<Seen>().0, [(0, "enter", zone, ship)]);
+    }
+
+    #[test]
+    fn a_prefab_s_polygon_collider_and_hull_spawn_and_collide() {
+        use nadir_scene::{PrefabLibrary, TypeRegistry};
+
+        let mut app = app();
+        let ship = r#"{"name": "ship", "components": {
+            "Collider": {"shape": {"Polygon": {"points": [[-4, -2], [4, -2], [0, 6]]}}},
+            "Hull": {"parts": [
+                {"shape": {"Polygon": {"points": [[-10, -10], [10, -10], [10, 10], [-10, 10]]}}},
+                {"shape": {"Polygon": {"points": [[10, -10], [30, -10], [30, 0], [10, 0]]}}}
+            ]}}}"#;
+        let value = nadir_codec::json::parse(ship, nadir_codec::Limits::default()).expect("JSON");
+        let file = nadir_codec::prefab::read(&value).expect("a prefab");
+        app.world_mut()
+            .resource_mut::<PrefabLibrary>()
+            .insert("data/prefabs/ship.kbj", file);
+        let ship = {
+            let world = app.world();
+            let registry = world.resource::<TypeRegistry>();
+            let library = world.resource::<PrefabLibrary>();
+            let mut commands = world.commands();
+            let ship = crate::reflect_context(world, "test", |mut cx| {
+                library.spawn("ship", &[], &registry, &mut commands, &mut cx)
+            })
+            .expect("the ship spawns");
+            commands.insert(ship, turned(0.0, 0.0, 0.6));
+            ship
+        };
+        app.world_mut().apply_commands();
+        assert_eq!(app.world().read::<Hull>().get(ship), Some(&l_hull()));
+        let v = Vec2::new;
+        let triangle = polygon_part(&[v(-4.0, -2.0), v(4.0, -2.0), v(0.0, 6.0)]);
+        assert_eq!(app.world().read::<Collider>().get(ship), Some(&triangle));
+        app.update(TICK, &[]);
+        let collisions = app.world().resource::<Collisions>();
+        assert_eq!(collisions.world().len(), 3);
+        assert_eq!([0, 1, 2].map(|index| collisions.part(index)), [0, 1, 2]);
+        // Turned with the ship: a point of the bar, in its own frame, is in
+        // part 2 where the ship's rotation puts it.
+        let mut out = Vec::new();
+        let bar = Vec2::new(20.0, -5.0);
+        collisions
+            .world()
+            .point(bar.rotate(0.6), LayerMask::ALL, &mut out);
+        assert_eq!(out, [2]);
+        collisions.world().point(bar, LayerMask::ALL, &mut out);
+        assert_eq!(out, []);
     }
 
     // -- parents --------------------------------------------------------------
@@ -1650,9 +1960,15 @@ mod tests {
                     Collider::solid(shape)
                 };
                 let jitter = Vec2::new(rng.range(-1.0..1.0), rng.range(-1.0..1.0));
-                let transform = Transform::at(middle + jitter);
                 let angle = rng.range(0.0..std::f32::consts::TAU);
                 let velocity = Velocity(Vec2::from_angle(angle) * rng.range(2.0..4.0) * 60.0);
+                // One in 25 turned, with a hull of two triangles: the
+                // rebuild turns them each tick.
+                let hulled = index % 25 == 0;
+                let transform = Transform {
+                    position: middle + jitter,
+                    rotation: if hulled { angle } else { 0.0 },
+                };
                 let body = world
                     .spawn()
                     .with(transform)
@@ -1660,6 +1976,9 @@ mod tests {
                     .with(collider)
                     .with(Sprite::new(texture(), half * 2.0))
                     .id();
+                if hulled {
+                    world.write::<Hull>().insert(body, two_triangles(half.x));
+                }
                 start.push((body, transform, velocity));
             }
             for &middle in &open[BODIES..BODIES + ZONES] {
@@ -1675,6 +1994,16 @@ mod tests {
                 live: Vec::with_capacity(CHURN * CHURN_TICKS),
                 next: 0,
             })
+        }
+
+        /// A hull of two triangles that meet at the middle, `size` pixels
+        /// out each way.
+        fn two_triangles(size: f32) -> Hull {
+            let v = Vec2::new;
+            Hull::new([
+                polygon_part(&[v(0.0, -size), v(size, 0.0), v(0.0, size)]),
+                polygon_part(&[v(0.0, size), v(-size, 0.0), v(0.0, -size)]),
+            ])
         }
 
         /// Puts every body back where it started, in place.

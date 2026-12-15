@@ -685,7 +685,7 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 
   | Overlay | Drawn | Color |
   | :- | :- | :- |
-  | Colliders | each solid `Collider`'s box, or circle of 24 sides, at its entity's `Transform` | cyan |
+  | Colliders | each solid `Collider`'s, and each solid part of a `Hull`'s: a box, a circle of 24 sides, or a polygon's outline turned by its entity's rotation (M14.2, M14.4), at its entity's `Transform` | cyan |
   | Triggers | the same, of each trigger | magenta |
   | Tile grid | the collision grid's solid cells, filled | cyan, faint |
   | Nav grid | a dot two virtual pixels wide in the middle of each open cell of the grid paths cross: `Navigation`'s own, or else the collision grid (M9.5) | green |

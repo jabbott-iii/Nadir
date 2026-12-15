@@ -27,7 +27,7 @@ use nadir_render::{
     Camera2D, Font, RenderFrame, SortMode, SpriteDraw, TextDraw, Texture, TileLayer, TileLayers,
 };
 
-use crate::{Collider, Collisions, Navigation, Parent, PrevTransform, Transform};
+use crate::{Collider, Collisions, Hull, Navigation, Parent, PrevTransform, Transform};
 
 /// The solid colliders' outlines.
 pub(crate) const SOLID: Color = Color::rgb(0, 220, 255);
@@ -146,41 +146,34 @@ impl Overlays {
             let transforms = world.read::<Transform>();
             let previous = world.read::<PrevTransform>();
             let parents = world.read::<Parent>();
-            for (entity, collider) in world.read::<Collider>().iter() {
-                let collider = collider.0;
-                let (on, color) = match collider.kind {
-                    ColliderKind::Solid => (self.colliders, SOLID),
-                    ColliderKind::Trigger => (self.triggers, TRIGGER),
-                };
-                if !on || !transforms.contains(entity) {
+            let colliders = world.read::<Collider>();
+            let hulls = world.read::<Hull>();
+            // Each entity's `Collider`, then each one's `Hull`.
+            let own = colliders
+                .iter()
+                .map(|(entity, collider)| (entity, std::slice::from_ref(collider)));
+            let parts = hulls.iter().map(|(entity, hull)| (entity, hull.parts()));
+            for (entity, colliders) in own.chain(parts) {
+                if !transforms.contains(entity) {
                     continue;
                 }
-                // Where the frame draws the entity, `alpha` of the way from
-                // the last tick's place, as `nadir::extract_sprites` does: a
-                // child where its root is drawn, by its offset, as its
-                // sprite would be, since its own place is the root's at the
-                // tick. The box does not turn, as the collider does not.
+                // Where the frame draws the entity, and how far turned,
+                // `alpha` of the way from the last tick's place, as
+                // `nadir::extract_sprites` does: a child where its root is
+                // drawn, by its offset, as its sprite would be, since its
+                // own place is the root's at the tick.
                 let place = crate::glue::drawn(&transforms, &previous, &parents, entity, alpha);
-                let Some(at) = place.map(|place| place.position) else {
+                let Some(place) = place else {
                     continue;
                 };
-                if !touches(collider.bounds(at), view) {
-                    continue;
-                }
-                let center = collider.center(at);
-                match collider.shape {
-                    Shape::Aabb { half } => {
-                        pen.outline(Rect::new(center - half, center + half), color)
-                    }
-                    Shape::Circle { radius } => pen.circle(center, radius, color),
-                    Shape::Polygon(polygon) => {
-                        // Not turned: the glue gives colliders their
-                        // entity's rotation from M14.4.
-                        let points = polygon.points();
-                        for (index, &from) in points.iter().enumerate() {
-                            let to = points[(index + 1) % points.len()];
-                            pen.line(center + from, center + to, color);
-                        }
+                for collider in colliders {
+                    let collider = collider.0;
+                    let (on, color) = match collider.kind {
+                        ColliderKind::Solid => (self.colliders, SOLID),
+                        ColliderKind::Trigger => (self.triggers, TRIGGER),
+                    };
+                    if on {
+                        pen.collider(collider, place, view, color);
                     }
                 }
             }
@@ -334,6 +327,36 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
+    /// The outline of `collider` on an entity drawn at `place`, unless it
+    /// is outside `view`. A polygon is turned about its center by the
+    /// entity's rotation, as the collision world turns it, and a box is not
+    /// turned (ADR-0115, ADR-0117).
+    fn collider(
+        &mut self,
+        collider: nadir_collision::Collider,
+        place: Transform,
+        view: Rect,
+        color: Color,
+    ) {
+        let at = place.position;
+        if !touches(collider.bounds(at), view) {
+            return;
+        }
+        let center = collider.center(at);
+        match collider.shape {
+            Shape::Aabb { half } => self.outline(Rect::new(center - half, center + half), color),
+            Shape::Circle { radius } => self.circle(center, radius, color),
+            Shape::Polygon(polygon) => {
+                let points = polygon.points();
+                let turned =
+                    |index: usize| center + points[index % points.len()].rotate(place.rotation);
+                for index in 0..points.len() {
+                    self.line(turned(index), turned(index + 1), color);
+                }
+            }
+        }
+    }
+
     /// `point` on the nearest corner of a virtual pixel, as render's view
     /// puts a sprite that is not turned: an edge drawn from snapped corners
     /// meets the next exactly.

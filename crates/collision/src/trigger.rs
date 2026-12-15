@@ -34,7 +34,9 @@ pub struct TriggerPair {
 /// the other's layer and their shapes overlap. Pairs are by id, sorted,
 /// so the same ticks give the same pairs in the same order; and as ids
 /// last across rebuilds, a pair that goes on overlapping is not reported
-/// again. A collider that leaves the world ends its pairs.
+/// again. A collider that leaves the world ends its pairs. Colliders with
+/// one id are one body (ADR-0117): a trigger never detects one with its
+/// own id, and two with one id in a trigger are one pair.
 ///
 /// The buffers are kept, so a steady number of pairs allocates nothing.
 #[derive(Debug, Default)]
@@ -62,8 +64,10 @@ impl Triggers {
                 continue;
             }
             let placed = world.placed(trigger);
+            let id = world.id(trigger);
             world.candidates(placed.bounds(), |other| {
-                if other != trigger
+                // Not the trigger, nor another collider of its body.
+                if world.id(other) != id
                     && collider.mask.intersects(world.kept(other).layer)
                     && geometry::overlaps(placed, world.placed(other))
                 {
@@ -178,6 +182,34 @@ mod tests {
         triggers.update(&world);
         assert_eq!(triggers.exited(), [pair(7, 3), pair(7, 9)]);
         assert!(triggers.overlapping().is_empty());
+    }
+
+    #[test]
+    fn a_trigger_never_detects_its_own_body_and_two_parts_are_one_pair() {
+        let zone = Collider::trigger(Shape::Circle { radius: 10.0 });
+        let part = Collider::solid(Shape::Aabb { half: Vec2::ONE });
+        let mut world = CollisionWorld::new();
+        let mut triggers = Triggers::new();
+        // The zone's own body: a second trigger and a solid part, both
+        // inside it. Then two parts of id 9, both inside it too.
+        world.rebuild([
+            (7, Vec2::ZERO, zone),
+            (7, Vec2::new(2.0, 0.0), zone),
+            (7, Vec2::new(-2.0, 0.0), part),
+            (9, Vec2::new(4.0, 0.0), part),
+            (9, Vec2::new(-4.0, 0.0), part),
+        ]);
+        triggers.update(&world);
+        assert_eq!(triggers.entered(), [pair(7, 9)]);
+        // One part of 9 leaves: the pair goes on.
+        world.rebuild([
+            (7, Vec2::ZERO, zone),
+            (9, Vec2::new(4.0, 0.0), part),
+            (9, Vec2::new(-40.0, 0.0), part),
+        ]);
+        triggers.update(&world);
+        assert!(triggers.entered().is_empty() && triggers.exited().is_empty());
+        assert_eq!(triggers.overlapping(), [pair(7, 9)]);
     }
 
     #[test]

@@ -22,6 +22,9 @@ Built:
 - convex polygon colliders of 3 to 16 points, turned by a rotation given
   at each rebuild, which the overlap queries, triggers, casts and
   move-and-slide meet by their turned outline;
+- bodies of several colliders, given one id, such as a concave hull's
+  convex parts: a move, a cast that ignores one of them, or a trigger
+  never meets another of them;
 - a tile grid of solid cells;
 - a uniform spatial hash, rebuilt each tick, whose buffers are kept;
 - move-and-slide, which stops at solids and slides along walls without

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! The engine's components that are reflected by hand, [`Sprite`],
-//! [`Collider`] and [`Animator`], the names of the game's collision layers
+//! [`Collider`], [`Hull`] and [`Animator`], the names of the game's collision layers
 //! that colliders are written with, and the reflect contexts the engine
 //! builds (ADR-0038, `docs/subsystems/scene.md`):
 //!
@@ -41,6 +41,10 @@
 //!   ([`App::collision_layers`](crate::App::collision_layers)) and bit
 //!   numbers for the bits with no name. Read, a collider needs its `shape`;
 //!   the rest default as [`Collider::solid`] has them.
+//! - **`Hull`** is `{"parts": [<collider>, ...]}`, each part as a
+//!   `Collider` is written, part 1 first. Read, a hull needs its `parts`, at
+//!   most [`Hull::MAX_PARTS`]: a longer array is an error before its parts
+//!   are read (ADR-0117).
 //! - **`Animator`** is `{"clip": "sprites/hero/walk"}`, its clip's name in
 //!   the [`Clips`]; its time and finished flag are left out, and a read one
 //!   starts its clip.
@@ -55,7 +59,7 @@ use nadir_scene::{
     Value,
 };
 
-use crate::{Animator, Clips, Collider, Parent, Sprite};
+use crate::{Animator, Clips, Collider, Hull, Parent, Sprite};
 
 /// The names of the game's collision layers: the layer of bit `n` of a
 /// [`LayerMask`] is named by the `n`-th, so that prefabs and levels write
@@ -715,6 +719,67 @@ impl FromValue for Collider {
     }
 }
 
+impl Reflect for Hull {
+    opaque!("Hull");
+
+    fn to_value(&self, cx: &mut ReflectContext<'_>) -> Value {
+        let parts = self.parts().iter().map(|part| part.to_value(cx)).collect();
+        Value::Object(vec![pair("parts", Value::Array(parts))])
+    }
+
+    /// Replaces the parts with the value's `parts`, if it has them.
+    fn apply_value(
+        &mut self,
+        value: &Value,
+        cx: &mut ReflectContext<'_>,
+    ) -> Result<(), ReflectError> {
+        let members = object(value, cx, "an object of a hull's fields")?;
+        for (key, member) in members {
+            match key.as_str() {
+                "parts" => *self = cx.field("parts", |cx| hull_from_parts(member, cx))?,
+                _ => cx.unknown_field("Hull", key),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl FromValue for Hull {
+    const TYPE_NAME: &'static str = "Hull";
+
+    /// A hull of the value's `parts`, which it needs.
+    fn from_value(value: &Value, cx: &mut ReflectContext<'_>) -> Result<Self, ReflectError> {
+        let members = object(value, cx, "an object of a hull's fields")?;
+        if member(members, "parts").is_none() {
+            return Err(cx.error(ReflectErrorKind::MissingField { field: "parts" }));
+        }
+        let mut hull = Hull::default();
+        hull.apply_value(value, cx)?;
+        Ok(hull)
+    }
+}
+
+/// A hull from the array of its parts, `[<collider>, ...]`, each read as a
+/// [`Collider`]. An array of more than [`Hull::MAX_PARTS`] is refused
+/// before its parts are read.
+fn hull_from_parts(value: &Value, cx: &mut ReflectContext<'_>) -> Result<Hull, ReflectError> {
+    let expected = "a hull's parts, an array of at most 32 colliders";
+    let Value::Array(items) = value else {
+        return Err(cx.expected(expected, value));
+    };
+    if items.len() > Hull::MAX_PARTS {
+        return Err(cx.error(ReflectErrorKind::Expected {
+            expected,
+            found: "more than 32 parts",
+        }));
+    }
+    let mut parts = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        parts.push(cx.index(index, |cx| Collider::from_value(item, cx))?);
+    }
+    Ok(Hull::new(parts))
+}
+
 /// A [`Parent`] is `{"entity": <the parent's save id>, "offset": [x, y],
 /// "rotation": r}`: its entity as an [`Entity`] is written, through the
 /// context's [`SaveIdMap`](nadir_scene::SaveIdMap), so that only a save,
@@ -1183,6 +1248,124 @@ mod tests {
                 refused("a point that is not finite")
             )
         );
+    }
+
+    #[test]
+    fn a_hull_writes_its_parts_as_colliders_and_reads_them_back() {
+        let layers = CollisionLayers::new(&["World", "Hull"]);
+        let mut cx = ReflectContext::new("test").with_resource(&layers);
+        let read = Hull::from_value(
+            &value(
+                r#"{ "parts": [
+                    { "shape": { "Polygon": { "points": [[0, 0], [8, 0], [0, 8]] } },
+                      "layer": ["Hull"] },
+                    { "shape": { "Circle": { "radius": 3 } }, "offset": [8, 8],
+                      "kind": "Trigger" } ] }"#,
+            ),
+            &mut cx,
+        )
+        .expect("a hull of two parts");
+        let points = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(8.0, 0.0),
+            Vec2::new(0.0, 8.0),
+        ];
+        let triangle = ConvexPolygon::new(&points).expect("a triangle");
+        let first = nadir_collision::Collider {
+            layer: LayerMask::bit(1),
+            ..nadir_collision::Collider::solid(Shape::Polygon(triangle))
+        };
+        let second = nadir_collision::Collider {
+            offset: Vec2::new(8.0, 8.0),
+            ..nadir_collision::Collider::trigger(Shape::Circle { radius: 3.0 })
+        };
+        let hull = Hull::new([Collider(first), Collider(second)]);
+        assert_eq!(read, hull);
+        let written = read.to_value(&mut cx);
+        assert_eq!(
+            json::to_string_compact(&written),
+            concat!(
+                r#"{"parts":[{"shape":{"Polygon":{"points":[[0.0,0.0],[8.0,0.0],[0.0,8.0]]}},"#,
+                r#""offset":[0.0,0.0],"layer":["Hull"],"mask":"all","kind":"Solid"},"#,
+                r#"{"shape":{"Circle":{"radius":3.0}},"offset":[8.0,8.0],"layer":"all","#,
+                r#""mask":"all","kind":"Trigger"}]}"#
+            )
+        );
+        assert_eq!(Hull::from_value(&written, &mut cx).expect("again"), hull);
+        // No parts is a hull of none; a value applied over a hull replaces
+        // its parts, or keeps them without `parts`.
+        let none = Hull::from_value(&value(r#"{ "parts": [] }"#), &mut cx).expect("none");
+        assert_eq!(none, Hull::default());
+        let mut over = hull.clone();
+        over.apply_value(&value("{}"), &mut cx).expect("nothing");
+        assert_eq!(over, hull);
+        over.apply_value(&value(r#"{ "parts": [] }"#), &mut cx)
+            .expect("no parts");
+        assert_eq!(over, Hull::default());
+    }
+
+    #[test]
+    fn a_hull_s_mistakes_are_named() {
+        let mut cx = ReflectContext::new("prefab");
+        let expected = "a hull's parts, an array of at most 32 colliders";
+        // Thirty-three items, the last not even a collider: refused for
+        // their number before any is read.
+        let circle = r#"{ "shape": { "Circle": { "radius": 1 } } }, "#;
+        let thirty_three = format!(r#"{{ "parts": [{}"x"] }}"#, circle.repeat(32));
+        let thirty_two = format!(
+            r#"{{ "parts": [{}] }}"#,
+            circle.repeat(32).trim_end_matches(", ")
+        );
+        let cases = [
+            (
+                "{}".to_string(),
+                "",
+                ReflectErrorKind::MissingField { field: "parts" },
+            ),
+            (
+                r#"{ "parts": 3 }"#.to_string(),
+                "parts",
+                ReflectErrorKind::Expected {
+                    expected,
+                    found: "an integer",
+                },
+            ),
+            (
+                thirty_three,
+                "parts",
+                ReflectErrorKind::Expected {
+                    expected,
+                    found: "more than 32 parts",
+                },
+            ),
+            (
+                r#"{ "parts": [{ "shape": { "Circle": { "radius": 1 } } }, {}] }"#.to_string(),
+                "parts[1]",
+                ReflectErrorKind::MissingField { field: "shape" },
+            ),
+            (
+                r#"{ "parts": [{ "shape": { "Polygon": { "points": [[0, 0], [1, 1], [2, 2]] } } }] }"#
+                    .to_string(),
+                "parts[0].shape.Polygon.points",
+                ReflectErrorKind::Expected {
+                    expected: "a convex polygon of 3 to 16 finite points, `[[x, y], ...]`",
+                    found: "points all on one line",
+                },
+            ),
+        ];
+        for (text, path, kind) in cases {
+            let error = Hull::from_value(&value(&text), &mut cx).expect_err(&text);
+            assert_eq!((error.path.as_str(), error.kind), (path, kind), "{text}");
+        }
+        let most = Hull::from_value(&value(&thirty_two), &mut cx).expect("32 parts");
+        assert_eq!(most.parts().len(), Hull::MAX_PARTS);
+    }
+
+    #[test]
+    #[should_panic(expected = "a hull holds at most 32 parts, not 33")]
+    fn a_hull_of_more_than_32_parts_panics() {
+        let part = Collider::solid(Shape::Circle { radius: 1.0 });
+        let _ = Hull::new(std::iter::repeat_n(part, 33));
     }
 
     #[test]

@@ -56,7 +56,8 @@ pub struct Contact {
 ///
 /// The solids are the grid's solid tiles if the collider's mask has the
 /// grid's layer, and the other solid colliders on a layer of its mask,
-/// where the world has them now ([`CollisionWorld::set_position`]). A
+/// where the world has them now ([`CollisionWorld::set_position`]), but
+/// none with the collider's own id: its entity's other parts (ADR-0117). A
 /// trigger is stopped by tiles only: it detects colliders, and moves into
 /// them to do so.
 ///
@@ -171,7 +172,7 @@ pub(crate) fn move_with(
     }
     let mover = Mover {
         world,
-        index: self_index,
+        id: world.id(self_index),
         body,
         near: &near,
         first_pass: shortcuts.first_pass,
@@ -233,7 +234,8 @@ impl Body {
 /// The collider being moved.
 struct Mover<'a> {
     world: &'a CollisionWorld,
-    index: u32,
+    /// Its id, which the solids it meets have not got.
+    id: u64,
     body: Body,
     /// The solid colliders near the move.
     near: &'a Near,
@@ -271,7 +273,8 @@ impl Near {
 
     /// Gathers the solid colliders that collider `index` could meet moving
     /// from `start` by `delta`: those on a layer of its mask, other than
-    /// itself, whose bounds overlap a region around the move.
+    /// itself and the colliders with its id, whose bounds overlap a region
+    /// around the move.
     ///
     /// Every position the move passes is between `start` and
     /// `start + delta` on each axis, so each sweep's box is inside the
@@ -300,10 +303,11 @@ impl Near {
         let widest = world.widest_hashed();
         let margin = Vec2::splat(1.0 + (largest.x.max(largest.y) + widest) / 65_536.0);
         let region = Rect::new(min - margin, max + margin);
+        let id = world.id(index);
         world.near_candidates(region, |other, aside| {
             let solid = world.kept(other);
             if self.per_sweep
-                || other == index
+                || world.id(other) == id
                 || solid.kind != ColliderKind::Solid
                 || !body.mask.intersects(solid.layer)
             {
@@ -491,7 +495,7 @@ impl Mover<'_> {
         }
         self.world.candidates(swept, |index| {
             let other = self.world.kept(index);
-            if index == self.index
+            if self.world.id(index) == self.id
                 || other.kind != ColliderKind::Solid
                 || !self.body.mask.intersects(other.layer)
             {

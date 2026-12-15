@@ -32,9 +32,11 @@ Built:
 - an OpenGL 3.3 renderer: y-sorted sprite batches, tile layers with
   animated tiles, bitmap text in the world, and a pixel-perfect camera;
 - kinematic collision: boxes, circles and convex polygons of up to 16
-  points, a grid of solid tiles, move-and-slide, triggers, queries and
-  casts, which meet a polygon by its outline; and paths, by A* through
-  `Navigation` within a budget each tick, and flow fields for crowds;
+  points, which turn with their entity, and hulls of up to 32 convex parts
+  on one entity, which a hit names by entity and part; a grid of solid
+  tiles, move-and-slide, triggers, queries and casts, which meet a polygon
+  by its outline; and paths, by A* through `Navigation` within a budget
+  each tick, and flow fields for crowds;
 - sprite animation, from clips made in code or from Aseprite's tags;
 - sound on Linux, through ALSA: a mixer of voices on four buses, sounds
   that play at entities and pan and fade by where they are from the
@@ -108,10 +110,7 @@ Not built yet:
   (roadmap task M2.7);
 - sound on macOS (M6.5);
 - gamepads on macOS (roadmap task M8.3);
-- the Metal backend for macOS (M10);
-- polygon colliders that turn with their entity, and concave outlines
-  made of several convex parts: until then a polygon keeps the
-  orientation it is given (roadmap task M14.4).
+- the Metal backend for macOS (M10).
 
 ## What you need
 
@@ -548,7 +547,8 @@ plus its own `Sprite::rotation`: give art drawn facing up the screen a
 position plus an offset in the parent's frame, turned by the parent's
 rotation, and turns the child as far, plus its own `rotation`: a turret at
 offset (10, 0) of a ship turned a quarter turn sits at (0, 10) from it.
-Colliders do not turn: a box stays aligned with the axes.
+A polygon collider turns with its entity, about its center; a box stays
+aligned with the axes, and a collider's offset does not turn.
 
 Frames draw each sprite part of the way from where it was at the start of
 the last tick to where the tick left it, turned the short way round
@@ -574,16 +574,68 @@ is a `TileGrid`, set with `Collisions::set_grid`.
 
 ### Collision
 
-Collision is kinematic: no forces, no rigid bodies. A `Collider` is a box or
-a circle (`Shape`) on collision layers (`LayerMask`), offset from its
-entity's `Transform`. `Collider::solid` stops movers; `Collider::trigger`
-only notices them, and the engine sends `TriggerEnter` and `TriggerExit`
-events when a collider starts and stops overlapping it.
+Collision is kinematic: no forces, no rigid bodies. A `Collider` is a box,
+a circle or a convex polygon (`Shape`) on collision layers (`LayerMask`),
+offset from its entity's `Transform`. `Collider::solid` stops movers;
+`Collider::trigger` only notices them, and the engine sends `TriggerEnter`
+and `TriggerExit` events when a collider starts and stops overlapping it.
+
+An outline that no one convex polygon fits, such as an L-shaped hull, is a
+`Hull` of up to 32 parts beside the entity's `Collider`, each a collider of
+its own. The `Collider` moves the entity; the parts follow it, never stop
+it, and never set off its own triggers. Give the parts' points from the
+entity's position, with no offset, so they turn together:
+
+```rust
+use std::time::Duration;
+
+use nadir::collision::{ConvexPolygon, Obstacle, ShapeError};
+use nadir::prelude::*;
+
+fn main() -> Result<(), ShapeError> {
+    let mut app = App::new(Config::default());
+    let v = Vec2::new;
+    // An L: a square, and a bar out to its right.
+    let square = [v(-10.0, -10.0), v(10.0, -10.0), v(10.0, 10.0), v(-10.0, 10.0)];
+    let bar = [v(10.0, -10.0), v(30.0, -10.0), v(30.0, 0.0), v(10.0, 0.0)];
+    let part = |points: &[Vec2]| -> Result<Collider, ShapeError> {
+        Ok(Collider::solid(Shape::Polygon(ConvexPolygon::new(points)?)))
+    };
+    let at = Transform { position: v(100.0, 50.0), rotation: 0.6 };
+    let ship = app
+        .world_mut()
+        .spawn()
+        .with(at)
+        .with(Hull::new([part(&square)?, part(&bar)?]))
+        .id();
+    app.update(Duration::from_millis(17), &[]);
+
+    // A shot along the ship's own y = -5 meets the bar's right side: part
+    // 2, at (30, -5) in the ship's own frame.
+    let collisions = app.world().resource::<Collisions>();
+    let (from, to) = (v(50.0, -5.0), v(-50.0, -5.0));
+    let (from, to) = (at.position + from.rotate(at.rotation), at.position + to.rotate(at.rotation));
+    let hit = collisions.world().segment(from, to, LayerMask::ALL, None);
+    if let Some(hit) = hit
+        && let Obstacle::Collider(index) = hit.obstacle
+    {
+        assert_eq!((collisions.entity(index), collisions.part(index)), (ship, 2));
+        let own = (hit.point - at.position).rotate(-at.rotation);
+        assert!((own - v(30.0, -5.0)).length() < 1e-3);
+    } else {
+        panic!("the bar is in the way");
+    }
+    Ok(())
+}
+```
 
 The resource `Collisions` holds the colliders, rebuilt each tick. Its
 `world()` answers queries (`point`, `aabb`, `circle`, `nearest`, and the
 casts `segment`, `sweep_aabb` and `sweep_circle`) with collider indices,
-which `Collisions::entity` turns into entities.
+which `Collisions::entity` turns into entities, and `Collisions::part`
+into the part of the entity: 0 for its `Collider`, and 1 and up for its
+`Hull`'s parts. A cast that ignores `Collisions::index(entity)` ignores all
+of them.
 
 The resource `Navigation` finds paths across the tile grid. A system asks
 it for one with `request(entity, PathRequest::new(from, to))`, adding

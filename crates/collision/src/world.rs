@@ -59,6 +59,13 @@ enum KeptShape {
 /// [`Triggers`](crate::Triggers) tell pairs apart from one tick to the
 /// next.
 ///
+/// Colliders given one id are one body, such as the parts of one
+/// entity's hull (ADR-0117). A move skips every collider with the
+/// mover's id, the `ignore` of a cast or of [`nearest`](Self::nearest)
+/// skips every collider with the ignored one's id, and
+/// [`Triggers`](crate::Triggers) never pair two colliders of one id. The
+/// overlap queries give each of them that overlaps.
+///
 /// Every query gives its results in the same order on every run, whatever
 /// the hash's layout: first any collider too big to hash (over 1,024
 /// cells, or not finite) in index order, then those moved far since the
@@ -289,6 +296,13 @@ impl CollisionWorld {
         self.ids[self.at(index)]
     }
 
+    /// The id of collider `ignore`, the body a query that ignores it
+    /// skips: `None` for no collider, and for an index the world has not
+    /// got, which skips nothing.
+    pub(crate) fn ignored(&self, ignore: Option<u32>) -> Option<u64> {
+        ignore.and_then(|index| self.ids.get(index as usize).copied())
+    }
+
     /// Where collider `index`'s entity is.
     ///
     /// # Panics
@@ -374,9 +388,9 @@ impl CollisionWorld {
     }
 
     /// The collider on a layer of `mask` nearest to `point`, other than
-    /// `ignore`, by the distance to its shape (0 inside it), if one is
-    /// within `radius`. Of two as near, the lower index. A search from an
-    /// entity should ignore its own collider.
+    /// `ignore` and the colliders with its id, by the distance to its shape
+    /// (0 inside it), if one is within `radius`. Of two as near, the lower
+    /// index. A search from an entity should ignore its own collider.
     pub fn nearest(
         &self,
         point: Vec2,
@@ -389,8 +403,9 @@ impl CollisionWorld {
         }
         let region = Rect::new(point - Vec2::splat(radius), point + Vec2::splat(radius));
         let mut best: Option<(f32, u32)> = None;
+        let ignored = self.ignored(ignore);
         self.candidates(region, |index| {
-            if Some(index) == ignore || !self.on(index, mask) {
+            if ignored == Some(self.ids[index as usize]) || !self.on(index, mask) {
                 return;
             }
             let distance = geometry::distance_to(self.placed(index), point);

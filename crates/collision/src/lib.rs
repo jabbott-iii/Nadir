@@ -50,8 +50,10 @@
 //!   [`CollisionWorld::rebuild_turned`], with each collider's rotation. Each collider comes with an id
 //!   of the caller's, which lasts as long as the caller wants, and gets an
 //!   index, its place in the list, which lasts until the next rebuild.
-//!   [`CollisionWorld::set_position`] moves one between rebuilds, so that
-//!   the movers after it see where it went.
+//!   Colliders given one id are one body, such as the parts of one hull:
+//!   a move, a cast that ignores one of them, or a trigger never meets
+//!   another of them. [`CollisionWorld::set_position`] moves one between
+//!   rebuilds, so that the movers after it see where it went.
 //! - **Movement:** [`move_and_slide`] moves a collider and gives where it
 //!   ends, with the [`Contact`]s that stopped it. [`EPSILON`] is its
 //!   tolerance.
@@ -184,7 +186,8 @@
 //! [`Triggers`] compares each update's overlapping pairs with the last
 //! one's. Pairs are by id, so a pair that goes on overlapping is not
 //! reported again when the colliders' order changes, and a collider that
-//! leaves the world ends its pairs.
+//! leaves the world ends its pairs. A trigger never detects a collider with
+//! its own id, and two colliders of one id in it are one pair.
 //!
 //! ```
 //! use nadir_collision::{Collider, CollisionWorld, Shape, TriggerPair, Triggers};

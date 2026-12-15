@@ -12090,3 +12090,109 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   works round its square with a box for each part; or a playtest finds
   a mover's steps along a slanted edge visible, or finds it stuck on
   one.
+
+## ADR-0117 — A hit names its entity and a part number; a `Hull` component holds an entity's parts beside its `Collider`; colliders that share an id are one body
+
+- **Status:** Accepted: the user made the three choices below on
+  2026-12-14; the rest is M14.4's plan, which the user approved with the
+  roadmap's M14 (ADR-0104).
+- **Date:** 2026-12-14
+- **Context:**
+  - M14.4 builds the third part of the space fleet study's G2
+    (`docs/space-fleet-games.md`): a concave outline is several convex
+    parts on one entity, each a collider with the entity's id and a part
+    number; the facade's glue gives each collider its entity's rotation;
+    prefabs give polygon colliders; and F4's overlay draws polygons
+    turned. Its "Decide first" asked how a hit names its part.
+  - The entity component system (ECS) holds at most one component of a
+    type on an entity. The facade's `Collider` is
+    `pub struct Collider(pub nadir_collision::Collider)`, one shape,
+    `Copy`, which games build and read through its field.
+  - nadir-collision already lets a caller give several colliders one id,
+    but treats each as a body of its own: `move_and_slide` skips only
+    the mover's own index, the `ignore` of `segment`, the sweeps and
+    `nearest` skips one index, and `Triggers` pairs a trigger with every
+    other index. An entity's own parts would stop its moves, set off its
+    own triggers, and stop its own projectiles' casts.
+  - Movers stay boxes and circles, and polygons are for hits (ADR-0116).
+- **Decision** (the user chose all three on 2026-12-14):
+  - A hit names its entity and a part number. `Collisions::entity(index)`
+    stays as it is, and `Collisions::part(index)` gives 0 for the
+    entity's `Collider` and `n` for the `n`th part of its `Hull`, which is
+    `Hull::parts()[n - 1]`.
+  - A new reflected component, `Hull`, holds an entity's parts, at most
+    32 (`Hull::MAX_PARTS`), each a whole `Collider`: shape, offset, layer,
+    mask and kind. `Collider` does not change, and
+    stays the only collider that moves its entity. The parts follow the
+    entity and never move it. An entity with a `Hull` and no `Collider`
+    moves freely, as one without colliders does.
+  - nadir-collision treats colliders that share an id as one body.
+    `move_and_slide` skips every collider with the mover's id; the
+    `ignore` of `segment`, the sweeps and `nearest` skips every collider
+    with the ignored collider's id; and `Triggers` never pairs two
+    colliders of one id. The overlap queries (`point`, `aabb`, `circle`)
+    give every collider that overlaps, each part included. No signature
+    changes.
+  - Choices made in writing it, not asked of the user:
+    - The glue builds the world with `rebuild_turned`, giving the
+      entity's `Transform::rotation` to its `Collider` and to each part.
+      A collider's offset still does not turn (ADR-0106, ADR-0115), so
+      a hull's parts give their points from the entity's position, with
+      no offset, to turn together about it.
+    - The colliders come in the `Collider` storage's order, each
+      entity's `Collider` followed by its `Hull`'s parts, then the
+      entities that have a `Hull` and no `Collider`, in the `Hull`
+      storage's order. An entity's colliders have neighboring indices,
+      so results in index order give its parts in part order.
+    - `Collisions::index(entity)` gives the index of the entity's first
+      collider: its `Collider`'s, or its `Hull`'s first part's.
+    - When the glue moves an entity, it moves the entity's parts to the
+      same position at once, so the movers after it in the tick meet
+      the hull where it went.
+    - Trigger events still name entities only. Pairs are by id, so two
+      parts in one trigger are one pair, as before.
+    - Prefabs and levels give a `Hull` as `{"parts": [<collider>, ...]}`,
+      each part as a `Collider`'s value; reading refuses an array of more
+      than 32 parts before reading them. A save leaves a `Hull` out, as
+      it does a `Collider`.
+    - F4's overlay draws the `Collider` and the parts, each polygon
+      turned by its entity's rotation as the frame draws it.
+    - `Hull::new` panics when given more than 32 parts: a game builds a
+      hull in code from parts it knows.
+  - The change in nadir-collision's behavior, which the 0.5 series
+    allows with this record: colliders that a caller gives one id are no
+    longer in each other's way. The facade's public API only grows:
+    `Hull` and `Collisions::part`.
+- **Consequences:**
+  - Good: `Collider` and the code that uses it do not change. A hull is
+    up to 32 convex parts of up to 16 points, and a shot names the part
+    it met, with the point and edge (ADR-0116) an armor grid needs.
+  - Good: an entity's parts never stop its own moves, never set off its
+    own triggers, and are skipped by every cast that ignores the entity.
+  - Bad: one entity's collision is two components, and the game keeps
+    them in step, such as the `Collider`'s circle round the hull.
+  - Bad: moves, casts and triggers read each candidate's id once more;
+    M14.4's roadmap note has the timings.
+  - Bad: a part's offset does not turn, so the parts of a hull given
+    with offsets come apart as it turns.
+  - Bad: a `Hull` allocates its list of parts once, when it is made.
+  - Follow-up: M17.3 makes colliders from a sprite's named shapes, and
+    will make a `Hull` from a shape of several parts.
+- **Alternatives considered:**
+  - A child entity for each part: M14.1 already turns children with
+    their parent, but a hit would name the child, each part would be an
+    entity, and the roadmap has one entity.
+  - A name for each part: strings to keep and compare, and parts have no
+    names until a sprite's shapes do (M17.3).
+  - A `Collider` that holds a list of parts: one component, but
+    `Collider(pub ...)` and every use of its field would break, and it
+    would no longer be `Copy`.
+  - nadir-collision left as it is: games would put the parts on a layer
+    their own `Collider`'s mask leaves out, and skip their shooter's
+    parts in each cast by hand.
+- **Revisit when:** a hull needs more than 32 parts, as an outline
+  traced from a sprite might (M17.4); a game needs a part's offset to
+  turn with its entity; a game needs trigger events by part; or the id
+  checks make `collision_slide_5k` or `collision_hash_5k` more than 10%
+  slower than the code before them (M14.3's), the two built apart and run
+  in alternating rounds on one machine.

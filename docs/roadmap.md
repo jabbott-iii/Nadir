@@ -8329,7 +8329,7 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
     its budget.
   - Verify: `cargo test -p nadir-collision`; `cargo xtask bench collision`
 
-- [ ] **M14.4 — facade: polygon colliders in parts**
+- [x] **M14.4 — facade: polygon colliders in parts**
   - Note (2026-12-11): the study's G2, third part (ADR-0104).
   - Note (from M14.1): `Transform::rotation` holds each entity's angle, a
     child's included once `nadir::parent_offsets` has run (tick
@@ -8354,6 +8354,46 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
     collider's index, so the glue maps it to the entity and the part.
     `SweepHit` is `#[non_exhaustive]` (ADR-0116): tests in the facade read
     its fields, and cannot build one.
+  - Note (2026-12-14, the user's choices, ADR-0117): a hit names its
+    entity and a part number, which `Collisions::part` gives: 0 for the
+    entity's `Collider`, `n` for the `n`th part of a new `Hull` component,
+    which holds up to 32 colliders beside it. Colliders that share an id
+    are one body in nadir-collision: `move_and_slide`, and `segment`, the
+    sweeps and `nearest` when told to ignore a collider, skip every
+    collider with its id, and so do `Triggers`; the overlap queries still
+    give each part.
+  - Note (2026-12-15): built as ADR-0117 says. The glue rebuilds the world
+    with `rebuild_turned` and each entity's rotation. An entity's
+    colliders sit at consecutive indices, its `Collider` first, and its
+    `Hull`'s parts follow it whether it slides or moves freely. A part's
+    offset does not turn (ADR-0106), so parts give their points round the
+    entity's position, with no offset. Trigger events still name entities
+    alone. Prefabs read a hull as `{"parts": [...]}`; saves leave it out,
+    as they leave out `Collider`. F4 draws each part turned.
+    `tests/determinism/hashes.txt` was re-blessed because the registry
+    gained `Hull`: the `types` line, the new `Hull` column (the same at
+    every tick, as the test's game has no hulls) and the whole-world hash
+    changed; the other 13 columns and `replay.nrpl` did not.
+  - Note (2026-12-15): planted bugs, each applied and compiled alone: 5 in
+    nadir-collision (the move's gather, its sweeps, casts, `nearest` and
+    `Triggers` comparing indices rather than ids) and 12 in the facade.
+    The tests caught 16. The other, a hull with no `Collider` that moves
+    freely leaving its parts behind, was hidden by `nadir::triggers`,
+    which moves every collider to its entity's position in the
+    `PostMovement` stage; a test now looks at the parts during the
+    `Movement` stage, and catches it.
+  - Note (2026-12-15, i7-11800H, Linux, release builds pinned to one
+    core, alternating with HEAD (`f977a22`) built apart; other sessions
+    were compiling and benchmarking on the machine, so HEAD itself ran 25%
+    to 30% above the baseline): `collision_slide_5k`, `collision_hash_5k`
+    and `collision_polygons_5k` stay within 4% of HEAD either way over 6
+    rounds (the medians of the rounds 0.6%, 0.6% and 0.9% faster), so the
+    id checks cost nothing measurable and ADR-0117's revisit trigger is
+    not met. `facade_tick_5k` is 4% to 5% slower over 8 rounds (fastest
+    3.04 ms against 2.89 ms, median 3.10 against 2.97), which the
+    collision benchmarks don't show, so it comes from the glue's work for
+    parts at each rebuild and move (not profiled). `bench/baseline.json`
+    is not re-recorded.
   - Depends: M14.1, M14.3, M5.11, M7.6
   - Decide first: how a hit names its part (recommended: the entity and a
     part number).
@@ -8736,6 +8776,11 @@ or traced from them; stats with modifiers.
 
 - [ ] **M17.3 — codec and cook: points and shapes with sprites**
   - Note (2026-12-11): the study's G18, first part (ADR-0104).
+  - Note (from M14.4): a shape of several convex parts becomes a `Hull`
+    (`Hull::new`, at most `Hull::MAX_PARTS`, 32, parts), and a shape of
+    one part a `Collider`. A part's offset does not turn with its entity
+    (ADR-0106), so give each part its points round the pivot, with no
+    offset, for it to turn about the entity's position (ADR-0117).
   - Depends: M5.4, M5.5, M14.4
   - Do:
     - The sidecar's `"points"` (a name, a position, an optional angle)
