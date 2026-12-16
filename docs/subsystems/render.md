@@ -52,12 +52,16 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
 - M14.5: blend modes per sprite, text and UI quad (ADR-0118), in "Blend
   modes" below: `SpriteBlend`, three pipelines each for the sprite and
   text programs, and the golden scene `blend_modes`
+- M15.2: particle pools (ADR-0122), in "Particles" below: `ParticlePool`,
+  `ParticleClip`, `ParticleFrame`, `EmitterPlace`, `ParticleRun` and
+  `MAX_PARTICLES`; the renderer does not draw their runs yet (M15.3)
 - Not built yet:
   - debug draw, and post-processing (M19.1, M19.2)
   - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
   - planned for the space fleet milestones (ADR-0104), each in a section
-    below: particles (M15.2, M15.3), strips and vector shapes (M15.4), views inside the UI
+    below: drawing the particle pools' runs, and emitters on entities
+    (M15.3), strips and vector shapes (M15.4), views inside the UI
     (M16.5), and lighting (M19.3, M19.4)
 
 ```rust
@@ -763,25 +767,108 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
 
 ## Particles
 
-Not built: M15.2 and M15.3 will build them (ADR-0104), from
-`docs/space-fleet-games.md`, G9.
+Built in M15.2 as described here, from `docs/space-fleet-games.md`, G9
+(ADR-0104, the space fleet milestones); the renderer draws the pools'
+runs from M15.3 (ADR-0122: at most 20,000 particles alive at once, a
+budget of their own, and the draw path moved to M15.3, the user's
+choices).
 
 - Particles are cosmetic: no entity each, never saved, not in the world
-  hash, and never read by gameplay. They will run in the `Animate` frame
-  stage with the frame's time step, on a random stream of their own, so
-  gameplay's random numbers don't change with the frame rate.
-- A `particles` module that knows nothing of entities (M15.2): a pool per
-  emitter with a fixed capacity, kept as arrays of positions, velocities,
-  ages, sizes, rotations and colors. Extraction packs them into sprite
-  instances; a whole emitter sorts as one, by its layer and depth, so an
-  emitter on one atlas page is one draw.
-- An `EmitterDef` cooked from `data/particles/*.jsonc` (M15.2,
-  `assets-and-codecs.md`, "Particle emitters").
-- In the facade (M15.3), a `ParticleEmitter` component that follows its
-  entity and its rotation, and `Particles::burst(def, position,
-  direction)` for one-off effects. A global cap, 20,000 proposed, which
-  M15.2 settles with its budget; a full pool refuses new particles and
-  counts them in the frame's stats.
+  hash, and never read by gameplay. From M15.3 they run in the `Animate`
+  frame stage with the frame's time step, on a random stream of their
+  own, so gameplay's random numbers don't change with the frame rate.
+- A `particles` module that knows nothing of entities: a pool per emitter
+  with a fixed capacity, kept as arrays of positions, velocities, ages,
+  lifetimes, rotations, scales and colors (one array per field, so that a
+  pass over one field reads memory in order). Packing writes them as
+  sprite instances; a whole emitter sorts as one, by its layer and depth,
+  so an emitter on one atlas page is one draw.
+- Its emitter is an `EmitterDef`, read by `nadir-codec` from a file the
+  cook checks, `data/particles/<name>.jsonc` cooked to `.kbj`
+  (`assets-and-codecs.md`, "Emitter file reader" and "Particle
+  emitters").
+
+```rust
+pub const MAX_PARTICLES: u32 = 20_000;  // nadir_codec::emitter::MAX_PARTICLES
+
+pub struct EmitterPlace { pub position: Vec2, pub direction: f32 }  // radians, clockwise from +x
+
+pub struct ParticleFrame {
+    pub texture: Handle<Texture>, pub uv: Rect, pub size: Vec2, pub pivot: Vec2,
+    pub duration: Duration,
+}
+pub struct ParticleClip { /* frames, looping, and the textures they use */ }
+impl ParticleClip {
+    pub fn new(frames: Vec<ParticleFrame>, looping: bool) -> Option<Self>; // None with no frames
+    pub fn still(texture: Handle<Texture>, uv: Rect, size: Vec2, pivot: Vec2) -> Self;
+}
+
+pub struct ParticleRun {
+    pub texture: Handle<Texture>, pub layer: u8, pub sort: SortMode, pub blend: SpriteBlend,
+    pub start: u32, pub count: u32,  // instances, in the caller's buffer
+}
+
+impl ParticlePool {
+    pub fn new(def: &EmitterDef, rng: Pcg32) -> Self;            // allocates its arrays once
+    pub fn update(&mut self, dt: Duration, place: Option<EmitterPlace>);
+    pub fn pack(&self, clip: &ParticleClip, sort: SortMode,
+                instances: &mut Vec<f32>, runs: &mut Vec<ParticleRun>);
+    pub fn len(&self) -> usize;  pub fn capacity(&self) -> usize;  pub fn refused(&self) -> u64;
+    pub fn layer(&self) -> u8;   pub fn blend(&self) -> SpriteBlend;
+}
+```
+
+- **Capacity.** A pool's capacity is its emitter's, at most
+  `MAX_PARTICLES`. It allocates its arrays when it is made and never
+  again. A full pool refuses new particles and counts them in
+  `refused`; the facade keeps the total over every pool to the cap
+  (M15.3).
+- **Updating.** `update` first ages every particle by `dt`, drops those
+  whose life is over, and moves the rest, keeping their order, oldest
+  first. With a place, it then emits for `dt`; with `None`, its emitting
+  time stands still, so a stopped emitter takes up where it stopped.
+  - Motion: each step adds the acceleration times the step to the
+    velocity, multiplies it by `e^(−drag × step)`, and moves the particle
+    by the velocity times the step.
+  - A particle's scale and color are its emitter's curves at its time of
+    life, `age / lifetime`: linear between the keys, and exactly a key's
+    value at its time. Colors mix in linear light.
+- **Emitting at a rate.** An emitter makes exactly `floor(rate × t)`
+  particles in `t` seconds of emitting, however its updates divide the
+  time; the `k`th is born at `k / rate`.
+  - The emitting clock counts whole nanoseconds, and the rate is an
+    `f64`, so that 144 a second at steps of 6,944,444 ns, or 0.7 a
+    second, never makes a particle a step early or late.
+  - A new particle starts on the line between where the emitter was at
+    its last update and where it is now, at its time of birth, and has
+    already moved for its age. A moving emitter leaves an even trail,
+    not clumps, at any frame rate.
+  - Particles of the rate born the longest lifetime or more before the
+    update ends are skipped, not refused, since they would be gone unseen. When the pool
+    has too little room, it keeps the newest, which would outlive the
+    others, and counts the rest as refused; so one long update, such as
+    after a pause, makes at most a pool's worth.
+- **Bursts.** Each burst fires once, when the emitting clock reaches its
+  time in milliseconds, before the rate's particles of that update.
+- **Packing.** `pack` appends one instance a particle, in the sprites'
+  layout ("Instance data"): its position, its frame's size times its
+  scale, its frame's pivot and uv, its linear color, and the angle it
+  flew off at as its rotation, so a frame drawn pointing right points
+  the way it first flew. It adds a `ParticleRun` for each texture of the
+  clip that a particle shows, with the pool's layer and blend mode and
+  the caller's `sort`: one run, for a clip on one atlas page.
+  - A clip's frames show for their durations, from the particle's birth;
+    a looping clip starts again, and one that doesn't keeps its last
+    frame.
+  - `pack` reads the pool and writes only to the caller's buffers, so
+    `nadir-bench` times it without a GPU (`particles_20k`).
+- **Not built yet:** drawing the runs, where `RenderFrame` gets a list of
+  them and the plan places each at its sort key; the frame's count of
+  refused particles; culling a pool that is off screen; and loading
+  emitter files as assets, which checks that their clip exists (M15.3).
+- **In the facade (M15.3):** a `ParticleEmitter` component that follows
+  its entity and its rotation, and `Particles::burst(def, position,
+  direction)` for one-off effects.
 
 ## Strips and vector shapes
 

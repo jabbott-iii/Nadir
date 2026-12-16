@@ -8736,8 +8736,47 @@ round each other; saved timers that schedule a game's work.
     timers.
   - Verify: `cargo test -p nadir_engine`; `cargo xtask bench timers`
 
-- [ ] **M15.2 — render and cook: particle pools and emitter files**
+- [x] **M15.2 — render and cook: particle pools and emitter files**
   - Note (2026-12-11): the study's G9, first part (ADR-0104).
+  - Note (2026-12-15): the user's choices, asked on that date
+    (ADR-0122): at most 20,000 particles alive at once
+    (`MAX_PARTICLES`), and a budget of their own in
+    `docs/00-overview.md`, beside the 10,000 sprites: moved and packed
+    in 2 ms or less a frame, one draw call per emitter and atlas page.
+    Drawing the pools' runs moved to M15.3, with the change it needs to
+    `RenderFrame`, the renderer's plan and `FrameStats`; the user also
+    approved this task's change across five crates (codec, render, cook,
+    bench and xtask).
+  - Note (2026-12-15): built as `render.md`, "Particles", and
+    `assets-and-codecs.md`, "Emitter file reader" and "Particle
+    emitters", describe. The emitter file is read by `nadir-codec`
+    (`emitter::read` and `emitter::parse`), as the cook may not depend on
+    nadir-render; the cook checks every `.jsonc` below `data/particles/`
+    and fails on a malformed one with its file and field. Its rate is an
+    `f64` and its bursts' times whole milliseconds, and a pool's
+    emitting clock counts whole nanoseconds, so that a pool makes
+    exactly `floor(rate × t)` particles in `t` seconds, at 144 a second
+    in steps of 6,944,444 ns or at 0.7 a second alike. With too little
+    room, a pool keeps the newest particles and counts the rest as
+    refused. A new fuzz target, `emitter`, with three seeds, is in the
+    nightly workflow's list too.
+  - Note (2026-12-15): 13 tests beside the reader, 14 beside the pools
+    (one of them, that a pool allocates nothing once warm, by its arrays'
+    capacities and addresses, as nadir-render can't count allocations),
+    two in the cook's data tests, and one in xtask that reads the fuzz
+    seeds. Of 56 bugs planted by hand in `emitter.rs`, `particles.rs` and
+    the cook, one at a time, each applied and compiled, the tests caught
+    48 at first; four tests of the pools were made stricter, and then
+    caught 55. The one left mixes a curve between its keys as
+    `a + (b − a) × t`, which changes a value there by rounding alone: at
+    a key, the curve gives the key's value without mixing.
+    `cargo xtask bench particles` on December 15, 2026, on an x86_64
+    Linux machine under a load average of about 8: `particles_20k`
+    (40 pools of 500, full, updated and packed each iteration) 322.1 µs
+    median and 329.0 µs p95, and 387.2 µs and 397.4 µs in a later run.
+    It is not in `bench/baseline.json` yet. The
+    fuzz smoke of `emitter` ran 22,590,693 inputs in 30 s with no
+    finding.
   - Depends: M14.5, M5.5
   - Decide first: the cap on live particles (recommended: 20,000), and
     whether particles count in the 10,000-sprite budget or get a budget
@@ -8761,6 +8800,13 @@ round each other; saved timers that schedule a game's work.
 
 - [ ] **M15.3 — facade: particle emitters and bursts**
   - Note (2026-12-11): the study's G9, second part (ADR-0104).
+  - Note (from M15.2, 2026-12-15, the user's choice, ADR-0122): this task
+    also draws the pools' `ParticleRun`s: a list of them in
+    `RenderFrame`, the renderer's plan placing each run at its sort key
+    among the sprites and tile layers, and a count in `FrameStats`. It
+    keeps the particles of every pool together to `MAX_PARTICLES`
+    (20,000), counts a pool's refusals in F1's stats, and loads emitter
+    files as assets, checking that each one's clip is in an atlas.
   - Note (from M14.6, ADR-0119): cull particles with
     `Camera2D::cull_rect`, as `nadir::extract_sprites` culls sprites: a
     box that only touches the rect is culled.

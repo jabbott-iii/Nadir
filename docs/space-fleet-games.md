@@ -514,13 +514,16 @@ Every design here keeps Nadir's rules:
     and `Particles::burst(def, position, direction)` for one-off effects such as a hit.
   - Extraction packs particles into the sprite instances directly. A whole emitter sorts as one,
     by its layer and depth, so an emitter on one atlas page is one draw.
-  - A global cap (20,000 proposed) counts against the sprite budget. A full pool refuses new
-    particles and counts them in the frame's stats.
+  - A global cap of 20,000 particles alive at once, with a budget of its own beside the
+    10,000 sprites: moved and packed in 2 ms or less a frame (ADR-0122). A full pool refuses new
+    particles and counts them in the frame's stats. As built in M15.2, the pools, the emitter
+    file and the cook's check are in place, and drawing the pools' runs moved to M15.3
+    (ADR-0122).
 - **Tests.** A pool allocates nothing after warm-up; an emitter makes exactly its rate at a fixed
   time step; curves evaluate exactly at their keys; malformed definitions fail with their file
   and field, never a panic; a golden scene; a benchmark of 20,000 particles updated and packed.
 - **Decide first.** The cap, and whether particles count in the 10,000-sprite budget or have one
-  of their own.
+  of their own: decided on 2026-12-15, 20,000 and a budget of their own (ADR-0122).
 - **Size.** M.
 
 #### G10. Strips and vector shapes

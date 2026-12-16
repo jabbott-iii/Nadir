@@ -109,10 +109,10 @@ roadmap task is ticked: check before assuming.
 | `crates/sys` | `nadir-sys` | Hand-written raw FFI declarations (Win32, WASAPI, XInput, Cocoa/objc, X11, EGL, GL, ALSA, evdev and inotify; CoreAudio to come) | allowed |
 | `crates/platform` | `nadir-platform` | Windows, event loop, input devices, GL/Metal surfaces, audio device output, paths, dynamic loading, crash dumps | allowed |
 | `crates/gfx` | `nadir-gfx` | Small render hardware interface (RHI) with an OpenGL 3.3 core backend and, from M10, a Metal backend | allowed |
-| `crates/codec` | `nadir-codec` | Adler-32, inflate, PNG (feature `png`, cook only), QOI, QOA, WAV, the sound file (KPCM) and a resampler, KLZ block compression, JSON(C), binary JSON (KBJ), BMFont, Aseprite exports and LDtk projects (cook only; LDtk's levels written back with edits, for the studio), the cook's atlas, font and level files, prefab files, pack files, save files (KSAV), the diagnostics channel's lines between a demo build and the studio | deny |
+| `crates/codec` | `nadir-codec` | Adler-32, inflate, PNG (feature `png`, cook only), QOI, QOA, WAV, the sound file (KPCM) and a resampler, KLZ block compression, JSON(C), binary JSON (KBJ), BMFont, Aseprite exports and LDtk projects (cook only; LDtk's levels written back with edits, for the studio), the cook's atlas, font and level files, prefab files, particle emitter files, pack files, save files (KSAV), the diagnostics channel's lines between a demo build and the studio | deny |
 | `crates/ecs` | `nadir-ecs` | Generational entities, sparse-set storage, resources, events, commands, schedule | deny |
 | `crates/input` | `nadir-input` | Physical keys, device state, action maps, per-tick latching, bindings | deny |
-| `crates/render` | `nadir-render` | Sprite batching, y-sort, tilemap chunks, camera, bitmap text, debug draw, passes | deny |
+| `crates/render` | `nadir-render` | Sprite batching, y-sort, tilemap chunks, camera, bitmap text, particle pools, debug draw, passes | deny |
 | `crates/audio` | `nadir-audio` | Mixer, voices, buses, resampling, streaming, sound assets | deny |
 | `crates/assets` | `nadir-assets` | Handles, typed storage, VFS (loose/pack), loaders, hot reload, worker pool | deny |
 | `crates/collision` | `nadir-collision` | Shapes, spatial hash, move-and-slide, queries, A*, flow fields | deny |

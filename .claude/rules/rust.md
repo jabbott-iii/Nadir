@@ -53,10 +53,11 @@ so they can fill them in.
   `cargo xtask unsafe-audit`. Moving `unsafe` into another crate is the user's decision, with a
   decision record.
 - **Untrusted input:** every parser in `nadir-codec` (PNG, QOI, QOA, WAV, inflate, KLZ, KBJ,
-  JSON and JSONC, BMFont, Aseprite and LDtk exports, and the level, prefab, font, atlas, sound,
-  pack, save, and settings files), the virtual file system and packs in `nadir-assets`, saves and
-  prefabs in `nadir-scene`, and the cook's inputs in `tools/cook`. Their limits are in
-  `nadir_codec::Limits`, and `parsers.md` in this folder adds the rules for them.
+  JSON and JSONC, BMFont, Aseprite and LDtk exports, and the level, prefab, particle emitter,
+  font, atlas, sound, pack, save, and settings files), the virtual file system and packs in
+  `nadir-assets`, saves and prefabs in `nadir-scene`, and the cook's inputs in `tools/cook`.
+  Their limits are in `nadir_codec::Limits`, and `parsers.md` in this folder adds the rules for
+  them.
 - **Errors:** one error enum per crate, implementing `Display` and `std::error::Error`
   ("Errors" in `AGENTS.md`). `clippy::unwrap_used` is denied outside tests, and
   `expect("why this cannot fail")` is for true invariants only.

@@ -493,8 +493,8 @@ mod tests {
         assert_eq!(
             usage_error(&["fuzz-smoke", "--target", "nope"]),
             "unknown fuzz target `nope`; the targets are: json, qoi, inflate, png, klz, kbj, bmfont, wav, \
-             atlas, aseprite, ldtk, level, prefab, kpak, qoa, kpcm, font, ksav, settings, cook_report, \
-             diagnostics"
+             atlas, aseprite, ldtk, level, prefab, emitter, kpak, qoa, kpcm, font, ksav, settings, \
+             cook_report, diagnostics"
         );
         assert_eq!(
             usage_error(&["fuzz-smoke", "--secs"]),

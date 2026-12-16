@@ -23,6 +23,7 @@ mod facade;
 mod inflate;
 mod json;
 mod mixer;
+mod particles;
 mod qoi;
 mod sprite;
 mod tiles;
@@ -79,6 +80,7 @@ pub(crate) const ALL: &[Benchmark] = &[
     Benchmark::plain("facade_cull_50k", facade::cull),
     Benchmark::plain("timers_tick_100k", timers::tick),
     Benchmark::plain("timers_cancel_100k", timers::cancel),
+    Benchmark::plain("particles_20k", particles::update_pack),
     Benchmark::plain("mixer_32_voices", mixer::voices),
     Benchmark {
         name: "diagnostics_tick_5k",
@@ -145,6 +147,7 @@ mod tests {
                 ("facade_cull_50k", !with),
                 ("timers_tick_100k", !with),
                 ("timers_cancel_100k", !with),
+                ("particles_20k", !with),
                 ("mixer_32_voices", !with),
                 ("diagnostics_tick_5k", with),
                 ("diagnostics_frame_10k", with),

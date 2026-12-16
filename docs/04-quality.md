@@ -301,7 +301,7 @@ pub fn check_sized<T: std::fmt::Debug>(
     them (`png`, `kpak`, `ksav`). One that can check its own answers asserts them, so that
     a wrong answer is a finding too (`inflate`, `klz`, `kbj`, `kpcm`, `ksav`), and so does
     one whose reader makes promises its users rely on (`atlas`, `font`,
-    `aseprite`, `ldtk`, `level`, `prefab`, `kpak`, `ksav`, `settings`,
+    `aseprite`, `ldtk`, `level`, `prefab`, `emitter`, `kpak`, `ksav`, `settings`,
     `cook_report`, `diagnostics`). See
     `docs/subsystems/assets-and-codecs.md`. The save loader's is `ksav`
     (M9.4), nadir-codec's reader of the save file.
@@ -439,6 +439,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   - a tick of the facade with 100,000 timers waiting, about 77 firing in a
     tick, and a cancel among them (`timers_tick_100k`,
     `timers_cancel_100k`, M15.1, ADR-0121)
+  - 20,000 particles in 40 pools of 500, moved and packed into sprite
+    instances in a frame (`particles_20k`, M15.2, ADR-0122: at most 20,000
+    alive at once, moved and packed in 2 ms or less)
   - the same tick and frame in a demo build, with every check of the
     `diagnostics` feature at work and finding nothing
     (`diagnostics_tick_5k`, `diagnostics_frame_10k`, M12.4, ADR-0113),

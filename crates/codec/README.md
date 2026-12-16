@@ -31,6 +31,10 @@ Formats made for the game, which reads them at run time:
 - **The level file and the prefab file**, which nadir-scene loads as
   assets (`Level`, and prefabs through `PrefabLibrary::load`), and the
   engine's `load_level` loads into the world.
+- **The particle emitter file**, `data/particles/<name>.kbj`: how an
+  emitter makes its particles and how they move and look over their
+  lives. The cook checks each one, and nadir-render's particle pools run
+  on it.
 - **The pack file**, `game.kpak`: its header and table of contents read
   and checked, an entry found by its path, and its bytes checked against
   their CRC-32 and decompressed. The cook writes it, and nadir-assets'

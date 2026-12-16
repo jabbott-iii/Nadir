@@ -17,7 +17,8 @@
 
 use std::fs;
 
-use nadir_codec::{Limits, json, kbj};
+use nadir_codec::emitter::{self, ErrorKind};
+use nadir_codec::{CodecError, Limits, json, kbj};
 use nadir_cook::{CookError, Counts};
 
 use crate::common::{cook, dir, files, jobs, names, plain, write};
@@ -152,4 +153,106 @@ fn each_data_file_is_cooked_again_alone_and_the_cook_owns_the_data_folder() {
             .collect::<Vec<_>>(),
         files(&clean)
     );
+}
+
+/// A particle emitter, as `data/particles/spark.jsonc` might give it.
+const SPARK: &str = r##"// Sparks off a hit.
+{ "capacity": 400, "rate": 60, "bursts": [{ "at": 0, "count": 30 }],
+  "lifetime": [0.4, 0.8], "speed": [40, 120], "spread": [-0.5, 0.5],
+  "scale": [[0, 1], [1, 0]], "color": [[0, "#ffd040"], [1, "#ff400000"]],
+  "clip": "effects/spark", "blend": "additive", "layer": 5 }
+"##;
+
+#[test]
+fn particle_emitters_are_checked_and_cook_to_kbj() {
+    let root = dir("data_particles");
+    let (source, out) = (root.join("source"), root.join("out"));
+    write(&source, "data/particles/spark.jsonc", SPARK);
+    write(&source, "data/particles/ships/Engine.jsonc", SPARK);
+    let report = cook(&source, &out).expect("a cook");
+    assert_eq!(
+        jobs(&report),
+        [
+            ("data/particles/ships/engine".to_string(), true),
+            ("data/particles/spark".to_string(), true),
+        ]
+    );
+    let source_def =
+        emitter::read(&json::parse(SPARK, Limits::default()).expect("JSONC")).expect("an emitter");
+    for path in [
+        "data/particles/spark.kbj",
+        "data/particles/ships/engine.kbj",
+    ] {
+        let bytes = fs::read(out.join(path)).expect("the cooked file");
+        let def = emitter::parse(&bytes, Limits::default()).expect("an emitter the game reads");
+        assert_eq!(def, source_def, "{path}");
+    }
+}
+
+#[test]
+fn a_malformed_emitter_fails_the_cook_with_its_file_and_field() {
+    let root = dir("data_particles_bad");
+    let source = root.join("source");
+    let cases = [
+        (
+            SPARK.replace(r#""lifetime": [0.4, 0.8]"#, r#""lifetime": [0.4, -1]"#),
+            "lifetime[1]",
+            ErrorKind::OutOfRange {
+                expected: "a number above 0",
+            },
+        ),
+        (
+            SPARK.replace(r#""count": 30"#, r#""count": 401"#),
+            "bursts[0].count",
+            ErrorKind::OutOfRange {
+                expected: "1 to the capacity",
+            },
+        ),
+        (
+            SPARK.replace(r#""blend": "additive""#, r#""blend": "screen""#),
+            "blend",
+            ErrorKind::BadBlend,
+        ),
+        (
+            SPARK.replace(r#""clip": "effects/spark", "#, ""),
+            "",
+            ErrorKind::MissingMember { name: "clip" },
+        ),
+    ];
+    for (text, at, kind) in cases {
+        write(&source, "data/particles/ships/engine.jsonc", &text);
+        let error = cook(&source, &root.join("out")).expect_err("a malformed emitter");
+        let shown = error.to_string();
+        match error {
+            CookError::Decode {
+                path,
+                error:
+                    CodecError::Emitter {
+                        at: found,
+                        kind: why,
+                    },
+            } => {
+                assert_eq!(
+                    (path.as_str(), found.as_str(), why),
+                    ("data/particles/ships/engine.jsonc", at, kind.clone())
+                );
+            }
+            other => panic!("expected the emitter's error, got {other:?}"),
+        }
+        assert!(
+            shown.starts_with("`data/particles/ships/engine.jsonc`: emitter error"),
+            "{shown}"
+        );
+        assert!(shown.contains(&kind.to_string()), "{shown}");
+    }
+    // The same JSONC elsewhere below `data/` is data, not checked.
+    let root = dir("data_particles_elsewhere");
+    let source = root.join("source");
+    write(
+        &source,
+        "data/notes/engine.jsonc",
+        r#"{ "lifetime": [0.4, -1] }"#,
+    );
+    write(&source, "data/particles.jsonc", r#"{ "rate": -1 }"#);
+    cook(&source, &root.join("out")).expect("plain data");
 }

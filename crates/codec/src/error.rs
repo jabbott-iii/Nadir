@@ -19,8 +19,8 @@ use std::fmt;
 #[cfg(feature = "png")]
 use crate::png;
 use crate::{
-    aseprite, atlas, bmfont, cook_report, diagnostics, font, inflate, json, kbj, klz, kpak, kpcm,
-    ksav, ldtk, level, pcm, prefab, qoa, qoi, settings, wav,
+    aseprite, atlas, bmfont, cook_report, diagnostics, emitter, font, inflate, json, kbj, klz,
+    kpak, kpcm, ksav, ldtk, level, pcm, prefab, qoa, qoi, settings, wav,
 };
 
 /// Errors produced by `nadir-codec`.
@@ -201,6 +201,15 @@ pub enum CodecError {
         /// What is wrong.
         kind: prefab::ErrorKind,
     },
+    /// A value is not a particle emitter file
+    /// ([`emitter::parse`](crate::emitter::parse)).
+    Emitter {
+        /// Where the problem is, such as `bursts[1].count`; empty for the
+        /// file as a whole.
+        at: String,
+        /// What is wrong.
+        kind: emitter::ErrorKind,
+    },
     /// A settings file is too large, is not an object, or is of a version
     /// that is not read ([`settings::read`](crate::settings::read)). A file
     /// that is not JSONC is a [`CodecError::Json`].
@@ -298,6 +307,10 @@ impl fmt::Display for CodecError {
                 write!(f, "prefab error in the file: {kind}")
             }
             Self::Prefab { at, kind } => write!(f, "prefab error at `{at}`: {kind}"),
+            Self::Emitter { at, kind } if at.is_empty() => {
+                write!(f, "emitter error in the file: {kind}")
+            }
+            Self::Emitter { at, kind } => write!(f, "emitter error at `{at}`: {kind}"),
             Self::Settings { kind } => write!(f, "settings file error: {kind}"),
             Self::CookReport { at, kind } if at.is_empty() => {
                 write!(f, "cook report error in the line: {kind}")

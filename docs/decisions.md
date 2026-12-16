@@ -12571,3 +12571,92 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   timers of a despawned entity gone at once; game speed (M18.1), stats
   (M17.5) or rules (M18.8) need what the timers do not give; or a save's
   timers are found to fire at another tick than the run that wrote them.
+
+## ADR-0122 — Particles: at most 20,000 alive at once, with a budget of their own; emitter files read by nadir-codec; the renderer draws the pools' runs from M15.3
+
+- **Status:** Accepted: the user chose the cap, the budget and where the
+  drawing goes on 2026-12-15, and approved the change across five crates
+  the same day.
+- **Date:** 2026-12-15
+- **Context:**
+  - M15.2 builds the first part of the space fleet study's G9
+    (`docs/space-fleet-games.md`, ADR-0104: a small space fleet game
+    pulls in M14 to M19's engine gaps): a `particles` module in
+    nadir-render that knows nothing of entities, with a pool of a fixed
+    size for each emitter, and an `EmitterDef` cooked from
+    `data/particles/*.jsonc` and checked by the cook. Its `Decide first`
+    line asked for the cap on live particles, 20,000 recommended, and
+    whether particles count in the 10,000-sprite budget of
+    `docs/00-overview.md` or get one of their own.
+  - The study proposed that the cap count against the sprite budget, but
+    a cap of 20,000 would then let particles alone break a budget of
+    10,000.
+  - On this x86_64 Linux machine, the `sprite_sort_batch` benchmark sorts
+    and batches 10,000 sprites in 0.74 ms (`bench/baseline.json`); no
+    min-spec machine is named yet (roadmap M11.5).
+  - The dependency matrix (`docs/01-architecture.md`) lets the cook use
+    nadir-codec but not nadir-render, so a format both read lives in
+    nadir-codec, as the prefab file's reader does (ADR-0038).
+  - The renderer's plan counts one entry for each quad it draws, and
+    places tile layers among the sprites by those counts. Drawing a run
+    of particles at one sort key means reworking it, adding a list to
+    `RenderFrame`, and adding a count to `FrameStats`, which is a change
+    to the public API.
+- **Decision** (the user chose the recommended option of each question on
+  2026-12-15):
+  - At most 20,000 particles are alive at once, in every pool together:
+    `nadir_codec::emitter::MAX_PARTICLES`, which `nadir_render` gives as
+    `MAX_PARTICLES`. No emitter's capacity is larger; the facade keeps
+    the total to it from M15.3.
+  - Particles get a budget of their own in `docs/00-overview.md`, beside
+    the sprites': 20,000 alive at once at 60 fps on min-spec, on top of
+    the 10,000 sprites, moved and packed in 2 ms or less a frame, with
+    one draw call per emitter and atlas page.
+  - The emitter file is a data file, `data/particles/<name>.jsonc` cooked
+    to KBJ as any data file is, read by `nadir_codec::emitter`: the cook
+    checks every `.jsonc` below `data/particles/` with `emitter::read`,
+    and the game reads the cooked file with `emitter::parse`. It has a
+    fuzz target, `emitter`. Its rate is kept as an `f64`, so that a
+    pool's count of particles is exact, and its bursts' times to the
+    millisecond.
+  - M15.2 builds the pools: `ParticlePool`, which moves its particles,
+    makes them at its rate and in its bursts, and packs them as sprite
+    instances in `ParticleRun`s, each with its emitter's one sort key
+    (its layer, a depth, and its blend mode). Drawing those runs, with
+    `RenderFrame`, the plan and `FrameStats`, moves to M15.3, which has
+    the golden scene of a burst that checks it.
+- **Consequences:**
+  - Good: a game can fill the sprite budget and still have its effects;
+    the two budgets are measured apart, and together in M11.5 and M21.1.
+  - Good: a malformed emitter fails the cook, naming its file and field,
+    before the game reads it; the game's reader is the cook's.
+  - Good: the renderer's plan, which every sprite goes through, changes
+    once, in the task whose golden scene checks it.
+  - Bad: 30,000 quads at once is twice the sprites the min-spec budget
+    was set for, and large additive particles cost fill rate on an
+    integrated GPU; nothing measures that until M11.5 names a machine.
+  - Bad: until M15.3, the pools draw nothing; their packing is tested on
+    the processor alone.
+  - Follow-up: M15.3 draws the runs, keeps the total to the cap, counts a
+    pool's refusals in F1's stats, culls particles, and loads emitter
+    files as assets, checking that each one's clip is in an atlas.
+- **Alternatives considered:**
+  - A cap of 10,000: half the load at worst, but a busy battle drops
+    effects sooner.
+  - A cap of 50,000: room for weather and debris, but unmeasured on the
+    min-spec GPU.
+  - Particles inside the 10,000-sprite budget, sharing its 30 draw calls:
+    no new budget, but the cap could not be above 10,000, and busy effects
+    leave the game fewer sprites.
+  - Drawing the runs in M15.2: checked only by tests of the batcher on the
+    processor until M15.3's golden scene, and a larger change to code
+    every sprite goes through.
+  - Splitting M15.2 into a task for the emitter file and one for the
+    pools: two tasks for one feature that neither finishes alone.
+  - The emitter file's type in nadir-render: the cook could not check it
+    without depending on nadir-render, which the dependency matrix
+    forbids.
+- **Revisit when:** M11.5 or M21.1 measures 20,000 particles over the 2 ms
+  budget, or 30,000 quads below 60 fps, on the min-spec machine; a game
+  refuses particles in normal play, as F1's count shows from M15.3; or a
+  game needs an emitter of more than 20,000 particles.

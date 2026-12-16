@@ -69,6 +69,16 @@
 //! [`FrameStats::culled_glyphs`]; it draws every sprite it is given, which
 //! the engine's facade culls as it extracts them.
 //!
+//! **Particles.** A [`ParticlePool`] runs one emitter's particles, from
+//! its cooked emitter file, a `nadir_codec::emitter::EmitterDef`, in
+//! arrays of a fixed size, at most [`MAX_PARTICLES`] in all.
+//! [`ParticlePool::update`] moves them and makes new ones at an
+//! [`EmitterPlace`]; [`ParticlePool::pack`] writes them as sprite
+//! instances showing a [`ParticleClip`] of [`ParticleFrame`]s, in
+//! [`ParticleRun`]s that share their emitter's one sort key. The renderer
+//! does not draw the runs yet; roadmap task M15.3 adds them to the
+//! [`RenderFrame`] it draws.
+//!
 //! **The UI.** A [`UiList`] holds sprites and texts in UI units, drawn on
 //! the output after the world, in the order they are pushed, each in the
 //! [`UiView`] set before it: a [`UiScale`], pixel UI or a free scale, and a
@@ -101,9 +111,10 @@
 //!   and pages, which drawing it needs.
 //!
 //! **For measuring without a GPU:** [`SpriteBatcher`], the renderer's work
-//! on the CPU for sprites, and [`TileLayer::pack_chunk`], for tiles. Their
-//! instances are [`SPRITE_INSTANCE_FLOATS`] and [`TILE_INSTANCE_FLOATS`]
-//! floats each.
+//! on the CPU for sprites, [`TileLayer::pack_chunk`], for tiles, and
+//! [`ParticlePool::pack`], for particles. Their instances are
+//! [`SPRITE_INSTANCE_FLOATS`], [`TILE_INSTANCE_FLOATS`] and
+//! [`SPRITE_INSTANCE_FLOATS`] floats each.
 //!
 //! # Example: drawing a frame
 //!
@@ -455,6 +466,7 @@ mod glyphs;
 #[cfg(all(test, feature = "headless-test"))]
 mod gpu_test;
 mod instance;
+mod particles;
 mod plan;
 mod renderer;
 mod shader;
@@ -479,6 +491,9 @@ pub use frame::{
     Camera2D, Flip, GlyphMode, RenderFrame, SortMode, SpriteBlend, SpriteDraw, TextDraw, TextList,
 };
 pub use instance::SPRITE_INSTANCE_FLOATS;
+pub use particles::{
+    EmitterPlace, MAX_PARTICLES, ParticleClip, ParticleFrame, ParticlePool, ParticleRun,
+};
 pub use renderer::{FrameStats, Output, RenderConfig, Renderer};
 pub use shader::{Program, SHADER_DIR};
 pub use text::{Align, Escaped, PlacedGlyph, TextLayout};

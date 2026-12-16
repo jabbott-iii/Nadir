@@ -53,6 +53,7 @@ before M11.5 measures every budget on it.
 | Frame rate | 60 fps sustained at 1920×1080 on min-spec |
 | Min-spec GPU class | Integrated GPU, about 2018 (e.g. Intel UHD 620); must support OpenGL 3.3 core |
 | Sprites on screen | 10,000 at 60 fps on min-spec, ≤ 30 draw calls |
+| Particles | 20,000 alive at once at 60 fps on min-spec, on top of the 10,000 sprites; moved and packed in ≤ 2 ms per frame; one draw call per emitter and atlas page (ADR-0122) |
 | Simulated entities | 5,000 active entities with collision at 60 Hz, ≤ 4 ms per tick on min-spec |
 | Frame-time spikes | 99th percentile frame ≤ 20 ms during gameplay |
 | Cold start to menu | ≤ 2 s from SSD |

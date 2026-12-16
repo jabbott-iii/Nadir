@@ -46,6 +46,7 @@ Every decoder:
 | `ldtk` | LDtk 1.5.3's project `.ldtk` and level `.ldtkl` JSON | ✓ | ✓ | no (cook only; the studio writes) | The members the cook uses, checked against the project's definitions (ADR-0038). `Writer` writes a level back with its edits, into the text as read (M12.10, ADR-0111). See subset and writer below |
 | `level` | The cook's level file, version 2, below | — | ✓ | yes | KBJ, then checked strictly (ADR-0038). See below |
 | `prefab` | The prefab file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (ADR-0038). See below |
+| `emitter` | The particle emitter file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (M15.2, ADR-0122). See "Emitter file reader" |
 | `kpak` | The pack file, version 1, below | — | ✓ | yes | Header, TOC and string table checked strictly; each entry's CRC before its KLZ (ADR-0041). See below |
 | `ksav` | The save file, version 1, below | ✓ | ✓ | yes | A 24-byte header with a CRC-32 over the whole file, then a KBJ payload, checked strictly (M9.4, ADR-0068). See "Save file reader and writer" |
 | `settings` | The settings file, version 1, below | ✓ | ✓ | yes | JSONC, read leniently: each setting falls back to the game's default alone, and members it does not know are kept when it is written (M9.3, ADR-0077). See "Settings file reader and writer" |
@@ -1150,6 +1151,63 @@ built in M5.10 (ADR-0038):
   target:** `prefab`, with seeds in `fuzz/corpus/prefab/`: a prefab with a
   base, its base, and one with no components.
 
+### Emitter file reader (documented, tested)
+
+`emitter::parse(bytes, limits)` reads a cooked particle emitter file,
+`data/particles/<name>.kbj` (below, "Particle emitters"), and
+`emitter::read(&Value)` the same from a value, so that the cook can check
+an emitter's JSONC before it writes it, into an `EmitterDef`, which
+nadir-render's particle pools run on (`render.md`, "Particles"). As built
+in M15.2 (ADR-0122: at most 20,000 particles alive at once, which is the
+largest `capacity`):
+
+```
+{ "capacity": 400,                              // particles alive at once, 1 to 20,000
+  "rate": 60,                                   // optional, 0: particles a second
+  "bursts": [{ "at": 0, "count": 30 }],         // optional: particles at once, seconds in
+  "lifetime": [0.4, 0.8],                       // seconds, from the first to the second
+  "speed": [40, 120],                           // world units a second
+  "spread": [-0.5, 0.5],                        // optional, [0, 0]: radians from its direction
+  "drag": 2,                                    // optional, 0: speed lost, a second
+  "acceleration": [0, 30],                      // optional, [0, 0]: world units a second²
+  "scale": [[0, 1], [1, 0]],                    // [time of life, times the frame's size]
+  "color": [[0, "#ffd040"], [1, "#ff400000"]],  // [time of life, sRGB color]
+  "clip": "effects/spark",                      // the atlas clip it shows
+  "blend": "additive",                          // optional, "alpha"; or "multiply"
+  "layer": 5 }                                  // optional, 0: 0 to 255
+```
+
+- **Strict:** the 13 members above and no others; `capacity`, `lifetime`,
+  `speed`, `scale`, `color` and `clip` are needed.
+- **Numbers:** finite, and each fits an `f32`. `capacity` is a whole
+  number from 1 to `MAX_PARTICLES` (20,000); `rate`, `drag`, the speeds
+  and the scales are 0 or more; the lifetimes are above 0; `layer` is a
+  whole number from 0 to 255. `rate` is kept as an `f64`, as the file
+  gives it, so that the count of particles in a time is exact: an `f32`
+  would hold 0.7 as 0.69999999.
+- **Ranges:** `lifetime`, `speed` and `spread` are two numbers, the first
+  not above the second; each particle takes a number between them.
+- **Bursts:** at most 32 (`MAX_BURSTS`), in the order of their `at`, each
+  of a whole `count` from 1 to the capacity. `at` is seconds, 0 to 86,400
+  (a day), kept to the millisecond. An emitter has a rate above 0, a
+  burst, or both: one with neither makes nothing, and is refused.
+- **Curves:** `scale` and `color` have 1 to 8 keys (`MAX_KEYS`), each a
+  time of life from 0 to 1 and a value, each time above the one before it.
+  A color is `#rrggbb` or `#rrggbbaa`, sRGB, as a `Color` is written in a
+  prefab.
+- **The clip:** a name, not empty. That an atlas has it is checked where
+  the game loads the emitter (M15.3).
+- **Errors** name where: `CodecError::Emitter { at, kind }`, such as
+  `bursts[1].count` or `color[0][1]`, with an `emitter::ErrorKind` for
+  what is wrong.
+- **Tests:** beside the reader, in `crates/codec/src/emitter.rs`: each
+  rule broken once with its exact place and kind, the defaults, KBJ and
+  JSONC read alike, and every member given each kind of value, read or
+  refused without a panic. **Fuzz target:** `emitter`, with seeds in
+  `fuzz/corpus/emitter/`: a spark with every member, a file with only the
+  needed ones, and a smoke at the limits (20,000 particles, bursts alone,
+  eight keys a curve).
+
 ### Pack file reader (documented, tested)
 
 `kpak::header(start, file_size, limits)` reads a pack's first 32 bytes,
@@ -2056,7 +2114,7 @@ cache; and the CLI.
 | `*.ldtk` (LDtk 1.5.3 project, and its `.ldtkl` level files) | Read (above, "LDtk subset") → by ADR-0038's conventions (below, "LDtk levels"): tile layers → a level's layers of cells; the IntGrid `Collision` → its grid; tall tiles → its tall sprites; entities → prefab names and field overrides | `levels/<name>.klvl` (below, "Level file"), one a level |
 | `audio/**/*.wav` (+ optional `*.sound.jsonc` sidecar: format, rate, loop) | Decode → resample to 48 kHz, or the sidecar's rate → 16 bits → the sound file, or QOA below `audio/music/` or by the sidecar (below, "Sounds") | `audio/<path>.kpcm` (below, "Sound file") or `audio/<path>.qoa` |
 | `*.fnt` + pages (BMFont text) | Parse, check the pages, pack each glyph into the atlas group (below, "Font file") | `atlas/<font>.font.kbj` + the sprite's frames in `atlas/<group>.kbj` |
-| `data/**/*.jsonc` data (prefabs, items, input defaults) | Validate syntax → KBJ; each `data/prefabs/<name>.jsonc` read as a prefab file too (below, "Prefab file"); what the values mean is checked at game load, by reflection | `data/<path>.kbj` |
+| `data/**/*.jsonc` data (prefabs, particle emitters, items, input defaults) | Validate syntax → KBJ; each `data/prefabs/<name>.jsonc` read as a prefab file too (below, "Prefab file"), and each below `data/particles/` as an emitter file (below, "Particle emitters"); what other values mean is checked at game load, by reflection | `data/<path>.kbj` |
 
 A file no pipeline cooks yet is listed once a run, with why, and left
 alone. So are, rather than failing the cook, such files' names that are
@@ -2374,13 +2432,17 @@ cook, not the game.
 
 ### Particle emitters
 
-Not built: M15.2 will build them (ADR-0104; `render.md`, "Particles").
-Each `data/particles/<name>.jsonc` will be an `EmitterDef`: its rate and
-bursts; ranges of lifetime, speed and spread; drag and acceleration; size
-and color over a particle's life as curves of up to eight keys; the atlas
-clip; the blend mode; and the layer. The cook will check it and report a
-malformed definition with its file and field. It reloads while
-`cargo dev` runs.
+As built in M15.2 (ADR-0122; `render.md`, "Particles"). Each `.jsonc`
+below `assets/data/particles/`, at any depth, is an emitter file (above,
+"Emitter file reader"): its rate and bursts; ranges of lifetime, speed
+and spread; drag and acceleration; size and color over a particle's life
+as curves of up to eight keys; the atlas clip; the blend mode; and the
+layer. Its job is a data job (above, "Data"): the cook reads it with
+`nadir_codec::emitter::read` before it writes it to
+`data/particles/<path>.kbj`, and fails on a malformed definition with
+`CookError::Decode`, naming its file and, through
+`CodecError::Emitter`, its field. That its clip exists, and loading it as
+an asset that reloads while `cargo dev` runs, come with M15.3.
 
 ### UI styles
 
@@ -2720,8 +2782,8 @@ before the file is encoded.
   (`ldtk`), the level file reader (`level`) and the prefab file reader
   (`prefab`, all three M5.10), the pack file reader (`kpak`, M5.13), the
   sound file reader (`kpcm`, M6.8), the font file reader (`font`, M7.7),
-  the save file reader (`ksav`, M9.4) and the settings file reader
-  (`settings`, M9.3).
+  the save file reader (`ksav`, M9.4), the settings file reader
+  (`settings`, M9.3) and the emitter file reader (`emitter`, M15.2).
 - **Integration:** cook the sandbox assets twice and compare the hashes;
   read every cooked file through `PackSource` and `LooseSource`, and find
   the same bytes (`tools/cook/tests/cook/workspace.rs`, M5.14).
@@ -2740,7 +2802,8 @@ before the file is encoded.
   their sidecars and their mistakes; fonts' frames and files, their
   fallbacks and their mistakes; sounds, by their folders and sidecars,
   resampled, as loops, their warnings and their mistakes
-  (`tests/cook/sounds.rs`); data files and prefabs; and edits to an
+  (`tests/cook/sounds.rs`); data files, prefabs and particle emitters,
+  a malformed emitter failing the cook with its file and field; and edits to an
   export, a font or a page, each cooking its group again to what a clean
   cook writes. LDtk projects made by hand (`tests/cook/ldtk.rs`): each
   layer type, tall and animated tiles, entities and their fields, a level

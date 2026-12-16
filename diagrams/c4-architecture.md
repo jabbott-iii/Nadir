@@ -189,7 +189,7 @@ flowchart TB
         n_debug["nadir-debug<br/>the debug UI: windows, widgets, capture, places; the stats overlay, the profiler and its trace, the inspector, the console"]
     end
     subgraph L3["Layer 3: composed subsystems"]
-        n_render["nadir-render<br/>sprite batching, y-sort, tilemap chunks, camera, bitmap text, the UI pass, texture, atlas and font assets"]
+        n_render["nadir-render<br/>sprite batching, y-sort, tilemap chunks, camera, bitmap text, the UI pass, particle pools, texture, atlas and font assets"]
         n_scene["nadir-scene<br/>reflection macros, type registry, world hash, prefabs, a level's entities, game states, saves"]
         n_audio["nadir-audio<br/>the mixer: voices, buses, resampling, positional sound, QOA music streamed a frame at a time, the command and return queues; the Sound and Music assets, played by handle"]
     end
@@ -202,7 +202,7 @@ flowchart TB
     end
     subgraph L1["Layer 1: OS behavior and formats"]
         n_platform["nadir-platform<br/>window and events, GL context through EGL on Linux and WGL on Windows, audio output through ALSA on Linux and WASAPI on Windows, gamepads through evdev on Linux and XInput on Windows, user folders, error dialog, precise sleep, dev allocation counter"]
-        n_codec["nadir-codec<br/>inflate, PNG behind the png feature, QOI, QOA, WAV, the sound file and resampling, KLZ, JSON and JSONC, KBJ, BMFont, Aseprite, LDtk, atlas, font, level, prefab, pack and save files"]
+        n_codec["nadir-codec<br/>inflate, PNG behind the png feature, QOI, QOA, WAV, the sound file and resampling, KLZ, JSON and JSONC, KBJ, BMFont, Aseprite, LDtk, atlas, font, level, prefab, particle emitter, pack and save files"]
     end
     subgraph L0["Layer 0: foundations"]
         n_core["nadir-core<br/>math, color, rects, time, logging, RNG, hashing, handles, keys, profile scopes, CLI parser"]

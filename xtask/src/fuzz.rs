@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use nadir_codec::inflate::ErrorKind as InflateError;
 use nadir_codec::{
-    CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, diagnostics, font, inflate,
-    json, kbj, klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings, wav,
+    CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, diagnostics, emitter, font,
+    inflate, json, kbj, klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings, wav,
 };
 use nadir_core::cli::Args;
 use nadir_core::hash::{crc32, fnv1a64};
@@ -108,6 +108,10 @@ const TARGETS: &[Target] = &[
     Target {
         name: "prefab",
         run: parse_prefab,
+    },
+    Target {
+        name: "emitter",
+        run: parse_emitter,
     },
     Target {
         name: "kpak",
@@ -985,6 +989,68 @@ fn parse_prefab(input: &[u8]) {
             .all(|(name, value)| prefab::is_component_name(name) && !value.is_null()),
         "a component of no type's name, or null"
     );
+}
+
+/// The `emitter` target: `nadir_codec::emitter::parse`, with the default
+/// limits. What it accepts must keep the promises nadir-render's particle
+/// pools rely on: a capacity of 1 to the cap; a rate of 0 or more, or a
+/// burst; bursts in order, each of 1 to the capacity; finite ranges in
+/// order, lifetimes above 0 and speeds 0 or more; curves of 1 to 8 keys,
+/// their times rising from 0 to 1 and their scales 0 or more; and a clip.
+fn parse_emitter(input: &[u8]) {
+    let Ok(def) = emitter::parse(input, Limits::default()) else {
+        return;
+    };
+    assert!(
+        (1..=emitter::MAX_PARTICLES).contains(&def.capacity),
+        "a capacity out of range"
+    );
+    assert!(
+        def.rate.is_finite() && def.rate >= 0.0 && (def.rate > 0.0 || !def.bursts.is_empty()),
+        "a rate below 0, or one of 0 with no bursts"
+    );
+    assert!(
+        def.bursts.len() <= emitter::MAX_BURSTS
+            && def
+                .bursts
+                .windows(2)
+                .all(|pair| pair[0].at_ms <= pair[1].at_ms)
+            && def.bursts.iter().all(|burst| {
+                (1..=def.capacity).contains(&burst.count) && burst.at_ms <= 86_400_000
+            }),
+        "bursts out of order, of a count out of range, or more than a day in"
+    );
+    let span =
+        |span: emitter::Span| span.min.is_finite() && span.max.is_finite() && span.min <= span.max;
+    assert!(
+        span(def.lifetime) && def.lifetime.min > 0.0,
+        "a lifetime of 0 or less"
+    );
+    assert!(span(def.speed) && def.speed.min >= 0.0, "a speed below 0");
+    assert!(span(def.spread), "a spread out of order");
+    assert!(def.drag.is_finite() && def.drag >= 0.0, "a drag below 0");
+    assert!(
+        def.acceleration.x.is_finite() && def.acceleration.y.is_finite(),
+        "an acceleration not finite"
+    );
+    let times = |times: &[f32]| {
+        (1..=emitter::MAX_KEYS).contains(&times.len())
+            && times.iter().all(|time| (0.0..=1.0).contains(time))
+            && times.windows(2).all(|pair| pair[0] < pair[1])
+    };
+    let scale_times: Vec<f32> = def.scale.iter().map(|key| key.time).collect();
+    let color_times: Vec<f32> = def.color.iter().map(|key| key.time).collect();
+    assert!(
+        times(&scale_times) && times(&color_times),
+        "a curve of no keys, too many, or keys out of order"
+    );
+    assert!(
+        def.scale
+            .iter()
+            .all(|key| key.value.is_finite() && key.value >= 0.0),
+        "a scale below 0"
+    );
+    assert!(!def.clip.is_empty(), "a clip of no name");
 }
 
 /// The defaults the `settings` target reads files over: a game's, with
@@ -3146,6 +3212,31 @@ mod tests {
             .unwrap();
         assert!(prefabs.iter().any(|file| file.extends.is_some()));
         assert!(prefabs.iter().any(|file| file.components.is_empty()));
+    }
+
+    #[test]
+    fn the_emitter_seeds_are_files_the_codec_accepts() {
+        let defs: Vec<emitter::EmitterDef> = seeds_of("emitter")
+            .iter()
+            .map(|seed| emitter::parse(seed, Limits::default()))
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // Among them, the least a file can be, a rate with bursts, bursts
+        // alone, curves of the most keys, and the largest capacity.
+        assert_eq!(defs.len(), 3);
+        assert!(defs.iter().any(|def| def.bursts.is_empty()));
+        assert!(
+            defs.iter()
+                .any(|def| def.rate > 0.0 && !def.bursts.is_empty())
+        );
+        assert!(defs.iter().any(|def| def.rate == 0.0));
+        assert!(defs.iter().any(
+            |def| def.scale.len() == emitter::MAX_KEYS && def.color.len() == emitter::MAX_KEYS
+        ));
+        assert!(
+            defs.iter()
+                .any(|def| def.capacity == emitter::MAX_PARTICLES)
+        );
     }
 
     #[test]

@@ -50,10 +50,16 @@ Built:
   had kept when they do not compile or do not declare its interface, and
   textures reloaded behind their handles drawn from the next frame;
 - the GPU's time over its passes, when asked for, read back two frames
-  later so that it never waits for the GPU.
+  later so that it never waits for the GPU;
+- particle pools: one emitter's particles, from its cooked emitter file,
+  kept in arrays of a fixed size (20,000 particles at most, in all pools),
+  made at its rate and in its bursts, moved, and packed into sprite
+  instances that share their emitter's one sort key.
 
 Not yet:
 
+- drawing the particle pools' instances, and particle emitters on
+  entities (M15.3);
 - a debug draw list (the engine's debug overlays are sprites, M7.6);
 - post effects, camera rotation, and the smooth-camera and
   native-resolution modes;

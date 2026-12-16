@@ -15,8 +15,9 @@
 //! File-format codecs for the Nadir engine: Adler-32, inflate, PNG, QOI, QOA,
 //! WAV, the sound file (KPCM) and a resampler, KLZ block compression,
 //! JSON(C), binary JSON (KBJ), BMFont, Aseprite's sprite sheet data, LDtk's
-//! projects, the cook's atlas, font, level and prefab files, the pack
-//! file, the save file, the settings file, and the cook's report.
+//! projects, the cook's atlas, font, level, prefab and particle emitter
+//! files, the pack file, the save file, the settings file, and the cook's
+//! report.
 //!
 //! # Where it fits
 //!
@@ -49,6 +50,7 @@
 //! | [`font`] | The cook's font file, `atlas/<font>.font.kbj`: a bitmap font's metrics, its glyphs by character, as frames of a sprite of the atlas, and its kerning | [`font::parse`] |
 //! | [`level`] | The level file, `levels/<name>.klvl`: tile layers, a collision grid, tall tiles, entities | [`level::parse`] |
 //! | [`prefab`] | The prefab file, `data/prefabs/<name>.kbj`: a prefab's base and its components' values | [`prefab::parse`], [`prefab::read`] |
+//! | [`emitter`] | The particle emitter file, `data/particles/<name>.kbj`: an emitter's rate and bursts, its particles' lives, motion and curves of size and color, its clip, blend mode and layer | [`emitter::parse`], [`emitter::read`] |
 //! | [`kpak`] | The pack file, `game.kpak`: its header, its table of contents, and each entry checked against its CRC-32 | [`kpak::header`], [`kpak::toc`], [`kpak::parse`] |
 //! | [`klz`] | KLZ, an LZ77 block compression of Nadir's own, for pack entries | [`klz::decompress`], [`klz::compress`] |
 //! | [`ksav`] | The save file, `<slot>.ksav`: a header with the game's version, the time and a CRC-32, and a KBJ payload of saved entities and resources | [`ksav::header`], [`ksav::parse`], [`ksav::read`], [`ksav::encode`] |
@@ -166,6 +168,7 @@
 //! - a member path, such as `sprites[2].frames[0].w`, in a file checked
 //!   after its KBJ or JSON is read: [`CodecError::Atlas`],
 //!   [`CodecError::Font`], [`CodecError::Level`], [`CodecError::Prefab`],
+//!   [`CodecError::Emitter`],
 //!   [`CodecError::KsavData`], [`CodecError::Aseprite`] and
 //!   [`CodecError::Ldtk`]. KBJ or JSON that cannot be read at all is the
 //!   KBJ or JSON error.
@@ -249,6 +252,7 @@ pub mod atlas;
 pub mod bmfont;
 pub mod cook_report;
 pub mod diagnostics;
+pub mod emitter;
 mod error;
 pub mod font;
 pub mod inflate;
