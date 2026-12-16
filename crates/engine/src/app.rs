@@ -624,7 +624,9 @@ impl EngineCore {
 ///   [`DisplaySettings`](crate::DisplaySettings) from the settings file
 /// - [`Quit`](crate::Quit), which ends [`App::run`] once a system asks
 /// - the events [`TriggerEnter`], [`TriggerExit`] and [`AnimationFinished`]
-/// - with the `dev` feature, `FrameAllocs`, what the last frame allocated
+/// - with the `dev` feature, `FrameAllocs`, what the last frame allocated,
+///   and `DebugDraw`, the game's debug drawing
+///   ([`App::add_debug_overlay`])
 ///
 /// ```no_run
 /// use nadir::prelude::*;
@@ -774,6 +776,8 @@ impl App {
         world.insert_resource(crate::FrameAllocs::default());
         #[cfg(feature = "dev")]
         world.insert_resource(crate::hot_reload::Reloads::default());
+        #[cfg(feature = "dev")]
+        world.insert_resource(crate::DebugDraw::new());
         world.insert_resource(crate::WindowSize::default());
         world.insert_resource(crate::ScaleFactor::default());
         world.insert_resource(crate::VirtualResolution(config.virtual_resolution));
@@ -1233,6 +1237,30 @@ impl App {
         self
     }
 
+    /// Adds the overlay `name` to the game's debug drawing
+    /// ([`DebugDraw`](crate::DebugDraw)): in development builds only
+    /// (feature `dev`).
+    ///
+    /// - It is a checkbox in the debug drawing's window, on F4, named
+    ///   `nadir::debug_draw`, under the engine's own overlays, ticked at
+    ///   first: the window grows a row for it.
+    /// - A system draws in it with the pen
+    ///   [`DebugDraw::pen`](crate::DebugDraw::pen) gives while the window is
+    ///   open and the box ticked, and none otherwise.
+    /// - An overlay of a name already added is not added again.
+    #[cfg(feature = "dev")]
+    #[must_use]
+    pub fn add_debug_overlay(mut self, name: &'static str) -> Self {
+        if self
+            .world
+            .resource_mut::<crate::DebugDraw>()
+            .add_overlay(name)
+        {
+            self.debug.add_overlay_row();
+        }
+        self
+    }
+
     /// Adds a command to the debug console, under `usage`, whose first word
     /// is its name, followed by its arguments, with `help`, a line of what
     /// it does: in development builds only (feature `dev`).
@@ -1377,7 +1405,9 @@ impl App {
     ///    (none while paused but a tick for each F6, `elapsed` times the
     ///    scale of F7 or the console's `timescale`): for each,
     ///    latches the actions, or takes them from the replay that
-    ///    [`App::play_replay`] plays, runs the tick stages, which apply
+    ///    [`App::play_replay`] plays, with the `dev` feature counts the
+    ///    tick off the debug drawing's marks of ticks
+    ///    ([`App::add_debug_overlay`]), runs the tick stages, which apply
     ///    their commands, and then makes the transition the tick queued;
     ///    with the `diagnostics` feature and a channel connected, it then
     ///    sends the log's records and runs the checks of a tick;
@@ -1387,8 +1417,9 @@ impl App {
     ///    frame stages, then makes the transition they queued;
     /// 7. with the `dev` feature, fills the open debug windows into the
     ///    `RenderFrame`'s UI, after the game's
-    ///    ([`App::add_debug_window`]), and then loads the level the
-    ///    console's `level` asked for, if it did;
+    ///    ([`App::add_debug_window`]), draws the game's debug drawing while
+    ///    F4's window is open ([`App::add_debug_overlay`]), and then loads
+    ///    the level the console's `level` asked for, if it did;
     /// 8. with the `diagnostics` feature and a channel connected
     ///    (`App::connect_diagnostics`), runs the checks of a frame, sends
     ///    the log's records, and at the end of each second, the sum of the
@@ -1522,6 +1553,9 @@ impl App {
                     }
                 }
             };
+            // The tick counts off the debug drawing's marks of ticks.
+            #[cfg(feature = "dev")]
+            self.world.resource_mut::<crate::DebugDraw>().start_tick();
             self.schedule.run_fixed(&mut self.world, &tick);
             if replayed {
                 self.end_replay_tick();

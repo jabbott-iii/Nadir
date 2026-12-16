@@ -8518,8 +8518,34 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`;
     `cargo xtask bench cull`
 
-- [ ] **M14.7 — facade and debug: debug drawing for games**
+- [x] **M14.7 — facade and debug: debug drawing for games**
   - Note (2026-12-11): the study's G21 (ADR-0104).
+  - Note (2026-12-15): built as `debug-tools.md`, "Debug drawing for
+    games", describes. `DebugDraw`, `DebugPen`, `DebugSpace` and
+    `DebugLifetime` are in `crates/engine/src/debug_draw.rs`, at the
+    crate root with `dev`; `App::add_debug_overlay` adds a box to F4's
+    window, which grows a row for it; and `debug_ui/draw.rs` draws the
+    marks with F4's pen, which now pushes into the frame's UI as well as
+    its sprites. The task chose these details itself, for the user to
+    review: a game's overlay is ticked at first; it draws only while F4's
+    window is open, as the engine's do; a mark of ticks is counted off as
+    each tick starts, so it stays while the time is paused; an overlay's
+    marks are dropped once it stops drawing; the screen's units are pixel
+    UI's (`UiScale::Pixel(1)`); an arc is its curve alone; and an arrow's
+    head is two lines 4 virtual pixels long, half a radian from the
+    arrow. nadir-debug is unchanged.
+  - Note (2026-12-15): 13 new tests, 7 in `debug_draw.rs` and 6 in
+    `debug_ui.rs`, and a doc test. No game draws with it yet: the sandbox
+    is unchanged, and M14.8's fleet is the first. The type exists only
+    with the facade's `dev`, which `cargo xtask release-no-dev` checks the
+    sandbox's release tree leaves off.
+  - Note (2026-12-15): 32 bugs planted by hand, each applied and compiled
+    alone, in the resource, the drawing, F4's window and the tick loop.
+    The tests caught 30. A test then drew an arrow a pixel outside the
+    view whose head reaches into it, and caught a 31st, the cull's margin
+    for heads dropped. The 32nd removes the debug tools' check that F4's
+    window is open before they draw the marks, which `DebugDraw::marks`
+    makes again, so it changes nothing.
   - Depends: M7.6
   - Do:
     - A `DebugDraw` resource with `dev` only: lines, arrows, circles,
@@ -8540,6 +8566,12 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Note (2026-12-11): the game the user chose to pull in M14 to M19
     (ADR-0104). It takes the studies' mechanics, not their content: its
     own setting, names, art and maps.
+  - Note (from M14.7): add the headings' overlay with
+    `App::add_debug_overlay` and draw it from a tick system under the
+    game's own `dev` feature, which turns on the engine's: `DebugDraw::pen`
+    gives a pen only while F4's window is open and the box ticked. Draw
+    with `DebugLifetime::Ticks(1)`, or the arrows go missing from the
+    frames that run no tick.
   - Note (from M14.6, ADR-0119): F1's line `culled … sprites, … glyphs`
     shows what M14's exit criteria ask. Extraction culls the entities'
     sprites only: a sprite the game pushes into `RenderFrame::sprites`
@@ -8664,6 +8696,11 @@ round each other; saved timers that schedule a game's work.
   - Note (2026-12-11): the study's G10, second part (ADR-0104).
   - Note (from M14.6, ADR-0119): cull strips by their box with
     `Camera2D::cull_rect`, as sprites are culled.
+  - Note (from M14.7): the game's marks are drawn by `marks` in
+    `crates/engine/src/debug_ui/draw.rs`, with the same `Pen` as F4's
+    overlays: the world's into `RenderFrame::sprites`, the screen's into
+    `RenderFrame::ui` in its default view, before the debug UI's windows.
+    The pen's thin sprites are what strips replace, in both.
   - Depends: M15.4, M14.7
   - Do: a `Trail` component that keeps an entity's last positions, one a
     tick, in a ring buffer, drawn as a strip that narrows and fades;

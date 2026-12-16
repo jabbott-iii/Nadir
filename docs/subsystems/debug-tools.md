@@ -749,20 +749,81 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 
 ### Debug drawing for games
 
-Not built: M14.7 will build it, and M15.5 will draw it with strips
-(ADR-0104; `docs/space-fleet-games.md`, G21). F4's overlays are the
-engine's, with no public API, so a game tuning its AI can't draw what it
-sees.
+Built in M14.7 as described here, from `docs/space-fleet-games.md`, G21
+(ADR-0104, which planned the engine work the space fleet games need);
+M15.5 will draw it with strips. F4's overlays are the engine's, with no
+public API, so before it a game tuning its AI couldn't draw what it sees.
 
 - A `DebugDraw` resource with `dev` only, compiled out of release builds,
   which `cargo xtask release-no-dev` checks: lines, arrows, circles, arcs,
   rectangles and texts, each with a color and a lifetime of one frame or a
   number of ticks, in world or screen space, over every sprite.
-- `App::add_debug_overlay(name)` will add a checkbox to F4, and the game's
+- `App::add_debug_overlay(name)` adds a checkbox to F4, and the game's
   system draws only while it is ticked.
 - Until M15.5, it draws as F4's overlays do, with thin sprites a virtual
   pixel wide; from M15.5, both draw with render's strips, a screen pixel
   wide at any zoom (`render.md`, "Strips and vector shapes").
+
+```rust
+pub enum DebugSpace { World, Screen }      // World by default
+pub enum DebugLifetime { Frame, Ticks(u32) } // Frame by default
+
+impl DebugDraw {
+    /// None while F4's window is closed, the box unticked, or no such overlay.
+    pub fn pen(&mut self, overlay: &str) -> Option<DebugPen<'_>>;
+}
+
+impl DebugPen<'_> {
+    pub fn space(&mut self, space: DebugSpace) -> &mut Self;
+    pub fn lifetime(&mut self, lifetime: DebugLifetime) -> &mut Self;
+    pub fn line(&mut self, from: Vec2, to: Vec2, color: Color) -> &mut Self;
+    pub fn arrow(&mut self, from: Vec2, to: Vec2, color: Color) -> &mut Self;
+    pub fn circle(&mut self, center: Vec2, radius: f32, color: Color) -> &mut Self;
+    pub fn arc(&mut self, center: Vec2, radius: f32, start: f32, sweep: f32, color: Color)
+        -> &mut Self;
+    pub fn rect(&mut self, rect: Rect, color: Color) -> &mut Self;
+    pub fn text(&mut self, at: Vec2, color: Color, text: impl Display) -> &mut Self;
+}
+```
+
+What the code settled (M14.7):
+
+- **The overlays:** each name the game adds is a checkbox under the
+  engine's eight in F4's window, named in the text's color, ticked at
+  first, and the window's first place grows a row for each. A name added
+  twice is one box. An overlay draws while F4's window is open and its box
+  ticked, as the engine's do: `DebugDraw::pen` gives a pen only then, so a
+  system skips the work of its marks otherwise. A name the game did not
+  add gives no pen.
+- **Lifetimes:** a mark of `Frame` is drawn in the frame it is made in
+  only, so a tick system's is missing from the frames that run no tick.
+  One of `Ticks(n)` is drawn until `n` ticks (at least one) have started
+  after it was made: each tick counts it off before its stages run
+  (`App::update`), so `Ticks(1)` from a tick system lasts until its next
+  tick draws it again. While the time is paused (F5) no tick starts, and
+  the marks stay; a step (F6) counts one off. Once F4's window is closed
+  or the box unticked, the overlay's marks are dropped, those of many
+  ticks too, and do not come back when it is ticked again.
+- **Spaces:** a world mark is in world pixels, and left out if its box,
+  grown by an arrow's head, misses the camera's view. A screen mark is in
+  the UI's default view, pixel UI (`UiScale::Pixel(1)`): the virtual
+  image's pixels from its top-left corner. Screen marks go into the
+  frame's UI before the debug UI's windows, which cover them, and the
+  list's view is put back after.
+- **Shapes:** angles are radians, clockwise on screen from +X. A circle is
+  24 lines, as a collider's is; an arc is as many of those as its part of
+  a turn needs, at least one, its sweep held to a turn either way, and
+  draws the curve alone. An arrow's head is two lines 4 virtual pixels
+  long, or half the arrow if shorter, turned half a radian each way back
+  from the tip. A rectangle is an outline inside its rect, as a box
+  collider's is. A text is in the debug UI's font with no markup, its
+  top-left corner at its point, a font pixel a world pixel in the world.
+  A mark with a number that is not finite is left out.
+- **Memory:** marks live in one list and their texts in one string. When
+  marks are dropped, the texts of those left are copied into a second
+  string, which then takes the first one's place, so the dropped texts'
+  bytes go. All three keep their buffers, so a steady frame allocates
+  nothing.
 
 ## Tools
 
@@ -772,7 +833,7 @@ sees.
 | Inspector | F2 | Entity list (filter by name/component), selection highlight in world, component editors via `Reflect`, add/remove component, despawn, "save as prefab" (writes JSONC) |
 | Console | ` (backtick) | Command line with history and Tab completion; output from the log ring buffer |
 | Profiler | F3 | Frame-time graph (300 frames), click a frame for its scope tree with durations, `profile dump` writes Chrome trace JSON |
-| Debug draw | F4 | Colliders, trigger volumes, spatial hash cells, nav grid, current paths, chunk bounds, camera bounds |
+| Debug draw | F4 | Colliders, trigger volumes, spatial hash cells, nav grid, current paths, chunk bounds, camera bounds; the game's overlays (`App::add_debug_overlay`) |
 | Time control | F5–F7 | Pause/step one tick/time scale (0.25×–4×) |
 
 ## Console commands (initial set)
@@ -849,3 +910,14 @@ nadir-debug's `Console::register(usage, help, command)`.
   its top shows its first row, at once when called before the area and
   from the next frame when after it, found by its ID, with another area's
   scroll left alone and nothing kept for an area not drawn.
+- **Debug drawing for games (M14.7):** `crates/engine/src/debug_draw.rs`
+  checks the pen given only while F4's window is open and the box ticked,
+  lifetimes counted off by ticks (0 lasting as 1), the marks of an overlay
+  that stops drawing dropped, and texts kept whole as the marks round them
+  go. `debug_ui.rs` checks, through the app, each kind of mark's sprites
+  and texts, the ones out of the view or at no number left out, screen
+  marks in the UI before the windows, a click on the game's box stopping
+  its marks, the window grown a row an overlay, a mark of ticks lasting
+  its ticks and staying while paused, a tick's mark of a frame missing
+  from a frame with no tick, and a steady frame of marks allocating
+  nothing.

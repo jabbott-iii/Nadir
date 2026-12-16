@@ -62,7 +62,8 @@ at a time, alongside the game in `games/sandbox`, which pulls each feature in.
   - debug tools in development builds (the `dev` feature): a debug UI of
     the game's own windows, and the engine's stats overlay (F1),
     inspector (F2), profiler with a Chrome trace (F3), debug drawing (F4),
-    console (the backtick) and time controls (F5 to F7);
+    with overlays the game draws in itself (`DebugDraw`), console (the
+    backtick) and time controls (F5 to F7);
   - demo builds (the `diagnostics` feature), for the studio to run: the
     engine's checks of the world, each second's metrics, and the log,
     sent as lines of JSON on the game's standard output, with the

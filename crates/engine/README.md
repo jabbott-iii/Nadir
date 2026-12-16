@@ -78,8 +78,11 @@ Built:
   over the log, with history, Tab completion, the engine's commands and
   the game's; debug drawing on F4
   (colliders, triggers, the collision grid, the nav grid, the paths, the
-  spatial hash, tile chunks, the camera); and time controls, F5 to pause,
-  F6 to step a tick, F7 to scale the game's time;
+  spatial hash, tile chunks, the camera), with overlays the game adds and
+  draws in through the `DebugDraw` resource (lines, arrows, circles, arcs,
+  rectangles and texts, in the world or on the screen, for a frame or a
+  number of ticks); and time controls, F5 to pause, F6 to step a tick, F7
+  to scale the game's time;
 - a world hash, to check that a replay gives the same simulation;
 - crash reports: from the start of `App::run`, each of a run's first 8
   panics, on any thread, writes a report into the game's data folder, and on Windows a
@@ -904,13 +907,15 @@ window after it (M7.8). The engine has no asset type for the other data files ye
     `App::offscreen` never reloads.
   - The debug UI shows the windows of `App::add_debug_window` and the
     engine's: the stats overlay on F1, the inspector on F2, the profiler
-    on F3, the debug drawing on F4 and the console on the backtick, with
-    F5 to F7 for the game's time. nadir-core's
-    `profile` feature is on, so each system and the engine's steps record
-    their scopes, which the profiler keeps for the last 300 frames, with
-    the GPU's time over each frame's drawing, which the renderer times in
-    `App::run`; its "Write trace" button writes them, from `App::run`, to
-    `trace-<time>.json` beside the log file.
+    on F3, the debug drawing on F4, with the game's overlays of
+    `App::add_debug_overlay` beside the engine's, and the console on the
+    backtick, with F5 to F7 for the game's time. The `DebugDraw` resource,
+    which the game draws its overlays with, exists only with `dev`.
+    nadir-core's `profile` feature is on, so each system and the engine's
+    steps record their scopes, which the profiler keeps for the last 300
+    frames, with the GPU's time over each frame's drawing, which the
+    renderer times in `App::run`; its "Write trace" button writes them,
+    from `App::run`, to `trace-<time>.json` beside the log file.
 
 - `diagnostics`: for demo builds, which Nadir's studio runs.
   - A release build otherwise: the assets are the pack, and nothing of

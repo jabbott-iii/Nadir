@@ -389,7 +389,11 @@
 //! world, and the console (the backtick), which runs the engine's commands
 //! and those a game adds with `App::add_console_command`. F5 pauses the
 //! game's time and runs it again, F6 steps it a tick, and F7 and Shift+F7
-//! scale it, a label at the top-right saying so.
+//! scale it, a label at the top-right saying so. A game adds overlays of
+//! its own to F4's window with `App::add_debug_overlay`, and its systems
+//! draw lines, arrows, circles, arcs, rectangles and texts in them, in the
+//! world or on the screen, for a frame or a number of ticks, through the
+//! resource `DebugDraw`.
 //!
 //! ```
 //! # #[cfg(feature = "dev")]
@@ -632,6 +636,8 @@ mod collisions;
 mod components;
 mod crash;
 #[cfg(feature = "dev")]
+mod debug_draw;
+#[cfg(feature = "dev")]
 mod debug_ui;
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics;
@@ -681,6 +687,8 @@ pub use components::{
     AudioEmitter, AudioListener, Collider, Facing, Hull, MusicArea, Parent, Player, PrevTransform,
     Sprite, Transform, Velocity,
 };
+#[cfg(feature = "dev")]
+pub use debug_draw::{DebugDraw, DebugLifetime, DebugPen, DebugSpace};
 #[cfg(feature = "dev")]
 pub use debug_ui::{ConsoleCommand, DebugWindow};
 pub use display::{DisplaySettings, Quit};

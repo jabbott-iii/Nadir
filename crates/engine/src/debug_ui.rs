@@ -27,7 +27,8 @@
 //! engine's commands and the game's (roadmap M7.5, ADR-0063); and the debug
 //! drawing on F4, whose window ticks the overlays drawn into the world, and
 //! the time controls, F5 to F7, which pause, step and scale the game's time,
-//! a label in the corner saying so (roadmap M7.6, ADR-0064).
+//! a label in the corner saying so (roadmap M7.6, ADR-0064); F4's window
+//! ticks the game's overlays too, whose marks it draws (roadmap M14.7).
 
 mod draw;
 mod font;
@@ -416,6 +417,19 @@ impl DebugTools {
             .push(Window::closed(toggle, title, first, Content::Game(add)));
     }
 
+    /// Grows the debug drawing's window by a row, for an overlay of the
+    /// game's: the window's first place, which a place kept from an
+    /// earlier run replaces.
+    pub(crate) fn add_overlay_row(&mut self) {
+        let style = Style::default();
+        let row = font::LINE_HEIGHT as f32 + 2.0 * style.padding + style.spacing;
+        for window in &mut self.windows {
+            if matches!(window.content, Content::DebugDraw) {
+                window.first.max.y += row;
+            }
+        }
+    }
+
     /// Adds a game's command to the console, under `usage`, whose first
     /// word is its name, with `help`; or, if the usage starts with no name,
     /// logs why not.
@@ -604,8 +618,12 @@ impl DebugTools {
     /// console open, it gives it the log's records since it last read
     /// them, and runs the commands typed, which reach `schedule`. With the
     /// debug drawing open, it draws the overlays ticked into the frame's
-    /// sprites and texts, as the inspector's outline is; and while the
-    /// game's time is not real, a label at the top-right says so.
+    /// sprites and texts, as the inspector's outline is, and the marks of
+    /// the game's ticked overlays ([`DebugDraw`](crate::DebugDraw)), those
+    /// on the screen into its UI before the windows; and while the game's
+    /// time is not real, a label at the top-right says so. Then it drops
+    /// the game's marks of the frame, and those of overlays that no longer
+    /// draw.
     pub(crate) fn frame(
         &mut self,
         world: &World,
@@ -648,6 +666,14 @@ impl DebugTools {
             windows.iter().any(|window| window.toggle == key)
         });
         self.events.clear();
+        // The game's debug drawing draws while F4's window is open and
+        // there is a debug UI to draw with: without one, which once made
+        // stays, the game makes no marks.
+        let drawing = self.is_open(|content| matches!(content, Content::DebugDraw))
+            && self.ui.is_some()
+            && self.white.is_some()
+            && self.font.is_some();
+        world.resource_mut::<crate::DebugDraw>().set_shown(drawing);
         if self.is_open(|content| matches!(content, Content::Console)) {
             let console = &mut self.console;
             self.log_read = log::since(self.log_read, |record| console.log_record(record));
@@ -678,6 +704,16 @@ impl DebugTools {
                 (font, white),
                 &style,
                 size,
+            );
+        }
+        // The game's marks, the screen's before the windows, which cover
+        // them.
+        if drawing && let (Some(white), Some(font)) = (self.white, self.font) {
+            draw::marks(
+                &world.resource::<crate::DebugDraw>(),
+                &mut world.resource_mut::<RenderFrame>(),
+                (white, font),
+                virtual_resolution,
             );
         }
         let mut frame = ui.frame(&mut self.input, virtual_resolution, output);
@@ -716,18 +752,18 @@ impl DebugTools {
                     self.console
                         .show(ui, |command, args, out| run(&mut reach, command, args, out));
                 }),
-                Content::DebugDraw => frame.window(title, first, |ui| self.overlays.show(ui)),
+                Content::DebugDraw => frame.window(title, first, |ui| {
+                    let mut game = world.resource_mut::<crate::DebugDraw>();
+                    self.overlays.show(ui, game.overlays_mut());
+                }),
             };
         }
         frame.finish(&mut world.resource_mut::<RenderFrame>().ui);
-        let drawing = self
-            .windows
-            .iter()
-            .any(|window| window.open && matches!(window.content, Content::DebugDraw));
         if drawing && let (Some(white), Some(font)) = (self.white, self.font) {
             self.overlays
                 .draw(world, white, font, virtual_resolution, alpha);
         }
+        world.resource_mut::<crate::DebugDraw>().end_frame();
         let inspecting = self
             .windows
             .iter()
@@ -3093,5 +3129,370 @@ mod tests {
         );
         tools.time.scale = 4.0;
         assert_eq!(tools.game_time(Duration::MAX), Duration::MAX);
+    }
+
+    /// The colors of the game's marks in the tests below, one a kind.
+    const LINE: Color = Color::rgb(1, 0, 0);
+    const ARROW: Color = Color::rgb(2, 0, 0);
+    const CIRCLE: Color = Color::rgb(3, 0, 0);
+    const ARC: Color = Color::rgb(4, 0, 0);
+    const RECT: Color = Color::rgb(5, 0, 0);
+    const WORDS: Color = Color::rgb(6, 0, 0);
+    const SCREEN: Color = Color::rgb(7, 0, 0);
+    const TICKS: Color = Color::rgb(8, 0, 0);
+    const SHORT: Color = Color::rgb(9, 0, 0);
+    const TURN: Color = Color::rgb(10, 0, 0);
+    const EDGE: Color = Color::rgb(11, 0, 0);
+
+    /// Where the box of the game's first overlay is in F4's window, with
+    /// the window where it starts in an output of 1280 by 720: under the
+    /// engine's eight rows, 16 apart.
+    const GAME_BOX: Vec2 = Vec2::new(960.0, 31.0 + 8.0 * 16.0);
+
+    /// Draws a mark of each kind in the overlay `wishes`, for a frame: in
+    /// the world, some left out (one out of the view, some at numbers that
+    /// are not finite), and on the screen.
+    fn draw_wishes(world: &World, _: &nadir_core::time::Frame) {
+        let mut draw = world.resource_mut::<crate::DebugDraw>();
+        let Some(mut pen) = draw.pen("wishes") else {
+            return;
+        };
+        let everywhere = Rect::new(Vec2::splat(f32::NEG_INFINITY), Vec2::splat(f32::INFINITY));
+        pen.line(Vec2::new(10.0, 10.0), Vec2::new(20.0, 10.0), LINE)
+            .arrow(Vec2::new(0.0, 30.0), Vec2::new(30.0, 30.0), ARROW)
+            .arrow(Vec2::new(100.0, 0.0), Vec2::new(104.0, 0.0), SHORT)
+            .arrow(Vec2::new(0.0, 136.0), Vec2::new(20.0, 136.0), EDGE)
+            .circle(Vec2::new(-50.0, 0.0), 10.0, CIRCLE)
+            .arc(Vec2::new(-50.0, 50.0), 10.0, 0.0, -1.0, ARC)
+            .arc(Vec2::new(50.0, -50.0), 10.0, 0.0, 10.0, TURN)
+            .rect(
+                Rect::new(Vec2::new(60.0, 60.0), Vec2::new(70.0, 66.0)),
+                RECT,
+            )
+            .text(Vec2::new(5.0, -20.0), WORDS, format_args!("{} hp", 12))
+            .line(Vec2::new(1000.0, 0.0), Vec2::new(1010.0, 0.0), LINE)
+            .circle(Vec2::new(f32::NAN, 0.0), 4.0, CIRCLE)
+            .rect(everywhere, RECT)
+            .space(crate::DebugSpace::Screen)
+            .line(Vec2::new(4.0, 4.0), Vec2::new(4.0, 14.0), SCREEN)
+            .rect(Rect::new(Vec2::new(f32::NAN, 0.0), Vec2::ONE), SCREEN)
+            .text(Vec2::new(8.0, 8.0), SCREEN, "on screen");
+    }
+
+    /// The view the game's UI below leaves the frame's UI in.
+    fn game_view() -> UiView {
+        UiView::new(UiScale::Free(2.0))
+    }
+
+    /// The frame's UI sprites of `color`: where each is, how large, and how
+    /// turned.
+    fn ui_colored(app: &App, color: Color) -> Vec<(Vec2, Vec2, f32)> {
+        let frame = app.world().resource::<RenderFrame>();
+        frame
+            .ui
+            .iter()
+            .filter_map(|(draw, _)| match draw {
+                UiDraw::Sprite(sprite) if sprite.color == color => Some(sprite),
+                _ => None,
+            })
+            .map(|sprite| (sprite.position, sprite.size, sprite.rotation))
+            .collect()
+    }
+
+    /// The frame's world texts of `color`, where each is.
+    fn texts_colored(app: &App, color: Color) -> Vec<(Vec2, String)> {
+        let frame = app.world().resource::<RenderFrame>();
+        frame
+            .texts
+            .iter()
+            .filter(|(draw, _)| draw.color == color)
+            .map(|(draw, text)| (draw.position, text.to_string()))
+            .collect()
+    }
+
+    /// A game with the overlay `wishes`, which `draw_wishes` draws in.
+    fn wishes_app() -> App {
+        let mut app = app()
+            .add_debug_overlay("wishes")
+            .add_debug_overlay("wishes")
+            .add_frame_system(FrameStage::Ui, "game_view", |world, _| {
+                let mut frame = world.resource_mut::<RenderFrame>();
+                frame.ui.set_view(game_view());
+                let sprite = SpriteDraw::new(game_box(), Vec2::ZERO, Vec2::ONE);
+                frame.ui.sprite(sprite);
+            })
+            .add_frame_system(FrameStage::Ui, "draw_wishes", draw_wishes);
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
+        app
+    }
+
+    #[test]
+    fn a_game_s_overlay_is_a_box_in_f4_and_draws_its_marks_only_while_it_is_ticked() {
+        let mut app = wishes_app();
+        app.update(TICK, &[]);
+        assert!(colored(&app, LINE).is_empty(), "F4 is closed");
+        app.update(TICK, &tap(Key::F4));
+        app.update(TICK, &[]);
+        // One box for the name added twice, ticked, under the engine's.
+        assert_eq!(
+            texts(&app).iter().filter(|text| *text == "wishes").count(),
+            1
+        );
+
+        // A line a virtual pixel wide, turned about its start.
+        assert_eq!(
+            colored(&app, LINE),
+            [(Vec2::new(10.0, 10.0), Vec2::new(10.0, 1.0), 0.0)],
+            "the line out of the view is left out"
+        );
+        let world = app.world().resource::<RenderFrame>();
+        let line = world
+            .sprites
+            .iter()
+            .find(|sprite| sprite.color == LINE)
+            .expect("drawn");
+        assert_eq!(
+            (line.layer, line.sort, line.pivot),
+            (u8::MAX, SortMode::Fixed(u32::MAX), Vec2::new(0.0, 0.5))
+        );
+        drop(world);
+        // An arrow: its line, and a head of two lines 4 long at its tip,
+        // turned back from it by half a radian each way.
+        let arrow = colored(&app, ARROW);
+        assert_eq!(arrow.len(), 3);
+        assert_eq!(arrow[0], (Vec2::new(0.0, 30.0), Vec2::new(30.0, 1.0), 0.0));
+        for (&(at, size, rotation), turn) in arrow[1..].iter().zip([0.5_f32, -0.5]) {
+            assert_eq!((at, size.y), (Vec2::new(30.0, 30.0), 1.0));
+            assert!((size.x - 4.0).abs() < 1e-4, "{size:?}");
+            let back = std::f32::consts::PI + turn;
+            let angle = (rotation - back).rem_euclid(std::f32::consts::TAU);
+            assert!(
+                angle.min(std::f32::consts::TAU - angle) < 1e-4,
+                "{rotation}"
+            );
+        }
+        // An arrow 4 long: its head's lines are half of it.
+        let short = colored(&app, SHORT);
+        assert_eq!(short.len(), 3);
+        for &(_, size, _) in &short[1..] {
+            assert!((size.x - 2.0).abs() < 1e-4, "{size:?}");
+        }
+        // An arrow a pixel under the view, whose head reaches into it.
+        assert_eq!(colored(&app, EDGE).len(), 3);
+        // A circle of 24 lines, the one at no number left out; an arc of a
+        // radian counterclockwise in 4 lines, 3.8 of 24 a turn rounded up,
+        // from (-40, 50); one of more than a turn is a turn.
+        assert_eq!(colored(&app, CIRCLE).len(), 24);
+        let arc = colored(&app, ARC);
+        assert_eq!(arc.len(), 4);
+        assert_eq!(arc[0].0, Vec2::new(-40.0, 50.0));
+        let end = arc[3].0 + Vec2::from_angle(arc[3].2) * arc[3].1.x;
+        let expected = Vec2::new(-50.0, 50.0) + Vec2::from_angle(-1.0) * 10.0;
+        assert!(end.distance(expected) < 1e-4, "{end:?}");
+        assert_eq!(colored(&app, TURN).len(), 24);
+        // A rect's edges, inside it; the one of infinite corners left out.
+        let rect = colored(&app, RECT);
+        let expected = Rect::new(Vec2::new(60.0, 60.0), Vec2::new(70.0, 66.0));
+        assert_eq!((rect.len(), around(&rect)), (4, Some(expected)));
+        assert_eq!(
+            texts_colored(&app, WORDS),
+            [(Vec2::new(5.0, -20.0), "12 hp".to_string())]
+        );
+        // On the screen, in the UI's default view, before the windows,
+        // which cover them; the one at no number left out.
+        assert!(colored(&app, SCREEN).is_empty());
+        assert_eq!(
+            ui_colored(&app, SCREEN),
+            [(
+                Vec2::new(4.0, 4.0),
+                Vec2::new(10.0, 1.0),
+                std::f32::consts::FRAC_PI_2
+            )]
+        );
+        let shown = texts(&app);
+        let at = |text: &str| shown.iter().position(|shown| shown == text);
+        assert!(at("on screen") < at("Debug draw"), "{shown:?}");
+        assert!(at("on screen").is_some());
+        let frame = app.world().resource::<RenderFrame>();
+        let views: Vec<UiView> = frame
+            .ui
+            .iter()
+            .filter(|(draw, _)| match draw {
+                UiDraw::Sprite(sprite) => sprite.color == SCREEN,
+                UiDraw::Text(draw, _) => draw.color == SCREEN,
+                _ => false,
+            })
+            .map(|(_, view)| view)
+            .collect();
+        assert_eq!(views, [UiView::default(); 2]);
+        assert_eq!(frame.ui.view(), game_view(), "the game's view is put back");
+        drop(frame);
+
+        // A click unticks the game's box: the next frame draws nothing of
+        // it, and the engine's overlays draw on.
+        app.update(TICK, &click(GAME_BOX));
+        app.update(TICK, &[]);
+        for color in [LINE, ARROW, SHORT, EDGE, CIRCLE, ARC, TURN, RECT] {
+            assert!(colored(&app, color).is_empty());
+        }
+        assert!(texts_colored(&app, WORDS).is_empty());
+        assert!(ui_colored(&app, SCREEN).is_empty());
+        assert!(
+            app.world_mut()
+                .resource_mut::<crate::DebugDraw>()
+                .pen("wishes")
+                .is_none()
+        );
+        // Ticked again, it draws again; F4 closed, it stops.
+        app.update(TICK, &click(GAME_BOX));
+        app.update(TICK, &[]);
+        assert_eq!(colored(&app, CIRCLE).len(), 24);
+        app.update(TICK, &tap(Key::F4));
+        assert!(colored(&app, CIRCLE).is_empty());
+        app.update(TICK, &[]);
+        assert!(colored(&app, CIRCLE).is_empty());
+    }
+
+    #[test]
+    fn the_debug_drawing_s_window_grows_a_row_for_each_overlay_of_the_game() {
+        let first = |app: &mut App| -> Rect {
+            let tools = app.debug_tools();
+            let window = tools
+                .windows
+                .iter()
+                .find(|window| matches!(window.content, Content::DebugDraw))
+                .expect("the engine's");
+            window.first
+        };
+        let mut app = app();
+        assert_eq!(first(&mut app), DEBUG_DRAW.2);
+        let mut app = app.add_debug_overlay("a").add_debug_overlay("b");
+        let mut grown = DEBUG_DRAW.2;
+        grown.max.y += 32.0;
+        assert_eq!(first(&mut app), grown);
+        let mut app = app.add_debug_overlay("a");
+        assert_eq!(first(&mut app), grown, "a name already there");
+    }
+
+    /// The ticks of the game's tick system below, and the lifetime it draws
+    /// its mark with on its first tick.
+    struct Marked {
+        ticks: u32,
+        lifetime: crate::DebugLifetime,
+    }
+
+    /// Draws a mark on the first tick only.
+    fn mark_once(world: &World, _: &Tick) {
+        let mut marked = world.resource_mut::<Marked>();
+        marked.ticks += 1;
+        if marked.ticks > 1 {
+            return;
+        }
+        let mut draw = world.resource_mut::<crate::DebugDraw>();
+        if let Some(mut pen) = draw.pen("ticks") {
+            pen.lifetime(marked.lifetime)
+                .line(Vec2::ZERO, Vec2::new(8.0, 0.0), TICKS);
+        }
+    }
+
+    /// A game whose tick system draws one mark on its first tick, F4 open.
+    fn marked_app(lifetime: crate::DebugLifetime) -> App {
+        let mut app = app()
+            .insert_resource(Marked { ticks: 0, lifetime })
+            .add_debug_overlay("ticks")
+            .add_fixed_system(FixedStage::Gameplay, "mark_once", mark_once);
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
+        // No tick runs in the first frame, which opens F4.
+        app.update(Duration::ZERO, &tap(Key::F4));
+        assert_eq!(app.world().resource::<Marked>().ticks, 0);
+        app
+    }
+
+    #[test]
+    fn a_mark_of_ticks_lasts_its_ticks_and_stays_while_the_time_is_paused() {
+        let mut app = marked_app(crate::DebugLifetime::Ticks(3));
+        let drawn = |app: &App| colored(app, TICKS).len();
+        app.update(TICK, &[]);
+        assert_eq!(drawn(&app), 1, "drawn by the first tick");
+        // A frame with no tick keeps it.
+        app.update(TICK / 2, &[]);
+        assert_eq!(app.world().resource::<TickStats>().ticks, 0);
+        assert_eq!(drawn(&app), 1);
+        // Paused, the frames run no tick, and it stays.
+        app.update(TICK / 2, &tap(Key::F5));
+        for _ in 0..5 {
+            app.update(TICK, &[]);
+            assert_eq!(drawn(&app), 1);
+        }
+        // Two steps start the second and third ticks; the fourth ends it.
+        app.update(TICK, &tap(Key::F6));
+        app.update(TICK, &tap(Key::F6));
+        assert_eq!(app.world().resource::<Marked>().ticks, 3);
+        assert_eq!(drawn(&app), 1);
+        app.update(TICK, &tap(Key::F6));
+        assert_eq!(app.world().resource::<Marked>().ticks, 4);
+        assert_eq!(drawn(&app), 0);
+    }
+
+    #[test]
+    fn a_tick_s_mark_of_a_frame_is_drawn_only_in_the_frame_of_its_tick() {
+        let mut app = marked_app(crate::DebugLifetime::Frame);
+        app.update(TICK, &[]);
+        assert_eq!(colored(&app, TICKS).len(), 1);
+        app.update(TICK / 2, &[]);
+        assert_eq!(app.world().resource::<TickStats>().ticks, 0);
+        assert!(colored(&app, TICKS).is_empty());
+    }
+
+    #[test]
+    fn a_mark_of_ticks_is_dropped_once_its_box_is_unticked() {
+        let mut app = marked_app(crate::DebugLifetime::Ticks(1000));
+        app.update(TICK, &[]);
+        assert_eq!(colored(&app, TICKS).len(), 1);
+        app.update(TICK, &click(GAME_BOX));
+        app.update(TICK, &[]);
+        assert!(colored(&app, TICKS).is_empty());
+        app.update(TICK, &click(GAME_BOX));
+        app.update(TICK, &[]);
+        assert!(colored(&app, TICKS).is_empty(), "it does not come back");
+    }
+
+    /// Draws a mark of each kind for the frame, and a text of the tick's
+    /// number for two ticks, with the overlay `wishes` ticked.
+    fn draw_tick_texts(world: &World, tick: &Tick) {
+        let mut draw = world.resource_mut::<crate::DebugDraw>();
+        if let Some(mut pen) = draw.pen("wishes") {
+            pen.lifetime(crate::DebugLifetime::Ticks(2))
+                .text(Vec2::ZERO, TICKS, format_args!("tick {}", tick.index))
+                .space(crate::DebugSpace::Screen)
+                .text(Vec2::ONE, TICKS, format_args!("tick {}", tick.index));
+        }
+    }
+
+    #[test]
+    fn a_steady_frame_of_the_game_s_marks_allocates_nothing() {
+        let mut app =
+            wishes_app().add_fixed_system(FixedStage::Gameplay, "draw_tick_texts", draw_tick_texts);
+        app.update(TICK, &tap(Key::F4));
+        for _ in 0..10 {
+            app.update(TICK, &[]);
+        }
+        let start = nadir_platform::thread_alloc_counts();
+        for _ in 0..20 {
+            app.update(TICK, &[]);
+        }
+        let allocated = nadir_platform::thread_alloc_counts().since(start);
+        assert_eq!(colored(&app, CIRCLE).len(), 24);
+        assert_eq!(ui_colored(&app, SCREEN).len(), 1);
+        // The last two ticks' texts, in the world and on the screen.
+        assert_eq!(texts_colored(&app, TICKS).len(), 2);
+        assert_eq!(
+            texts(&app)
+                .iter()
+                .filter(|text| text.starts_with("tick "))
+                .count(),
+            2
+        );
+        assert_eq!(allocated, nadir_platform::AllocCounts::default());
     }
 }

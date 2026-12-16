@@ -737,7 +737,10 @@ Built, but left out to keep the diagrams readable:
   to the profiler (M7.3, ADR-0059). It gives the clock
   `DebugTools::game_time(elapsed)` rather than `elapsed`: nothing while
   the time controls pause the game but a tick's length for each step, the
-  scaled length otherwise (M7.6, ADR-0064).
+  scaled length otherwise (M7.6, ADR-0064). Each tick, before its stages,
+  counts itself off the game's debug marks of ticks, and the debug tools
+  draw the game's marks with F4's overlays, then drop those of the frame
+  (`DebugDraw`, M14.7).
   Text in the world, and the UI (M7.8), are the renderer's, from the
   frame's `TextList` and `UiList`, within its draw: the UI planned in the
   order pushed, its instances written after the world's.

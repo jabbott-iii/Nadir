@@ -16,7 +16,11 @@
 //! M9.5, ADR-0069): the overlays its window ticks, drawn into the world as
 //! sprites of the debug UI's white texel, a virtual pixel wide, in front of
 //! every sprite, as the inspector's outline is (render's `DebugDrawList` is
-//! not built).
+//! not built); and the game's overlays, whose marks of
+//! [`DebugDraw`](crate::DebugDraw) are drawn the same way, in the world or
+//! the UI (roadmap M14.7).
+
+use std::f32::consts::TAU;
 
 use nadir_assets::Handle;
 use nadir_collision::{ColliderKind, PathResult, Shape};
@@ -25,9 +29,13 @@ use nadir_debug::Ui;
 use nadir_ecs::World;
 use nadir_render::{
     Camera2D, Font, RenderFrame, SortMode, SpriteDraw, TextDraw, Texture, TileLayer, TileLayers,
+    UiList, UiView,
 };
 
-use crate::{Collider, Collisions, Hull, Navigation, Parent, PrevTransform, Transform};
+use crate::debug_draw::{MarkKind, Overlay};
+use crate::{
+    Collider, Collisions, DebugDraw, DebugSpace, Hull, Navigation, Parent, PrevTransform, Transform,
+};
 
 /// The solid colliders' outlines.
 pub(crate) const SOLID: Color = Color::rgb(0, 220, 255);
@@ -52,6 +60,14 @@ const CROSS: f32 = 6.0;
 
 /// How many sides a circle is drawn with.
 const SIDES: u32 = 24;
+
+/// How long each line of an arrow's head is, in virtual pixels, at most:
+/// half the arrow's length where that is shorter.
+const HEAD: f32 = 4.0;
+
+/// How far each line of an arrow's head turns from the arrow, back from its
+/// tip, in radians.
+const HEAD_ANGLE: f32 = 0.5;
 
 /// Which overlays draw, as the window's checkboxes leave them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,8 +99,9 @@ impl Overlays {
         }
     }
 
-    /// Fills the window: a checkbox for each overlay, its name in its color.
-    pub(crate) fn show(&mut self, ui: &mut Ui<'_>) {
+    /// Fills the window: a checkbox for each overlay, its name in its color,
+    /// then one for each of `game`'s, the game's, named in the text's color.
+    pub(crate) fn show(&mut self, ui: &mut Ui<'_>, game: &mut [Overlay]) {
         let rows: [(&str, Color, &mut bool); 8] = [
             ("Colliders##colliders", SOLID, &mut self.colliders),
             ("Triggers##triggers", TRIGGER, &mut self.triggers),
@@ -112,6 +129,17 @@ impl Overlays {
                 ui.label_colored(color, name);
             });
         }
+        // The game's names are apart from the engine's IDs.
+        ui.with_id("nadir::game", |ui| {
+            for overlay in game {
+                ui.horizontal(|ui| {
+                    ui.with_id(overlay.name, |ui| {
+                        ui.checkbox("##on", &mut overlay.ticked);
+                    });
+                    ui.label(overlay.name);
+                });
+            }
+        });
     }
 
     /// Draws the overlays ticked into `world`'s frame, as it is drawn: each
@@ -317,16 +345,33 @@ fn touches(a: Rect, b: Rect) -> bool {
     a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
 }
 
-/// Draws lines a set width into a frame's sprites, of the white texel, in
-/// front of every sprite of the top layer.
-struct Pen<'a> {
-    sprites: &'a mut Vec<SpriteDraw>,
+/// Where a [`Pen`]'s sprites go: the world's, or the UI's.
+trait Sprites {
+    fn push_sprite(&mut self, sprite: SpriteDraw);
+}
+
+impl Sprites for Vec<SpriteDraw> {
+    fn push_sprite(&mut self, sprite: SpriteDraw) {
+        self.push(sprite);
+    }
+}
+
+impl Sprites for UiList {
+    fn push_sprite(&mut self, sprite: SpriteDraw) {
+        self.sprite(sprite);
+    }
+}
+
+/// Draws lines a set width into a frame's sprites, or its UI's, of the
+/// white texel, in front of every sprite of the top layer.
+struct Pen<'a, S: Sprites> {
+    sprites: &'a mut S,
     white: Handle<Texture>,
-    /// In world units.
+    /// In the units drawn in: world units, or the UI's.
     width: f32,
 }
 
-impl Pen<'_> {
+impl<S: Sprites> Pen<'_, S> {
     /// The outline of `collider` on an entity drawn at `place`, unless it
     /// is outside `view`. A polygon is turned about its center by the
     /// entity's rotation, as the collision world turns it, and a box is not
@@ -378,7 +423,7 @@ impl Pen<'_> {
         draw.color = color;
         draw.layer = u8::MAX;
         draw.sort = SortMode::Fixed(u32::MAX);
-        self.sprites.push(draw);
+        self.sprites.push_sprite(draw);
     }
 
     /// The edges of `rect`, inside it, its corners on whole virtual
@@ -424,17 +469,169 @@ impl Pen<'_> {
         draw.color = color;
         draw.layer = u8::MAX;
         draw.sort = SortMode::Fixed(u32::MAX);
-        self.sprites.push(draw);
+        self.sprites.push_sprite(draw);
     }
 
     /// A circle of [`SIDES`] lines.
     fn circle(&mut self, center: Vec2, radius: f32, color: Color) {
         let point = |side: u32| {
-            let angle = side as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let angle = side as f32 / SIDES as f32 * TAU;
             center + Vec2::new(angle.cos(), angle.sin()) * radius
         };
         for side in 0..SIDES {
             self.line(point(side), point(side + 1), color);
+        }
+    }
+
+    /// The part of a circle from `start`, `sweep` radians clockwise, at most
+    /// a turn either way: as many lines as that part of [`SIDES`] needs, at
+    /// least one.
+    fn arc(&mut self, center: Vec2, radius: f32, (start, sweep): (f32, f32), color: Color) {
+        let sweep = sweep.clamp(-TAU, TAU);
+        // NaN is 0 sides here, and draws nothing below.
+        let sides = ((sweep.abs() / TAU * SIDES as f32).ceil() as u32).max(1);
+        let point = |side: u32| {
+            let angle = start + sweep * side as f32 / sides as f32;
+            center + Vec2::new(angle.cos(), angle.sin()) * radius
+        };
+        for side in 0..sides {
+            self.line(point(side), point(side + 1), color);
+        }
+    }
+
+    /// A line from `from` to `to`, and a head at `to`: two lines, each as
+    /// long as [`HEAD`] widths of a line, or half the arrow if that is
+    /// shorter, turned [`HEAD_ANGLE`] each way from the arrow, back from
+    /// its tip.
+    fn arrow(&mut self, from: Vec2, to: Vec2, color: Color) {
+        let along = to - from;
+        let length = along.length();
+        if !(length > 0.0 && length.is_finite()) {
+            return;
+        }
+        self.line(from, to, color);
+        let back = -along / length * (HEAD * self.width).min(length / 2.0);
+        self.line(to, to + back.rotate(HEAD_ANGLE), color);
+        self.line(to, to + back.rotate(-HEAD_ANGLE), color);
+    }
+}
+
+/// Draws the marks of `draw`'s overlays that draw into `frame`: those in
+/// the world into its sprites and texts, unless they miss the view its
+/// camera gives a virtual image of `virtual_resolution`, and those on the
+/// screen into its UI, in its default view; with `white`, the debug UI's
+/// white texel, and `font`, its font. A mark with a number that is not
+/// finite is left out.
+pub(crate) fn marks(
+    draw: &DebugDraw,
+    frame: &mut RenderFrame,
+    (white, font): (Handle<Texture>, Handle<Font>),
+    virtual_resolution: UVec2,
+) {
+    let RenderFrame {
+        camera,
+        sprites,
+        texts,
+        ui,
+        ..
+    } = frame;
+    let (view, zoom) = view(camera, virtual_resolution);
+    let mut world = Pen {
+        sprites,
+        white,
+        width: 1.0 / zoom,
+    };
+    let before = ui.view();
+    ui.set_view(UiView::default());
+    for (mark, text) in draw.marks() {
+        let Some(bounds) = bounds(mark.kind) else {
+            continue;
+        };
+        let text_draw = |at: Vec2| {
+            let mut draw = TextDraw::new(font, at);
+            draw.color = mark.color;
+            draw.layer = u8::MAX;
+            draw.sort = SortMode::Fixed(u32::MAX);
+            draw.layout.markup = false;
+            draw
+        };
+        match mark.space {
+            DebugSpace::World => {
+                // An arrow's head reaches past its line's box.
+                let reach = Vec2::splat(HEAD * world.width);
+                let grown = Rect::new(bounds.min - reach, bounds.max + reach);
+                if !touches(grown, view) {
+                    continue;
+                }
+                if let MarkKind::Text { at, .. } = mark.kind {
+                    texts.push(text_draw(at), text);
+                } else {
+                    world.mark(mark.kind, mark.color);
+                }
+            }
+            DebugSpace::Screen => {
+                if let MarkKind::Text { at, .. } = mark.kind {
+                    ui.text(text_draw(at), text);
+                } else {
+                    let mut screen = Pen {
+                        sprites: &mut *ui,
+                        white,
+                        width: 1.0,
+                    };
+                    screen.mark(mark.kind, mark.color);
+                }
+            }
+        }
+    }
+    ui.set_view(before);
+}
+
+/// The box round a mark's points, or its text's corner, or `None` if one
+/// of its numbers is not finite.
+fn bounds(kind: MarkKind) -> Option<Rect> {
+    let (rect, angles) = match kind {
+        MarkKind::Line { from, to } | MarkKind::Arrow { from, to } => {
+            (Rect::new(from.min(to), from.max(to)), Vec2::ZERO)
+        }
+        MarkKind::Circle { center, radius } => {
+            let reach = Vec2::splat(radius.abs());
+            (Rect::new(center - reach, center + reach), Vec2::ZERO)
+        }
+        MarkKind::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
+            let reach = Vec2::splat(radius.abs());
+            let rect = Rect::new(center - reach, center + reach);
+            (rect, Vec2::new(start, sweep))
+        }
+        MarkKind::Rect(rect) => (rect, Vec2::ZERO),
+        MarkKind::Text { at, .. } => (Rect::new(at, at), Vec2::ZERO),
+    };
+    let numbers = [rect.min, rect.max, angles];
+    numbers
+        .iter()
+        .all(|n| n.x.is_finite() && n.y.is_finite())
+        .then_some(rect)
+}
+
+impl<S: Sprites> Pen<'_, S> {
+    /// The lines of a mark that is not a text, in `color`.
+    fn mark(&mut self, kind: MarkKind, color: Color) {
+        match kind {
+            MarkKind::Line { from, to } => self.line(from, to, color),
+            MarkKind::Arrow { from, to } => self.arrow(from, to, color),
+            MarkKind::Circle { center, radius } => self.circle(center, radius, color),
+            MarkKind::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => self.arc(center, radius, (start, sweep), color),
+            MarkKind::Rect(rect) => self.outline(rect, color),
+            MarkKind::Text { .. } => {}
         }
     }
 }

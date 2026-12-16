@@ -348,8 +348,9 @@
     {
       "name": "Debug drawing for games",
       "area": "Tools",
-      "summary": "Development builds will let a game draw lines, arrows, circles, arcs, rectangles, and text in the world, for a frame or a number of ticks, behind checkboxes it adds to the F4 debug drawing menu, such as an AI's desired and actual heading. Release builds will leave it out.",
-      "tasks": ["M14.7"]
+      "summary": "In development builds, a game draws lines, arrows, circles, arcs, rectangles, and text, in the world or on the screen, for a frame or a number of ticks, in overlays it adds to the F4 debug drawing window as checkboxes beside the engine's own, such as an AI's desired and actual heading. Release builds leave it out.",
+      "tasks": ["M14.7"],
+      "ticked": ["M14.7"]
     },
     {
       "name": "Saved timers",

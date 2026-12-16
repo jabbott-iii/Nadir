@@ -670,9 +670,10 @@ impl UiSpace { new(scale, virtual_resolution, output_size), to_ui(screen), to_sc
   debug UI's white texel in the world's top layer, a virtual pixel wide,
   and texts (ADR-0064). A list of render's own would draw lines a screen
   pixel wide at any zoom, and outside `dev` too.
-- Planned: games get debug drawing of their own in M14.7 (`debug-tools.md`,
-  "Debug drawing for games"), drawn as M7.6's overlays are until M15.5
-  draws both with strips ("Strips and vector shapes").
+- Games draw debug marks of their own through the facade's `DebugDraw`
+  (M14.7; `debug-tools.md`, "Debug drawing for games"), drawn as M7.6's
+  overlays are until M15.5 draws both with strips ("Strips and vector
+  shapes").
 
 ## Blend modes
 
