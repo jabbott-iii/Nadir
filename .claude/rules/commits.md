@@ -29,9 +29,9 @@ so they can fill them in. Until **Git access** is filled in, treat it as "read-o
   release files and the crates.
 - **Scopes:** the crates by their folder names: `core`, `sys`, `platform`, `gfx`, `codec`, `ecs`,
   `input`, `render`, `audio`, `assets`, `collision`, `scene`, and `debug`; `facade` for
-  `crates/engine` (`nadir_engine`); `cook`, `xtask`, `sandbox`, `bench`, `site`, and `docs`; `ci`
-  for `.github/`; and `claude` for `.claude/`. Leave the scope out when a change spans several, as
-  most roadmap tasks do.
+  `crates/engine` (`nadir_engine`); `cook`, `xtask`, `sandbox`, `fleet`, `bench`, `site`, and
+  `docs`; `ci` for `.github/`; and `claude` for `.claude/`. Leave the scope out when a change
+  spans several, as most roadmap tasks do.
 - **Changes that travel together:** a roadmap task's code, tests, and docs with its ticked box,
   its notes, and its entry in `docs/features.jsonc`; a change to an on-disk format with its
   version bump, its fixtures, and its fuzz seeds; a decision with its decision record and every

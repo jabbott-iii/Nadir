@@ -69,6 +69,7 @@ approves it.
 | `xtask` | `core`, `codec` |
 | `nadir-bench` | any workspace crate |
 | `sandbox` | `nadir_engine`, `nadir-debug` (behind `dev` feature) |
+| `fleet` (ADR-0104, ADR-0120: the second game, not published) | `nadir_engine`, `nadir-debug` (behind `dev` feature) |
 
 ## Workspace layout
 
@@ -84,6 +85,7 @@ approves it.
 ├── xtask/
 ├── bench/
 ├── games/sandbox/
+├── games/fleet/              # the second game (ADR-0104), its assets in games/fleet/assets/ (ADR-0120)
 ├── assets/                   # source assets for the sandbox
 ├── tests/golden/             # golden-image references (.qoi)
 ├── fuzz/corpus/              # seed inputs per parser

@@ -1,0 +1,18 @@
+// The player's ship: its sprite and hull from `ship_hull.jsonc`, which
+// games/fleet/make_sprites.py writes, and how it flies and what it takes,
+// as games/fleet/src/flight.rs and weapons.rs read them. Its turrets and
+// its engine's flame are children the game spawns with it (battle.rs).
+{
+  "name": "ship",
+  "extends": "ship_hull",
+  "components": {
+    "Player": {},
+    "Velocity": [0, 0],
+    "Helm": {},
+    // Pixels a second, each second, ahead (half that astern); radians a
+    // second; pixels a second; and the share of its speed it loses each
+    // second.
+    "Flight": { "thrust": 260, "turn_rate": 3.2, "top_speed": 170, "damping": 0.6 },
+    "Integrity": { "points": 100, "max": 100 }
+  }
+}

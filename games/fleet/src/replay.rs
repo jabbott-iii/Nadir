@@ -1,0 +1,363 @@
+// Copyright 2026 Joseph Anthony Abbott III
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The fleet's replays, as the sandbox's (ADR-0025): `--record FILE`
+//! writes the battle's input as it comes, `--replay FILE` plays one in
+//! place of the keys, and `--headless` plays one with no window, as fast as
+//! it runs.
+//!
+//! Each logs how many ticks it recorded or played, and the world's hash
+//! after them: a replay of a recording, on the same system, logs the same,
+//! as every turn in the tick goes through nadir-core's own sine and cosine
+//! (`flight.rs`). A recording logs when its window is closed; after a
+//! failed write, it logs how many ticks reached its file.
+
+use std::cell::RefCell;
+use std::error::Error;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use nadir::input::{InputPlayer, InputRecorder};
+use nadir::log::{error, info};
+use nadir::prelude::*;
+use nadir::{Replay, world_hash};
+
+use crate::Act;
+
+/// One tick's length, as a frame: it runs one tick.
+pub(crate) const TICK: Duration = Duration::from_nanos(16_666_667);
+
+/// What `--record` shares between the game, which records each tick, and
+/// `main`, which reports when the run is over.
+#[derive(Clone)]
+pub(crate) struct Recording(Rc<RefCell<Session>>);
+
+/// A recording's state.
+struct Session {
+    recorder: InputRecorder<Act>,
+    /// The file, until a write to it fails.
+    file: Option<File>,
+    path: PathBuf,
+    /// The bytes of the recording written to the file so far.
+    written: usize,
+    /// The ticks recorded, and of those, the ticks written to the file.
+    ticks: u64,
+    ticks_written: u64,
+    /// The world's hash after the last frame's ticks.
+    hash: u64,
+}
+
+/// Records each of `app`'s ticks into a new file at `path`, written as the
+/// ticks come, so that a crash keeps what came before it. It hashes the
+/// world after each frame that runs a tick, which takes time and
+/// allocates.
+///
+/// # Errors
+///
+/// If the file cannot be made or written.
+pub(crate) fn record(app: App, path: &Path) -> Result<(App, Recording), Box<dyn Error>> {
+    let cannot = |error| format!("cannot write the replay {}: {error}", path.display());
+    let mut file = File::create(path).map_err(cannot)?;
+    let recorder = InputRecorder::new()?;
+    file.write_all(recorder.bytes()).map_err(cannot)?;
+    let recording = Recording(Rc::new(RefCell::new(Session {
+        written: recorder.bytes().len(),
+        recorder,
+        file: Some(file),
+        path: path.to_path_buf(),
+        ticks: 0,
+        ticks_written: 0,
+        hash: world_hash(app.world()),
+    })));
+    let app = app
+        .insert_resource(recording.clone())
+        .add_fixed_system(FixedStage::Input, "record_input", record_input)
+        .add_frame_system(FrameStage::Ui, "hash_recording", hash_recording);
+    Ok((app, recording))
+}
+
+/// Adds this tick's actions to the recording and its file.
+fn record_input(world: &World, _tick: &Tick) {
+    let state = world.resource::<ActionState<Act>>();
+    let recording = world.resource::<Recording>();
+    let mut session = recording.0.borrow_mut();
+    let Session {
+        recorder,
+        file,
+        path,
+        written,
+        ticks,
+        ticks_written,
+        ..
+    } = &mut *session;
+    recorder.record(&state);
+    *ticks += 1;
+    if let Some(out) = file {
+        match out.write_all(&recorder.bytes()[*written..]) {
+            Ok(()) => *ticks_written += 1,
+            Err(problem) => {
+                error!(
+                    "cannot write the replay {}: {problem}; it stops after {ticks_written} ticks",
+                    path.display()
+                );
+                *file = None;
+            }
+        }
+    }
+    *written = recorder.bytes().len();
+}
+
+/// Notes the world's hash after the frame's ticks, if it had any: the
+/// last is the one a replay of the recording should reach.
+fn hash_recording(world: &World, _frame: &Frame) {
+    if world.resource::<TickStats>().ticks == 0 {
+        return;
+    }
+    let hash = world_hash(world);
+    world.resource::<Recording>().0.borrow_mut().hash = hash;
+}
+
+impl Recording {
+    /// Logs the ticks recorded, and the world's hash after them; or, if
+    /// the file was lost, how many ticks reached it.
+    pub(crate) fn report(&self) {
+        let session = self.0.borrow();
+        if session.file.is_some() {
+            info!(
+                "recorded {} ticks into {}; world hash {:016x}",
+                session.ticks,
+                session.path.display(),
+                session.hash
+            );
+        } else {
+            error!(
+                "recorded {} ticks, but only {} reached {}: a write failed",
+                session.ticks,
+                session.ticks_written,
+                session.path.display()
+            );
+        }
+    }
+
+    /// The ticks recorded and written, and the world's hash after the last
+    /// frame's ticks.
+    #[cfg(test)]
+    fn counts(&self) -> (u64, u64, u64) {
+        let session = self.0.borrow();
+        (session.ticks, session.ticks_written, session.hash)
+    }
+}
+
+/// The ticks the replay played and the world's hash after them, once
+/// logged at its end.
+struct ReplayLogged(Option<(u64, u64)>);
+
+/// Plays the replay in the file at `path` into `app`'s actions, from its
+/// first tick ([`App::play_replay`]).
+///
+/// # Errors
+///
+/// If the file cannot be read, or is not a replay of the fleet's actions.
+pub(crate) fn play(app: App, path: &Path) -> Result<App, Box<dyn Error>> {
+    let bytes = fs::read(path)
+        .map_err(|error| format!("cannot read the replay {}: {error}", path.display()))?;
+    // The replay plays for the rest of the run, so its bytes live as long.
+    let bytes: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+    let player = InputPlayer::<Act>::new(bytes)
+        .map_err(|error| format!("{} is not a replay of the fleet: {error}", path.display()))?;
+    Ok(app
+        .play_replay(player)
+        .insert_resource(ReplayLogged(None))
+        .add_fixed_system(FixedStage::Input, "log_replay_end", log_replay_end))
+}
+
+/// In the first tick after the replay, before the tick moves anything:
+/// logs the ticks it played and the world's hash after them, once.
+fn log_replay_end(world: &World, _tick: &Tick) {
+    if world.resource::<ReplayLogged>().0.is_some() {
+        return;
+    }
+    let replay = world.resource::<Replay>().clone();
+    if let Some(logged) = log_end(&replay, world_hash(world)) {
+        world.resource_mut::<ReplayLogged>().0 = Some(logged);
+    }
+}
+
+/// Logs how the replay ended, if it has, and returns the ticks it played
+/// and `hash`.
+fn log_end(replay: &Replay, hash: u64) -> Option<(u64, u64)> {
+    match *replay {
+        Replay::Ended { ticks } => {
+            info!("replayed {ticks} ticks; world hash {hash:016x}");
+            Some((ticks, hash))
+        }
+        Replay::Failed { ticks, ref error } => {
+            error!("the replay failed after {ticks} ticks: {error}; world hash {hash:016x}");
+            Some((ticks, hash))
+        }
+        Replay::Playing { .. } => None,
+    }
+}
+
+/// Runs `app`, which plays a replay, with no window: frames of one tick,
+/// as fast as they run, until the replay ends. Then logs its ticks and the
+/// world's hash after them, and returns both.
+///
+/// # Errors
+///
+/// If the replay has a damaged tick.
+pub(crate) fn headless(mut app: App) -> Result<(u64, u64), Box<dyn Error>> {
+    loop {
+        let replay = app.world().resource::<Replay>().clone();
+        match &replay {
+            Replay::Playing { .. } => app.update(TICK, &[]),
+            Replay::Ended { ticks } => {
+                let hash = app.world_hash();
+                log_end(&replay, hash);
+                return Ok((*ticks, hash));
+            }
+            Replay::Failed { ticks, error } => {
+                log_end(&replay, app.world_hash());
+                return Err(format!("the replay failed after {ticks} ticks: {error}").into());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process;
+
+    use super::*;
+    use crate::battle::Opening;
+    use crate::raiders::Raider;
+    use crate::tests::{battle, key};
+    use crate::weapons::Integrity;
+
+    /// A file for a test's replay, which the test removes.
+    fn replay_file(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("nadir-fleet-{name}-{}.nrpl", process::id()))
+    }
+
+    /// The ticks of the recorded fight.
+    const FIGHT: usize = 600;
+
+    /// Records ten seconds of a fight against the first wave: firing all
+    /// along, ahead, then turning to port, then astern and to starboard.
+    /// Returns the world's hash before the first tick and after each.
+    fn record_a_fight(path: &Path) -> (Vec<u64>, Recording, App) {
+        let (mut app, recording) = record(battle(Opening::Battle), path).expect("a recording");
+        let script = [
+            (0, Key::Space, true),
+            (0, Key::W, true),
+            (90, Key::A, true),
+            (200, Key::A, false),
+            (260, Key::W, false),
+            (260, Key::S, true),
+            (300, Key::D, true),
+            (420, Key::S, false),
+            (480, Key::D, false),
+        ];
+        let mut hashes = vec![app.world_hash()];
+        for frame in 0..FIGHT {
+            let events: Vec<_> = script
+                .iter()
+                .filter(|&&(at, _, _)| at == frame)
+                .map(|&(_, code, pressed)| key(code, pressed))
+                .collect();
+            app.update(TICK, &events);
+            hashes.push(app.world_hash());
+        }
+        (hashes, recording, app)
+    }
+
+    /// Whether any raider was hit, or broken up, in `app`.
+    fn raiders_were_hit(app: &App) -> bool {
+        let world = app.world();
+        let raiders = world.read::<Raider>();
+        let integrity = world.read::<Integrity>();
+        raiders.len() < 3
+            || raiders
+                .entities()
+                .iter()
+                .any(|&raider| integrity.get(raider).is_some_and(|it| it.points < it.max))
+    }
+
+    #[test]
+    fn a_recorded_fight_replays_to_the_same_world_whatever_the_frames() {
+        let path = replay_file("fight");
+        let (hashes, recording, live) = record_a_fight(&path);
+        assert!(raiders_were_hit(&live), "the fight landed shots");
+        assert_eq!(recording.counts(), (600, 600, hashes[FIGHT]));
+
+        let mut app = play(battle(Opening::Battle), &path).expect("a replay");
+        fs::remove_file(&path).expect("remove the replay's file");
+        assert_eq!(app.world_hash(), hashes[0], "the same opening");
+        let pacing = [
+            Duration::from_nanos(25_000_000),
+            Duration::ZERO,
+            Duration::from_nanos(4_166_667),
+            Duration::from_nanos(66_666_667),
+            Duration::from_nanos(8_333_333),
+            TICK,
+        ];
+        let mut compared = 0;
+        for frame in 0..5_000 {
+            if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
+                break;
+            }
+            app.update(pacing[frame % pacing.len()], &[]);
+            if let Replay::Playing { ticks } = *app.world().resource::<Replay>() {
+                let ticks = usize::try_from(ticks).expect("a few");
+                assert_eq!(app.world_hash(), hashes[ticks], "after tick {ticks}");
+                compared += 1;
+            }
+        }
+        assert_eq!(
+            *app.world().resource::<Replay>(),
+            Replay::Ended { ticks: 600 }
+        );
+        assert!(compared > 150, "{compared} frames compared");
+        // The first live tick logs the replay's end, with the world as its
+        // last tick left it.
+        app.update(TICK, &[]);
+        let logged = app.world().resource::<ReplayLogged>().0;
+        assert_eq!(logged, Some((600, hashes[FIGHT])));
+    }
+
+    #[test]
+    fn a_headless_replay_reaches_the_recordings_world() {
+        let path = replay_file("headless");
+        let (hashes, _, _) = record_a_fight(&path);
+        let played = headless(play(battle(Opening::Battle), &path).expect("a replay"));
+        fs::remove_file(&path).expect("remove the replay's file");
+        assert_eq!(played.expect("played"), (600, hashes[FIGHT]));
+    }
+
+    #[test]
+    fn a_replay_that_is_not_one_of_the_fleet_is_refused() {
+        let path = replay_file("not");
+        fs::write(&path, b"NRPL").expect("write a cut replay");
+        let refused = play(battle(Opening::Battle), &path);
+        fs::remove_file(&path).expect("remove the file");
+        let error = refused.err().expect("refused").to_string();
+        assert!(error.contains("is not a replay of the fleet"), "{error}");
+        let missing = play(battle(Opening::Battle), &replay_file("missing"));
+        let error = missing.err().expect("refused").to_string();
+        assert!(error.starts_with("cannot read the replay"), "{error}");
+    }
+}

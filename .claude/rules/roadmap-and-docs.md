@@ -38,7 +38,7 @@ so they can fill them in.
 - **Task IDs:** `M<milestone>.<task>`, such as `M9.8`, with the areas their titles use: crate
   names (`core`, `sys`, `platform`, `gfx`, `render`, `codec`, `ecs`, `input`, `audio`, `assets`,
   `collision`, `scene`, `debug`, and the planned `script` and `studio`), `facade` for
-  `crates/engine`, `cook`, `xtask`, `sandbox`, `content`, and `dev tools`, with the OS in
+  `crates/engine`, `cook`, `xtask`, `sandbox`, `fleet`, `content`, and `dev tools`, with the OS in
   parentheses for platform work, as in `M1.5 — sys + platform (Windows)`.
 - **Environments:** Linux, then Windows, then macOS, within every milestone; then real hardware
   (gamepads, audio devices) and a person, for the checks by hand. Claude Code sessions here

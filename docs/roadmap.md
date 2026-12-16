@@ -8562,7 +8562,7 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
   - Verify: `cargo test -p nadir_engine --features dev`;
     `cargo xtask release-no-dev`
 
-- [ ] **M14.8 — fleet: the game, a ship flown by hand, and a first battle**
+- [x] **M14.8 — fleet: the game, a ship flown by hand, and a first battle**
   - Note (2026-12-11): the game the user chose to pull in M14 to M19
     (ADR-0104). It takes the studies' mechanics, not their content: its
     own setting, names, art and maps.
@@ -8582,6 +8582,82 @@ it if M10.3 is ticked first (`.claude/rules/shaders.md`).
     sign of the cross product of its heading and the direction to the
     target, or first add an `atan2` that gives the same bits everywhere,
     as `sin_cos` does (ADR-0106).
+  - Note (2026-12-15): the user's choices, asked on that date (ADR-0120):
+    the game keeps its working title, Fleet, with no setting of its own
+    yet; its assets live in `games/fleet/assets/` and cook into
+    `target/cooked-fleet/`, beside the studio's, not inside
+    `target/cooked/` as this task first suggested; and yes to both:
+    `cargo xtask ci` cooks and tests it, and `cargo xtask release-no-dev`
+    checks its release tree as well as the sandbox's.
+  - Note (2026-12-15): built in `games/fleet/src/`: `flight.rs` (a
+    `Helm` that the keys or a raider's mind set, and `Flight`'s turn
+    rate, thrust, half thrust astern, top speed and damping, in an arena
+    of 2,400 × 1,600 whose edges stop a ship along that axis), `weapons.rs`
+    (turrets as children, shots cast as segments each tick, hits, glows),
+    `raiders.rs`, `battle.rs` (waves, the player's return, the camera,
+    bars over hit ships), `art.rs` and `replay.rs`. `make_sprites.py`
+    draws the ships and writes their hulls' prefabs from the same
+    polygons, so a hull's outline is its pixels'; `ship.jsonc` and
+    `raider.jsonc` extend them by hand. `cargo xtask cook` cooks every
+    game, then the studio's fonts, and `--game sandbox|fleet` one game's
+    alone.
+  - Note (2026-12-15): the task chose these numbers itself, for the user
+    to review. The player's ship: thrust 260 px/s², turn rate 3.2 rad/s,
+    top speed 170 px/s, damping 0.6, integrity 100, and two turrets on
+    its wings (reach 280 px, 6 rad/s, a shot every 10 ticks at 520 px/s,
+    4 damage, fired where they point). A raider: 200, 2.4, 130, 0.6,
+    integrity 24, and one turret (reach 240 px, 3 rad/s, a shot every 90
+    ticks after 90 ticks' grace, at 300 px/s, 4 damage, fired only within
+    about 4.6° of its target). A turret aims off by its ship's velocity
+    across the line of fire, which its shots carry. Shots fly 50 ticks.
+    Waves of three raiders, then one more a wave up to six, two seconds
+    after the last breaks up; the player's ship comes back in the
+    middle 2.5 s after it breaks up; 900 stars. A raider's wish is round
+    the ship and in from beyond 110 px or out from within, so it spirals
+    in and circles a ship that sits still about 170 px out.
+  - Note (2026-12-15): 29 tests with no window, 30 with `dev`: flight
+    (7), the turrets' aim and choice of target (2), the game (17: its
+    options, the opening, turrets and the flame following and turning
+    with the ship, shots meeting each hull part at the exact point in
+    the ship's frame, one into the notch between body and wing that a
+    single convex hull would stop 11 px sooner, a near miss inside the
+    circle round the hull, damage and a break-up, a shot fading, a hit's
+    spark fading out, a turret firing once each cooldown, a raider's
+    turret holding its fire until its foe is in its sights, a raider's
+    thrust and turn toward its wish, raiders pushing apart within 48 px,
+    raiders closing in and firing, the next wave, the player's return,
+    the view culling the stars it misses, the bars), the replay (3: a 600-tick fight recorded, then replayed in
+    frames of six lengths from none to four ticks, matches the live
+    run's world hash after each frame, headless too, and a file that is
+    not a replay of the fleet is refused), and the `headings` overlay
+    with `dev`.
+  - Note (2026-12-15): Linux check of `cargo run -p fleet --features
+    dev`, in this XWayland session, driven by `XSendEvent` from a script,
+    not played by a person, with Mesa forced, the config and data
+    folders in a scratch folder and `NADIR_ALSA_DEVICE=null`, and the
+    window captured. W, A, D and Space flew the ship and fired; the
+    turrets turned with it; the shots glowed, and sparked on the hulls;
+    F1 said it culled 880 to 899 sprites and 0 glyphs, at 57 to 60 fps,
+    with no allocations a frame; F4's `headings` drew the arrows. The
+    first run found the raiders breaking up the ship 3.5 s in, before it
+    moved, so their fire was slowed to the numbers above and the ship's
+    integrity raised from 60 to 100; the second fought for 10 s with the
+    ship's bar still green.
+  - Note (2026-12-15): 45 bugs planted by hand, one at a time, each
+    applied and compiled, 41 in the game and 4 in `xtask`'s new code:
+    the tests catch 44. The first round's tests caught 33 of the 41 that
+    applied, so tests were added for the rest: the arena's other two
+    edges, the turrets' mounts, a hit's spark fading out, the cooldown,
+    the sights, raiders pushing apart, and their thrust. The cooldown's
+    test found the turrets firing one tick later than their cooldown
+    says, which is fixed. The one bug left draws the wish arrow of a
+    ship with no wish, which draws nothing either way, as the debug UI
+    skips an arrow of no length.
+  - Note (2026-12-15): the user played `cargo run -p fleet` for the
+    check by hand this task left (that the ship turns smoothly, its
+    turrets turn with it, and the battle is a fight that can be won and
+    lost), and asked for the box to be ticked. The balance numbers above
+    stand as they are.
   - Depends: M14.4, M14.5, M14.6, M14.7
   - Decide first: the game's name and setting; where its assets live and
     how `cargo xtask cook` cooks them (recommended: `games/fleet/assets/`,
@@ -8737,6 +8813,13 @@ round each other; saved timers that schedule a game's work.
 
 - [ ] **M15.7 — fleet: effects, cooldowns and ships that steer**
   - Note (2026-12-11): the fleet game pulls in M15 (ADR-0104).
+  - Note (from M14.8): the game counts its cooldowns and respawns in
+    ticks itself: `Turret::wait` and `cooldown`, and `Battle`'s
+    `next_wave` and `respawn` (`games/fleet/src/battle.rs`), which move
+    onto timers here. Its raiders steer in `raiders.rs`, spiraling onto
+    a ring round the player's ship and pushing off each other within
+    48 px, which the steering of M15.6 replaces; its glows are sprites
+    with a `Fade`, which particles replace.
   - Depends: M14.8, M15.1, M15.3, M15.5, M15.6
   - Do: engine trails, explosions, hits on shields, beams and shield
     arcs; weapon cooldowns and respawns on timers; AI ships that hold

@@ -12391,3 +12391,77 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   10% of a frame of `facade_frame_10k`; the free-zoom camera mode (M18.6)
   changes what the view is; a game reports a missing edge pixel of a long
   turned sprite; or particles and strips (M15.3, M15.5) take the test.
+
+## ADR-0120 — The fleet game keeps its working title; its assets cook from `games/fleet/assets/` into `target/cooked-fleet/`; `cargo xtask ci` cooks and tests it, and `release-no-dev` checks its release tree too
+
+- **Status:** Accepted: the user made the choices below on 2026-12-15.
+- **Date:** 2026-12-15
+- **Context:**
+  - M14.8 creates `games/fleet`, the second game that ADR-0104 (a small
+    space fleet game pulls in M14 to M19's engine gaps) planned. Its
+    `Decide first` line asked three questions: the game's name and
+    setting; where its assets live and how `cargo xtask cook` cooks
+    them, recommending `games/fleet/assets/` and
+    `cargo xtask cook --game fleet` into `target/cooked/fleet/`; and
+    whether `cargo xtask ci` cooks and tests it and
+    `cargo xtask release-no-dev` checks it, recommending yes to both.
+  - The study asks each game to take the original games' mechanics, not
+    their content: a setting, names, art and maps of its own
+    (`docs/space-fleet-games.md`). In M14.8 the art is shapes that
+    scripts draw, so the setting shows only in names and colors.
+  - `cargo xtask cook` cooks `assets/` into `target/cooked/`, then
+    `tools/studio/assets/` into `target/cooked-studio/` (M12.1). The
+    cook never deletes a file it did not write, and the sandbox's
+    development build (`cargo dev`) reads every loose file below
+    `target/cooked/` (ADR-0041: development builds read loose files,
+    release builds the pack).
+  - `cargo xtask release-no-dev` checks the sandbox's release tree alone
+    for nadir-debug and the facade's `dev` and `diagnostics` features
+    (ADR-0113).
+- **Decision** (the user chose each recommended option on 2026-12-15,
+  the second with the cooked folder beside `target/cooked-studio/`
+  rather than inside `target/cooked/`):
+  - The game keeps its working title, "Fleet": its window, its data
+    folders and its docs say "Fleet", and its setting stays plain, the
+    player's ship against raiders. A name and a setting of its own wait
+    until its content matters, at M16.6 (the refit screen) or later.
+  - Its sources live in `games/fleet/assets/`, and cook into
+    `target/cooked-fleet/`, with a pack `game.kpak` of its own there.
+    `cargo xtask cook` cooks the sandbox's assets, then fleet's, then the
+    studio's; `--game sandbox` or `--game fleet` cooks that game's
+    alone, and `--watch` watches the sandbox's, or the one `--game`
+    names.
+  - `cargo xtask ci`'s `cook` step cooks fleet's assets with the rest,
+    before `test`, which runs fleet's tests with the workspace's; they
+    need no window. `cargo xtask release-no-dev` checks the release
+    trees of both games.
+- **Consequences:**
+  - Good: every CI run cooks, builds and tests the second game, so a
+    change to the engine that breaks it fails the build, as one that
+    breaks the sandbox does; and the shipped trees of both games are
+    checked for development tools.
+  - Good: the sandbox's cooked folder holds only its own files, so its
+    development build and the pack it ships never see fleet's.
+  - Bad: CI cooks a third folder and builds and tests a second game on
+    every run, on all three OSes.
+  - Bad: a working title until M16.6 or later. Renaming the game then
+    moves its settings, saves and logs, whose folders are named after
+    `Config::game`.
+  - Follow-up: M14.8 builds the cook's step, the checks and the game;
+    the release (`cargo xtask dist`, the demo page) stays the sandbox's
+    alone, as `games/fleet` is not published (ADR-0104).
+- **Alternatives considered:**
+  - A name and a setting now: salvage pilots in a ring of wrecks round a
+    red star, or convoy escorts in a dark nebula. Script-drawn shapes
+    would show little of either before the content tasks.
+  - `target/cooked/fleet/`, as the roadmap first suggested: the
+    sandbox's development build would read fleet's files as loose files
+    of its own, and its folder would mix two games' outputs.
+  - CI cooks and tests fleet, but `release-no-dev` checks the sandbox
+    alone: fleet's release tree would go unchecked.
+  - Neither: fleet's tests would run only by hand, against M14.8's
+    acceptance criterion that `cargo xtask ci` passes with the game in
+    it.
+- **Revisit when:** the fleet game's content needs a name of its own
+  (M16.6 or later); a third game joins the workspace; or the fleet game
+  is dropped or moved to a repository of its own (ADR-0104's trigger).

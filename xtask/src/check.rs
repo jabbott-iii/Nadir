@@ -56,13 +56,13 @@ pub(crate) const CHECKS: &[Check] = &[
         about: "cargo clippy --workspace --all-targets --all-features -- -D warnings",
         run: |root| pass_through(root, CLIPPY),
     },
-    // Before `test`: the sandbox's tests draw the cooked sprites (ADR-0033),
-    // and the studio's golden scenes its cooked fonts.
+    // Before `test`: the games' tests draw their cooked sprites (ADR-0033,
+    // ADR-0120), and the studio's golden scenes its cooked fonts.
     Check {
         name: "cook",
-        about: "Cook assets/ into target/cooked and tools/studio/assets/ into target/cooked-studio: [--force] cooks every job again, [--watch] cooks assets/ again on each change",
+        about: "Cook assets/ into target/cooked, games/fleet/assets/ into target/cooked-fleet and tools/studio/assets/ into target/cooked-studio: [--game sandbox|fleet] cooks that game's alone, [--force] cooks every job again, [--watch] cooks the sandbox's, or the game's, again on each change",
         run: |root| {
-            crate::cook(root, false)?;
+            crate::cook(root, None, false)?;
             Ok(Report::default())
         },
     },
@@ -103,7 +103,7 @@ pub(crate) const CHECKS: &[Check] = &[
     },
     Check {
         name: "release-no-dev",
-        about: "nadir-debug is not in the sandbox's dependency tree without `dev`",
+        about: "nadir-debug is not in the sandbox's or fleet's dependency tree without `dev`",
         run: release_no_dev::run,
     },
     Check {

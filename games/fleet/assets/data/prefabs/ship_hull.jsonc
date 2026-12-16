@@ -1,0 +1,29 @@
+// The player's ship's sprite and hull, written by games/fleet/make_sprites.py
+// from the polygons its pixels are drawn from: a fuselage, then the wing
+// above it and the one below, in pixels from the ship's middle, nose to +X.
+// `ship.jsonc` extends it.
+{
+  "name": "ship_hull",
+  "components": {
+    "Sprite": { "atlas": "atlas/sprites.kbj", "sprite": "sprites/ship", "frame": 0, "layer": 2 },
+    "Hull": {
+      "parts": [
+        {
+          "shape": { "Polygon": { "points": [[8, 4], [-10, 4], [-13, 2], [-13, -2], [-10, -4], [8, -4], [15, 0]] } },
+          "layer": ["Player"],
+          "mask": []
+        },
+        {
+          "shape": { "Polygon": { "points": [[-8, -4], [-13, -12], [-10, -12], [4, -4]] } },
+          "layer": ["Player"],
+          "mask": []
+        },
+        {
+          "shape": { "Polygon": { "points": [[4, 4], [-10, 12], [-13, 12], [-8, 4]] } },
+          "layer": ["Player"],
+          "mask": []
+        }
+      ]
+    }
+  }
+}

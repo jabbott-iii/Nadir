@@ -105,16 +105,25 @@ fn run(mut args: Args, root: &Path, out: &mut dyn Write) -> Result<bool, Error> 
         "cook" => {
             let force = args.flag("--force");
             let watching = args.flag("--watch");
+            let game = match args.value("--game").map_err(usage)? {
+                None => None,
+                Some(name) => Some(Game::from_name(&name).ok_or_else(|| {
+                    Error::Usage(format!(
+                        "there is no game `{name}`: try `sandbox` or `fleet`"
+                    ))
+                })?),
+            };
             if let Some(argument) = args.finish().map_err(usage)?.first() {
                 return Err(Error::Usage(format!(
-                    "`cook` takes no arguments but `--force` and `--watch`, and got `{argument}`"
+                    "`cook` takes no arguments but `--force`, `--watch` and `--game NAME`, \
+                     and got `{argument}`"
                 )));
             }
             if watching {
-                cargo::run(root, &watch_command(force))?;
+                cargo::run(root, &watch_command(game.unwrap_or(Game::Sandbox), force))?;
                 return Ok(true);
             }
-            cook(root, force)?;
+            cook(root, game, force)?;
             return Ok(true);
         }
         _ => {}
@@ -207,25 +216,76 @@ fn soak_command(mut args: Args) -> Result<Vec<String>, Error> {
     Ok(command)
 }
 
-/// The cargo arguments behind the game's half of `cargo xtask cook
+/// A game of the workspace, whose assets `cargo xtask cook` cooks
+/// (ADR-0120).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Game {
+    /// The sandbox: `assets/` into `target/cooked/`.
+    Sandbox,
+    /// Fleet: `games/fleet/assets/` into `target/cooked-fleet/`.
+    Fleet,
+}
+
+impl Game {
+    /// The game that `--game NAME` names.
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "sandbox" => Some(Self::Sandbox),
+            "fleet" => Some(Self::Fleet),
+            _ => None,
+        }
+    }
+
+    /// Its assets, and the folder they are cooked into, both below the
+    /// workspace root.
+    fn folders(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Sandbox => ("assets", "target/cooked"),
+            Self::Fleet => ("games/fleet/assets", "target/cooked-fleet"),
+        }
+    }
+}
+
+/// The cargo arguments behind the sandbox's part of `cargo xtask cook
 /// [--force]`: the cook tool, built in release mode, from `assets/` into
 /// `target/cooked/`, both below the workspace root, where cargo runs.
 fn cook_command(force: bool) -> Vec<&'static str> {
-    cook_from(force, "assets", "target/cooked")
+    game_cook_command(Game::Sandbox, force)
 }
 
-/// The cargo arguments behind the studio's half of `cargo xtask cook
+/// The cargo arguments that cook `game`'s assets into its folder
+/// ([`Game::folders`]).
+fn game_cook_command(game: Game, force: bool) -> Vec<&'static str> {
+    let (from, into) = game.folders();
+    cook_from(force, from, into)
+}
+
+/// The cargo arguments behind the studio's part of `cargo xtask cook
 /// [--force]`: the cook tool from `tools/studio/assets/`, the studio's
 /// fonts, into `target/cooked-studio/` (roadmap M12.1).
 fn studio_cook_command(force: bool) -> Vec<&'static str> {
     cook_from(force, "tools/studio/assets", "target/cooked-studio")
 }
 
-/// The cargo arguments behind `cargo xtask cook --watch [--force]`: the
-/// cook tool, built in release mode, cooking `assets/` into
-/// `target/cooked/`, then again whenever a file in `assets/` changes,
+/// The cargo commands behind `cargo xtask cook [--game NAME] [--force]`,
+/// run in turn: every game's assets, then the studio's; or, with a game,
+/// that game's alone (ADR-0120).
+fn cook_commands(game: Option<Game>, force: bool) -> Vec<Vec<&'static str>> {
+    match game {
+        Some(game) => vec![game_cook_command(game, force)],
+        None => vec![
+            game_cook_command(Game::Sandbox, force),
+            game_cook_command(Game::Fleet, force),
+            studio_cook_command(force),
+        ],
+    }
+}
+
+/// The cargo arguments behind `cargo xtask cook --watch [--game NAME]
+/// [--force]`: the cook tool, built in release mode, cooking `game`'s
+/// assets into its folder, then again whenever a file in them changes,
 /// until stopped (ADR-0042, ADR-0109).
-fn watch_command(force: bool) -> Vec<&'static str> {
+fn watch_command(game: Game, force: bool) -> Vec<&'static str> {
     let mut command = vec![
         "run",
         "--release",
@@ -237,7 +297,8 @@ fn watch_command(force: bool) -> Vec<&'static str> {
     if force {
         command.push("--force");
     }
-    command.extend(["assets", "target/cooked"]);
+    let (from, into) = game.folders();
+    command.extend([from, into]);
     command
 }
 
@@ -250,10 +311,13 @@ fn cook_from(force: bool, from: &'static str, into: &'static str) -> Vec<&'stati
     command
 }
 
-/// Cooks the game's assets, then the studio's, as `cargo xtask cook` does.
-fn cook(root: &Path, force: bool) -> Result<(), Error> {
-    cargo::run(root, &cook_command(force))?;
-    cargo::run(root, &studio_cook_command(force))
+/// Cooks the assets as `cargo xtask cook [--game NAME]` does
+/// ([`cook_commands`]).
+fn cook(root: &Path, game: Option<Game>, force: bool) -> Result<(), Error> {
+    for command in cook_commands(game, force) {
+        cargo::run(root, &command)?;
+    }
+    Ok(())
 }
 
 /// The workspace root: the directory above this crate's manifest.
@@ -574,7 +638,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            watch_command(false),
+            watch_command(Game::Sandbox, false),
             [
                 "run",
                 "--release",
@@ -587,7 +651,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            watch_command(true),
+            watch_command(Game::Sandbox, true),
             [
                 "run",
                 "--release",
@@ -602,15 +666,89 @@ mod tests {
         );
         assert_eq!(
             usage_error(&["cook", "assets"]),
-            "`cook` takes no arguments but `--force` and `--watch`, and got `assets`"
+            "`cook` takes no arguments but `--force`, `--watch` and `--game NAME`, and got \
+             `assets`"
         );
         assert_eq!(
             usage_error(&["cook", "--watch", "--force", "assets"]),
-            "`cook` takes no arguments but `--force` and `--watch`, and got `assets`"
+            "`cook` takes no arguments but `--force`, `--watch` and `--game NAME`, and got \
+             `assets`"
         );
         assert_eq!(
             usage_error(&["cook", "--fast"]),
             "unexpected argument `--fast`"
+        );
+    }
+
+    #[test]
+    fn cook_cooks_every_game_then_the_studio_or_the_game_it_is_given() {
+        let run = |force| {
+            vec!["run", "--release", "--package", "nadir-cook", "--"]
+                .into_iter()
+                .chain(force)
+                .collect::<Vec<_>>()
+        };
+        let with = |force: Option<&'static str>, from, into| {
+            let mut command = run(force);
+            command.extend([from, into]);
+            command
+        };
+        assert_eq!(
+            cook_commands(None, false),
+            [
+                with(None, "assets", "target/cooked"),
+                with(None, "games/fleet/assets", "target/cooked-fleet"),
+                with(None, "tools/studio/assets", "target/cooked-studio"),
+            ]
+        );
+        assert_eq!(
+            cook_commands(None, true),
+            [
+                with(Some("--force"), "assets", "target/cooked"),
+                with(Some("--force"), "games/fleet/assets", "target/cooked-fleet"),
+                with(
+                    Some("--force"),
+                    "tools/studio/assets",
+                    "target/cooked-studio"
+                ),
+            ]
+        );
+        assert_eq!(
+            cook_commands(Some(Game::Fleet), false),
+            [with(None, "games/fleet/assets", "target/cooked-fleet")]
+        );
+        assert_eq!(
+            cook_commands(Some(Game::Sandbox), true),
+            [with(Some("--force"), "assets", "target/cooked")]
+        );
+        assert_eq!(
+            cook_commands(Some(Game::Sandbox), false),
+            [cook_command(false)]
+        );
+        assert_eq!(
+            watch_command(Game::Fleet, true),
+            [
+                "run",
+                "--release",
+                "--package",
+                "nadir-cook",
+                "--",
+                "--watch",
+                "--force",
+                "games/fleet/assets",
+                "target/cooked-fleet"
+            ]
+        );
+        assert_eq!(Game::from_name("sandbox"), Some(Game::Sandbox));
+        assert_eq!(Game::from_name("fleet"), Some(Game::Fleet));
+        assert_eq!(Game::from_name("Fleet"), None);
+        assert_eq!(
+            usage_error(&["cook", "--game", "studio"]),
+            "there is no game `studio`: try `sandbox` or `fleet`"
+        );
+        assert_eq!(
+            usage_error(&["cook", "--game"]),
+            "option `--game` needs a value"
         );
     }
 

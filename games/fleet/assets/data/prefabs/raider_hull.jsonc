@@ -1,0 +1,29 @@
+// A raider's sprite and hull, written by games/fleet/make_sprites.py from
+// the polygons its pixels are drawn from: a body, then the prong above it
+// and the one below, in pixels from the raider's middle, nose to +X.
+// `raider.jsonc` extends it.
+{
+  "name": "raider_hull",
+  "components": {
+    "Sprite": { "atlas": "atlas/sprites.kbj", "sprite": "sprites/raider", "frame": 0, "layer": 2 },
+    "Hull": {
+      "parts": [
+        {
+          "shape": { "Polygon": { "points": [[2, 5], [-8, 5], [-10, 0], [-8, -5], [2, -5], [10, 0]] } },
+          "layer": ["Raiders"],
+          "mask": []
+        },
+        {
+          "shape": { "Polygon": { "points": [[-2, -4], [-6, -7], [10, -12], [14, -9]] } },
+          "layer": ["Raiders"],
+          "mask": []
+        },
+        {
+          "shape": { "Polygon": { "points": [[14, 9], [10, 12], [-6, 7], [-2, 4]] } },
+          "layer": ["Raiders"],
+          "mask": []
+        }
+      ]
+    }
+  }
+}

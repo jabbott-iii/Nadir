@@ -28,9 +28,9 @@ yet. Work out that value from the repository itself, and tell the user which val
 so they can fill them in.
 
 - **Crates:** the workspace map in `AGENTS.md`: the engine's crates in `crates/`, the cook in
-  `tools/cook`, `xtask`, the sandbox game in `games/sandbox`, and the benchmarks in `bench`. The
-  dependency matrix in `docs/01-architecture.md` says which may depend on which, and
-  `cargo xtask layers` enforces it.
+  `tools/cook`, `xtask`, the sandbox game in `games/sandbox`, the fleet game in `games/fleet`,
+  and the benchmarks in `bench`. The dependency matrix in `docs/01-architecture.md` says which
+  may depend on which, and `cargo xtask layers` enforces it.
 - **Toolchain:** edition 2024, and Rust 1.100.0 pinned in `rust-toolchain.toml`, with `rustfmt`
   and `clippy`. No `rust-version` (MSRV) is set: the pinned toolchain is the one supported.
 - **Check commands:** `cargo xtask ci`, which runs `cargo fmt --all -- --check`,

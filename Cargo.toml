@@ -19,6 +19,7 @@ members = [
     "tools/studio",
     "xtask",
     "games/sandbox",
+    "games/fleet",
     "bench",
 ]
 

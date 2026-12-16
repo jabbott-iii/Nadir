@@ -120,8 +120,9 @@ const MATRIX: &[(&str, Allowed)] = &[
     ("xtask", Allowed::Only(&["nadir-core", "nadir-codec"])),
     ("nadir-bench", Allowed::AnyWorkspaceCrate),
     // `nadir-debug` only behind the `dev` feature: `release-no-dev` checks
-    // that part.
+    // that part, for both games (ADR-0120).
     ("sandbox", Allowed::Only(&["nadir_engine", "nadir-debug"])),
+    ("fleet", Allowed::Only(&["nadir_engine", "nadir-debug"])),
 ];
 
 impl fmt::Display for Allowed {
@@ -425,7 +426,7 @@ mod tests {
             })
             .collect();
         let documented = documented_matrix();
-        assert_eq!(documented.len(), 19, "{documented:?}");
+        assert_eq!(documented.len(), 20, "{documented:?}");
         assert_eq!(in_code, documented);
     }
 

@@ -20,7 +20,9 @@ and draws [every diagram of its architecture](https://jabbott.dev/Nadir/architec
 
 Nadir is early (version 0.5), and its APIs will change. It is built one task
 of the [roadmap](https://github.com/jabbott-iii/Nadir/blob/main/docs/roadmap.md)
-at a time, alongside the game in `games/sandbox`, which pulls each feature in.
+at a time, alongside the game in `games/sandbox`, which pulls each feature in,
+and a second game in `games/fleet`, which pulls in those of a space fleet
+game: a ship flown by hand against waves of raiders (`cargo run -p fleet`).
 
 - **On Linux (X11),** these work:
   - a window, with keyboard and mouse input, and gamepads, bound to a
@@ -181,6 +183,7 @@ It has:
 | `crates/` | The engine, one crate per subsystem. `crates/engine` is the facade a game uses. |
 | `tools/cook` | `nadir-cook`, the offline asset pipeline |
 | `games/sandbox` | The game that drives the engine's requirements |
+| `games/fleet` | The second game, of ships in space, and its source assets in `games/fleet/assets/` |
 | `assets/` | The sandbox's source assets, which the cook reads |
 | `xtask/` | `cargo xtask`: the CI checks, golden images, fuzzing, cooking, packaging and the site |
 | `bench/` | The benchmark harness, and the audio soak |

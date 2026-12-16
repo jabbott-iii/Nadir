@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `cargo xtask release-no-dev`: a release build of the sandbox contains no
-//! dev tooling: neither nadir-debug, nor the facade's `dev` or `diagnostics`
-//! feature, nor the counting allocator they turn on (ADR-0113).
+//! `cargo xtask release-no-dev`: a release build of each game, the sandbox
+//! and fleet, contains no dev tooling: neither nadir-debug, nor the facade's
+//! `dev` or `diagnostics` feature, nor the counting allocator they turn on
+//! (ADR-0113, ADR-0120).
 
 use std::path::Path;
 
@@ -22,8 +23,8 @@ use crate::cargo;
 use crate::check::Report;
 use crate::error::Error;
 
-/// The package whose release build is checked.
-const GAME: &str = "sandbox";
+/// The packages whose release builds are checked: the workspace's games.
+const GAMES: &[&str] = &["sandbox", "fleet"];
 
 /// The crate that may only be reached through the `dev` feature.
 const DEV_ONLY: &str = "nadir-debug";
@@ -37,38 +38,50 @@ const DEV_FEATURES: &[(&str, &str)] = &[
     ("nadir-platform", "dev"),
 ];
 
-/// Lists the packages a build of the sandbox links, one per line, each
-/// with its features in brackets after it. The `dev` feature is not asked
-/// for.
-const ARGS: &[&str] = &[
-    "tree",
-    "-p",
-    GAME,
-    "-e",
-    "normal",
-    "--prefix",
-    "none",
-    "-f",
-    "{p} [{f}]",
-];
+/// The arguments that list the packages a build of `game` links, one per
+/// line, each with its features in brackets after it. The `dev` feature is
+/// not asked for.
+fn args(game: &str) -> [&str; 9] {
+    [
+        "tree",
+        "-p",
+        game,
+        "-e",
+        "normal",
+        "--prefix",
+        "none",
+        "-f",
+        "{p} [{f}]",
+    ]
+}
 
-/// Runs the check on the workspace at `root`.
+/// Runs the check on the workspace at `root`, for each of [`GAMES`].
 pub(crate) fn run(root: &Path) -> Result<Report, Error> {
-    check(&cargo::capture(root, ARGS)?)
+    let mut report = Report::default();
+    for game in GAMES {
+        let found = check(game, &cargo::capture(root, &args(game))?)?;
+        report.violations.extend(found.violations);
+        for note in found.notes {
+            if !report.notes.contains(&note) {
+                report.notes.push(note);
+            }
+        }
+    }
+    Ok(report)
 }
 
 /// Looks for the dev-only crate and the dev-only features in the output of
-/// `cargo tree`.
-fn check(tree: &str) -> Result<Report, Error> {
+/// `cargo tree` for `game`.
+fn check(game: &str, tree: &str) -> Result<Report, Error> {
     let mut packages = tree
         .lines()
         .filter_map(|line| Some((line.split_whitespace().next()?, line)));
     // The tree starts with the package it was asked about. Anything else
     // means the output is not what this check thinks it is.
-    if packages.next().map(|(package, _)| package) != Some(GAME) {
+    if packages.next().map(|(package, _)| package) != Some(game) {
         return Err(Error::UnexpectedOutput {
-            command: cargo::display(ARGS),
-            detail: format!("the first line does not name `{GAME}`"),
+            command: cargo::display(&args(game)),
+            detail: format!("the first line does not name `{game}`"),
         });
     }
 
@@ -87,7 +100,7 @@ fn check(tree: &str) -> Result<Report, Error> {
     let mut report = Report::default();
     if debug {
         report.violations.push(format!(
-            "`{DEV_ONLY}` is in the dependency tree of `{GAME}` without the `dev` feature"
+            "`{DEV_ONLY}` is in the dependency tree of `{game}` without the `dev` feature"
         ));
         report.notes.push(format!(
             "Make `{DEV_ONLY}` an optional dependency that only `dev` enables."
@@ -95,7 +108,7 @@ fn check(tree: &str) -> Result<Report, Error> {
     }
     for (package, feature) in &found {
         report.violations.push(format!(
-            "`{package}` has its `{feature}` feature in the dependency tree of `{GAME}`"
+            "`{package}` has its `{feature}` feature in the dependency tree of `{game}`"
         ));
     }
     if !found.is_empty() {
@@ -108,7 +121,7 @@ fn check(tree: &str) -> Result<Report, Error> {
     Ok(report)
 }
 
-/// The features of a line of `ARGS`'s output: those in its last `[...]`,
+/// The features of a line of [`args`]'s output: those in its last `[...]`,
 /// which `{f}` prints separated by commas. None on a line without one.
 fn features(line: &str) -> impl Iterator<Item = &str> {
     let list = line
@@ -132,9 +145,9 @@ mod tests {
                     nadir-core v0.1.0 (/work/nadir/crates/core)\n\
                     nadir-render v0.1.0 (/work/nadir/crates/render)\n\
                     nadir-core v0.1.0 (/work/nadir/crates/core) (*)\n";
-        assert_eq!(check(tree).unwrap(), Report::default());
+        assert_eq!(check("sandbox", tree).unwrap(), Report::default());
         assert_eq!(
-            check("sandbox v0.1.0 (/work/nadir/games/sandbox)\n").unwrap(),
+            check("sandbox", "sandbox v0.1.0 (/work/nadir/games/sandbox)\n").unwrap(),
             Report::default()
         );
     }
@@ -145,7 +158,7 @@ mod tests {
                     nadir v0.1.0 (/work/nadir/crates/engine)\n\
                     nadir-debug v0.1.0 (/work/nadir/crates/debug)\n\
                     nadir-core v0.1.0 (/work/nadir/crates/core)\n";
-        let report = check(tree).unwrap();
+        let report = check("sandbox", tree).unwrap();
         assert_eq!(
             report.violations,
             ["`nadir-debug` is in the dependency tree of `sandbox` without the `dev` feature"]
@@ -158,7 +171,7 @@ mod tests {
         // A path or a longer name that contains `nadir-debug` is not it.
         let tree = "sandbox v0.1.0 (/work/nadir-debug/games/sandbox)\n\
                     nadir-debug-draw v0.1.0 (/work/nadir-debug/crates/debug-draw)\n";
-        assert_eq!(check(tree).unwrap(), Report::default());
+        assert_eq!(check("sandbox", tree).unwrap(), Report::default());
     }
 
     #[test]
@@ -192,7 +205,7 @@ mod tests {
                     nadir-core v0.5.0 (/work/nadir/crates/core) [profile]\n\
                     nadir-render v0.5.0 (/work/nadir/crates/render) [dev]\n\
                     nadir-platform v0.5.0 (/work/nadir/crates/platform) [] (*)\n";
-        assert_eq!(check(tree).unwrap(), Report::default());
+        assert_eq!(check("sandbox", tree).unwrap(), Report::default());
     }
 
     #[test]
@@ -201,7 +214,7 @@ mod tests {
                     nadir_engine v0.5.0 (/work/nadir/crates/engine) [diagnostics,dev]\n\
                     nadir-platform v0.5.0 (/work/nadir/crates/platform) [dev]\n\
                     nadir-platform v0.5.0 (/work/nadir/crates/platform) [dev] (*)\n";
-        let report = check(tree).unwrap();
+        let report = check("sandbox", tree).unwrap();
         assert_eq!(
             report.violations,
             [
@@ -229,15 +242,43 @@ mod tests {
             ),
         ] {
             let tree = format!("sandbox v0.5.0 (/s) []\n{line}\n");
-            assert_eq!(check(&tree).unwrap().violations, [violation], "{line}");
+            assert_eq!(
+                check("sandbox", &tree).unwrap().violations,
+                [violation],
+                "{line}"
+            );
         }
+    }
+
+    #[test]
+    fn each_game_s_tree_is_checked_under_its_own_name() {
+        assert_eq!(GAMES, ["sandbox", "fleet"]);
+        let tree = "fleet v0.5.0 (/work/nadir/games/fleet) []\n\
+                    nadir_engine v0.5.0 (/work/nadir/crates/engine) [dev]\n\
+                    nadir-debug v0.5.0 (/work/nadir/crates/debug) []\n";
+        assert_eq!(
+            check("fleet", tree).unwrap().violations,
+            [
+                "`nadir-debug` is in the dependency tree of `fleet` without the `dev` feature",
+                "`nadir_engine` has its `dev` feature in the dependency tree of `fleet`",
+            ]
+        );
+        // The sandbox's tree is not fleet's, nor fleet's the sandbox's.
+        assert!(matches!(
+            check("fleet", "sandbox v0.5.0 (/s) []\n"),
+            Err(Error::UnexpectedOutput { .. })
+        ));
+        assert!(matches!(
+            check("sandbox", "fleet v0.5.0 (/f) []\n"),
+            Err(Error::UnexpectedOutput { .. })
+        ));
     }
 
     #[test]
     fn output_that_is_not_the_sandbox_tree_is_an_error() {
         for tree in ["", "\n", "nadir v0.1.0 (/work/nadir/crates/engine)\n"] {
             assert!(
-                matches!(check(tree), Err(Error::UnexpectedOutput { .. })),
+                matches!(check("sandbox", tree), Err(Error::UnexpectedOutput { .. })),
                 "{tree:?}"
             );
         }

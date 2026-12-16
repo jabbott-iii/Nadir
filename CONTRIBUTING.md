@@ -134,6 +134,7 @@ cargo xtask cook
 cargo run -p sandbox
 cargo run -p sandbox -- --scene stress-sprites
 cargo dev
+cargo run -p fleet
 ```
 
 `cargo dev` runs the sandbox with the `dev` feature: a development build,
@@ -145,6 +146,12 @@ game's time on F5 to F7. WASD or the arrow keys walk. With
 the shaders in `crates/render/shaders/`, shows in the running game within
 a second, but for what the game copied at setup (the sandbox's crate
 docs say which).
+
+`cargo run -p fleet` runs the second game, of ships in space: W, A, S
+and D, or the arrows, fly the ship, and Space fires its turrets at the
+nearest raider. `cargo xtask cook` cooks its assets, `games/fleet/assets/`,
+into `target/cooked-fleet` (ADR-0120); with `--features dev`, F1 and F4
+work as in the sandbox, and F4's window has the overlay `headings`.
 
 ## Commands
 
@@ -161,13 +168,13 @@ Windows and macOS, and the same commands CI runs:
 | `cargo xtask unsafe-audit` | Fails if `unsafe` appears outside the three allowed crates, or without a `SAFETY:` comment |
 | `cargo xtask headers` | Fails if a source file does not start with the license header, in its place |
 | `cargo xtask workflows` | Fails if a workflow in `.github/workflows` uses an action it may not, pins one by anything but a commit SHA with its tag in a comment, or gives its token more than it may |
-| `cargo xtask release-no-dev` | Fails if `nadir-debug` is in the sandbox's dependency tree without the `dev` feature, or the tree turns on the facade's `dev` or `diagnostics` or nadir-platform's `dev` (ADR-0113) |
+| `cargo xtask release-no-dev` | Fails if `nadir-debug` is in the sandbox's or the fleet's dependency tree without the `dev` feature, or either tree turns on the facade's `dev` or `diagnostics` or nadir-platform's `dev` (ADR-0113, ADR-0120) |
 | `cargo xtask features` | Fails if `docs/features.jsonc` does not match the roadmap's ticks |
 | `cargo xtask golden [--bless]` | Draws the golden scenes offscreen and compares them with `tests/golden/` |
 | `cargo xtask fuzz-smoke [--secs N] [--target T]` | Runs the mutation fuzzer over every parser, or one |
 | `cargo xtask bench [filter]` | Runs the benchmarks in release, against the recorded baseline |
 | `cargo xtask soak --audio [--minutes N] [--silent]` | Plays 32 random voices and music through the audio device for `N` minutes (10), and reports underruns, the mix's time and the memory; `--silent` mixes but plays nothing |
-| `cargo xtask cook [--force] [--watch]` | Cooks `assets/` into `target/cooked/`; `--watch` again whenever they change, until stopped |
+| `cargo xtask cook [--game sandbox\|fleet] [--force] [--watch]` | Cooks `assets/` into `target/cooked/`, `games/fleet/assets/` into `target/cooked-fleet/` and the studio's fonts into `target/cooked-studio/`, or one game's alone; `--watch` again whenever they change, until stopped |
 | `cargo xtask site [--out DIR]` | Builds the site into `target/site`: its home page, Features, Demos and Plans, Instructions, Architecture with every diagram, the sitemap (needs EGL and GStreamer) |
 | `cargo xtask dist [--out DIR]` | Builds this machine's release files into `target/dist`: the archive; on Linux the `.deb`s (needs `dpkg-dev`); and on Linux and Windows the programs' symbols, in an archive of their own (needs binutils on Linux) |
 | `cargo xtask symbolicate REPORT [--symbols DIR]` | Prints a crash report with each frame's function, file and line, or on Windows a crash dump's stack, from its release's symbols archive in `DIR` (`target/dist`; needs binutils on Linux, cdb on Windows) |

@@ -403,8 +403,9 @@
     {
       "name": "A space fleet game",
       "area": "Release",
-      "summary": "A second, small game will pull the space fleet features in: a ship flown by hand that fights AI fleets, with effects and steering; refit and cargo screens; hulls and weapons in checked tables; a campaign map with speed controls, routes, encounters, and battles; lighting and post-processing; and a sample mod.",
-      "tasks": ["M14.8", "M15.7", "M16.6", "M17.6", "M18.9", "M19.7", "M20.8"]
+      "summary": "A second, small game, Fleet, pulls the space fleet features in. Its ship, flown by hand from the keyboard, fights waves of raiders that close in, circle it, and fire: turrets turn with their ships, shots hit the hulls' polygon outlines and glow, and a recorded fight replays exactly as it was played. The game will gain effects and ships that steer around each other; refit and cargo screens; hulls and weapons in checked tables; a campaign map with speed controls, routes, encounters, and battles; lighting and post-processing; and a sample mod.",
+      "tasks": ["M14.8", "M15.7", "M16.6", "M17.6", "M18.9", "M19.7", "M20.8"],
+      "ticked": ["M14.8"]
     },
     {
       "name": "Scripting",
