@@ -9,6 +9,7 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
 - Tilemap chunks: build, cull, animate.
 - The camera; virtual resolution with integer upscaling.
 - Bitmap text: layout and rendering.
+- Strips and vector shapes: lines, curves and fills (M15.4).
 - Debug draw: lines, rects, circles.
 - A fixed pass list: world → (lights, later) → post → upscale → UI → debug.
 - The texture, atlas and font asset types, and their loaders, registered with
@@ -59,13 +60,19 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
   below: `RenderFrame::particles`, `ParticleList`, `ParticleRun::y`,
   `ParticlePool::restart` and `bounds`, `FrameStats::particles`, and the
   golden scene `particle_burst`
+- M15.4: strips and vector shapes (ADR-0124), in "Strips and vector
+  shapes" below: `StripList`, `StripPoint`, `StripDraw`, `StripFill`,
+  `StripShape`, `StripVertex`, `STRIP_MITER_LIMIT`, `RenderFrame::strips`,
+  `UiList::strip` and `shape`, the `strip` program,
+  `FrameStats::strips` and `ui_strips`, and the golden scenes
+  `strip_joins`, `strip_thin_lines` and `strip_arcs`
 - Not built yet:
   - debug draw, and post-processing (M19.1, M19.2)
   - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
   - planned for the space fleet milestones (ADR-0104), each in a section
-    below: strips and vector shapes (M15.4), views inside the UI
-    (M16.5), and lighting (M19.3, M19.4)
+    below: trails (M15.5), views inside the UI (M16.5), and lighting
+    (M19.3, M19.4)
 
 ```rust
 impl Renderer {
@@ -92,7 +99,8 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
                         pub ui_sprites: u32, pub ui_glyphs: u32, pub ui_texts: u32,
                         pub ui_batches: u32,                                     // the UI: M7.8
                         pub culled_glyphs: u32,                                  // M14.6
-                        pub particles: u32 }                                     // M15.3
+                        pub particles: u32,                                      // M15.3
+                        pub strips: u32, pub ui_strips: u32 }                    // M15.4
 ```
 
 - Textures are looked up in the `AssetServer`.
@@ -103,7 +111,9 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
 - `RenderFrame` so far has `camera`, `clear`, `sprites`, since M4.5
   `tile_layers` and `time`, since M7.1 `texts`, a `TextList` (ADR-0054),
   and since M7.8 `ui`, a `UiList` (ADR-0055), in place of the planned
-  `ui_sprites`. The other fields below come with their tasks: it is
+  `ui_sprites`, since M15.3 `particles`, a `ParticleList` (ADR-0123), and
+  since M15.4 `strips`, a `StripList` (ADR-0124). The other fields below
+  come with their tasks: it is
   `#[non_exhaustive]` since M7.1, made with `RenderFrame::new`.
   `Camera2D` has no rotation yet.
 - **`Atlas`** (M5.9, ADR-0033; clips in M5.5, ADR-0035): the asset of a
@@ -143,17 +153,19 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
   - Sprites that share a page share a texture, so at the same feet y their
     order falls to the order they were drawn in, not to their textures'
     handles (see "Sort keys").
-- `FrameStats.batches` counts the draws of sprites, of texts' glyphs and,
-  from M15.3, of runs of particles, a batch split by a tile layer or a run
-  counting twice; `particles` counts the particles drawn, and `skipped`
-  those of runs whose texture is not ready, with the sprites. `tiles` and `chunks` count
+- `FrameStats.batches` counts the draws of sprites, of texts' glyphs,
+  from M15.3 of runs of particles, and from M15.4 of runs of strips, a
+  batch split by a tile layer or a run counting twice; `particles` counts
+  the particles drawn, `strips` the strips, and `skipped` those of runs,
+  and the strips, whose texture is not ready, with the sprites. `tiles` and `chunks` count
   the tiles and the chunk draws, so a frame's draw calls into the virtual
   image are `batches + chunks`. `texts` counts the texts laid out,
   `glyphs` their glyph quads drawn, and `skipped_texts` the texts not laid
   out; `skipped` counts the glyphs whose page is not ready with the
-  sprites. The UI's are apart (M7.8, ADR-0055): `ui_sprites`, `ui_glyphs`
-  and `ui_texts`, and `ui_batches` its draws onto the output, after the
-  blit; a quad wholly outside its view's clip is in none. `skipped` and
+  sprites. The UI's are apart (M7.8, ADR-0055): `ui_sprites`, `ui_glyphs`,
+  `ui_texts` and, from M15.4, `ui_strips`, and `ui_batches` its draws onto
+  the output, after the blit; a quad or a strip wholly outside its view's
+  clip is in none. `skipped` and
   `skipped_texts` count the UI's with the world's. `SpriteBatcher::stats`
   knows no tile layers, texts or UI: its `batches` is before any split,
   and its `tiles`, `chunks`, `texts`, `skipped_texts` and `ui_` counts are
@@ -171,8 +183,9 @@ pub struct RenderFrame {
     pub sprites: Vec<SpriteDraw>,         // world-space sprites
     pub tile_layers: Vec<TileLayerDraw>,  // layers in the TileLayers store + layer/depth info
     pub texts: TextList,                  // world space (ADR-0054)
-    pub ui: UiList,                       // the UI's sprites and texts, in push order (M7.8, ADR-0055)
+    pub ui: UiList,                       // the UI's sprites, texts and strips, in push order (M7.8, ADR-0055)
     pub particles: ParticleList,          // packed particles and their runs (M15.3, ADR-0123)
+    pub strips: StripList,                // strips and shapes, made into vertices as pushed (M15.4, ADR-0124)
     pub debug: DebugDrawList,             // lines/rects/circles, cleared per frame
     pub post: PostSettings,               // fade, tint, color grade LUT handle (optional)
     pub time: Duration,                   // for animated tiles/shaders (and the facade's clips, ADR-0024); whole ms reach the shader
@@ -230,7 +243,9 @@ Every world sprite gets a `u64` key, and the keys are sorted with
   sprite of its layer. In-world UI goes in a higher layer.
 - A tile layer goes before the sprites and glyphs of its layer and
   depth, and a run of particles after them (M15.3), its depth its
-  `ParticleRun::y` when it is y-sorted: where its emitter was.
+  `ParticleRun::y` when it is y-sorted: where its emitter was. A strip
+  goes after the particles (M15.4), its depth the y of its first point
+  when it is y-sorted.
 - **Batching:**
   - Consecutive sprites with the same texture and pipeline go into one
     instanced draw. Since M14.5 the pipeline is the program and the
@@ -430,7 +445,7 @@ As built (M5.17, ADR-0042):
 ```rust
 pub const SHADER_DIR: &str;                  // this crate's shaders/, where it was compiled
 #[non_exhaustive]
-pub enum Program { Sprite, TileChunk, Blit, Text }   // Text: M7.1
+pub enum Program { Sprite, TileChunk, Blit, Text, Strip }   // Text: M7.1, Strip: M15.4
 impl Program {
     pub const ALL: &'static [Program];
     pub fn name(self) -> &'static str;           // its folder, and its pipeline's label
@@ -493,8 +508,9 @@ impl Program {
   with the stage and the driver's log. `RenderError` is exhaustive (as
   of 0.4), so a refusal has no variant of its own; its message reads "the
   shaders do not fit their pipeline" for an `Interface` one.
-- **The sprite and text programs** have a pipeline in each blend mode
-  (M14.5, ADR-0118), which a reload rebuilds together: the multiply one
+- **The sprite, text and strip programs** have a pipeline in each blend
+  mode (M14.5, ADR-0118; the strip's since M15.4), which a reload rebuilds
+  together: the multiply one
   from the sources with `#define NADIR_MULTIPLY` after their first line,
   so a driver's log of that pipeline numbers the lines after the first
   one more than the file does. If any of the three fails, the reload
@@ -609,7 +625,8 @@ impl TextList { push(draw, &str), write(draw, fmt::Arguments), iter() -> (&TextD
 ## The UI pass
 
 As built in M7.8 (ADR-0055): sprites and texts drawn on the output after
-the blit, at the output's resolution, in `RenderFrame::ui`.
+the blit, at the output's resolution, in `RenderFrame::ui`; and strips,
+since M15.4 ("Strips and vector shapes").
 
 ```rust
 pub struct UiList { /* private */ }          // RenderFrame::ui; cleared with the frame
@@ -619,10 +636,13 @@ impl UiList {
     pub fn sprite(&mut self, sprite: SpriteDraw);
     pub fn text(&mut self, draw: TextDraw, text: &str);
     pub fn write(&mut self, draw: TextDraw, args: fmt::Arguments<'_>);
+    pub fn strip(&mut self, draw: StripDraw, points: &[StripPoint]);   // M15.4
+    pub fn shape(&mut self, draw: StripDraw, shape: StripShape<'_>);   // M15.4
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (UiDraw<'_>, UiView)>;
     pub fn len(&self) -> usize; is_empty(); clear();
 }
-#[non_exhaustive] pub enum UiDraw<'a> { Sprite(&'a SpriteDraw), Text(&'a TextDraw, &'a str) }
+#[non_exhaustive] pub enum UiDraw<'a> { Sprite(&'a SpriteDraw), Text(&'a TextDraw, &'a str),
+                                        Strip(&'a StripDraw, &'a [StripVertex]) }
 pub struct UiView { /* private */ }          // Default: UiScale::Pixel(1), unclipped
 impl UiView { new(scale) -> Self, clipped(self, rect: Rect) -> Self, scale(), clip() -> Option<Rect> }
 #[non_exhaustive] pub enum UiScale { Pixel(u32) /* default 1 */, Free(f32) }
@@ -714,16 +734,17 @@ pub enum SpriteBlend { #[default] Alpha, Additive, Multiply }
     first mixes its color toward white by its alpha. A clear texel then
     leaves what is under it, and an opaque one multiplies it.
   - `Additive` and `Multiply` keep the target's alpha.
-- **Where it applies:** world sprites, texts and the UI's sprites and
-  texts each carry their own mode. A text's glyphs take its mode, in the
+- **Where it applies:** world sprites, texts and strips, and the UI's
+  sprites, texts and strips, each carry their own mode. A text's glyphs take its mode, in the
   sprite program (RGBA glyphs, and a failed page's placeholder) or the
   text program (masks). Tile layers are drawn with `Alpha`.
-- **The pipelines:** the sprite and text programs have three pipelines
-  each, one per mode, from one pair of files. The multiply ones are made
-  from the files with `#define NADIR_MULTIPLY` added after the first
-  line, the `#version` line, which turns on the fragment shaders'
-  `#ifdef NADIR_MULTIPLY` branch, the mix toward white. That makes eight
-  pipelines in all, with `tile_chunk` and `blit`.
+- **The pipelines:** the sprite and text programs, and since M15.4 the
+  strip program, have three pipelines each, one per mode, from one pair
+  of files. The multiply ones are made from the files with
+  `#define NADIR_MULTIPLY` added after the first line, the `#version`
+  line, which turns on the fragment shaders' `#ifdef NADIR_MULTIPLY`
+  branch, the mix toward white. That makes 11 pipelines in all, with
+  `tile_chunk` and `blit`.
 - **Batches:** a batch is one texture, program and mode. The sort order
   stays layer, then depth; the mode is not in it, so a batch breaks where
   the mode changes, as it does where the texture does. Effects belong in a
@@ -778,8 +799,11 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
   each particle's quad however it is turned: its position, grown on every
   side by the farthest a corner of the clip's frames is from its pivot,
   times its scale.
-- Strips (M15.5) will take the same test. A spatial index for sprites
-  that never move waits for the backlog's ECS change detection.
+- **Strips:** the renderer draws every strip of `RenderFrame::strips`,
+  and the GPU cuts what falls outside the view; the UI's are left out
+  when wholly outside their view's clip (M15.4). The facade's trails
+  (M15.5) will take the particles' test. A spatial index for sprites that
+  never move waits for the backlog's ECS change detection.
 
 ## Particles
 
@@ -933,22 +957,118 @@ impl ParticleList {
 
 ## Strips and vector shapes
 
-Not built: M15.4 and M15.5 will build them (ADR-0104), from
-`docs/space-fleet-games.md`, G10.
+Built in M15.4 as described here (ADR-0124: a strip snaps as a whole by
+its first point), from `docs/space-fleet-games.md`, G10 (ADR-0104). The
+facade's trails come in M15.5.
 
-- A strip in `RenderFrame` and in `UiList` (M15.4): points, each with a
-  width, a color and a `u` coordinate along the texture. The renderer
-  makes two vertices a point, with mitered joins up to a miter limit,
-  textured with an atlas region stretched or repeated along `u`, in any
-  blend mode. A run of strips with one texture and mode is one draw. It
-  needs a new program, `strip`.
-- Helpers built on strips: line, polyline, circle, arc, rectangle outline,
-  convex polygon fill, ring and sector.
-- A strip sorts by layer and depth, as a sprite does. Repeated points, zero
-  widths and NaN draw nothing.
+A strip is a run of points, each with a width, a color and a `u`
+coordinate along a texture, drawn as a band of triangles, two vertices a
+point. Beams, trails, outlines, range rings and shield bubbles are strips:
+shapes that a sprite, a fixed quad, cannot bend into.
+
+```rust
+pub struct StripList { /* private */ }        // RenderFrame::strips; a UiList holds one too
+impl StripList {
+    pub fn push(&mut self, draw: StripDraw, points: &[StripPoint]);
+    pub fn shape(&mut self, draw: StripDraw, shape: StripShape<'_>);
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&StripDraw, &[StripVertex])>;
+    pub fn len(&self) -> usize; is_empty(); clear();
+}
+pub struct StripPoint { pub position: Vec2, pub width: f32, pub color: Color, pub u: f32 }  // new(..)
+#[non_exhaustive]
+pub struct StripDraw { pub texture: Handle<Texture>, pub uv: Rect, pub fill: StripFill,
+                       pub layer: u8, pub sort: SortMode, pub blend: SpriteBlend }
+                       // new(texture): all of it, stretched, y-sorted in layer 0, Alpha
+pub enum StripFill { #[default] Stretch, Repeat }
+pub struct StripVertex { pub position: Vec2, pub u: f32, pub v: f32, pub color: Color }
+#[non_exhaustive]
+pub enum StripShape<'a> {
+    Line { from: Vec2, to: Vec2, width: f32, color: Color },
+    Polyline { points: &'a [Vec2], width: f32, color: Color },
+    Circle { center: Vec2, radius: f32, width: f32, color: Color },
+    Arc { center: Vec2, radius: f32, start: f32, end: f32, width: f32, color: Color },
+    Rect { rect: Rect, width: f32, color: Color },
+    Convex { points: &'a [Vec2], color: Color },
+    Ring { center: Vec2, inner: f32, outer: f32, color: Color },
+    Sector { center: Vec2, radius: f32, start: f32, end: f32, color: Color },
+}
+pub const STRIP_MITER_LIMIT: f32 = 4.0;
+```
+
+- **Vertices:** each point makes two, half its width to either side of
+  the path: `v` 0 on the strip's left on screen as it goes from its first
+  point to its last, and 1 on its right, both at the point's `u` and color. Where
+  the path turns, the sides meet in a miter, on the line that halves the
+  turn. A turn whose miter would be longer than `STRIP_MITER_LIMIT` (4,
+  SVG's default) times the width, where the segments meet at less than
+  about 29°, is beveled instead, with two pairs of vertices at its point. The ends are cut
+  square across their points. Widths, colors and `u` are mixed between the
+  points, so a strip can narrow to nothing and fade. Since `u` belongs to
+  a point, a texture stretches a little along the outer side of a
+  mitered turn, which is longer than the inner one, over the segments on
+  either side of it.
+- **What draws nothing:** a point in the place of the one before it is
+  left out. A strip whose positions, widths or `u`s are not all finite,
+  whose widths are all 0 or less, with fewer than two points in different
+  places, or whose vertices pass `f32`'s range, is not added; nor is a
+  shape with no area or with a number that is not finite. None of them
+  panics.
+- **The texture:** its region, `uv`, is stretched along `u` once, from 0
+  to 1 (a `u` outside them shows the region's edge), or repeated each 1
+  of `u`; across the strip, it goes from `v` 0 to 1. It is sampled no
+  nearer the region's edges than the middle of their texels, so that an
+  atlas's neighboring regions never show. A strip whose texture failed
+  shows all of its placeholder; one whose texture is loading is not
+  drawn, and counts in `skipped`. It may use any blend mode, as a sprite
+  does.
+- **Shapes** (`StripShape`): angles are radians, clockwise on screen from
+  +x. Curves are cut into straight segments that stray at most a quarter
+  of a unit (a world unit, or a UI unit) from the outer edge, 8 to 256 a
+  whole turn, counted by the sagitta's approximation so that every system
+  cuts them alike; a whole turn closes exactly.
+  - Lines: `Line` (`u` 0 to 1), `Polyline` (`u` by the distance along
+    it), `Circle` (its outline, `v` 0 outside, `u` once round from angle
+    0) and `Arc` (clockwise when `end` is greater, at most a whole turn).
+  - Fills: `Rect` (an outline inside its edges, its corners mitered, which
+    fills the rectangle past half its size), `Convex` (a convex polygon
+    filled, its corners taken alternately from either end, so that each
+    three in a row are a triangle of it, the region spread over its
+    bounding box), `Ring` (from `inner` to `outer`, an `inner` below 0
+    being 0: a disc) and `Sector` (from the center to the edge between two
+    angles, as a shield's bubble).
+- **On the pixel grid** (ADR-0124, the user's choice): each strip moves
+  as a whole, by the one offset that puts its first point on the center
+  of a virtual pixel, for a line, or on a whole pixel, halves up, for a
+  fill, so that it keeps its shape as it moves. A line of an odd whole
+  width through whole coordinates, such as a line 1 pixel wide, then
+  covers whole pixels; the edges of an even width cross pixel centers.
+  The first point is a line's `from`, a polyline's first, a circle's at
+  angle 0, an arc's at `start`, a rectangle's top-left corner, a
+  polygon's first, and a ring's or a sector's center. In the UI, the grid
+  is the UI unit's at a pixel scale, and the output pixel's at a free one.
+- **Order:** a world strip is drawn by its layer and depth, the y of its
+  first point when it is y-sorted, after the tile layers, sprites, glyphs
+  and particles of its layer and depth; strips at one layer and depth go
+  in the order pushed. A UI strip keeps its place among the UI's sprites
+  and texts ("The UI pass").
+- **Draws:** the `strip` program, with a pipeline for each blend mode,
+  draws vertices with no instances: 13 floats each (its position, `u` and
+  `v`, the region, the color in linear light, and the fill), the world's
+  and then the UI's in one vertex buffer that grows by doubling and never
+  shrinks. Each strip's first and last vertices are packed twice, so that
+  strips packed one after another draw as one triangle strip, the
+  triangles between them having no area. A run of strips of one texture
+  and blend mode with nothing drawn between them (and in the UI, one view)
+  is one draw. `FrameStats::strips` and `ui_strips` count the strips drawn,
+  and `batches` and `ui_batches` their draws.
+- **No allocation once warm:** a list makes each strip's vertices as it
+  is pushed, into one buffer that it keeps when cleared, and the
+  renderer's plan, runs and packed vertices are reused. The facade's
+  steady-frame test draws strips in the world and the UI, and counts no
+  allocation.
 - In the facade (M15.5), a `Trail` component that keeps an entity's last
   positions, one a tick, in a ring buffer, and draws them as a strip that
-  narrows and fades.
+  narrows and fades. Not built.
 
 ## Views inside the UI
 
@@ -1055,6 +1175,22 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
     and pushes, a text's glyphs by page, batches by view, culling, not
     ready, and both corners snapping (abutting edges, the pivot's
     rounding, flips, rotation, a glyph's width)
+  - strips (M15.4): a straight strip's vertices, a right angle mitered, a
+    turn just inside the miter limit mitered and one just past it beveled,
+    a point in the place of the last left out, narrowing and fading, each
+    thing that draws nothing (no width, too few points, a number that is
+    not finite, vertices past `f32`'s range, a shape with no area), each
+    shape's vertices, curves' segments and their closing, the snap of
+    lines and fills across zero, the y-sort depth, the pass's order,
+    placement, packing, placeholder and skipped strips, and no growth once
+    warm; in the UI, strips among sprites in runs, on the unit and pixel
+    grids, clipped and skipped
+- **Headless (M15.4):** a line 1 pixel wide covering one row; a texture
+  stretched, repeated, and its region's neighbor never showing; a strip
+  loading skipped and a failed one's placeholder; each blend mode in
+  linear light; a run of strips one draw, split by a mode, a texture or a
+  sprite between them; a strip after the tiles and sprites of its depth,
+  and the UI after it; and a UI strip cut to its clip
 - **Golden:**
   - y-sort scene (character walking behind and in front of a tree)
   - tilemap with animated tiles at fixed `time` values
@@ -1072,6 +1208,13 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
     particles of a two-frame clip, y-sorted in front of one sprite and
     behind a post that hides one; above, in layer 1, a particle at a
     fixed depth in front of a sprite at the same depth)
+  - strips (M15.4): joins (`strip_joins`: a right angle and a zigzag
+    mitered, a sharp V beveled, a line narrowing, a texture repeated),
+    lines 1 pixel wide at zoom 1 (`strip_thin_lines`: across, down, at
+    45° and 1 in 3, off the grid, a rectangle's outline, a right angle,
+    and 3 wide), and curves and fills (`strip_arcs`: circles 1 and 3 wide,
+    an arc with a texture stretched along it, a ring, a sector, a
+    hexagon, a rectangle's outline, and a disc in the UI)
   - debug draw primitives, once render's own debug draw is built (it is
     not yet)
 - **Benchmarks:** sort+batch for 10k sprites; chunk rebuild
@@ -1098,9 +1241,10 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
 - A GPU unit test checks that a reload destroys the program it replaces,
   and no other, and that a refused one destroys nothing; since M14.5,
   every pipeline of the sprite and text programs, and a reload whose
-  multiply pipeline alone fails keeps all three. These tests also check,
-  with `Device::live_pipelines`, that the device holds the renderer's
-  eight pipelines and no more after each reload and each refusal. A unit
+  multiply pipeline alone fails keeps all three; since M15.4, the strip
+  program's too. These tests also check, with `Device::live_pipelines`,
+  that the device holds the renderer's 11 pipelines and no more after
+  each reload and each refusal. A unit
   test puts the define after the first line, whatever its newline, or at
   the end of a source of one line or none.
 - The headless tests rebuild each program with its colors swapped, drawn

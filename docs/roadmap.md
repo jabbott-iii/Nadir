@@ -8846,7 +8846,37 @@ round each other; saved timers that schedule a game's work.
     pool's refusals are counted.
   - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`
 
-- [ ] **M15.4 — render: strips and vector shapes**
+- [x] **M15.4 — render: strips and vector shapes**
+  - Note (2026-12-16): done. `crates/render/src/strip.rs` has
+    `StripList`, `StripPoint`, `StripDraw`, `StripFill`, `StripShape`
+    (not `Shape`, which the prelude has from collision) and
+    `StripVertex`; a list makes each strip's vertices as it is pushed,
+    mitered up to `STRIP_MITER_LIMIT` (4) and beveled past it, its ends
+    square. `RenderFrame::strips` is drawn after the tile layers,
+    sprites, glyphs and particles of its layer and depth, and
+    `UiList::strip` and `shape` keep their place among the UI's sprites
+    and texts; a run of one texture and blend mode, with nothing between,
+    is one draw of the new `strip` program, which has a pipeline in each
+    mode (11 pipelines in all). `FrameStats::strips` and `ui_strips` count
+    them. Golden scenes `strip_joins`, `strip_thin_lines` and
+    `strip_arcs`, drawn on llvmpipe and blessed after the session looked
+    at them, 8 times enlarged; a person should look at them before they
+    are committed. The facade's steady-frame test
+    (`crates/engine/src/app.rs`, `steady_frames`) draws three world strips
+    and a UI ring and counts no allocation. The shader parity test,
+    `the_glsl_declares_exactly_the_interface`, covers the strip program.
+    Of 10 bugs planted by hand, each applied and compiled, the tests
+    caught 9; the tenth, dropping the check of a point's `u`, changes
+    nothing, as every vertex's `u` is checked after. A `u` per point
+    skews a texture a little over the segments beside a mitered turn,
+    whose outer side is longer, so `strip_joins` repeats its texture
+    along a straight strip. Not measured: strips against a frame budget;
+    no bench draws them.
+  - Note (2026-12-16): the user's choices, asked on that date
+    (ADR-0124): a strip moves whole onto the pixel grid, by the offset
+    that puts its first point on a pixel's center (lines) or on a whole
+    pixel (fills), in the world and in the UI. The rest of ADR-0124 is
+    this task's own design, Proposed.
   - Note (2026-12-11): the study's G10, first part (ADR-0104).
   - Depends: M14.5, M7.8
   - Decide first: whether pixel-perfect mode snaps a strip's points to
@@ -8866,6 +8896,14 @@ round each other; saved timers that schedule a game's work.
 
 - [ ] **M15.5 — facade: trails, and debug drawing on strips**
   - Note (2026-12-11): the study's G10, second part (ADR-0104).
+  - Note (from M15.4, ADR-0124): a strip snaps and y-sorts by its first
+    point, so a trail should push its newest point, at its entity, first:
+    it then moves with the entity and sorts where it is. The renderer
+    culls no world strip. `RenderFrame::strips` draws into the virtual
+    image, whose pixels are scaled up into the window, so a line a
+    screen pixel wide at any zoom needs the UI list
+    at `UiScale::Free(1.0)`, its points mapped with
+    `Renderer::world_to_screen`.
   - Note (from M14.6, ADR-0119): cull strips by their box with
     `Camera2D::cull_rect`, as sprites are culled.
   - Note (from M14.7): the game's marks are drawn by `marks` in

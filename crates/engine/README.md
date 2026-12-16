@@ -33,7 +33,9 @@ Built:
   animated tiles, bitmap text in the world, sprites and texts that blend
   additively for glows or by multiplying for shadows, and a
   pixel-perfect camera; sprites and the world's glyphs that the camera's
-  view misses are left out before they are sorted (culled);
+  view misses are left out before they are sorted (culled); and strips
+  and vector shapes (lines, circles, arcs, rings and fills), which a game
+  pushes into the `RenderFrame` resource's `strips` or its UI list;
 - kinematic collision: boxes, circles and convex polygons of up to 16
   points, which turn with their entity, and hulls of up to 32 convex parts
   on one entity, which a hit names by entity and part; a grid of solid

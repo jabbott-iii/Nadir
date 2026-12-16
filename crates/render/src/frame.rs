@@ -22,7 +22,7 @@ use nadir_assets::Handle;
 use nadir_core::{Color, Rect, UVec2, Vec2};
 
 use crate::view::View;
-use crate::{Font, ParticleList, TextLayout, Texture, TileLayerDraw, UiList};
+use crate::{Font, ParticleList, StripList, TextLayout, Texture, TileLayerDraw, UiList};
 
 /// How far past the edges of the view, in virtual pixels, a sprite or a
 /// glyph is still drawn ([`Camera2D::cull_rect`]).
@@ -376,7 +376,11 @@ pub struct RenderFrame {
     /// the sprites, texts and tile layers, in front of those of its layer
     /// and depth.
     pub particles: ParticleList,
-    /// The UI: sprites and texts drawn on the output after the world is
+    /// The strips of the world: lines and shapes, each drawn at its sort
+    /// key, after the sprites, texts, tile layers and particles of its
+    /// layer and depth, and moved as a whole onto the pixel grid.
+    pub strips: StripList,
+    /// The UI: sprites, texts and strips drawn on the output after the world is
     /// scaled up into it, each in its [`UiView`](crate::UiView)'s scale and
     /// clip, by layer and depth and then in the order they are pushed.
     pub ui: UiList,
@@ -395,6 +399,7 @@ impl RenderFrame {
             tile_layers: Vec::new(),
             texts: TextList::new(),
             particles: ParticleList::new(),
+            strips: StripList::new(),
             ui: UiList::new(),
             time: Duration::ZERO,
         }
@@ -408,6 +413,7 @@ impl RenderFrame {
         self.tile_layers.clear();
         self.texts.clear();
         self.particles.clear();
+        self.strips.clear();
         self.ui.clear();
     }
 }

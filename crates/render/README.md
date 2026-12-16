@@ -42,8 +42,8 @@ Built:
   are frames of an atlas; layout with wrapping, alignment, kerning and a
   color markup; the glyphs as a mask in the text's color or in their own
   colors; and a fallback glyph for a character a font lacks;
-- a UI of sprites and texts drawn on the window after the world, in the
-  order they are pushed: in pixel UI, the virtual image's pixels scaled
+- a UI of sprites, texts and strips drawn on the window after the world,
+  in the order they are pushed: in pixel UI, the virtual image's pixels scaled
   with the world, or at a free scale of the window's pixels, each with a
   clip, and the mapping from the pointer to UI units;
 - a program rebuilt from new GLSL sources while the game runs, the one it
@@ -56,7 +56,14 @@ Built:
   made at its rate and in its bursts, moved, and packed into sprite
   instances that share their emitter's one sort key, at which the
   renderer draws them among the frame's sprites, with the box round a
-  pool's particles for culling it.
+  pool's particles for culling it;
+- strips, for beams, trails and outlines: runs of points, each with a
+  width, a color and a place along a texture, drawn as bands mitered where
+  they turn, with a texture region stretched or repeated along them, in
+  any blend mode, a run of one texture and mode in one draw; and the
+  shapes built on them: lines, polylines, circles, arcs, rectangle
+  outlines, convex polygons, rings and sectors, each moved whole onto the
+  pixel grid so that a line 1 pixel wide stays 1 pixel wide.
 
 Not yet:
 

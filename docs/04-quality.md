@@ -112,6 +112,19 @@ pub fn check_sized<T: std::fmt::Debug>(
       additive and multiply, over a dark half and a light half, each with
       a world sprite, a yellow text and a UI sprite; the sprites' texels
       are clear black, clear white, and opaque orange and blue
+    - `particle_burst` (M15.3, ADR-0123): four additive particles of a
+      two-frame clip, y-sorted in front of one sprite and behind a post
+      that hides one, and above, in layer 1, a particle at a fixed depth
+      in front of a sprite at that depth
+    - the strips (M15.4, ADR-0124), each strip moved whole onto the pixel
+      grid by its first point: `strip_joins`, a right angle and a zigzag
+      mitered, a sharp V beveled, a line narrowing from 7 pixels to 1, and
+      a texture repeated along a strip; `strip_thin_lines`, lines 1 pixel
+      wide at zoom 1 (across, down, at 45° and at 1 in 3, one off the
+      grid, a rectangle's outline and a right angle) and one 3 wide; and
+      `strip_arcs`, circles 1 and 3 wide, a quarter arc with a texture
+      stretched along it, a ring, a half-disc sector, a hexagon, a
+      rectangle's outline 3 wide, and a disc in the UI
 
     Each sprite is drawn at a whole number of pixels per texel, with its
     corner on a whole pixel, so that every GPU draws it alike.

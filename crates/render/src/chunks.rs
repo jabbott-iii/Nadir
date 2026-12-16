@@ -111,13 +111,15 @@ pub(crate) enum Step<K> {
     Tiles(u32),
     /// The run of particles of this index among the frame's runs to draw.
     Particles(u32),
+    /// The run of strips of this index among the frame's runs of strips.
+    Strips(u32),
 }
 
 /// The draws of the world pass, into `out`: the sprite `batches`, with
-/// each of `inserts`, a tile layer or a run of particles, before the sprite
-/// at its position. `inserts` holds (position in the sprites' order, step),
-/// in drawing order, so with positions that never go down. A batch that
-/// one goes into is split in two.
+/// each of `inserts`, a tile layer, a run of particles or a run of strips,
+/// before the sprite at its position. `inserts` holds (position in the
+/// sprites' order, step), in drawing order, so with positions that never go
+/// down. A batch that one goes into is split in two.
 pub(crate) fn steps<K: Copy>(
     batches: &[Batch<K>],
     inserts: &[(u32, Step<K>)],

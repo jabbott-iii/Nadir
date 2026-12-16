@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The renderer: draws a frame's sprites, texts and tile layers into the
-//! virtual image, scales that up into the output, then draws the UI on
-//! it.
+//! The renderer: draws a frame's sprites, texts, tile layers, particles
+//! and strips into the virtual image, scales that up into the output, then
+//! draws the UI on it.
 
 use std::mem;
 use std::time::Instant;
@@ -30,8 +30,9 @@ use nadir_gfx::{
 use crate::batcher::Pipe;
 use crate::chunks::{self, ChunkDraw, Step, TileCache};
 use crate::glyphs::{Server, TextPass};
-use crate::shader::{BLIT, Interface, Program, SPRITE, TEXT, TILE_CHUNK, packed};
+use crate::shader::{BLIT, Interface, Program, SPRITE, STRIP, TEXT, TILE_CHUNK, packed};
 use crate::sort::sortable_bits;
+use crate::strip::{STRIP_VERTEX_FLOATS, StripPass};
 use crate::timing::{GpuTimes, TimerRing};
 use crate::ui::UiPass;
 use crate::view::{self, Upscale, View};
@@ -68,14 +69,15 @@ pub struct Output {
 pub struct FrameStats {
     /// The sprites of the world drawn.
     pub sprites: u32,
-    /// The sprites, the glyphs of texts laid out and the particles, of the
-    /// world and of the UI, not drawn because their texture is not ready:
+    /// The sprites, the glyphs of texts laid out, the particles and the
+    /// strips, of the world and of the UI, not drawn because their texture
+    /// is not ready:
     /// still loading, failed with no placeholder to show
     /// ([`OnFailure::Nothing`](nadir_assets::OnFailure)), or unknown to the
     /// asset server.
     pub skipped: u32,
-    /// The instanced draws of the world's sprites, texts' glyphs and runs
-    /// of particles.
+    /// The draws of the world's sprites, texts' glyphs, runs of particles
+    /// and runs of strips.
     pub batches: u32,
     /// The tiles drawn, of every tile layer.
     pub tiles: u32,
@@ -97,14 +99,19 @@ pub struct FrameStats {
     /// The particles drawn, of every run of [`RenderFrame::particles`]
     /// whose texture is ready: each a quad, as a sprite is.
     pub particles: u32,
+    /// The strips of the world drawn, of [`RenderFrame::strips`]: those
+    /// whose texture is ready.
+    pub strips: u32,
     /// The UI's sprites drawn: not those wholly outside their view's clip.
     pub ui_sprites: u32,
     /// The UI's glyphs drawn: not those wholly outside their view's clip.
     pub ui_glyphs: u32,
     /// The UI's texts laid out, glyphs not ready or cut aside.
     pub ui_texts: u32,
-    /// The instanced draws of the UI's sprites and glyphs onto the output.
+    /// The draws of the UI's sprites, glyphs and strips onto the output.
     pub ui_batches: u32,
+    /// The UI's strips drawn: not those wholly outside their view's clip.
+    pub ui_strips: u32,
 }
 
 /// Draws with `draw`, timed by `timer` if there is one. The timer stops
@@ -145,6 +152,10 @@ const ATTRIBUTES: usize = 16;
 /// never shrinks.
 const FIRST_CAPACITY: usize = 256;
 
+/// The strips' vertices their buffer holds at first. It grows by doubling,
+/// and never shrinks.
+const FIRST_STRIP_CAPACITY: usize = 1024;
+
 /// A tile layer of the frame that draws at least one chunk.
 #[derive(Clone, Copy, Debug)]
 struct ReadyLayer {
@@ -175,17 +186,36 @@ struct ReadyRun {
     count: u32,
 }
 
-/// A tile layer or a run of particles, to place among the sprites.
+/// A run of the world's strips drawn in one draw: one texture and blend
+/// mode, with nothing between them.
+#[derive(Clone, Copy, Debug)]
+struct StripRun {
+    texture: TextureId,
+    blend: SpriteBlend,
+    /// Its vertices, in the world's strips' packed ones.
+    start: u32,
+    count: u32,
+    /// The strips in it.
+    strips: u32,
+}
+
+/// What an [`Insert`] is, in the order they go at one layer and depth:
+/// tiles before the sprites, then particles and strips after them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum InsertKind {
+    Tiles,
+    Particles,
+    Strip,
+}
+
+/// A tile layer, a run of particles or a strip, to place among the sprites.
 #[derive(Clone, Copy, Debug)]
 struct Insert {
     layer: u8,
     depth: u32,
-    /// Whether it goes after the sprites of its layer and depth, as
-    /// particles do, or before them, as tiles do.
-    after: bool,
+    kind: InsertKind,
     /// Its place among those of its kind, layer and depth.
     order: u32,
-    step: Step<(TextureId, Pipe)>,
 }
 
 /// The program a pass has bound last.
@@ -234,24 +264,33 @@ pub struct Renderer {
     tile_chunk: PipelineId,
     blit: PipelineId,
     text: Modes,
+    strip: Modes,
     quad: BufferId,
     blit_quad: BufferId,
     instances: BufferId,
     /// Instances the buffer holds.
     capacity: usize,
+    /// The world's strips' vertices, then the UI's.
+    strip_vertices: BufferId,
+    /// Vertices the buffer holds.
+    strip_capacity: usize,
     world: RenderTargetId,
     batcher: SpriteBatcher<TextureId>,
     texts: TextPass<TextureId>,
     ui: UiPass<TextureId>,
+    strips: StripPass<TextureId>,
+    /// The world's strips in runs, each one draw.
+    strip_runs: Vec<StripRun>,
     tiles: TileCache,
     // The tile work of a frame, in lists reused from frame to frame.
     ready: Vec<ReadyLayer>,
     chunk_draws: Vec<ChunkDraw>,
     /// The frame's runs of particles whose texture is ready.
     ready_runs: Vec<ReadyRun>,
-    /// The ready layers and runs, in the order they are drawn.
+    /// The ready layers, runs and strips, in the order they are drawn.
     inserts: Vec<Insert>,
-    /// (Position among the sprites, step) of each ready layer and run.
+    /// (Position among the sprites, step) of each ready layer, run of
+    /// particles and run of strips.
     positions: Vec<(u32, Step<(TextureId, Pipe)>)>,
     steps: Vec<Step<(TextureId, Pipe)>>,
     /// The instances of a run of particles whose texture failed, with the
@@ -280,6 +319,7 @@ impl Renderer {
         let tile_chunk = pipeline(device, &TILE_CHUNK, TILE_CHUNK.blend, TILE_CHUNK.source())?;
         let blit = pipeline(device, &BLIT, BLIT.blend, BLIT.source())?;
         let text = pipelines(device, &TEXT, TEXT.source())?;
+        let strip = pipelines(device, &STRIP, STRIP.source())?;
 
         let quad = device.create_buffer(&BufferDesc {
             label: "unit quad",
@@ -296,6 +336,7 @@ impl Renderer {
         })?;
         device.write_buffer(blit_quad, 0, &BLIT_QUAD)?;
         let instances = instance_buffer(device, FIRST_CAPACITY)?;
+        let strip_vertices = strip_buffer(device, FIRST_STRIP_CAPACITY)?;
         let world = device.create_render_target(virtual_size, TextureFormat::Rgba8Srgb)?;
         Ok(Self {
             virtual_size,
@@ -303,14 +344,19 @@ impl Renderer {
             tile_chunk,
             blit,
             text,
+            strip,
             quad,
             blit_quad,
             instances,
             capacity: FIRST_CAPACITY,
+            strip_vertices,
+            strip_capacity: FIRST_STRIP_CAPACITY,
             world,
             batcher: SpriteBatcher::new(),
             texts: TextPass::new(),
             ui: UiPass::new(),
+            strips: StripPass::new(),
+            strip_runs: Vec::new(),
             tiles: TileCache::default(),
             ready: Vec::new(),
             chunk_draws: Vec::new(),
@@ -368,8 +414,8 @@ impl Renderer {
     /// Builds `program` again from `source`, for shaders edited while the
     /// game runs: the next [`Renderer::render`] draws with it, and the
     /// program it replaces is destroyed. Call it between frames, or in one
-    /// before `render`. The sprite and text programs have a pipeline in
-    /// each [`SpriteBlend`], all rebuilt: the multiply one from `source`
+    /// before `render`. The sprite, text and strip programs have a pipeline
+    /// in each [`SpriteBlend`], all rebuilt: the multiply one from `source`
     /// with `#define NADIR_MULTIPLY` added after its first line, the
     /// `#version` line (ADR-0118), so that a driver's log of that
     /// pipeline counts the lines after the first one more than the file
@@ -433,6 +479,12 @@ impl Renderer {
                     device.destroy(old);
                 }
             }
+            Program::Strip => {
+                let rebuilt = pipelines(device, interface, source)?;
+                for old in mem::replace(&mut self.strip, rebuilt).0 {
+                    device.destroy(old);
+                }
+            }
             Program::TileChunk => {
                 let rebuilt = pipeline(device, interface, interface.blend, source)?;
                 device.destroy(mem::replace(&mut self.tile_chunk, rebuilt));
@@ -474,6 +526,16 @@ impl Renderer {
     /// placeholder on each particle, as a sprite does. Culling the pools
     /// the view misses is up to whoever packs them, as for sprites.
     ///
+    /// Each strip of the frame is drawn at its sort key: after the sprites,
+    /// texts and particles of its layer and depth, its depth the y of its
+    /// first point when it is y-sorted. It moves as a whole onto the pixel
+    /// grid, by the offset that puts its first point on the center of a
+    /// virtual pixel, for a line, or on a whole one, for a fill
+    /// ([`StripShape`](crate::StripShape), ADR-0124). Runs of strips of one texture
+    /// and blend mode with nothing between them are one draw. A strip whose
+    /// texture is not ready is not drawn, and is counted in `skipped`; one
+    /// whose texture failed shows all of its placeholder, as a sprite does.
+    ///
     /// Sprites whose texture is still loading are not drawn. A texture that
     /// failed to load shows its placeholder, all of it, whatever the
     /// sprite's `uv`, when the server shows placeholders
@@ -487,9 +549,9 @@ impl Renderer {
     /// at the first frame after it leaves `tiles`.
     ///
     /// The UI is drawn last, on the output, in the order its
-    /// [`UiList`](crate::UiList) says, each sprite and text in its view's
-    /// [`UiSpace`] for an output of `output.size` and cut to its clip; its
-    /// textures and fonts are found as the world's are.
+    /// [`UiList`](crate::UiList) says, each sprite, text and strip in its
+    /// view's [`UiSpace`] for an output of `output.size` and cut to its
+    /// clip; its textures and fonts are found as the world's are.
     ///
     /// # Errors
     ///
@@ -538,20 +600,25 @@ impl Renderer {
             &self.texts.quads,
             self.virtual_size,
             output.size,
-            |sprite| texture(sprite.texture),
+            texture,
         );
 
         let view = View::new(&frame.camera, self.virtual_size);
+        self.strips.build(&frame.strips, view.zoom(), texture);
         let skipped_particles = self.prepare_world(device, tiles, frame, &view, texture)?;
         let mut stats = self.batcher.stats();
         let (texts, skipped_texts, skipped_glyphs, culled_glyphs) = world_texts;
         stats.skipped += skipped_glyphs + self.ui.skipped + self.texts.skipped_glyphs;
-        stats.skipped = stats.skipped.saturating_add(skipped_particles);
+        stats.skipped = stats
+            .skipped
+            .saturating_add(skipped_particles)
+            .saturating_add(self.strips.skipped);
         stats.texts = texts;
         stats.culled_glyphs = culled_glyphs;
         stats.skipped_texts = skipped_texts + self.texts.skipped_texts;
         stats.ui_sprites = self.ui.sprites;
         stats.ui_glyphs = self.ui.glyphs;
+        stats.ui_strips = self.ui.strips;
         stats.ui_texts = self.texts.texts;
         // Each plan numbers its sprites and glyphs together with a u32; the
         // particles' instances go after the world's, and the UI's after
@@ -577,6 +644,23 @@ impl Renderer {
         if count > particles {
             let offset = particles * SPRITE_INSTANCE_FLOATS;
             device.write_buffer(self.instances, offset, &self.ui.packed)?;
+        }
+        // The world's strips' vertices, then the UI's.
+        let world_strips = self.strips.packed.len() / STRIP_VERTEX_FLOATS;
+        let strip_count = world_strips + self.ui.strip_packed.len() / STRIP_VERTEX_FLOATS;
+        if strip_count > self.strip_capacity {
+            let capacity = strip_count.next_power_of_two().max(self.strip_capacity * 2);
+            let vertices = strip_buffer(device, capacity)?;
+            device.destroy(self.strip_vertices);
+            self.strip_vertices = vertices;
+            self.strip_capacity = capacity;
+        }
+        if world_strips > 0 {
+            device.write_buffer(self.strip_vertices, 0, &self.strips.packed)?;
+        }
+        if strip_count > world_strips {
+            let offset = world_strips * STRIP_VERTEX_FLOATS;
+            device.write_buffer(self.strip_vertices, offset, &self.ui.strip_packed)?;
         }
 
         let clear = frame.clear.to_linear();
@@ -622,6 +706,19 @@ impl Renderer {
                         stats.batches += 1;
                         stats.particles += run.count;
                     }
+                    Step::Strips(index) => {
+                        let run = self.strip_runs[index as usize];
+                        let pipe = Pipe::Strip(run.blend);
+                        if bound != Bound::Pipe(pipe) {
+                            pass.set_pipeline(self.pipeline_of(pipe))?;
+                            pass.set_vertex_buffer(0, self.strip_vertices, 0)?;
+                            bound = Bound::Pipe(pipe);
+                        }
+                        pass.set_texture(0, run.texture, Sampler::NearestClamp)?;
+                        pass.draw(run.start..run.start + run.count, 0..1)?;
+                        stats.batches += 1;
+                        stats.strips += run.strips;
+                    }
                     Step::Tiles(index) => {
                         let layer = self.ready[index as usize];
                         if bound != Bound::Tiles {
@@ -660,16 +757,22 @@ impl Renderer {
                 let size = output.size.as_vec2();
                 pass.set_uniforms(0, &[2.0 / size.x, -2.0 / size.y, -1.0, 1.0])?;
                 // The UI's instances follow the world's and the particles',
-                // fewer than u32::MAX.
+                // and its strips' vertices the world's strips', each fewer
+                // than u32::MAX.
                 let base = particles as u32;
+                let strip_base = world_strips as u32;
                 let mut bound = Bound::Nothing;
                 let mut view = None;
                 for batch in &self.ui.batches {
                     let (texture, pipe) = batch.texture;
                     if bound != Bound::Pipe(pipe) {
                         pass.set_pipeline(self.pipeline_of(pipe))?;
-                        pass.set_vertex_buffer(0, self.instances, 0)?;
-                        pass.set_vertex_buffer(1, self.quad, 0)?;
+                        if let Pipe::Strip(_) = pipe {
+                            pass.set_vertex_buffer(0, self.strip_vertices, 0)?;
+                        } else {
+                            pass.set_vertex_buffer(0, self.instances, 0)?;
+                            pass.set_vertex_buffer(1, self.quad, 0)?;
+                        }
                         bound = Bound::Pipe(pipe);
                     }
                     if view != Some(batch.view) {
@@ -677,8 +780,13 @@ impl Renderer {
                         view = Some(batch.view);
                     }
                     pass.set_texture(0, texture, Sampler::NearestClamp)?;
-                    let start = base + batch.start;
-                    pass.draw(0..4, start..start + batch.count)?;
+                    if let Pipe::Strip(_) = pipe {
+                        let start = strip_base + batch.start;
+                        pass.draw(start..start + batch.count, 0..1)?;
+                    } else {
+                        let start = base + batch.start;
+                        pass.draw(0..4, start..start + batch.count)?;
+                    }
                     stats.ui_batches += 1;
                 }
             }
@@ -691,9 +799,11 @@ impl Renderer {
     /// Before the world pass, which borrows the device: frees the chunks of
     /// layers gone from `tiles`, culls and uploads the chunks of the frame's
     /// tile layers, finds the textures of its runs of particles, and orders
-    /// the pass's draws, with each layer that draws a chunk, and each run
-    /// whose texture is ready, among the sprites. Returns the particles not
-    /// drawn because their texture is not ready.
+    /// the pass's draws, with each layer that draws a chunk, each run whose
+    /// texture is ready, and the strips planned in `self.strips`, among the
+    /// sprites. Strips with nothing between them, of one texture and blend
+    /// mode, are one run. Returns the particles not drawn because their
+    /// texture is not ready.
     fn prepare_world(
         &mut self,
         device: &mut Device,
@@ -761,39 +871,80 @@ impl Renderer {
             });
         }
 
-        // The layers, then the runs, each in their order, at each layer
-        // and depth: so the positions never go down, as a layer's goes
-        // before the sprites of its layer and depth and a run's after.
+        // The layers, then the runs, then the strips, each in their order,
+        // at each layer and depth: so the positions never go down, as a
+        // layer's goes before the sprites of its layer and depth and a
+        // run's and a strip's after.
         self.inserts.clear();
         for (order, layer) in (0..).zip(&self.ready) {
             self.inserts.push(Insert {
                 layer: layer.layer,
                 depth: layer.depth,
-                after: false,
+                kind: InsertKind::Tiles,
                 order,
-                step: Step::Tiles(order),
             });
         }
         for (order, run) in (0..).zip(&self.ready_runs) {
             self.inserts.push(Insert {
                 layer: run.layer,
                 depth: run.depth,
-                after: true,
+                kind: InsertKind::Particles,
                 order,
-                step: Step::Particles(order),
             });
         }
-        self.inserts.sort_unstable_by_key(|insert| {
-            (insert.layer, insert.depth, insert.after, insert.order)
-        });
+        // The strips are planned in draw order, which the sort keeps.
+        for (order, strip) in (0..).zip(&self.strips.ready) {
+            self.inserts.push(Insert {
+                layer: strip.layer,
+                depth: strip.depth,
+                kind: InsertKind::Strip,
+                order,
+            });
+        }
+        self.inserts
+            .sort_unstable_by_key(|insert| (insert.layer, insert.depth, insert.kind, insert.order));
         self.positions.clear();
+        self.strip_runs.clear();
         for insert in &self.inserts {
-            let position = if insert.after {
-                self.batcher.position_after(insert.layer, insert.depth)
-            } else {
-                self.batcher.position(insert.layer, insert.depth)
+            let position = match insert.kind {
+                InsertKind::Tiles => self.batcher.position(insert.layer, insert.depth),
+                InsertKind::Particles | InsertKind::Strip => {
+                    self.batcher.position_after(insert.layer, insert.depth)
+                }
             };
-            self.positions.push((position, insert.step));
+            let step = match insert.kind {
+                InsertKind::Tiles => Step::Tiles(insert.order),
+                InsertKind::Particles => Step::Particles(insert.order),
+                InsertKind::Strip => {
+                    let strip = self.strips.ready[insert.order as usize];
+                    // A strip right after a run it can join, with no sprite
+                    // between them, joins it: its vertices follow the run's.
+                    if let Some(&(at, Step::Strips(run))) = self.positions.last() {
+                        let run = &mut self.strip_runs[run as usize];
+                        if at == position
+                            && run.texture == strip.texture
+                            && run.blend == strip.blend
+                            && run.start + run.count == strip.start
+                        {
+                            run.count += strip.count;
+                            run.strips += 1;
+                            continue;
+                        }
+                    }
+                    // Fewer runs than strips, which number fewer than
+                    // u32::MAX.
+                    let index = self.strip_runs.len() as u32;
+                    self.strip_runs.push(StripRun {
+                        texture: strip.texture,
+                        blend: strip.blend,
+                        start: strip.start,
+                        count: strip.count,
+                        strips: 1,
+                    });
+                    Step::Strips(index)
+                }
+            };
+            self.positions.push((position, step));
         }
         chunks::steps(self.batcher.batches(), &self.positions, &mut self.steps);
         Ok(skipped)
@@ -836,6 +987,7 @@ impl Renderer {
         match pipe {
             Pipe::Sprite(blend) => self.sprite.get(blend),
             Pipe::Text(blend) => self.text.get(blend),
+            Pipe::Strip(blend) => self.strip.get(blend),
         }
     }
 
@@ -951,7 +1103,9 @@ fn pipeline(
                 && BLIT.instance.len() <= ATTRIBUTES
                 && BLIT.vertex_attributes.len() <= ATTRIBUTES
                 && TEXT.instance.len() <= ATTRIBUTES
-                && TEXT.vertex_attributes.len() <= ATTRIBUTES,
+                && TEXT.vertex_attributes.len() <= ATTRIBUTES
+                && STRIP.instance.len() <= ATTRIBUTES
+                && STRIP.vertex_attributes.len() <= ATTRIBUTES,
             "a program has more attributes than a slot has room for"
         );
     }
@@ -964,6 +1118,16 @@ fn pipeline(
         blend,
         topology: Topology::TriangleStrip,
         target_format: TextureFormat::Rgba8Srgb,
+    })?)
+}
+
+/// A buffer of `capacity` strips' vertices.
+fn strip_buffer(device: &mut Device, capacity: usize) -> Result<BufferId, RenderError> {
+    Ok(device.create_buffer(&BufferDesc {
+        label: "strip vertices",
+        kind: BufferKind::Vertex,
+        usage: BufferUsage::Dynamic,
+        size: capacity * STRIP_VERTEX_FLOATS * size_of::<f32>(),
     })?)
 }
 
@@ -984,19 +1148,21 @@ mod gpu_tests {
     use super::*;
     use crate::gpu_test::device;
 
-    /// How many pipelines a renderer makes: the sprite's and the text's
-    /// three, one in each blend mode, and the tile chunks' and the blit's
-    /// one.
-    const PIPELINES: usize = 8;
+    /// How many pipelines a renderer makes: the sprite's, the text's and
+    /// the strip's three, one in each blend mode, and the tile chunks' and
+    /// the blit's one.
+    const PIPELINES: usize = 11;
 
     /// The renderer's pipelines, by program in the order of
-    /// `Program::ALL`: the sprite's and the text's one in each blend mode.
-    fn programs(renderer: &Renderer) -> [Vec<PipelineId>; 4] {
+    /// `Program::ALL`: the sprite's, the text's and the strip's one in each
+    /// blend mode.
+    fn programs(renderer: &Renderer) -> [Vec<PipelineId>; 5] {
         [
             renderer.sprite.0.to_vec(),
             vec![renderer.tile_chunk],
             vec![renderer.blit],
             renderer.text.0.to_vec(),
+            renderer.strip.0.to_vec(),
         ]
     }
 
@@ -1029,7 +1195,7 @@ mod gpu_tests {
         let target = device
             .create_render_target(size, TextureFormat::Rgba8Srgb)
             .expect("a target");
-        assert_eq!(Program::ALL.len(), 4);
+        assert_eq!(Program::ALL.len(), 5);
         assert_eq!(device.live_pipelines(), PIPELINES);
         for (index, &program) in Program::ALL.iter().enumerate() {
             let before = programs(&renderer);
@@ -1093,7 +1259,7 @@ mod gpu_tests {
             .create_render_target(size, TextureFormat::Rgba8Srgb)
             .expect("a target");
         assert_eq!(device.live_pipelines(), PIPELINES);
-        for program in [Program::Sprite, Program::Text] {
+        for program in [Program::Sprite, Program::Text, Program::Strip] {
             let before = programs(&renderer);
             let source = program.interface().source();
             // Only the multiply pipeline compiles this line.

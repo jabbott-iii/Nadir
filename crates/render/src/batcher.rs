@@ -29,6 +29,9 @@ pub(crate) enum Pipe {
     Sprite(SpriteBlend),
     /// The `text` program: glyphs whose alpha is a mask.
     Text(SpriteBlend),
+    /// The `strip` program: strips' vertices, not instances. Only the UI's
+    /// batches take it; the world's strips are drawn between the sprites'.
+    Strip(SpriteBlend),
 }
 
 /// Sorts a frame's sprites, groups them into batches by texture and blend
@@ -110,10 +113,10 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
     }
 
     /// What the last build drew. It knows nothing of tile layers, of texts,
-    /// of particles or of the UI: `tiles`, `chunks`, `texts`,
-    /// `skipped_texts`, `particles` and the `ui_` counts are 0, and
-    /// `batches` counts the batches before a tile layer or a run of
-    /// particles drawn among the sprites splits one in two.
+    /// of particles, of strips or of the UI: `tiles`, `chunks`, `texts`,
+    /// `skipped_texts`, `particles`, `strips` and the `ui_` counts are 0,
+    /// and `batches` counts the batches before a tile layer, a run of
+    /// particles or a strip drawn among the sprites splits one in two.
     pub fn stats(&self) -> FrameStats {
         // The plan numbers its sprites and glyphs with a u32, so these fit.
         FrameStats {
@@ -127,10 +130,12 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
             culled_glyphs: 0,
             skipped_texts: 0,
             particles: 0,
+            strips: 0,
             ui_sprites: 0,
             ui_glyphs: 0,
             ui_texts: 0,
             ui_batches: 0,
+            ui_strips: 0,
         }
     }
 

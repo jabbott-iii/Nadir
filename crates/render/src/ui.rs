@@ -12,19 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The UI: sprites and texts drawn on the output after the world is scaled
-//! up into it, at the output's resolution, by layer and depth and then in
-//! the order they are pushed (ADR-0055).
+//! The UI: sprites, texts and strips drawn on the output after the world
+//! is scaled up into it, at the output's resolution, by layer and depth and
+//! then in the order they are pushed (ADR-0055).
 
 use std::fmt;
 
+use nadir_assets::Handle;
 use nadir_core::{IRect, IVec2, Rect, UVec2, Vec2};
 
 use crate::batcher::Pipe;
 use crate::instance::{instance, pivot_offset, uv_and_pivot};
 use crate::plan::GlyphQuad;
+use crate::strip::{self, Placed, STRIP_VERTEX_FLOATS, Snap};
 use crate::view::{Upscale, snap};
-use crate::{SPRITE_INSTANCE_FLOATS, SortMode, SpriteDraw, TextDraw, TextList};
+use crate::{
+    SPRITE_INSTANCE_FLOATS, SortMode, SpriteDraw, StripDraw, StripList, StripPoint, StripShape,
+    StripVertex, TextDraw, TextList, Texture,
+};
 
 /// The smallest free scale: an eighth of an output pixel per UI unit.
 const MIN_FREE_SCALE: f32 = 1.0 / 8.0;
@@ -209,6 +214,21 @@ impl UiSpace {
         }
     }
 
+    /// Where a strip whose first point is `first`, in UI units, puts each
+    /// of its points: in output pixels, the whole strip moved by the one
+    /// offset that puts `first` where `snap` says (ADR-0124). For pixel
+    /// UI, that is the center of a UI unit, or a whole one; for a free
+    /// scale, the center of an output pixel, or a whole one.
+    fn strip_place(&self, first: Vec2, snap: Snap) -> impl Fn(Vec2) -> Vec2 + use<> {
+        let (origin, scale) = (self.origin.as_vec2(), self.scale);
+        let offset = if self.whole_units {
+            snap.offset(first) * scale
+        } else {
+            snap.offset(origin + first * scale)
+        };
+        move |at| origin + at * scale + offset
+    }
+
     /// The output pixels a view whose clip is `clip` draws in, or `None`
     /// when it draws nowhere. Its edges snap as corners do.
     fn scissor(&self, clip: Option<Rect>) -> Option<IRect> {
@@ -234,13 +254,14 @@ fn pixels(a: Vec2, b: Vec2) -> IRect {
 enum Kind {
     Sprite,
     Text,
+    Strip,
 }
 
 /// One entry of a [`UiList`], in the order pushed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Item {
     kind: Kind,
-    /// Its index among the list's sprites, or its texts.
+    /// Its index among the list's sprites, its texts, or its strips.
     index: u32,
     /// Its view, in the list's views.
     view: u32,
@@ -255,15 +276,18 @@ pub enum UiDraw<'a> {
     /// A text, with its draw: its position in UI units, a UI unit a pixel
     /// of its font.
     Text(&'a TextDraw, &'a str),
+    /// A strip, with its vertices in UI units, as
+    /// [`StripList::iter`] gives them.
+    Strip(&'a StripDraw, &'a [StripVertex]),
 }
 
-/// The UI of a frame ([`RenderFrame::ui`](crate::RenderFrame::ui)): sprites
-/// and texts in UI units, each drawn in the [`UiView`] set when it was
-/// pushed, after the world, at the output's resolution.
+/// The UI of a frame ([`RenderFrame::ui`](crate::RenderFrame::ui)): sprites,
+/// texts and strips in UI units, each drawn in the [`UiView`] set when it
+/// was pushed, after the world, at the output's resolution.
 ///
 /// **Order.** They are drawn by layer, then by depth, then in the order
-/// they were pushed, sprites and texts alike: a window's panel, then its
-/// labels, then the next window over them. Higher layers are in front of
+/// they were pushed, sprites, texts and strips alike: a window's panel,
+/// then its labels, then the next window over them. Higher layers are in front of
 /// lower ones; at one layer, a [`SortMode::Fixed`] depth orders them, and
 /// [`SortMode::YSort`] is depth 0: nothing is sorted by its y on screen.
 /// A text's glyphs keep their text's place, grouped by page.
@@ -274,16 +298,24 @@ pub enum UiDraw<'a> {
 /// before the first call is [`UiView::default`]: pixel UI, unclipped. A
 /// view changes nothing of the order: a clip only cuts.
 ///
-/// **Cost.** Runs of one texture, one program and one view, in that order,
-/// are one draw each: a panel then a label then a panel are three. A
-/// quad wholly outside its view's clip, or with no pixels, is not drawn,
-/// though a text is laid out whole. The list keeps its buffers when
-/// cleared, so a frame that pushes what the last did allocates nothing.
+/// **Strips** ([`UiList::strip`], [`UiList::shape`]) are made as a
+/// [`StripList`] makes them, their widths in UI units too. Each moves as a
+/// whole onto the output's grid: by the one offset that puts its first
+/// point on the center of a UI unit at a pixel scale, or of an output pixel
+/// at a free scale, for a line; on a whole one, for a fill (ADR-0124).
+///
+/// **Cost.** Runs of one texture, one program, one blend mode and one view,
+/// in that order, are one draw each: a panel then a label then a panel are
+/// three. A quad or a strip wholly outside its view's clip, or with no
+/// pixels, is not drawn, though a text is laid out whole. The list keeps
+/// its buffers when cleared, so a frame that pushes what the last did
+/// allocates nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiList {
     items: Vec<Item>,
     sprites: Vec<SpriteDraw>,
     texts: TextList,
+    strips: StripList,
     /// Each text's place in `items`.
     text_items: Vec<u32>,
     views: Vec<UiView>,
@@ -351,7 +383,27 @@ impl UiList {
         }
     }
 
-    /// How many sprites and texts there are.
+    /// Adds a strip through `points`, in UI units, as
+    /// [`StripList::push`] makes it: unless it draws nothing.
+    pub fn strip(&mut self, draw: StripDraw, points: &[StripPoint]) {
+        if let Some((_, view)) = self.place(self.strips.len())
+            && let Some(index) = self.strips.add_points(draw, points)
+        {
+            self.push_strip(index, view);
+        }
+    }
+
+    /// Adds `shape`, in UI units, as [`StripList::shape`] makes it: unless
+    /// it draws nothing.
+    pub fn shape(&mut self, draw: StripDraw, shape: StripShape<'_>) {
+        if let Some((_, view)) = self.place(self.strips.len())
+            && let Some(index) = self.strips.add_shape(draw, shape)
+        {
+            self.push_strip(index, view);
+        }
+    }
+
+    /// How many sprites, texts and strips there are.
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -367,12 +419,13 @@ impl UiList {
         self.items.clear();
         self.sprites.clear();
         self.texts.clear();
+        self.strips.clear();
         self.text_items.clear();
         self.views.clear();
     }
 
-    /// The sprites and texts, in the order they were pushed, each with its
-    /// view: for checking what a UI drew without drawing it.
+    /// The sprites, texts and strips, in the order they were pushed, each
+    /// with its view: for checking what a UI drew without drawing it.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (UiDraw<'_>, UiView)> + '_ {
         self.items.iter().map(|item| {
             let draw = match item.kind {
@@ -380,6 +433,10 @@ impl UiList {
                 Kind::Text => {
                     let (draw, text) = self.texts.at(item.index as usize);
                     UiDraw::Text(draw, text)
+                }
+                Kind::Strip => {
+                    let strip = self.strips.get(item.index as usize);
+                    UiDraw::Strip(strip.draw, strip.vertices)
                 }
             };
             (draw, self.views[item.view as usize])
@@ -391,8 +448,8 @@ impl UiList {
         &self.texts
     }
 
-    /// The index of the next sprite or text, the `count`th of its kind, and
-    /// its view; `None` from `u32::MAX` entries on, which are left out, so
+    /// The index of the next sprite, text or strip, the `count`th of its
+    /// kind, and its view; `None` from `u32::MAX` entries on, which are left out, so
     /// that every place and index is below `u32::MAX`.
     fn place(&mut self, count: usize) -> Option<(u32, u32)> {
         let below = |n: usize| u32::try_from(n).ok().filter(|&n| n < u32::MAX);
@@ -403,6 +460,14 @@ impl UiList {
         }
         // There are no more views than entries, and one.
         Some((index, (self.views.len() - 1) as u32))
+    }
+
+    fn push_strip(&mut self, index: u32, view: u32) {
+        self.items.push(Item {
+            kind: Kind::Strip,
+            index,
+            view,
+        });
     }
 
     fn push_text(&mut self, index: u32, view: u32) {
@@ -416,7 +481,8 @@ impl UiList {
     }
 }
 
-/// The depth of a sprite or text in the UI: nothing is sorted by its y.
+/// The depth of a sprite, text or strip in the UI: nothing is sorted by its
+/// y.
 fn depth(sort: SortMode) -> u32 {
     match sort {
         SortMode::Fixed(depth) => depth,
@@ -424,23 +490,38 @@ fn depth(sort: SortMode) -> u32 {
     }
 }
 
-/// A quad of the UI to draw: its texture and program, its view, whether it
-/// is a glyph, and its instance in output pixels.
+/// A quad or a strip of the UI to draw, with its texture and program and
+/// its view.
 #[derive(Clone, Copy, Debug)]
-struct Quad<K> {
+struct Piece<K> {
     texture: (K, Pipe),
     view: u32,
-    glyph: bool,
-    instance: [f32; SPRITE_INSTANCE_FLOATS],
+    what: What,
 }
 
-/// A run of the UI's quads drawn with one texture, one program and one
-/// view.
+/// What a [`Piece`] draws.
+#[derive(Clone, Copy, Debug)]
+enum What {
+    /// A sprite's or a glyph's quad: whether it is a glyph, and its
+    /// instance in output pixels.
+    Quad {
+        glyph: bool,
+        instance: [f32; SPRITE_INSTANCE_FLOATS],
+    },
+    /// A strip of the list: its index, and whether it shows its texture's
+    /// placeholder.
+    Strip { index: u32, placeholder: bool },
+}
+
+/// A run of the UI's quads, or of its strips, drawn with one texture, one
+/// program and one view: a strip's program, [`Pipe::Strip`], draws the
+/// strips' vertices, and the others the instances.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UiBatch<K> {
     pub(crate) texture: (K, Pipe),
     pub(crate) view: u32,
-    /// Where the run starts in the packed instances, counted in instances.
+    /// Where the run starts in the packed instances, counted in instances,
+    /// or for strips in the packed strips' vertices, counted in vertices.
     pub(crate) start: u32,
     pub(crate) count: u32,
 }
@@ -452,16 +533,20 @@ pub(crate) struct UiBatch<K> {
 pub(crate) struct UiPass<K> {
     /// Each view's space, and the pixels it draws in (`None`: nowhere).
     views: Vec<(UiSpace, Option<IRect>)>,
-    /// (layer, depth, place, page, quad) of each quad drawn.
+    /// (layer, depth, place, page, piece) of each quad and strip drawn.
     keys: Vec<(u8, u32, u32, u32, u32)>,
-    quads: Vec<Quad<K>>,
+    pieces: Vec<Piece<K>>,
     pub(crate) batches: Vec<UiBatch<K>>,
     /// The instances, in draw order, in output pixels.
     pub(crate) packed: Vec<f32>,
-    /// The sprites and glyphs drawn.
+    /// The strips' vertices, in draw order, in output pixels.
+    pub(crate) strip_packed: Vec<f32>,
+    /// The sprites, glyphs and strips drawn.
     pub(crate) sprites: u32,
     pub(crate) glyphs: u32,
-    /// The sprites not drawn because their texture is not ready.
+    pub(crate) strips: u32,
+    /// The sprites and strips not drawn because their texture is not
+    /// ready.
     pub(crate) skipped: u32,
 }
 
@@ -470,35 +555,39 @@ impl<K: Copy + Eq> UiPass<K> {
         Self {
             views: Vec::new(),
             keys: Vec::new(),
-            quads: Vec::new(),
+            pieces: Vec::new(),
             batches: Vec::new(),
             packed: Vec::new(),
+            strip_packed: Vec::new(),
             sprites: 0,
             glyphs: 0,
+            strips: 0,
             skipped: 0,
         }
     }
 
     /// Plans and packs `list`, whose texts' glyphs are `glyphs`, laid out
     /// from its texts, for an output of `output` pixels with the world's
-    /// image of `virtual_size`. `texture` finds a sprite's texture as the
-    /// world's does: `None` while it is not ready, else the texture and
-    /// whether it shows that texture's placeholder.
+    /// image of `virtual_size`. `texture` finds a sprite's or a strip's
+    /// texture as the world's does: `None` while it is not ready, else the
+    /// texture and whether it shows that texture's placeholder.
     pub(crate) fn build(
         &mut self,
         list: &UiList,
         glyphs: &[GlyphQuad<(K, Pipe)>],
         virtual_size: UVec2,
         output: UVec2,
-        mut texture: impl FnMut(&SpriteDraw) -> Option<(K, bool)>,
+        mut texture: impl FnMut(Handle<Texture>) -> Option<(K, bool)>,
     ) {
         self.views.clear();
         self.keys.clear();
-        self.quads.clear();
+        self.pieces.clear();
         self.batches.clear();
         self.packed.clear();
+        self.strip_packed.clear();
         self.sprites = 0;
         self.glyphs = 0;
+        self.strips = 0;
         self.skipped = 0;
 
         for view in &list.views {
@@ -507,29 +596,11 @@ impl<K: Copy + Eq> UiPass<K> {
         }
         // The list holds fewer than u32::MAX entries.
         for (place, item) in (0u32..).zip(&list.items) {
-            if item.kind != Kind::Sprite {
-                continue;
+            match item.kind {
+                Kind::Sprite => self.add_sprite(list, place, *item, &mut texture),
+                Kind::Strip => self.add_strip(list, place, *item, &mut texture),
+                Kind::Text => {}
             }
-            let sprite = &list.sprites[item.index as usize];
-            // What is not ready is skipped, cut or not, as a glyph is.
-            let Some((texture, placeholder)) = texture(sprite) else {
-                self.skipped += 1;
-                continue;
-            };
-            let (space, Some(scissor)) = self.views[item.view as usize] else {
-                continue;
-            };
-            let Some(instance) = pack_sprite(sprite, placeholder, &space, scissor) else {
-                continue;
-            };
-            let key = (sprite.layer, depth(sprite.sort), place, 0);
-            self.push(
-                key,
-                (texture, Pipe::Sprite(sprite.blend)),
-                item.view,
-                false,
-                instance,
-            );
         }
         for glyph in glyphs {
             let Some(&place) = list.text_items.get(glyph.text as usize) else {
@@ -546,32 +617,113 @@ impl<K: Copy + Eq> UiPass<K> {
             };
             let page = glyph.sprite.texture.id().index();
             let key = (draw.layer, depth(draw.sort), place, page);
-            self.push(key, glyph.texture, item.view, true, instance);
+            let what = What::Quad {
+                glyph: true,
+                instance,
+            };
+            self.push(key, glyph.texture, item.view, what);
         }
 
         self.keys.sort_unstable();
-        for &(.., quad) in &self.keys {
-            let quad = &self.quads[quad as usize];
-            // Fewer quads than u32::MAX: one for each sprite or glyph.
-            let position = (self.packed.len() / SPRITE_INSTANCE_FLOATS) as u32;
-            self.packed.extend_from_slice(&quad.instance);
-            if quad.glyph {
-                self.glyphs += 1;
-            } else {
-                self.sprites += 1;
-            }
+        for &(.., piece) in &self.keys {
+            let piece = self.pieces[piece as usize];
+            // Fewer quads than u32::MAX, one for each sprite or glyph, and
+            // fewer strips' vertices, as the list holds.
+            let (position, count) = match piece.what {
+                What::Quad { glyph, instance } => {
+                    let position = (self.packed.len() / SPRITE_INSTANCE_FLOATS) as u32;
+                    self.packed.extend_from_slice(&instance);
+                    if glyph {
+                        self.glyphs += 1;
+                    } else {
+                        self.sprites += 1;
+                    }
+                    (position, 1)
+                }
+                What::Strip { index, placeholder } => {
+                    let position = (self.strip_packed.len() / STRIP_VERTEX_FLOATS) as u32;
+                    let strip = list.strips.get(index as usize);
+                    let (space, _) = self.views[piece.view as usize];
+                    let place = space.strip_place(strip.first, strip.snap);
+                    self.strips += 1;
+                    let count = strip::pack(&mut self.strip_packed, &strip, placeholder, place);
+                    (position, count)
+                }
+            };
             match self.batches.last_mut() {
-                Some(batch) if batch.texture == quad.texture && batch.view == quad.view => {
-                    batch.count += 1;
+                Some(batch) if batch.texture == piece.texture && batch.view == piece.view => {
+                    batch.count += count;
                 }
                 _ => self.batches.push(UiBatch {
-                    texture: quad.texture,
-                    view: quad.view,
+                    texture: piece.texture,
+                    view: piece.view,
                     start: position,
-                    count: 1,
+                    count,
                 }),
             }
         }
+    }
+
+    /// Adds the sprite of `item`, the `place`th entry of `list`, unless its
+    /// texture is not ready or it is wholly outside its view's clip.
+    fn add_sprite(
+        &mut self,
+        list: &UiList,
+        place: u32,
+        item: Item,
+        texture: &mut impl FnMut(Handle<Texture>) -> Option<(K, bool)>,
+    ) {
+        let sprite = &list.sprites[item.index as usize];
+        // What is not ready is skipped, cut or not, as a glyph is.
+        let Some((texture, placeholder)) = texture(sprite.texture) else {
+            self.skipped += 1;
+            return;
+        };
+        let (space, Some(scissor)) = self.views[item.view as usize] else {
+            return;
+        };
+        let Some(instance) = pack_sprite(sprite, placeholder, &space, scissor) else {
+            return;
+        };
+        let key = (sprite.layer, depth(sprite.sort), place, 0);
+        let what = What::Quad {
+            glyph: false,
+            instance,
+        };
+        self.push(key, (texture, Pipe::Sprite(sprite.blend)), item.view, what);
+    }
+
+    /// Adds the strip of `item`, the `place`th entry of `list`, unless its
+    /// texture is not ready or it has no pixel inside its view's clip.
+    fn add_strip(
+        &mut self,
+        list: &UiList,
+        place: u32,
+        item: Item,
+        texture: &mut impl FnMut(Handle<Texture>) -> Option<(K, bool)>,
+    ) {
+        let strip = list.strips.get(item.index as usize);
+        let Some((texture, placeholder)) = texture(strip.draw.texture) else {
+            self.skipped += 1;
+            return;
+        };
+        let (space, Some(scissor)) = self.views[item.view as usize] else {
+            return;
+        };
+        if !strip_inside(&strip, &space, scissor) {
+            return;
+        }
+        let key = (strip.draw.layer, depth(strip.draw.sort), place, 0);
+        let what = What::Strip {
+            index: item.index,
+            placeholder,
+        };
+        self.push(
+            key,
+            (texture, Pipe::Strip(strip.draw.blend)),
+            item.view,
+            what,
+        );
     }
 
     /// The pixels the `view`th view draws in: one that draws, as every
@@ -587,24 +739,40 @@ impl<K: Copy + Eq> UiPass<K> {
         (layer, depth, place, page): (u8, u32, u32, u32),
         texture: (K, Pipe),
         view: u32,
-        glyph: bool,
-        instance: [f32; SPRITE_INSTANCE_FLOATS],
+        what: What,
     ) {
-        // A quad for each sprite or glyph, fewer than u32::MAX of them.
-        let Some(index) = u32::try_from(self.quads.len())
+        // A piece for each sprite, glyph or strip, fewer than u32::MAX.
+        let Some(index) = u32::try_from(self.pieces.len())
             .ok()
             .filter(|&index| index < u32::MAX)
         else {
             return;
         };
-        self.quads.push(Quad {
+        self.pieces.push(Piece {
             texture,
             view,
-            glyph,
-            instance,
+            what,
         });
         self.keys.push((layer, depth, place, page, index));
     }
+}
+
+/// Whether `strip`, placed in `space`, has a pixel inside `scissor`: whether
+/// the box round its vertices does.
+fn strip_inside(strip: &Placed<'_>, space: &UiSpace, scissor: IRect) -> bool {
+    let place = space.strip_place(strip.first, strip.snap);
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for vertex in strip.vertices {
+        let at = place(vertex.position);
+        min = min.min(at);
+        max = max.max(at);
+    }
+    let finite = [min.x, min.y, max.x, max.y].iter().all(|v| v.is_finite());
+    finite
+        && pixels(min.floor(), max.ceil())
+            .intersection(scissor)
+            .is_some()
 }
 
 /// The instance of a UI sprite in output pixels, or `None` when it has no
@@ -681,7 +849,7 @@ mod tests {
 
     use super::*;
     use crate::Flip;
-    use crate::SpriteBlend::{Additive, Alpha, Multiply};
+    use crate::SpriteBlend::{self, Additive, Alpha, Multiply};
 
     fn handle<T>(index: u32) -> Handle<T> {
         Handle::new(GenIndex::new(index, NonZeroU32::MIN))
@@ -828,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_keeps_its_order_across_sprites_and_texts_each_with_its_view() {
+    fn a_list_keeps_its_order_across_sprites_texts_and_strips_each_with_its_view() {
         let font = handle(9);
         let mut list = UiList::new();
         assert!(list.is_empty());
@@ -840,12 +1008,25 @@ mod tests {
         assert_eq!(list.view(), free);
         list.write(TextDraw::new(font, Vec2::ZERO), format_args!("b{}", 2));
         list.sprite(rect(2, 0.0, 0.0, 4.0, 4.0));
+        let line = StripShape::Line {
+            from: Vec2::ZERO,
+            to: Vec2::new(4.0, 0.0),
+            width: 1.0,
+            color: Color::WHITE,
+        };
+        list.shape(StripDraw::new(handle(3)), line);
+        // One that draws nothing is left out.
+        let point = StripPoint::new(Vec2::ZERO, 1.0, Color::WHITE, 0.0);
+        list.strip(StripDraw::new(handle(4)), &[point, point]);
         let all: Vec<(String, UiView)> = list
             .iter()
             .map(|(draw, view)| {
                 let what = match draw {
                     UiDraw::Sprite(sprite) => format!("sprite {}", sprite.texture.id().index()),
                     UiDraw::Text(_, text) => format!("text {text}"),
+                    UiDraw::Strip(draw, vertices) => {
+                        format!("strip {} {}", draw.texture.id().index(), vertices.len())
+                    }
                 };
                 (what, view)
             })
@@ -858,9 +1039,10 @@ mod tests {
                 ("text a".to_string(), pixel),
                 ("text b2".to_string(), free),
                 ("sprite 2".to_string(), free),
+                ("strip 3 4".to_string(), free),
             ]
         );
-        assert_eq!(list.len(), 4);
+        assert_eq!(list.len(), 5);
     }
 
     #[test]
@@ -968,8 +1150,8 @@ mod tests {
     /// handle's index, ready.
     fn build(list: &UiList, glyphs: &[GlyphQuad<(u32, Pipe)>]) -> UiPass<u32> {
         let mut pass = UiPass::new();
-        pass.build(list, glyphs, VIRTUAL, OUTPUT, |sprite| {
-            Some((sprite.texture.id().index(), false))
+        pass.build(list, glyphs, VIRTUAL, OUTPUT, |texture| {
+            Some((texture.id().index(), false))
         });
         pass
     }
@@ -1194,8 +1376,8 @@ mod tests {
             glyph(1, 5, 1.0, 1.0),
         ];
         let mut pass = UiPass::new();
-        pass.build(&list, &glyphs, VIRTUAL, OUTPUT, |sprite| {
-            match sprite.texture.id().index() {
+        pass.build(&list, &glyphs, VIRTUAL, OUTPUT, |texture| {
+            match texture.id().index() {
                 7 => None,
                 texture => Some((texture, false)),
             }
@@ -1214,8 +1396,8 @@ mod tests {
         sprite.texture = handle(2);
         list.sprite(sprite);
         let mut pass = UiPass::new();
-        pass.build(&list, &[], VIRTUAL, OUTPUT, |sprite| {
-            match sprite.texture.id().index() {
+        pass.build(&list, &[], VIRTUAL, OUTPUT, |texture| {
+            match texture.id().index() {
                 1 => None,
                 texture => Some((texture, true)),
             }
@@ -1223,6 +1405,134 @@ mod tests {
         assert_eq!((pass.sprites, pass.skipped), (1, 1));
         assert_eq!(pass.packed[6..10], [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(pass.batches[0].texture, (2, Pipe::Sprite(Alpha)));
+    }
+
+    /// A line of the texture `texture` from `(x, y)`, `length` along x and 1
+    /// wide.
+    fn line(list: &mut UiList, texture: u32, blend: SpriteBlend, x: f32, y: f32, length: f32) {
+        let mut draw = StripDraw::new(handle(texture));
+        draw.blend = blend;
+        let shape = StripShape::Line {
+            from: Vec2::new(x, y),
+            to: Vec2::new(x + length, y),
+            width: 1.0,
+            color: Color::WHITE,
+        };
+        list.shape(draw, shape);
+    }
+
+    /// The packed strips' positions, in draw order.
+    fn strip_points(pass: &UiPass<u32>) -> Vec<Vec2> {
+        pass.strip_packed
+            .chunks(STRIP_VERTEX_FLOATS)
+            .map(|f| Vec2::new(f[0], f[1]))
+            .collect()
+    }
+
+    #[test]
+    fn ui_strips_draw_in_the_order_pushed_in_runs_of_one_texture_and_mode() {
+        let mut list = UiList::new();
+        list.sprite(rect(1, 0.0, 0.0, 4.0, 4.0));
+        line(&mut list, 1, Alpha, 0.0, 1.0, 4.0);
+        line(&mut list, 1, Alpha, 0.0, 2.0, 4.0);
+        list.sprite(rect(1, 0.0, 0.0, 4.0, 4.0));
+        line(&mut list, 2, Additive, 0.0, 3.0, 4.0);
+        line(&mut list, 2, Multiply, 0.0, 3.0, 4.0);
+        let pass = build(&list, &[]);
+        // Each line is 4 vertices, and 2 that join it to the next.
+        assert_eq!(
+            batches(&pass),
+            [
+                (1, Pipe::Sprite(Alpha), 0, 0, 1),
+                (1, Pipe::Strip(Alpha), 0, 0, 12),
+                (1, Pipe::Sprite(Alpha), 0, 1, 1),
+                (2, Pipe::Strip(Additive), 0, 12, 6),
+                (2, Pipe::Strip(Multiply), 0, 18, 6),
+            ]
+        );
+        assert_eq!((pass.sprites, pass.strips, pass.skipped), (2, 4, 0));
+        assert_eq!(pass.strip_packed.len(), 24 * STRIP_VERTEX_FLOATS);
+    }
+
+    #[test]
+    fn a_ui_strip_moves_whole_onto_the_unit_grid_or_the_pixel_grid() {
+        // Pixel UI, 2 pixels a unit from (11, 9): the line's middle, at
+        // y 3, onto the middle of the unit from 3 to 4, so it covers the
+        // pixels from 15 to 17, and its start onto x 2.5.
+        let mut list = UiList::new();
+        line(&mut list, 1, Alpha, 2.25, 3.0, 4.0);
+        list.shape(
+            StripDraw::new(handle(1)),
+            StripShape::Rect {
+                rect: Rect::new(Vec2::splat(0.5), Vec2::new(2.5, 1.5)),
+                width: 0.5,
+                color: Color::WHITE,
+            },
+        );
+        let pass = build(&list, &[]);
+        let points = strip_points(&pass);
+        assert_eq!(
+            points[..6],
+            [
+                Vec2::new(16.0, 15.0),
+                Vec2::new(16.0, 15.0),
+                Vec2::new(16.0, 17.0),
+                Vec2::new(24.0, 15.0),
+                Vec2::new(24.0, 17.0),
+                Vec2::new(24.0, 17.0),
+            ]
+        );
+        // The outline's corner onto a whole unit, halves up: (1, 1).
+        assert_eq!(points[6], Vec2::new(13.0, 11.0));
+
+        // At 1.5 pixels a unit, onto the middle of an output pixel: its
+        // start, at (3.375, 4.5), moves to (3.5, 4.5).
+        let mut list = UiList::new();
+        list.set_view(UiView::new(UiScale::Free(1.5)));
+        line(&mut list, 1, Alpha, 2.25, 3.0, 4.0);
+        let pass = build(&list, &[]);
+        assert_eq!(
+            strip_points(&pass)[1..5],
+            [
+                Vec2::new(3.5, 3.75),
+                Vec2::new(3.5, 5.25),
+                Vec2::new(9.5, 3.75),
+                Vec2::new(9.5, 5.25),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_ui_strip_outside_its_clip_is_not_drawn_and_one_not_ready_is_skipped() {
+        let mut list = UiList::new();
+        list.set_view(UiView::default().clipped(Rect::new(Vec2::ZERO, Vec2::splat(10.0))));
+        line(&mut list, 1, Alpha, 1.0, 1.0, 4.0);
+        line(&mut list, 1, Alpha, 40.0, 1.0, 4.0);
+        line(&mut list, 1, Alpha, 8.0, 5.0, 12.0);
+        line(&mut list, 7, Alpha, 1.0, 1.0, 4.0);
+        let mut region = StripDraw::new(handle(2));
+        region.uv = Rect::new(Vec2::splat(0.5), Vec2::ONE);
+        let point = |x: f32| StripPoint::new(Vec2::new(x, 8.0), 1.0, Color::WHITE, 0.0);
+        list.strip(region, &[point(1.0), point(3.0)]);
+        let mut pass = UiPass::new();
+        pass.build(&list, &[], VIRTUAL, OUTPUT, |texture| {
+            match texture.id().index() {
+                7 => None,
+                2 => Some((2, true)),
+                texture => Some((texture, false)),
+            }
+        });
+        // The first and the third, cut at the clip, and the placeholder.
+        assert_eq!((pass.strips, pass.skipped), (3, 1));
+        assert_eq!(
+            batches(&pass),
+            [
+                (1, Pipe::Strip(Alpha), 0, 0, 12),
+                (2, Pipe::Strip(Alpha), 0, 12, 6)
+            ]
+        );
+        let placeholder = &pass.strip_packed[12 * STRIP_VERTEX_FLOATS..];
+        assert_eq!(placeholder[4..8], [0.0, 0.0, 1.0, 1.0]);
     }
 
     /// Packs `sprite` in `space`, unclipped.

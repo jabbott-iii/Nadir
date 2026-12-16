@@ -12741,3 +12741,87 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   normal play while far fewer than 20,000 particles are alive; a game
   needs emitters in prefabs or levels; or an atlas is refused because an
   untagged sprite's name is another sprite's clip.
+
+## ADR-0124 — Strips snap as a whole by their first point, in the world and the UI; fills snap to whole pixels; a strip stands at its first point
+
+- **Status:** Accepted for the snapping of strips, the user's choice on
+  2026-12-16; the rest is M15.4's own design, Proposed, for the user to
+  accept or change.
+- **Date:** 2026-12-16
+- **Context:**
+  - M15.4 builds the space fleet study's G10 (`docs/space-fleet-games.md`;
+    ADR-0104, the space fleet milestones): strips, a run of points, each
+    with a width, a color and a `u` coordinate along a texture, drawn as
+    two vertices a point, and shapes built on them. Its roadmap entry
+    asked first whether pixel-perfect mode snaps a strip's points to whole
+    virtual pixels.
+  - ADR-0018 (pixel-perfect mode snaps sprite corners and rounds the zoom)
+    moves an unturned sprite's corner to a whole virtual pixel, so its
+    edges lie between pixels, the same on every GPU, and a moving sprite
+    does not shimmer. A strip has no corner. A line 1 pixel wide whose
+    edges lie on the centers of pixels, as one centered on a whole
+    coordinate does, is drawn differently by each GPU, since OpenGL leaves
+    the pixels on an edge to the implementation. A diagonal line or a
+    circle that moves by fractions of a pixel changes its pattern of
+    pixels each frame unless it moves in whole pixels.
+  - The user was asked on 2026-12-16 between snapping each strip as a
+    whole by its first point, snapping each point, and not snapping; and
+    whether the rule holds in the UI too. Snapping each point would keep a
+    line's edges on the grid wherever its corners are, but a circle moving
+    by fractions of a pixel would change shape from frame to frame.
+- **Decision** (the user chose the first option of each question on
+  2026-12-16):
+  - **A strip moves as a whole.** In pixel-perfect mode, every vertex of a
+    strip moves by the one offset that puts its first point on the center
+    of a virtual pixel. Its shape never changes as it moves, and a line
+    of an odd whole width through whole coordinates covers whole pixels.
+  - **In the world and the UI.** The UI's strips move the same way: to
+    the center of a UI unit at a pixel scale, and of an output pixel at a
+    free scale.
+  - Proposed, M15.4's own:
+    - **Fills snap to whole pixels.** The shapes that fill an area, not
+      a line along a path, move their first point to the nearest whole
+      pixel (halves up), as a sprite's corner moves: the outline of a
+      rectangle, drawn inside its edges, a convex polygon, a ring and a
+      sector. Their edges then lie between pixels when their corners are
+      whole numbers.
+    - **A strip stands at its first point.** It is the point that snaps,
+      and a y-sorted strip sorts by its y, as a sprite sorts by its feet.
+      Each shape names its first point: a line's start, a circle's point
+      at angle 0, an arc's start, a rectangle's top-left corner, a
+      polygon's first point, and the center of a ring or a sector.
+    - **Joins and ends.** Joins are mitered up to a limit of 4, the ratio
+      of the miter's length to the width (SVG's default): a sharper turn
+      is beveled, with two pairs of vertices at its point. Ends are cut
+      square at their point.
+- **Consequences:**
+  - Good: a range circle round a moving ship jumps a whole pixel at a
+    time and keeps its shape; 1-pixel lines through whole coordinates and
+    outlines of rectangles with whole corners draw the same on every GPU,
+    so their goldens can be compared with Metal's at M10.4.
+  - Good: one offset a strip costs a few operations, on the CPU, where the
+    unit tests check it, as ADR-0018 chose for sprites.
+  - Bad: a line of an even width through whole coordinates has its edges
+    on pixel centers, which the GPU decides. A strip's points other than
+    its first keep their fractions, so a long trail whose newest point
+    moves shifts its older points by up to half a pixel.
+  - Bad: a y-sorted arc sorts by its start, which may not be where it
+    looks to stand; such a strip takes a `Fixed` depth.
+  - Follow-up: M15.5 draws trails and the facade's debug drawing with
+    strips; the native-resolution mode (M18.6) leaves strips unsnapped, as
+    it leaves sprites.
+- **Alternatives considered:**
+  - Snapping each point to the center of its pixel: axis-aligned lines
+    and rectangles would be clean wherever their corners are, but curves
+    moving by fractions of a pixel would change shape.
+  - Not snapping: the least code, but edges on pixel centers would be the
+    GPU's choice, and moving lines would shimmer, which pixel-perfect mode
+    exists to prevent.
+  - One rule for every shape: centers would put the edges of filled shapes
+    with whole corners on pixel centers; whole pixels would do the same to
+    lines 1 pixel wide.
+  - A `y` of its own for each strip to sort by: one more field for every
+    strip, where the first point serves trails, lines and circles.
+- **Revisit when:** a game needs strips whose points stay on the pixel grid
+  each on its own; lines of even widths show uneven edges on a GPU the
+  game ships on; or the native-resolution mode (M18.6) is built.

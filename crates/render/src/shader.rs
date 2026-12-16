@@ -55,11 +55,20 @@ pub enum Program {
     /// Instanced glyphs of texts: the sprite's quads, with the texture's
     /// alpha as a mask in the tint's color.
     Text,
+    /// Strips: lines and shapes, as triangle strips of their own vertices,
+    /// textured along their length.
+    Strip,
 }
 
 impl Program {
     /// Every program.
-    pub const ALL: &'static [Self] = &[Self::Sprite, Self::TileChunk, Self::Blit, Self::Text];
+    pub const ALL: &'static [Self] = &[
+        Self::Sprite,
+        Self::TileChunk,
+        Self::Blit,
+        Self::Text,
+        Self::Strip,
+    ];
 
     /// Its name: its folder under [`SHADER_DIR`], and its pipeline's label.
     pub fn name(self) -> &'static str {
@@ -74,6 +83,7 @@ impl Program {
             Self::TileChunk => "tile_chunk/tile_chunk.vert.glsl",
             Self::Blit => "blit/blit.vert.glsl",
             Self::Text => "text/text.vert.glsl",
+            Self::Strip => "strip/strip.vert.glsl",
         }
     }
 
@@ -85,6 +95,7 @@ impl Program {
             Self::TileChunk => "tile_chunk/tile_chunk.frag.glsl",
             Self::Blit => "blit/blit.frag.glsl",
             Self::Text => "text/text.frag.glsl",
+            Self::Strip => "strip/strip.frag.glsl",
         }
     }
 
@@ -94,6 +105,7 @@ impl Program {
             Self::TileChunk => &TILE_CHUNK,
             Self::Blit => &BLIT,
             Self::Text => &TEXT,
+            Self::Strip => &STRIP,
         }
     }
 }
@@ -117,13 +129,13 @@ pub(crate) struct Interface {
     /// buffer slot 0. A program with none has only the per-vertex ones.
     pub(crate) instance: &'static [Attribute],
     /// The per-vertex attributes: the unit quad, in the slot after the
-    /// instances'.
+    /// instances', or a strip's vertices, in slot 0.
     pub(crate) vertex_attributes: &'static [Attribute],
     pub(crate) uniform_blocks: &'static [UniformBlockDesc<'static>],
     pub(crate) textures: &'static [&'static str],
-    /// The blend mode of its pipeline. The sprite and text programs have a
-    /// pipeline in each [`SpriteBlend`](crate::SpriteBlend) instead, the
-    /// renderer's, and theirs says `Alpha`, the default mode.
+    /// The blend mode of its pipeline. The sprite, text and strip programs
+    /// have a pipeline in each [`SpriteBlend`](crate::SpriteBlend) instead,
+    /// the renderer's, and theirs says `Alpha`, the default mode.
     pub(crate) blend: BlendMode,
 }
 
@@ -384,6 +396,25 @@ pub(crate) const TEXT: Interface = Interface {
     vertex_attributes: SPRITE.vertex_attributes,
     uniform_blocks: SPRITE.uniform_blocks,
     textures: &["text_texture"],
+    blend: BlendMode::Alpha,
+};
+
+/// Strips: triangle strips of their own vertices, each with its region of
+/// the texture, stretched or repeated along it, and its tint.
+pub(crate) const STRIP: Interface = Interface {
+    name: "strip",
+    vertex: include_str!("../shaders/strip/strip.vert.glsl"),
+    fragment: include_str!("../shaders/strip/strip.frag.glsl"),
+    instance: &[],
+    vertex_attributes: &[
+        attribute("position", 0, VertexFormat::Float32x2),
+        attribute("along", 1, VertexFormat::Float32x2),
+        attribute("uv_rect", 2, VertexFormat::Float32x4),
+        attribute("color", 3, VertexFormat::Float32x4),
+        attribute("repeat", 4, VertexFormat::Float32),
+    ],
+    uniform_blocks: SPRITE.uniform_blocks,
+    textures: &["strip_texture"],
     blend: BlendMode::Alpha,
 };
 
@@ -1605,5 +1636,16 @@ void main() { in_body(); { gl_Position = vec4(0.0); } }
         // The float each attribute starts at, as `TileLayer::pack_chunk`
         // packs them.
         assert_eq!(offsets, [0, 2]);
+    }
+
+    #[test]
+    fn the_strip_vertex_is_its_floats() {
+        let (attributes, stride) = packed::<5>(STRIP.vertex_attributes);
+        assert_eq!(stride, crate::strip::STRIP_VERTEX_FLOATS as u32 * 4);
+        let offsets: Vec<u32> = attributes.iter().map(|a| a.offset / 4).collect();
+        // The float each attribute starts at, as `strip::pack` packs them.
+        assert_eq!(offsets, [0, 2, 4, 8, 12]);
+        assert!(STRIP.instance.is_empty(), "its vertices are in slot 0");
+        assert_eq!(STRIP.uniform_blocks, SPRITE.uniform_blocks);
     }
 }

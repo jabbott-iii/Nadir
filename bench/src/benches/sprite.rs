@@ -131,6 +131,8 @@ mod tests {
                 ui_texts: 0,
                 ui_batches: 0,
                 particles: 0,
+                strips: 0,
+                ui_strips: 0,
             }
         );
     }

@@ -36,8 +36,8 @@ use nadir_core::{Color, IVec2, Pcg32, Rect, UVec2, Vec2};
 use nadir_gfx::Device;
 use nadir_render::{
     Align, Camera2D, EmitterPlace, Flip, FrameStats, GlyphMode, ParticleClip, ParticleFrame,
-    ParticlePool, RenderFrame, SortMode, SpriteBlend, SpriteDraw, TextDraw, Tile, TileLayer,
-    TileLayerDraw, TileSet, UiScale, UiView, Upscale,
+    ParticlePool, RenderFrame, SortMode, SpriteBlend, SpriteDraw, StripDraw, StripFill, StripPoint,
+    StripShape, TextDraw, Tile, TileLayer, TileLayerDraw, TileSet, UiScale, UiView, Upscale,
 };
 
 use crate::common::{Art, EXPECT_RENDERER, Stage, blended, near};
@@ -1143,6 +1143,350 @@ scene! {
         checks.pixel(&shot, (37, 7), LEAVES);
         checks.pixel(&shot, (42, 9), LEAVES);
         checks.pixel(&shot, (40, 12), LEAVES);
+        shot
+    }
+}
+
+/// A frame over a ground of `back`, `size` from (0, 0), at its fixed depth
+/// 0: the strips, y-sorted, go over it.
+fn strip_frame(stage: &mut Stage, back: [u8; 4], size: UVec2) -> RenderFrame {
+    let ground = stage.image("ground.qoi", 1, 1, &[back]);
+    let mut frame = RenderFrame::new();
+    frame.camera = Camera2D {
+        position: size.as_vec2() * 0.5,
+        ..Camera2D::default()
+    };
+    let mut sprite = SpriteDraw::new(ground, Vec2::ZERO, size.as_vec2());
+    sprite.pivot = Vec2::ZERO;
+    sprite.sort = SortMode::Fixed(0);
+    frame.sprites.push(sprite);
+    frame
+}
+
+/// A point of a strip, white.
+fn strip_point(x: f32, y: f32, width: f32, u: f32) -> StripPoint {
+    StripPoint::new(Vec2::new(x, y), width, Color::WHITE, u)
+}
+
+scene! {
+    /// Strips' joins, each strip of a texture of one color, its points
+    /// moved together so that the first is on a pixel's center: a yellow
+    /// right angle 5 wide, mitered; a cyan zigzag 3 wide, mitered at each
+    /// 90° turn; a red V 5 wide, too sharp for the miter limit, beveled; a
+    /// white line narrowing from 7 to 1; and, top right, an orange and
+    /// azure texture repeated each 4 pixels along a strip 5 wide.
+    fn strip_joins(stage: UVec2::new(96, 64), checks) {
+        let size = UVec2::new(96, 64);
+        let yellow = stage.image("yellow.qoi", 1, 1, &[YELLOW]);
+        let cyan = stage.image("cyan.qoi", 1, 1, &[CYAN]);
+        let red = stage.image("red.qoi", 1, 1, &[RED]);
+        let white = stage.image("white.qoi", 1, 1, &[INK]);
+        let stripes = stage.image("stripes.qoi", 2, 1, &[ORANGE, AZURE]);
+        let mut frame = strip_frame(stage, DUSK, size);
+        stage.finish();
+
+        let line = |points: &[(f32, f32)], width: f32| -> Vec<StripPoint> {
+            points.iter().map(|&(x, y)| strip_point(x, y, width, 0.0)).collect()
+        };
+        frame.strips.push(StripDraw::new(yellow), &line(&[(6.0, 10.0), (30.0, 10.0), (30.0, 34.0)], 5.0));
+        frame.strips.push(
+            StripDraw::new(cyan),
+            &line(&[(40.0, 34.0), (52.0, 22.0), (64.0, 34.0), (76.0, 22.0)], 3.0),
+        );
+        frame.strips.push(StripDraw::new(red), &line(&[(6.0, 44.0), (40.0, 50.0), (6.0, 56.0)], 5.0));
+        frame.strips.push(
+            StripDraw::new(white),
+            &[strip_point(50.0, 44.0, 7.0, 0.0), strip_point(90.0, 44.0, 1.0, 1.0)],
+        );
+        // `u` an eighth at the start, so each pixel's center is in a
+        // texel's middle: 4 pixels a unit of `u`, 2 a texel.
+        let mut repeat = StripDraw::new(stripes);
+        repeat.fill = StripFill::Repeat;
+        frame.strips.push(
+            repeat,
+            &[
+                strip_point(60.0, 8.0, 5.0, 0.125),
+                strip_point(92.0, 8.0, 5.0, 8.125),
+            ],
+        );
+
+        let (shot, stats) = shoot_counting(stage, &frame, size);
+        checks.that(
+            (stats.strips, stats.batches, stats.skipped) == (5, 6, 0),
+            &format!("the ground and five strips, a draw each: {stats:?}"),
+        );
+        // The right angle: rows 8 to 12 and columns 28 to 32, and the
+        // corner filled to its tip, which a bevel would cut.
+        checks.pixel(&shot, (20, 8), YELLOW);
+        checks.pixel(&shot, (20, 12), YELLOW);
+        checks.pixel(&shot, (20, 7), DUSK);
+        checks.pixel(&shot, (20, 13), DUSK);
+        checks.pixel(&shot, (28, 20), YELLOW);
+        checks.pixel(&shot, (32, 20), YELLOW);
+        checks.pixel(&shot, (33, 20), DUSK);
+        checks.pixel(&shot, (32, 8), YELLOW);
+        checks.pixel(&shot, (27, 14), DUSK);
+        // The zigzag: on its middle, beside it, and in its first miter's
+        // tip, which a bevel would cut.
+        checks.pixel(&shot, (46, 28), CYAN);
+        checks.pixel(&shot, (43, 28), DUSK);
+        checks.pixel(&shot, (52, 20), CYAN);
+        // The V: beveled at x 40.9, where a miter would reach 54.9.
+        checks.pixel(&shot, (39, 50), RED);
+        checks.pixel(&shot, (41, 50), DUSK);
+        checks.pixel(&shot, (20, 47), RED);
+        checks.pixel(&shot, (20, 50), DUSK);
+        // The narrowing line: 7 rows at its start, 1 near its end.
+        checks.pixel(&shot, (51, 41), INK);
+        checks.pixel(&shot, (51, 47), INK);
+        checks.pixel(&shot, (51, 40), DUSK);
+        checks.pixel(&shot, (88, 44), INK);
+        checks.pixel(&shot, (88, 43), DUSK);
+        checks.pixel(&shot, (88, 45), DUSK);
+        // The stripes: 2 pixels a texel along it.
+        checks.pixel(&shot, (64, 8), ORANGE);
+        checks.pixel(&shot, (65, 8), ORANGE);
+        checks.pixel(&shot, (66, 8), AZURE);
+        checks.pixel(&shot, (67, 8), AZURE);
+        checks.pixel(&shot, (68, 8), ORANGE);
+        shot
+    }
+}
+
+scene! {
+    /// Lines 1 pixel wide at zoom 1, white over gray, the camera a
+    /// fraction off the pixel grid: across, down, at 45°, at a slope of
+    /// 1 in 3, and one whose points are off the grid by fractions, each a
+    /// row or column of whole pixels; a rectangle's outline inside its
+    /// edges; a line that turns a right angle; and a line 3 wide.
+    fn strip_thin_lines(stage: UVec2::new(64, 48), checks) {
+        let size = UVec2::new(64, 48);
+        let white = stage.image("white.qoi", 1, 1, &[INK]);
+        let mut frame = strip_frame(stage, DARK, size);
+        stage.finish();
+        frame.camera.position += Vec2::new(0.3, 0.4);
+
+        let draw = StripDraw::new(white);
+        let line = |from: (f32, f32), to: (f32, f32), width: f32| StripShape::Line {
+            from: Vec2::new(from.0, from.1),
+            to: Vec2::new(to.0, to.1),
+            width,
+            color: Color::WHITE,
+        };
+        frame.strips.shape(draw, line((4.0, 4.0), (28.0, 4.0), 1.0));
+        frame.strips.shape(draw, line((4.0, 8.0), (4.0, 28.0), 1.0));
+        frame.strips.shape(draw, line((10.3, 9.0), (28.3, 9.0), 1.0));
+        frame.strips.shape(draw, line((34.0, 4.0), (50.0, 20.0), 1.0));
+        frame.strips.shape(draw, line((34.0, 28.0), (61.0, 37.0), 1.0));
+        frame.strips.shape(
+            draw,
+            StripShape::Rect {
+                rect: Rect::new(Vec2::new(8.0, 32.0), Vec2::new(28.0, 44.0)),
+                width: 1.0,
+                color: Color::WHITE,
+            },
+        );
+        let corner = [Vec2::new(34.0, 40.0), Vec2::new(46.0, 40.0), Vec2::new(46.0, 45.0)];
+        frame.strips.shape(
+            draw,
+            StripShape::Polyline {
+                points: &corner,
+                width: 1.0,
+                color: Color::WHITE,
+            },
+        );
+        frame.strips.shape(draw, line((52.0, 42.0), (62.0, 42.0), 3.0));
+
+        let (shot, stats) = shoot_counting(stage, &frame, size);
+        checks.that(
+            (stats.strips, stats.batches) == (8, 2),
+            &format!("the ground, then the eight strips in one draw: {stats:?}"),
+        );
+        // Across and down.
+        checks.pixel(&shot, (10, 4), INK);
+        checks.pixel(&shot, (10, 3), DARK);
+        checks.pixel(&shot, (10, 5), DARK);
+        checks.pixel(&shot, (4, 15), INK);
+        checks.pixel(&shot, (3, 15), DARK);
+        checks.pixel(&shot, (5, 15), DARK);
+        // Off the grid, from y 9: moved onto row 9 whole.
+        checks.pixel(&shot, (15, 9), INK);
+        checks.pixel(&shot, (15, 8), DARK);
+        checks.pixel(&shot, (15, 10), DARK);
+        // At 45°, one pixel a row.
+        checks.pixel(&shot, (40, 10), INK);
+        checks.pixel(&shot, (39, 10), DARK);
+        checks.pixel(&shot, (41, 10), DARK);
+        // At 1 in 3, one pixel a column.
+        checks.pixel(&shot, (37, 29), INK);
+        checks.pixel(&shot, (37, 28), DARK);
+        checks.pixel(&shot, (37, 30), DARK);
+        checks.pixel(&shot, (35, 28), INK);
+        checks.pixel(&shot, (35, 29), DARK);
+        // The outline, its corners and edges inside the rectangle.
+        checks.pixel(&shot, (8, 32), INK);
+        checks.pixel(&shot, (27, 43), INK);
+        checks.pixel(&shot, (15, 32), INK);
+        checks.pixel(&shot, (8, 38), INK);
+        checks.pixel(&shot, (9, 33), DARK);
+        checks.pixel(&shot, (15, 33), DARK);
+        checks.pixel(&shot, (7, 31), DARK);
+        checks.pixel(&shot, (28, 38), DARK);
+        // The right angle, its corner filled and nothing inside it.
+        checks.pixel(&shot, (40, 40), INK);
+        checks.pixel(&shot, (46, 40), INK);
+        checks.pixel(&shot, (46, 43), INK);
+        checks.pixel(&shot, (47, 40), DARK);
+        checks.pixel(&shot, (45, 41), DARK);
+        // 3 wide: rows 41 to 43.
+        checks.pixel(&shot, (56, 41), INK);
+        checks.pixel(&shot, (56, 43), INK);
+        checks.pixel(&shot, (56, 40), DARK);
+        checks.pixel(&shot, (56, 44), DARK);
+        shot
+    }
+}
+
+scene! {
+    /// Curves and fills: a white circle 1 wide and a cyan one 3 wide,
+    /// their first points, at angle 0, on a pixel's center; a quarter arc
+    /// 5 wide, clockwise from angle 0, with red, yellow, green and azure
+    /// stretched along it; a green ring; an azure sector over the upper
+    /// half of its circle; a red hexagon; a yellow rectangle's outline 3
+    /// wide; and in the UI, at the top right, a white disc.
+    fn strip_arcs(stage: UVec2::new(96, 64), checks) {
+        let size = UVec2::new(96, 64);
+        let white = stage.image("white.qoi", 1, 1, &[INK]);
+        let cyan = stage.image("cyan.qoi", 1, 1, &[CYAN]);
+        let red = stage.image("red.qoi", 1, 1, &[RED]);
+        let yellow = stage.image("yellow.qoi", 1, 1, &[YELLOW]);
+        let green = stage.image("green.qoi", 1, 1, &[LEAVES]);
+        let azure = stage.image("azure.qoi", 1, 1, &[AZURE]);
+        let bands = stage.image("bands.qoi", 4, 1, &[RED, YELLOW, LEAVES, AZURE]);
+        let mut frame = strip_frame(stage, DUSK, size);
+        stage.finish();
+        let c = Color::WHITE;
+
+        let circle = |center: (f32, f32), radius, width| StripShape::Circle {
+            center: Vec2::new(center.0, center.1),
+            radius,
+            width,
+            color: c,
+        };
+        frame.strips.shape(StripDraw::new(white), circle((14.0, 14.0), 10.0, 1.0));
+        frame.strips.shape(StripDraw::new(cyan), circle((40.0, 14.0), 8.0, 3.0));
+        frame.strips.shape(
+            StripDraw::new(bands),
+            StripShape::Arc {
+                center: Vec2::new(70.0, 26.0),
+                radius: 16.0,
+                start: 0.0,
+                end: std::f32::consts::FRAC_PI_2,
+                width: 5.0,
+                color: c,
+            },
+        );
+        frame.strips.shape(
+            StripDraw::new(green),
+            StripShape::Ring {
+                center: Vec2::new(14.0, 46.0),
+                inner: 5.0,
+                outer: 9.0,
+                color: c,
+            },
+        );
+        frame.strips.shape(
+            StripDraw::new(azure),
+            StripShape::Sector {
+                center: Vec2::new(40.0, 46.0),
+                radius: 12.0,
+                start: std::f32::consts::PI,
+                end: std::f32::consts::TAU,
+                color: c,
+            },
+        );
+        let hexagon = [
+            Vec2::new(60.0, 50.0),
+            Vec2::new(68.0, 50.0),
+            Vec2::new(72.0, 55.0),
+            Vec2::new(68.0, 60.0),
+            Vec2::new(60.0, 60.0),
+            Vec2::new(56.0, 55.0),
+        ];
+        frame.strips.shape(
+            StripDraw::new(red),
+            StripShape::Convex {
+                points: &hexagon,
+                color: c,
+            },
+        );
+        frame.strips.shape(
+            StripDraw::new(yellow),
+            StripShape::Rect {
+                rect: Rect::new(Vec2::new(78.0, 46.0), Vec2::new(94.0, 62.0)),
+                width: 3.0,
+                color: c,
+            },
+        );
+        frame.ui.shape(
+            StripDraw::new(white),
+            StripShape::Ring {
+                center: Vec2::new(88.0, 8.0),
+                inner: 0.0,
+                outer: 5.0,
+                color: c,
+            },
+        );
+
+        let (shot, stats) = shoot_counting(stage, &frame, size);
+        checks.that(
+            (stats.strips, stats.batches, stats.ui_strips, stats.ui_batches) == (7, 8, 1, 1),
+            &format!("the ground and seven strips, a draw each, and the UI's: {stats:?}"),
+        );
+        // The thin circle, about (14.5, 14.5): 9.5 to 10.5 from it.
+        checks.pixel(&shot, (14, 4), INK);
+        checks.pixel(&shot, (24, 14), INK);
+        checks.pixel(&shot, (14, 24), INK);
+        checks.pixel(&shot, (21, 7), INK);
+        checks.pixel(&shot, (14, 6), DUSK);
+        checks.pixel(&shot, (14, 14), DUSK);
+        // The thick one, about (40.5, 14.5): 6.5 to 9.5.
+        checks.pixel(&shot, (40, 6), CYAN);
+        checks.pixel(&shot, (48, 14), CYAN);
+        checks.pixel(&shot, (40, 9), DUSK);
+        checks.pixel(&shot, (40, 14), DUSK);
+        // The arc about (70.5, 26.5), red at its start and azure at its end,
+        // cut square across x 70.5.
+        checks.pixel(&shot, (86, 29), RED);
+        checks.pixel(&shot, (73, 42), AZURE);
+        checks.pixel(&shot, (71, 42), AZURE);
+        checks.pixel(&shot, (69, 42), DUSK);
+        checks.pixel(&shot, (80, 30), DUSK);
+        // The ring, about (14, 46): its hole, its band, and outside it.
+        checks.pixel(&shot, (14, 46), DUSK);
+        checks.pixel(&shot, (14, 38), LEAVES);
+        checks.pixel(&shot, (22, 46), LEAVES);
+        checks.pixel(&shot, (24, 46), DUSK);
+        // The sector above (40, 46), and nothing below.
+        checks.pixel(&shot, (40, 40), AZURE);
+        checks.pixel(&shot, (30, 44), AZURE);
+        checks.pixel(&shot, (40, 50), DUSK);
+        checks.pixel(&shot, (40, 33), DUSK);
+        // The hexagon, its corner cut.
+        checks.pixel(&shot, (64, 55), RED);
+        checks.pixel(&shot, (70, 55), RED);
+        checks.pixel(&shot, (57, 51), DUSK);
+        // The outline, 3 wide inside its edges.
+        checks.pixel(&shot, (78, 46), YELLOW);
+        checks.pixel(&shot, (80, 48), YELLOW);
+        checks.pixel(&shot, (86, 47), YELLOW);
+        checks.pixel(&shot, (93, 61), YELLOW);
+        checks.pixel(&shot, (81, 49), DUSK);
+        checks.pixel(&shot, (86, 50), DUSK);
+        // The UI's disc.
+        checks.pixel(&shot, (88, 8), INK);
+        checks.pixel(&shot, (88, 4), INK);
+        checks.pixel(&shot, (88, 2), DUSK);
         shot
     }
 }

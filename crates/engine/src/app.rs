@@ -4472,7 +4472,8 @@ mod tests {
     /// A steady frame of 10,000 sprites allocates nothing (roadmap M3.5),
     /// now drawn from entities, over a level's tile layer, which the
     /// engine's `nadir::extract_level` draws (M5.6), with the hot reload
-    /// watching its files and nothing changing (M5.8).
+    /// watching its files and nothing changing (M5.8), and with strips
+    /// that move in the world and one in the UI (M15.4).
     #[cfg(feature = "dev")]
     mod steady_frames {
         use std::env;
@@ -4481,12 +4482,14 @@ mod tests {
         use std::path::PathBuf;
         use std::process;
 
+        use nadir_assets::Handle;
         use nadir_codec::qoi::{self, Channels, ColorSpace, Header};
         use nadir_codec::{Limits, json, kbj};
         use nadir_core::{Color, Rect, Vec2};
         use nadir_platform::{
             AllocCounts, HeadlessGl, PlatformError, create_headless_gl, thread_alloc_counts,
         };
+        use nadir_render::{SortMode, StripDraw, StripPoint, StripShape, Texture};
 
         use super::*;
         use crate::{Clip, ClipFrame, FrameAllocs, Playback};
@@ -4513,6 +4516,9 @@ mod tests {
 
         /// The frames drawn so far, by which the camera moves.
         struct Ground(usize);
+
+        /// The texture of the strips.
+        struct Traced(Handle<Texture>);
 
         /// What each frame saw: the last frame's allocations and drawing,
         /// and the ticks so far. Room for every frame is made up front, and
@@ -4631,6 +4637,58 @@ mod tests {
             ground.0 += 1;
         }
 
+        /// Draws three strips over the walkers, which move a fraction of a
+        /// pixel each frame, so they snap anew, and a ring in the UI.
+        fn trace(world: &World, _: &Frame) {
+            let texture = world.resource::<Traced>().0;
+            let shift = (world.resource::<Ground>().0 % 8) as f32 * 0.375;
+            let mut out = world.resource_mut::<RenderFrame>();
+            let mut draw = StripDraw::new(texture);
+            draw.layer = 2;
+            draw.sort = SortMode::Fixed(0);
+            let point = |x: f32, y: f32, width: f32| {
+                StripPoint::new(Vec2::new(x + shift, y), width, Color::WHITE, x / 100.0)
+            };
+            out.strips.push(
+                draw,
+                &[
+                    point(20.0, 20.0, 3.0),
+                    point(60.0, 30.0, 2.0),
+                    point(100.0, 20.0, 0.0),
+                ],
+            );
+            let white = Color::WHITE;
+            let center = VIEW * 0.5 + Vec2::new(shift, 0.0);
+            out.strips.shape(
+                draw,
+                StripShape::Circle {
+                    center,
+                    radius: 60.0,
+                    width: 2.0,
+                    color: white,
+                },
+            );
+            let (start, end) = (0.5, 2.5);
+            out.strips.shape(
+                draw,
+                StripShape::Arc {
+                    center,
+                    radius: 90.0,
+                    start,
+                    end,
+                    width: 4.0,
+                    color: white,
+                },
+            );
+            let ring = StripShape::Ring {
+                center: Vec2::new(20.0, 20.0),
+                inner: 6.0,
+                outer: 10.0,
+                color: white,
+            };
+            out.ui.shape(StripDraw::new(texture), ring);
+        }
+
         /// Writes `json` as KBJ at `path`.
         pub(super) fn write_kbj(path: &std::path::Path, json: &str) {
             let value = json::parse(json, Limits::default()).expect("the test's JSON");
@@ -4702,8 +4760,10 @@ mod tests {
             .insert_resource(Rc::clone(seen))
             .add_fixed_system(FixedStage::Gameplay, "walk", walk)
             .add_frame_system(FrameStage::Camera, "move_camera", move_camera)
+            .add_frame_system(FrameStage::Ui, "trace", trace)
             .add_frame_system(FrameStage::Ui, "probe", probe);
             let walker = app.world().resource_mut::<AssetServer>().load("walker.qoi");
+            app = app.insert_resource(Traced(walker));
             // Cell (32, 32), the corner of four chunks, at the view's center.
             write_ground(&app.config.assets, VIEW * 0.5 - Vec2::splat(512.0));
             app.load_level("ground").expect("the ground's level");
@@ -4834,10 +4894,11 @@ mod tests {
                     seen[full].0.allocations > 0,
                     "the first full draw grows its lists"
                 );
+                // The sprites, then the strips, in one draw each.
                 let all = FrameStats {
                     sprites: CROWD as u32,
                     skipped: 0,
-                    batches: 1,
+                    batches: 2,
                     tiles: 4 * 32 * 32,
                     chunks: 4,
                     texts: 0,
@@ -4847,8 +4908,10 @@ mod tests {
                     ui_sprites: 0,
                     ui_glyphs: 0,
                     ui_texts: 0,
-                    ui_batches: 0,
+                    ui_batches: 1,
                     particles: 0,
+                    strips: 3,
+                    ui_strips: 1,
                 };
                 assert_eq!(seen[WARM_UP].1, all, "drawn before the counting starts");
                 assert_eq!(seen[WARM_UP + COUNTED - 1].1, all);

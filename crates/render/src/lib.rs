@@ -13,8 +13,9 @@
 // limitations under the License.
 
 //! The 2D renderer of the Nadir engine: y-sorted, batched sprites, tile
-//! layers drawn in chunks, bitmap text, a pixel-perfect camera, a UI drawn
-//! at the window's resolution, and the texture, atlas and font assets.
+//! layers drawn in chunks, bitmap text, particles, strips and vector
+//! shapes, a pixel-perfect camera, a UI drawn at the window's resolution,
+//! and the texture, atlas and font assets.
 //!
 //! It draws with [`nadir_gfx`] and finds its textures in a
 //! [`nadir_assets::AssetServer`]. It knows nothing of entities: each frame
@@ -58,8 +59,9 @@
 //! **What a frame draws.** A [`RenderFrame`] holds the [`Camera2D`], the
 //! clear color, the [`SpriteDraw`]s (each with a [`SortMode`], a [`Flip`]
 //! and a [`SpriteBlend`]), the [`TileLayerDraw`]s, the texts in a
-//! [`TextList`], the particles in a [`ParticleList`], the UI in a
-//! [`UiList`], and the time that animated tiles show.
+//! [`TextList`], the particles in a [`ParticleList`], the strips in a
+//! [`StripList`], the UI in a [`UiList`], and the time that animated tiles
+//! show.
 //!
 //! **Culling.** [`SpriteDraw::bounds`] is the box round a sprite's quad as
 //! drawn, and [`Camera2D::cull_rect`] the camera's view grown by half a
@@ -83,11 +85,25 @@
 //! culling a pool the camera's view misses. The engine's facade runs the
 //! pools of its emitters and bursts.
 //!
-//! **The UI.** A [`UiList`] holds sprites and texts in UI units, drawn on
-//! the output after the world, in the order they are pushed, each in the
-//! [`UiView`] set before it: a [`UiScale`], pixel UI or a free scale, and a
-//! clip. [`UiList::iter`] gives them back as [`UiDraw`]s, each with its
-//! view.
+//! **Strips.** A [`StripList`] holds strips: runs of [`StripPoint`]s,
+//! each with a width, a color and a `u` along a texture, drawn as bands
+//! mitered where they turn (beveled past [`STRIP_MITER_LIMIT`]), and the
+//! [`StripShape`]s built on them: lines, polylines, circles, arcs,
+//! rectangle outlines, convex polygons, rings and sectors. A
+//! [`StripDraw`] gives a strip's texture region, stretched or repeated
+//! ([`StripFill`]), its layer, its [`SortMode`] and its [`SpriteBlend`].
+//! Each strip moves as a whole onto the pixel grid by its first point, so
+//! that a line 1 pixel wide through whole coordinates covers whole pixels.
+//! [`StripList::iter`] gives each strip's [`StripVertex`]es. The renderer
+//! draws [`RenderFrame::strips`] at their sort keys, after the tile
+//! layers, sprites, texts and particles of theirs, a run of one texture
+//! and blend mode in one draw, counting them in [`FrameStats::strips`].
+//!
+//! **The UI.** A [`UiList`] holds sprites, texts and strips in UI units,
+//! drawn on the output after the world, in the order they are pushed, each
+//! in the [`UiView`] set before it: a [`UiScale`], pixel UI or a free
+//! scale, and a clip. [`UiList::iter`] gives them back as [`UiDraw`]s,
+//! each with its view.
 //!
 //! **Text.** A [`TextDraw`] draws a text in a [`Font`]: laid out with a
 //! [`TextLayout`] (a width to wrap at, an [`Align`]ment, and the color
@@ -118,7 +134,8 @@
 //! on the CPU for sprites, [`TileLayer::pack_chunk`], for tiles, and
 //! [`ParticlePool::pack`], for particles. Their instances are
 //! [`SPRITE_INSTANCE_FLOATS`], [`TILE_INSTANCE_FLOATS`] and
-//! [`SPRITE_INSTANCE_FLOATS`] floats each.
+//! [`SPRITE_INSTANCE_FLOATS`] floats each. A [`StripList`] makes its
+//! strips' vertices as they are pushed.
 //!
 //! # Example: drawing a frame
 //!
@@ -433,10 +450,11 @@
 //! # Allocation and threading
 //!
 //! The renderer's lists and buffers are reused from frame to frame, the
-//! frame's texts' one buffer of characters too, and its [`UiList`]'s. Its
-//! instance buffer, of the world's sprites and glyphs and then the UI's,
-//! grows by doubling and never shrinks; a steady frame allocates nothing
-//! on the heap. The renderer runs on the device's
+//! frame's texts' one buffer of characters too, and its [`UiList`]'s and
+//! [`StripList`]'s. Its instance buffer, of the world's sprites and glyphs
+//! and then the UI's, and its buffer of strips' vertices, the world's and
+//! then the UI's, grow by doubling and never shrink; a steady frame
+//! allocates nothing on the heap. The renderer runs on the device's
 //! thread, as the [`nadir_gfx::Device`] stays there.
 //!
 //! # Platforms
@@ -475,6 +493,7 @@ mod plan;
 mod renderer;
 mod shader;
 mod sort;
+mod strip;
 mod text;
 mod texture;
 mod tiles;
@@ -501,6 +520,9 @@ pub use particles::{
 };
 pub use renderer::{FrameStats, Output, RenderConfig, Renderer};
 pub use shader::{Program, SHADER_DIR};
+pub use strip::{
+    STRIP_MITER_LIMIT, StripDraw, StripFill, StripList, StripPoint, StripShape, StripVertex,
+};
 pub use text::{Align, Escaped, PlacedGlyph, TextLayout};
 pub use texture::{DecodedTexture, Texture};
 pub use tiles::{TILE_INSTANCE_FLOATS, Tile, TileLayer, TileLayerDraw, TileLayers, TileSet};
