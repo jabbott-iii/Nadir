@@ -29,6 +29,7 @@
 mod blend;
 mod common;
 mod golden;
+mod particles;
 mod reload;
 mod sprites;
 mod text;

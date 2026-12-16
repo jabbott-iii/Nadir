@@ -334,7 +334,9 @@ M7.12's (ADR-0061, below).
 ```rust
 // nadir-debug:
 #[non_exhaustive] pub struct Stats { frame_rate, frame_time, tick_time, ticks, draw_calls,
-                                     sprites, culled_sprites, culled_glyphs, entities,
+                                     sprites, culled_sprites, culled_glyphs, particles,
+                                     culled_particles, refused_particles,
+                                     waiting_emitters, entities,
                                      allocations, allocated_bytes,
                                      voices, underruns }       // Default; show(&self, ui)
 pub const PROFILER_FRAMES: usize = 300;
@@ -356,7 +358,13 @@ pub struct Profiler;   // new, push(timing, records), len, is_empty, frames, fra
   the world's sprites drawn; since M14.6 (ADR-0119), the sprites that
   `nadir::extract_sprites` culled this frame and the world's glyphs the
   last frame drawn culled (`FrameStats::culled_glyphs`), on one line,
-  `culled 9880 sprites, 31 glyphs`; the entities alive (`World::entity_count`);
+  `culled 9880 sprites, 31 glyphs`; since M15.3 (ADR-0123), the particles
+  the last frame drew (`FrameStats::particles`) and those
+  `nadir::extract_particles` culled this frame, `particles 300, culled
+  50`, and the particles `Particles` refused so far with the emitters on
+  entities that waited this frame for room under the cap, `refused 0
+  particles, 0 emitters waiting`, in amber once either is above 0; the
+  entities alive (`World::entity_count`);
   the last frame's allocations and their bytes (`FrameAllocs`); the
   voices sounding and the underruns so far (`Audio::stats`), underruns in
   amber once there are some. nadir-debug takes plain numbers: the facade
@@ -829,7 +837,7 @@ What the code settled (M14.7):
 
 | Tool | Toggle | Function |
 | :- | :- | :- |
-| Stats overlay | F1 | FPS, frame ms (CPU), tick ms, ticks this frame, draw calls, sprites, sprites and glyphs culled, entities, allocations/frame, bytes allocated, audio voices, underruns |
+| Stats overlay | F1 | FPS, frame ms (CPU), tick ms, ticks this frame, draw calls, sprites, sprites and glyphs culled, particles drawn and culled, particles refused and emitters waiting, entities, allocations/frame, bytes allocated, audio voices, underruns |
 | Inspector | F2 | Entity list (filter by name/component), selection highlight in world, component editors via `Reflect`, add/remove component, despawn, "save as prefab" (writes JSONC) |
 | Console | ` (backtick) | Command line with history and Tab completion; output from the log ring buffer |
 | Profiler | F3 | Frame-time graph (300 frames), click a frame for its scope tree with durations, `profile dump` writes Chrome trace JSON |

@@ -32,11 +32,12 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use nadir_core::{Color, IVec2, Rect, UVec2, Vec2};
+use nadir_core::{Color, IVec2, Pcg32, Rect, UVec2, Vec2};
 use nadir_gfx::Device;
 use nadir_render::{
-    Align, Camera2D, Flip, FrameStats, GlyphMode, RenderFrame, SortMode, SpriteBlend, SpriteDraw,
-    TextDraw, Tile, TileLayer, TileLayerDraw, TileSet, UiScale, UiView, Upscale,
+    Align, Camera2D, EmitterPlace, Flip, FrameStats, GlyphMode, ParticleClip, ParticleFrame,
+    ParticlePool, RenderFrame, SortMode, SpriteBlend, SpriteDraw, TextDraw, Tile, TileLayer,
+    TileLayerDraw, TileSet, UiScale, UiView, Upscale,
 };
 
 use crate::common::{Art, EXPECT_RENDERER, Stage, blended, near};
@@ -1031,6 +1032,117 @@ scene! {
                 checks.pixel(&shot, (x + 12, y + 18), back);
             }
         }
+        shot
+    }
+}
+
+/// Two frames of a particle side by side, each 2×2: orange, then azure.
+fn sparks() -> Vec<[u8; 4]> {
+    (0..4 * 2)
+        .map(|i| if i % 4 < 2 { ORANGE } else { AZURE })
+        .collect()
+}
+
+/// An emitter file of `members`, as the cook would check it.
+fn emitter(members: &str) -> nadir_codec::emitter::EmitterDef {
+    let value = nadir_codec::json::parse(members, nadir_codec::Limits::default())
+        .expect("the scene's JSON");
+    nadir_codec::emitter::read(&value).expect("the scene's emitter")
+}
+
+scene! {
+    /// A burst of four particles flying right from (12, 24), at 10 pixels
+    /// a second, born 0, 0.2, 0.6 and 0.8 s into it and drawn at 1 s: at
+    /// x 22, 20, 16 and 14, the two oldest showing their clip's second
+    /// frame. They are y-sorted at the burst's y, 24: in front of a sprite
+    /// sorted at 20 and behind a post sorted at 30, and added to what is
+    /// under them. Above, in layer 1, a particle at a fixed depth goes in
+    /// front of a sprite at the same depth.
+    fn particle_burst(stage: UVec2::new(64, 48), checks) {
+        let back = stage.image("back.qoi", 1, 1, &[DUSK]);
+        let behind = stage.image("behind.qoi", 1, 1, &[SAND]);
+        let post = stage.image("post.qoi", 1, 1, &[BARK]);
+        let leaves = stage.image("leaves.qoi", 1, 1, &[LEAVES]);
+        let sparks = stage.image("sparks.qoi", 4, 2, &sparks());
+        stage.finish();
+
+        let sprite = |texture, position: Vec2, size: Vec2, pivot: Vec2| {
+            let mut sprite = SpriteDraw::new(texture, position, size);
+            sprite.pivot = pivot;
+            sprite
+        };
+        let mut frame = RenderFrame::new();
+        frame.camera = Camera2D {
+            position: Vec2::new(32.0, 24.0),
+            ..Camera2D::default()
+        };
+        let mut ground = sprite(back, Vec2::ZERO, Vec2::new(64.0, 48.0), Vec2::ZERO);
+        ground.sort = SortMode::Fixed(0);
+        frame.sprites.push(ground);
+        // Sorted at its top, 20, it reaches down past the particles.
+        frame.sprites.push(sprite(behind, Vec2::new(23.0, 20.0), Vec2::new(6.0, 10.0), Vec2::new(0.5, 0.0)));
+        // Sorted at its feet, 30, it reaches up past them.
+        frame.sprites.push(sprite(post, Vec2::new(15.0, 30.0), Vec2::new(2.0, 10.0), Vec2::new(0.5, 1.0)));
+        let mut top = sprite(leaves, Vec2::new(36.0, 6.0), Vec2::splat(8.0), Vec2::ZERO);
+        top.layer = 1;
+        top.sort = SortMode::Fixed(0);
+        frame.sprites.push(top);
+
+        let frame_of = |x: f32| ParticleFrame {
+            texture: sparks,
+            uv: Rect::new(Vec2::new(x, 0.0), Vec2::new(x + 0.5, 1.0)),
+            size: Vec2::splat(2.0),
+            pivot: Vec2::ZERO,
+            duration: Duration::from_millis(500),
+        };
+        let clip = ParticleClip::new(vec![frame_of(0.0), frame_of(0.5)], false).expect("frames");
+        let mut burst = ParticlePool::new(
+            &emitter(r##"{ "capacity": 8, "lifetime": [10, 10], "speed": [10, 10],
+                "bursts": [{ "at": 0, "count": 1 }, { "at": 0.2, "count": 1 },
+                           { "at": 0.6, "count": 1 }, { "at": 0.8, "count": 1 }],
+                "scale": [[0, 1]], "color": [[0, "#ffffff"]], "clip": "sparks",
+                "blend": "additive" }"##),
+            Pcg32::new(1, 1),
+        );
+        let place = |x, y| Some(EmitterPlace { position: Vec2::new(x, y), direction: 0.0 });
+        burst.update(Duration::from_secs(1), place(12.0, 24.0));
+        frame.particles.push(&burst, &clip, SortMode::YSort);
+        let mut still = ParticlePool::new(
+            &emitter(r##"{ "capacity": 1, "lifetime": [10, 10], "speed": [0, 0],
+                "bursts": [{ "at": 0, "count": 1 }], "scale": [[0, 2]],
+                "color": [[0, "#ffffff"]], "clip": "sparks", "layer": 1 }"##),
+            Pcg32::new(1, 2),
+        );
+        still.update(Duration::from_secs(1), place(38.0, 8.0));
+        frame.particles.push(&still, &clip, SortMode::Fixed(0));
+
+        let (shot, stats) = shoot_counting(stage, &frame, UVec2::new(64, 48));
+        checks.that(
+            (stats.sprites, stats.particles, stats.batches, stats.skipped) == (4, 5, 6, 0),
+            &format!("four sprites and two runs, a batch each: {stats:?}"),
+        );
+        let added = |color, under| blended(SpriteBlend::Additive, color, under);
+        // The two oldest, azure, added to the sprite behind them.
+        checks.pixel(&shot, (22, 24), added(AZURE, SAND));
+        checks.pixel(&shot, (21, 25), added(AZURE, SAND));
+        // Orange, added to the ground; the youngest, behind the post.
+        checks.pixel(&shot, (16, 24), added(ORANGE, DUSK));
+        checks.pixel(&shot, (17, 25), added(ORANGE, DUSK));
+        checks.pixel(&shot, (14, 24), BARK);
+        checks.pixel(&shot, (15, 25), BARK);
+        // Around them: the sprite behind, the ground and the post.
+        checks.pixel(&shot, (21, 23), SAND);
+        checks.pixel(&shot, (24, 24), SAND);
+        checks.pixel(&shot, (18, 24), DUSK);
+        checks.pixel(&shot, (12, 24), DUSK);
+        checks.pixel(&shot, (14, 27), BARK);
+        // In layer 1: the still particle, azure at twice its size, over the
+        // leaves at its depth.
+        checks.pixel(&shot, (38, 8), AZURE);
+        checks.pixel(&shot, (41, 11), AZURE);
+        checks.pixel(&shot, (37, 7), LEAVES);
+        checks.pixel(&shot, (42, 9), LEAVES);
+        checks.pixel(&shot, (40, 12), LEAVES);
         shot
     }
 }

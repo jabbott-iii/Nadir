@@ -25,6 +25,12 @@
 //! it. Every random number comes from one seeded [`Pcg32`], at setup and
 //! then in fixed systems, in a fixed order.
 //!
+//! Particles are on too (roadmap M15.3): each walker with a flag trails
+//! them ([`ParticleEmitter`]), and each pickup bursts as it is scored
+//! ([`Particles::burst`]). They run in the frames, on random numbers of
+//! their own, so they differ from one pacing to another; the hashes,
+//! blessed before they were added, show that the world does not.
+//!
 //! The game's own systems use `+`, `-`, `*`, `/` and casts to integers; the
 //! engine's tick systems add `sqrt`, `floor`, `ceil`, `abs`, `min`, `max`
 //! and `clamp`, and nadir-core's `sin_cos`, built from them, to turn the
@@ -43,6 +49,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use nadir::assets::{AssetError, AssetPath, OnFailure, Source};
 use nadir::ecs::{Component, Events, FixedStage, World};
 use nadir::input::{
     ActionKind, ActionMap, ActionSet, ActionState, Binding, InputPlayer, InputRecorder,
@@ -50,7 +57,8 @@ use nadir::input::{
 use nadir::log::{error, info};
 use nadir::prelude::*;
 use nadir::scene::{FromValue, TypeRegistry};
-use nadir::{Event, Replay, SaveId};
+use nadir::{Emitter, Event, ParticleEmitter, Particles, Replay, SaveId};
+use nadir_codec::{Limits, json, kbj};
 
 /// The seed of the game's random numbers.
 const SEED: u64 = 24_301;
@@ -160,6 +168,38 @@ impl Component for Pickup {}
 
 /// The game's random numbers.
 struct Dice(Pcg32);
+
+/// The game's particle emitters: the walkers' trails, and the pickups'
+/// bursts.
+#[derive(Clone, Copy)]
+struct Effects {
+    trail: Handle<Emitter>,
+    pop: Handle<Emitter>,
+}
+
+/// The game's assets: its two emitter files, as the cook writes them.
+struct Assets;
+
+impl Source for Assets {
+    fn read(&self, path: &AssetPath) -> Result<Vec<u8>, AssetError> {
+        let text = match path.as_str() {
+            "data/particles/trail.kbj" => {
+                r##"{ "capacity": 24, "rate": 30, "lifetime": [0.3, 0.6], "speed": [10, 20],
+                     "spread": [-0.4, 0.4], "scale": [[0, 1], [1, 0]],
+                     "color": [[0, "#ffffff"], [1, "#ffffff00"]], "clip": "fx/spark" }"##
+            }
+            "data/particles/pop.kbj" => {
+                r##"{ "capacity": 12, "bursts": [{ "at": 0, "count": 12 }],
+                     "lifetime": [0.2, 0.5], "speed": [20, 60], "spread": [-3.1, 3.1],
+                     "scale": [[0, 1]], "color": [[0, "#ffd040"]], "clip": "fx/spark",
+                     "blend": "additive" }"##
+            }
+            _ => return Err(AssetError::NotFound),
+        };
+        let value = json::parse(text, Limits::default()).expect("the test's JSON");
+        Ok(kbj::encode(&value, Limits::default()).expect("encodable"))
+    }
+}
 
 /// What happened, for the checks that the run went where it should.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -361,10 +401,14 @@ fn drop_pickups(world: &World, tick: &Tick) {
     }
 }
 
-/// After the triggers: the player scores a pickup it enters, which goes.
+/// After the triggers: the player scores a pickup it enters, which goes in
+/// a burst of particles.
 fn collect(world: &World, _: &Tick) {
     let enters = world.resource::<Events<TriggerEnter>>();
     let pickups = world.read::<Pickup>();
+    let transforms = world.read::<Transform>();
+    let pop = world.resource::<Effects>().pop;
+    let mut particles = world.resource_mut::<Particles>();
     let walkers = world.read::<Walker>();
     let mut scores = world.write::<Score>();
     let mut tally = world.resource_mut::<Tally>();
@@ -375,6 +419,9 @@ fn collect(world: &World, _: &Tick) {
             score.0 += 1;
             tally.picked += 1;
             world.commands().despawn(enter.trigger);
+            if let Some(at) = transforms.get(enter.trigger) {
+                particles.burst(pop, at.position, 0.0);
+            }
         } else if walkers.contains(enter.trigger) {
             tally.walker_entries += 1;
         }
@@ -437,7 +484,38 @@ fn game(reversed: bool) -> App {
         .add_fixed_system(FixedStage::Gameplay, "spin", spin)
         .add_fixed_system(FixedStage::Gameplay, "swing", swing)
         .add_fixed_system(FixedStage::Gameplay, "drop_pickups", drop_pickups)
-        .add_fixed_system(FixedStage::PostMovement, "collect", collect);
+        .add_fixed_system(FixedStage::PostMovement, "collect", collect)
+        .insert_resource(AssetServer::with_source(Assets, OnFailure::Nothing));
+    let effects = {
+        let world = app.world();
+        let mut server = world.resource_mut::<AssetServer>();
+        let mut load = |path| {
+            server
+                .load_now::<Emitter>(path, &mut FinalizeCtx::new())
+                .expect("the emitter")
+        };
+        let effects = Effects {
+            trail: load("data/particles/trail.kbj"),
+            pop: load("data/particles/pop.kbj"),
+        };
+        // A spark of 2 × 2, whose texture never loads: nothing is drawn
+        // here, but the particles are packed into the frame.
+        let texture = server.load::<Texture>("fx/spark.qoi");
+        let mut frame = ClipFrame::new(
+            texture,
+            Rect::new(Vec2::ZERO, Vec2::ONE),
+            Duration::from_millis(100),
+        );
+        frame.placement = Some(Placement {
+            size: Vec2::splat(2.0),
+            pivot: Vec2::splat(0.5),
+        });
+        world
+            .resource_mut::<Clips>()
+            .add_named("fx/spark", Clip::new(vec![frame], Playback::Loop))
+            .expect("a free name");
+        effects
+    };
 
     let mut dice = Pcg32::new(SEED, 1);
     let mut grid = TileGrid::new(COLUMNS as u32, ROWS as u32, TILE, Vec2::ZERO);
@@ -477,13 +555,21 @@ fn game(reversed: bool) -> App {
     let spawned: Vec<_> = walkers
         .iter()
         .map(|&(index, feet, velocity)| {
-            world
+            let walker = world
                 .spawn()
                 .with(Walker(index))
                 .with(Transform::at(feet))
                 .with(Velocity(velocity))
                 .with(facing_of(velocity))
-                .id()
+                .id();
+            // Those with a flag trail particles from behind them.
+            if index % 10 == 5 {
+                let mut trail = ParticleEmitter::new(effects.trail);
+                trail.offset = Vec2::new(-4.0, 0.0);
+                trail.angle = std::f32::consts::PI;
+                world.write::<ParticleEmitter>().insert(walker, trail);
+            }
+            walker
         })
         .collect();
     // Every tenth walker's flag, held out ahead of it and turned; the first
@@ -531,7 +617,7 @@ fn game(reversed: bool) -> App {
         type_names(),
         "each_type lists the registry's types"
     );
-    app.insert_resource(Dice(dice))
+    app.insert_resource(Dice(dice)).insert_resource(effects)
 }
 
 // -- runs ----------------------------------------------------------------------
@@ -577,6 +663,8 @@ struct Run {
     tally: Tally,
     /// Whether a frame ran live ticks after the replay's last.
     straddled: bool,
+    /// The particles alive at its end, and those refused in it.
+    particles: (u32, u64),
 }
 
 /// Ends a run of `ticks` ticks: the hash of the world as its last tick left
@@ -594,6 +682,10 @@ fn finish(app: &App, ticks: usize) -> Run {
         lines,
         tally: *app.world().resource::<Tally>(),
         straddled: hashes.lines.len() > ticks,
+        particles: {
+            let particles = app.world().resource::<Particles>();
+            (particles.alive(), particles.refused())
+        },
     }
 }
 
@@ -800,6 +892,10 @@ fn assert_covered(run: &Run) {
     assert!(tally.picked >= 2, "{tally:?}");
     assert!(tally.reused >= 1, "{tally:?}");
     assert!(tally.walker_entries >= 10, "{tally:?}");
+    // The particles ran, every one made that was due.
+    let (alive, refused) = run.particles;
+    assert!(alive > 0, "{alive} particles alive");
+    assert_eq!(refused, 0, "particles refused");
     let changes = run
         .lines
         .windows(2)

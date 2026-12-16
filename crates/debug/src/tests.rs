@@ -1763,6 +1763,10 @@ fn the_stats_overlay_shows_each_number_and_underruns_in_amber() {
         sprites: 120,
         culled_sprites: 9_880,
         culled_glyphs: 31,
+        particles: 300,
+        culled_particles: 50,
+        refused_particles: 0,
+        waiting_emitters: 0,
         entities: 42,
         allocations: 3,
         allocated_bytes: 96,
@@ -1786,27 +1790,41 @@ fn the_stats_overlay_shows_each_number_and_underruns_in_amber() {
             "draw calls 7",
             "sprites 120",
             "culled 9880 sprites, 31 glyphs",
+            "particles 300, culled 50",
+            "refused 0 particles, 0 emitters waiting",
             "entities 42",
             "allocs 3 (96 bytes)",
             "voices 4",
             "underruns 0",
         ]
     );
-    let color = |harness: &Harness| {
+    let color = |harness: &Harness, start: &str| {
         harness
             .out
             .iter()
             .find_map(|(draw, _)| match draw {
-                nadir_render::UiDraw::Text(draw, text) if text.starts_with("underruns") => {
+                nadir_render::UiDraw::Text(draw, text) if text.starts_with(start) => {
                     Some(draw.color)
                 }
                 _ => None,
             })
-            .expect("the underruns")
+            .expect("the line")
     };
-    assert_eq!(color(&harness), crate::Style::default().text);
+    let (plain, amber) = (crate::Style::default().text, Color::rgb(255, 176, 64));
+    assert_eq!(color(&harness, "underruns"), plain);
+    assert_eq!(color(&harness, "refused"), plain);
     stats.underruns = 2;
     tool(&mut harness, &stats);
     assert!(harness.shows("underruns 2"));
-    assert_eq!(color(&harness), Color::rgb(255, 176, 64));
+    assert_eq!(color(&harness, "underruns"), amber);
+    // Particles refused, or emitters waiting, each turn their line amber.
+    stats.refused_particles = 7;
+    tool(&mut harness, &stats);
+    assert!(harness.shows("refused 7 particles, 0 emitters waiting"));
+    assert_eq!(color(&harness, "refused"), amber);
+    stats.refused_particles = 0;
+    stats.waiting_emitters = 1;
+    tool(&mut harness, &stats);
+    assert!(harness.shows("refused 0 particles, 1 emitters waiting"));
+    assert_eq!(color(&harness, "refused"), amber);
 }

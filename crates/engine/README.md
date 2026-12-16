@@ -41,6 +41,11 @@ Built:
   by its outline; and paths, by A* through `Navigation` within a budget
   each tick, and flow fields for crowds;
 - sprite animation, from clips made in code or from Aseprite's tags;
+- particles, only for show: emitter files the cook checks, emitters on
+  entities that turn with them, and bursts played once at a place, up to
+  20,000 particles alive at once, run each frame on random numbers of
+  their own, so replays still match, and left out where the camera's view
+  misses them;
 - sound on Linux, through ALSA: a mixer of voices on four buses, sounds
   that play at entities and pan and fade by where they are from the
   listener, and music that crossfades as the listener goes from one area
@@ -64,8 +69,8 @@ Built:
   LDtk projects, turns WAVs into the game's sounds and music, and puts
   all it cooks in one pack file, which release builds read;
 - hot reload in development builds: textures, atlases and their clips,
-  prefabs, the current level and shaders, reloaded while the game runs,
-  behind the handles it holds;
+  prefabs, the current level, particle emitters and shaders, reloaded
+  while the game runs, behind the handles it holds;
 - a debug UI in development builds: windows the game adds, each shown by a
   key of its own, with widgets from `nadir::debug`, drawn over the game in
   the engine's own pixel font, and keeping their places across runs; and

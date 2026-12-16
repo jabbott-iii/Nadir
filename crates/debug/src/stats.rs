@@ -47,6 +47,17 @@ pub struct Stats {
     /// The glyphs of the world's texts the frame left out because the
     /// camera's view misses them.
     pub culled_glyphs: u32,
+    /// The particles it drew.
+    pub particles: u32,
+    /// The particles it left out because the box round their pool misses
+    /// the camera's view.
+    pub culled_particles: u32,
+    /// The particles refused so far: by full pools, and in bursts that did
+    /// not fit under the engine's cap.
+    pub refused_particles: u64,
+    /// The particle emitters on entities that waited in the last frame,
+    /// emitting nothing, for room under the cap.
+    pub waiting_emitters: u32,
     /// The entities alive.
     pub entities: usize,
     /// The heap allocations of the last frame, on the main thread.
@@ -61,7 +72,8 @@ pub struct Stats {
 
 impl Stats {
     /// Fills a window with the numbers, a line each; underruns, once there
-    /// are some, in amber.
+    /// are some, in amber, and the particles refused and the emitters
+    /// waiting, once there are some of either.
     pub fn show(&self, ui: &mut Ui<'_>) {
         ui.label(format_args!("{:.0} fps", self.frame_rate));
         ui.label(format_args!("frame {:.2} ms CPU", millis(self.frame_time)));
@@ -76,6 +88,19 @@ impl Stats {
             "culled {} sprites, {} glyphs",
             self.culled_sprites, self.culled_glyphs
         ));
+        ui.label(format_args!(
+            "particles {}, culled {}",
+            self.particles, self.culled_particles
+        ));
+        let short = format_args!(
+            "refused {} particles, {} emitters waiting",
+            self.refused_particles, self.waiting_emitters
+        );
+        if self.refused_particles > 0 || self.waiting_emitters > 0 {
+            ui.label_colored(WARNING, short);
+        } else {
+            ui.label(short);
+        }
         ui.label(format_args!("entities {}", self.entities));
         ui.label(format_args!(
             "allocs {} ({} bytes)",

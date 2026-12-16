@@ -17,8 +17,10 @@
 //! starts it, and each drawn frame [`HotReload::frame`]:
 //!
 //! 1. finds again what the last finish swapped in: an atlas's clips by
-//!    name ([`Clips::reload_atlas`]); a prefab, in the [`PrefabLibrary`];
-//!    and whether the current level's file, or what it reads, changed;
+//!    name ([`Clips::reload_atlas`]), which the particles' clips are then
+//!    made from again; a prefab, in the [`PrefabLibrary`]; a particle
+//!    emitter, whose pools start anew ([`Particles`]); and whether the
+//!    current level's file, or what it reads, changed;
 //! 2. makes the current level again ([`reload_level`]) once no reload is
 //!    pending, so that it reads every file of a cook at once;
 //! 3. rebuilds the programs whose shader files changed;
@@ -43,7 +45,7 @@ use nadir_render::{Atlas, Program, Renderer, Texture};
 use nadir_scene::{Level, PrefabAsset, PrefabLibrary, TypeRegistry};
 
 use crate::level::reload_level;
-use crate::{Clips, CurrentLevel};
+use crate::{Clips, CurrentLevel, Emitter, Particles};
 
 /// How often the shader watcher looks at the files' times of change: as
 /// often as the asset watcher looks at the assets'.
@@ -62,6 +64,8 @@ pub(crate) struct Reloads {
     pub(crate) atlases: u32,
     /// Prefabs replaced in the library.
     pub(crate) prefabs: u32,
+    /// Particle emitters whose pools were dropped, to start anew.
+    pub(crate) emitters: u32,
     /// Times the current level was made again.
     pub(crate) levels: u32,
     /// Times it could not be, and stayed as it was.
@@ -210,16 +214,27 @@ impl HotReload {
     }
 
     /// Finds again what the last finish swapped in: each atlas's clips,
-    /// each prefab, and whether the current level must be made again.
+    /// each prefab, each particle emitter, and whether the current level
+    /// must be made again.
     fn find_swapped(&mut self, world: &mut World) {
-        let (atlases, prefabs, levels) = {
+        let (atlases, prefabs, levels, emitters) = {
             let mut server = world.resource_mut::<AssetServer>();
             // Nothing is collected, nor allocated, when nothing was swapped.
             let atlases: Vec<Handle<Atlas>> = server.drain_swapped().collect();
             let prefabs: Vec<Handle<PrefabAsset>> = server.drain_swapped().collect();
             let levels: Vec<Handle<Level>> = server.drain_swapped().collect();
-            (atlases, prefabs, levels)
+            let emitters: Vec<Handle<Emitter>> = server.drain_swapped().collect();
+            (atlases, prefabs, levels, emitters)
         };
+        for emitter in emitters {
+            world.resource_mut::<Particles>().reloaded(emitter);
+            let server = world.resource::<AssetServer>();
+            info!(
+                "reloaded the particle emitter `{}`: its particles start anew",
+                server.path(emitter).unwrap_or_default()
+            );
+            world.resource_mut::<Reloads>().emitters += 1;
+        }
         let loaded = world.resource::<CurrentLevel>().name().is_some();
         for atlas in atlases {
             found_atlas(world, atlas);
@@ -271,6 +286,8 @@ fn found_atlas(world: &mut World, handle: Handle<Atlas>) {
     let Some(reload) = world.resource_mut::<Clips>().reload_atlas(&atlas, &pages) else {
         return;
     };
+    // Its clips changed under their handles.
+    world.resource_mut::<Particles>().forget_clips();
     world
         .resource_mut::<CurrentLevel>()
         .replace_atlas_pages(&reload.old_pages, &pages);

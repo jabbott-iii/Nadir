@@ -1396,11 +1396,16 @@ pub(crate) mod tests {
 
         #[test]
         fn an_atlas_that_gains_its_first_clip_keeps_it_through_the_level() {
-            // The meadow's atlas, its flame of no clip.
+            // The meadow's atlas without its flame: a tile set alone, which
+            // gives no clip, as a sprite with no clips now gives one of its
+            // own (ADR-0123).
             let still = ATLAS.replace(
-                r#""pivot": [4.0, 8.0],
+                r#"{ "name": "tiles/flame",
+            "frames": [ { "page": 0, "x": 1, "y": 1, "w": 8, "h": 8, "ox": 0, "oy": 0, "sw": 8, "sh": 8 },
+                        { "page": 0, "x": 11, "y": 1, "w": 8, "h": 8, "ox": 0, "oy": 0, "sw": 8, "sh": 8 } ],
+            "pivot": [4.0, 8.0],
             "clips": [ { "name": "burn", "loop": true, "frames": [[0, 100], [1, 100]] } ] },"#,
-                r#""pivot": [4.0, 8.0] },"#,
+                "",
             );
             assert_ne!(still, ATLAS);
             let files = Arc::new(Mutex::new(files()));
@@ -1415,8 +1420,8 @@ pub(crate) mod tests {
             app.load_level("meadow").expect("the meadow");
             assert!(app.world().resource::<Clips>().is_empty());
 
-            // The flame gains its clip: none of the atlas's was added, so
-            // the level made again adds it.
+            // The flame comes, with its clip: none of the atlas's was added,
+            // so the level made again adds it.
             rewrite(&app, &files, "atlas/tiles.kbj", ATLAS);
             {
                 let world = app.world();

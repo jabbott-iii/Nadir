@@ -109,10 +109,11 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
         &self.packed
     }
 
-    /// What the last build drew. It knows nothing of tile layers, of texts
-    /// or of the UI: `tiles`, `chunks`, `texts`, `skipped_texts` and the
-    /// `ui_` counts are 0, and `batches` counts the batches before a tile
-    /// layer drawn among the sprites splits one in two.
+    /// What the last build drew. It knows nothing of tile layers, of texts,
+    /// of particles or of the UI: `tiles`, `chunks`, `texts`,
+    /// `skipped_texts`, `particles` and the `ui_` counts are 0, and
+    /// `batches` counts the batches before a tile layer or a run of
+    /// particles drawn among the sprites splits one in two.
     pub fn stats(&self) -> FrameStats {
         // The plan numbers its sprites and glyphs with a u32, so these fit.
         FrameStats {
@@ -125,6 +126,7 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
             glyphs: self.plan.glyphs,
             culled_glyphs: 0,
             skipped_texts: 0,
+            particles: 0,
             ui_sprites: 0,
             ui_glyphs: 0,
             ui_texts: 0,
@@ -141,6 +143,12 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
     /// [`Plan::position`].
     pub(crate) fn position(&self, layer: u8, depth: u32) -> u32 {
         self.plan.position(layer, depth)
+    }
+
+    /// Where particles of `layer` and `depth` go among the sprites drawn:
+    /// see [`Plan::position_after`].
+    pub(crate) fn position_after(&self, layer: u8, depth: u32) -> u32 {
+        self.plan.position_after(layer, depth)
     }
 }
 

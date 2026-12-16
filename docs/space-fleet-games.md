@@ -518,7 +518,10 @@ Every design here keeps Nadir's rules:
     10,000 sprites: moved and packed in 2 ms or less a frame (ADR-0122). A full pool refuses new
     particles and counts them in the frame's stats. As built in M15.2, the pools, the emitter
     file and the cook's check are in place, and drawing the pools' runs moved to M15.3
-    (ADR-0122).
+    (ADR-0122). As built in M15.3, the renderer draws the runs, and the facade has the
+    component, the bursts, culling by a pool's box, and the counts in F1; each pool reserves
+    its emitter's capacity under the cap (ADR-0123: pools share the cap by reserving their
+    capacity, and a sprite with no tags is a clip of its first frame).
 - **Tests.** A pool allocates nothing after warm-up; an emitter makes exactly its rate at a fixed
   time step; curves evaluate exactly at their keys; malformed definitions fail with their file
   and field, never a panic; a golden scene; a benchmark of 20,000 particles updated and packed.

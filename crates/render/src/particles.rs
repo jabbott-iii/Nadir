@@ -20,7 +20,9 @@
 //! its [`EmitterDef`], a cooked emitter file; [`ParticlePool::update`]
 //! moves its particles and makes new ones where an [`EmitterPlace`] says;
 //! [`ParticlePool::pack`] writes them as sprite instances showing a
-//! [`ParticleClip`], in [`ParticleRun`]s that share one sort key.
+//! [`ParticleClip`], in [`ParticleRun`]s that share one sort key; a
+//! frame's [`ParticleList`] holds them for the renderer, which draws each
+//! run at its sort key among the sprites and tile layers.
 
 use std::time::Duration;
 
@@ -82,6 +84,8 @@ pub struct ParticleClip {
     looping: bool,
     /// The frames' textures, each once, in the order of the frames.
     textures: Vec<Handle<Texture>>,
+    /// The farthest a corner of a frame is from its pivot, at a scale of 1.
+    reach: f32,
 }
 
 impl ParticleClip {
@@ -105,27 +109,31 @@ impl ParticleClip {
                 textures.push(frame.texture);
             }
         }
+        let reach = frames.iter().map(reach).fold(0.0, f32::max);
         Some(Self {
             frames,
             ends,
             looping,
             textures,
+            reach,
         })
     }
 
     /// A clip of one frame, which shows for good.
     pub fn still(texture: Handle<Texture>, uv: Rect, size: Vec2, pivot: Vec2) -> Self {
+        let frame = ParticleFrame {
+            texture,
+            uv,
+            size,
+            pivot,
+            duration: Duration::ZERO,
+        };
         Self {
-            frames: vec![ParticleFrame {
-                texture,
-                uv,
-                size,
-                pivot,
-                duration: Duration::ZERO,
-            }],
+            frames: vec![frame],
             ends: vec![0.0],
             looping: false,
             textures: vec![texture],
+            reach: reach(&frame),
         }
     }
 
@@ -157,6 +165,16 @@ impl ParticleClip {
     }
 }
 
+/// The farthest a corner of `frame` is from its pivot, at a scale of 1:
+/// how far its quad reaches from the particle's position, however it is
+/// turned.
+fn reach(frame: &ParticleFrame) -> f32 {
+    [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE]
+        .map(|corner| ((corner - frame.pivot) * frame.size).length())
+        .into_iter()
+        .fold(0.0, f32::max)
+}
+
 /// A run of a pool's particles packed together, which share a texture:
 /// one batch, drawn at its emitter's one sort key, its `layer` and `sort`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +185,10 @@ pub struct ParticleRun {
     pub layer: u8,
     /// Its emitter's depth in its layer.
     pub sort: SortMode,
+    /// The y it is ordered by when `sort` is [`SortMode::YSort`], as a
+    /// sprite is by its pivot's: where its emitter was at the pool's last
+    /// update that emitted ([`ParticlePool::update`]).
+    pub y: f32,
     /// Its emitter's blend mode.
     pub blend: SpriteBlend,
     /// Its first instance, counted in instances, not floats.
@@ -280,6 +302,9 @@ pub struct ParticlePool {
     next_burst: usize,
     /// Where it was at its last update that emitted.
     last: Option<Vec2>,
+    /// The y of the place it last emitted at, which a y-sorted run of it
+    /// is ordered by; 0 before it has emitted.
+    anchor: f32,
     refused: u64,
 
     positions: Vec<Vec2>,
@@ -318,6 +343,7 @@ impl ParticlePool {
             made: 0,
             next_burst: 0,
             last: None,
+            anchor: 0.0,
             refused: 0,
             positions: Vec::with_capacity(capacity),
             velocities: Vec::with_capacity(capacity),
@@ -359,6 +385,40 @@ impl ParticlePool {
         self.blend
     }
 
+    /// Starts its emitting again, as a pool just made would: its emitting
+    /// time goes back to 0, so its bursts fire again and its rate counts
+    /// from 0, and its next update that emits starts where it is given,
+    /// with no trail from where it was. The particles alive stay, and so
+    /// does its count of those refused. It allocates nothing, so an empty
+    /// pool can play its effect again.
+    pub fn restart(&mut self) {
+        self.clock = 0;
+        self.made = 0;
+        self.next_burst = 0;
+        self.last = None;
+    }
+
+    /// The box, in the world, that holds every particle's quad as `clip`
+    /// shows it, however it is turned: each particle's position, grown on
+    /// every side by the farthest a corner of the clip's frames is from
+    /// its pivot, times the particle's scale. `None` with no particle
+    /// alive.
+    ///
+    /// A pool whose box does not overlap the camera's
+    /// [`cull_rect`](crate::Camera2D::cull_rect) draws no pixel, so it need
+    /// not be packed: a box that only touches the rect is outside it.
+    pub fn bounds(&self, clip: &ParticleClip) -> Option<Rect> {
+        let mut particles = self.positions.iter().zip(&self.scales);
+        let (&first, &scale) = particles.next()?;
+        let grow = |scale: f32| Vec2::splat(clip.reach * scale);
+        let (mut min, mut max) = (first - grow(scale), first + grow(scale));
+        for (&position, &scale) in particles {
+            min = min.min(position - grow(scale));
+            max = max.max(position + grow(scale));
+        }
+        Some(Rect::new(min, max))
+    }
+
     /// Moves time on by `dt`: ages its particles, removes those whose life
     /// is over, and moves the rest. Then, if `place` is given, it emits
     /// there for `dt`: the particles its rate is due, and its bursts whose
@@ -371,7 +431,10 @@ impl ParticlePool {
         let step = dt.as_secs_f32();
         self.age(step);
         match place {
-            Some(place) => self.emit(dt, place),
+            Some(place) => {
+                self.anchor = place.position.y;
+                self.emit(dt, place);
+            }
             None => self.last = None,
         }
     }
@@ -506,7 +569,8 @@ impl ParticlePool {
     /// showing the frame of `clip` for its age, and adds a run to `runs`
     /// for each texture of the clip that a particle shows: one run, for a
     /// clip on one atlas page. Each run has the pool's layer and blend
-    /// mode, and the depth `sort`.
+    /// mode, and the depth `sort`; a y-sorted one is ordered by the y of
+    /// the place the pool last emitted at ([`ParticleRun::y`]).
     ///
     /// A particle's pivot, its frame's pivot, is at its position; its size
     /// is its frame's times its scale; its color is linear; and it is
@@ -555,12 +619,66 @@ impl ParticlePool {
                     texture,
                     layer: self.layer,
                     sort,
+                    y: self.anchor,
                     blend: self.blend,
                     start: u32::try_from(start).unwrap_or(u32::MAX),
                     count: u32::try_from(count).unwrap_or(u32::MAX),
                 });
             }
         }
+    }
+}
+
+/// The particles of a frame, as [`RenderFrame::particles`](crate::RenderFrame::particles)
+/// holds them: the pools' particles packed as sprite instances, and their
+/// runs, each drawn at its sort key among the frame's sprites, texts and
+/// tile layers. Keep it in a frame and clear it each frame, so that a
+/// frame that packs as many particles as the last allocates nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParticleList {
+    instances: Vec<f32>,
+    runs: Vec<ParticleRun>,
+}
+
+impl ParticleList {
+    /// An empty list.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds the particles of `pool`, each showing the frame of `clip` for
+    /// its age, at the depth `sort` of the pool's layer:
+    /// [`ParticlePool::pack`] into the list.
+    pub fn push(&mut self, pool: &ParticlePool, clip: &ParticleClip, sort: SortMode) {
+        pool.pack(clip, sort, &mut self.instances, &mut self.runs);
+    }
+
+    /// The particles' instances, in the order they were added:
+    /// [`SPRITE_INSTANCE_FLOATS`] floats each.
+    pub fn instances(&self) -> &[f32] {
+        &self.instances
+    }
+
+    /// The runs, in the order they were added. Each run's `start` counts
+    /// instances from the start of [`ParticleList::instances`].
+    pub fn runs(&self) -> &[ParticleRun] {
+        &self.runs
+    }
+
+    /// How many particles there are.
+    pub fn len(&self) -> usize {
+        self.instances.len() / SPRITE_INSTANCE_FLOATS
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.instances.is_empty()
+    }
+
+    /// Empties the list, keeping its capacity.
+    pub fn clear(&mut self) {
+        self.instances.clear();
+        self.runs.clear();
     }
 }
 
@@ -956,6 +1074,7 @@ mod tests {
                 texture: texture(4),
                 layer: 3,
                 sort: SortMode::Fixed(9),
+                y: 40.0,
                 blend: SpriteBlend::Additive,
                 start: 1,
                 count: 1,
@@ -977,6 +1096,148 @@ mod tests {
         let (mut instances, mut runs) = (Vec::new(), Vec::new());
         empty.pack(&clip, SortMode::YSort, &mut instances, &mut runs);
         assert!(instances.is_empty() && runs.is_empty());
+    }
+
+    #[test]
+    fn a_run_is_ordered_by_where_its_emitter_last_emitted() {
+        let mut pool = pool_of(&[("rate", "100")]);
+        let clip = ParticleClip::still(texture(1), Rect::default(), Vec2::ONE, Vec2::ZERO);
+        let ys = |pool: &ParticlePool| {
+            let (mut instances, mut runs) = (Vec::new(), Vec::new());
+            pool.pack(&clip, SortMode::YSort, &mut instances, &mut runs);
+            runs.iter().map(|run| run.y).collect::<Vec<f32>>()
+        };
+        pool.update(ms(100), at(5.0, -20.0));
+        assert_eq!(ys(&pool), [-20.0]);
+        pool.update(ms(100), at(5.0, 64.0));
+        assert_eq!(ys(&pool), [64.0]);
+        // Stopped, it stays where it last emitted.
+        pool.update(ms(100), None);
+        assert_eq!(ys(&pool), [64.0]);
+    }
+
+    #[test]
+    fn a_pool_s_bounds_hold_every_quad_however_it_is_turned() {
+        // Still particles at half their frame's size, at (10, 20), then at
+        // (40, 25): a frame 6 × 8 with its pivot in its middle, whose
+        // corners are 5 from it, so 2.5 at half the size.
+        let mut pool = pool_of(&[
+            (
+                "bursts",
+                r#"[{ "at": 0, "count": 1 }, { "at": 0.1, "count": 1 }]"#,
+            ),
+            ("scale", "[[0, 0.5]]"),
+        ]);
+        let clip = ParticleClip::still(
+            texture(1),
+            Rect::default(),
+            Vec2::new(6.0, 8.0),
+            Vec2::splat(0.5),
+        );
+        assert_eq!(pool.bounds(&clip), None, "no particle yet");
+        pool.update(Duration::ZERO, at(10.0, 20.0));
+        assert_eq!(
+            pool.bounds(&clip),
+            Some(Rect::new(Vec2::new(7.5, 17.5), Vec2::new(12.5, 22.5)))
+        );
+        pool.update(ms(100), at(40.0, 25.0));
+        assert_eq!(
+            pool.bounds(&clip),
+            Some(Rect::new(Vec2::new(7.5, 17.5), Vec2::new(42.5, 27.5)))
+        );
+        // Every frame of a clip counts: a frame 12 × 16 reaches 10 from its
+        // middle, so 5 at half the size.
+        let frame = |size| ParticleFrame {
+            texture: texture(1),
+            uv: Rect::default(),
+            size,
+            pivot: Vec2::splat(0.5),
+            duration: ms(10),
+        };
+        let two = ParticleClip::new(
+            vec![frame(Vec2::splat(2.0)), frame(Vec2::new(12.0, 16.0))],
+            false,
+        )
+        .expect("frames");
+        assert_eq!(
+            pool.bounds(&two),
+            Some(Rect::new(Vec2::new(5.0, 15.0), Vec2::new(45.0, 30.0)))
+        );
+        // A pivot at the bottom edge's middle: the top corners are farther,
+        // √(3² + 8²) from it at full size.
+        let feet = ParticleClip::still(
+            texture(1),
+            Rect::default(),
+            Vec2::new(6.0, 8.0),
+            Vec2::new(0.5, 1.0),
+        );
+        let reach = 0.5 * 73.0_f32.sqrt();
+        let bounds = pool.bounds(&feet).expect("particles");
+        assert_eq!(bounds.min, Vec2::new(10.0, 20.0) - Vec2::splat(reach));
+        assert_eq!(bounds.max, Vec2::new(40.0, 25.0) + Vec2::splat(reach));
+    }
+
+    #[test]
+    fn a_restarted_pool_plays_its_effect_again_without_allocating() {
+        let mut pool = pool_of(&[
+            ("capacity", "8"),
+            ("lifetime", "[0.05, 0.05]"),
+            (
+                "bursts",
+                r#"[{ "at": 0, "count": 3 }, { "at": 0.2, "count": 2 }]"#,
+            ),
+        ]);
+        let arrays = |pool: &ParticlePool| (pool.ages.as_ptr(), pool.ages.capacity());
+        let made = arrays(&pool);
+        pool.update(ms(10), at(0.0, 0.0));
+        assert_eq!(pool.len(), 3);
+        pool.update(ms(300), at(9.0, 9.0));
+        assert_eq!(pool.len(), 0, "the second burst, 0.1 s old, has died");
+        pool.update(ms(10), at(0.0, 0.0));
+        assert_eq!(pool.len(), 0, "every burst has fired");
+        pool.restart();
+        pool.update(ms(10), at(50.0, 60.0));
+        assert_eq!(pool.len(), 3, "the first burst again");
+        assert_eq!(pool.positions, [Vec2::new(50.0, 60.0); 3], "no trail");
+        assert_eq!(arrays(&pool), made);
+        // Particles alive stay through a restart.
+        pool.restart();
+        assert_eq!(pool.len(), 3);
+    }
+
+    #[test]
+    fn a_particle_list_holds_the_pools_runs_and_reuses_its_buffers() {
+        let mut first = pool_of(&[("bursts", r#"[{ "at": 0, "count": 2 }]"#)]);
+        let mut second = pool_of(&[("bursts", r#"[{ "at": 0, "count": 1 }]"#)]);
+        first.update(Duration::ZERO, at(1.0, 2.0));
+        second.update(Duration::ZERO, at(3.0, 4.0));
+        let clip = ParticleClip::still(texture(6), Rect::default(), Vec2::ONE, Vec2::ZERO);
+        let mut list = ParticleList::new();
+        assert!(list.is_empty());
+        let fill = |list: &mut ParticleList| {
+            list.push(&first, &clip, SortMode::YSort);
+            list.push(&second, &clip, SortMode::Fixed(3));
+        };
+        fill(&mut list);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list.instances().len(), 3 * SPRITE_INSTANCE_FLOATS);
+        let runs: Vec<(SortMode, f32, u32, u32)> = list
+            .runs()
+            .iter()
+            .map(|run| (run.sort, run.y, run.start, run.count))
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                (SortMode::YSort, 2.0, 0, 2),
+                (SortMode::Fixed(3), 4.0, 2, 1)
+            ]
+        );
+        let buffers = (list.instances.as_ptr(), list.runs.as_ptr());
+        list.clear();
+        assert!(list.is_empty() && list.runs().is_empty());
+        fill(&mut list);
+        assert_eq!((list.instances.as_ptr(), list.runs.as_ptr()), buffers);
     }
 
     /// Two frames of 100 ms, `a` on texture 1 and `b` on texture 2.

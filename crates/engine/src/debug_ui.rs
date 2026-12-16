@@ -84,11 +84,12 @@ pub type DebugWindow = fn(&World, &mut Ui<'_>);
 /// it returns ([`ConsoleError::Failed`] with why) is printed in red.
 pub type ConsoleCommand = fn(&World, &Args<'_>, &mut ConsoleOut<'_>) -> Result<(), ConsoleError>;
 
-/// The stats overlay's key, title and first place.
+/// The stats overlay's key, title and first place: tall enough for its
+/// twelve lines.
 const STATS: (Key, &str, Rect) = (
     Key::F1,
     "Stats##nadir::stats",
-    Rect::new(Vec2::new(8.0, 8.0), Vec2::new(208.0, 172.0)),
+    Rect::new(Vec2::new(8.0, 8.0), Vec2::new(208.0, 204.0)),
 );
 
 /// The profiler's key, title and first place.
@@ -804,6 +805,11 @@ fn stats(world: &World, profiler: &Profiler, work: Duration) -> Stats {
     stats.sprites = drawn.sprites;
     stats.culled_sprites = world.resource::<crate::glue::Culling>().culled;
     stats.culled_glyphs = drawn.culled_glyphs;
+    let particles = world.resource::<crate::Particles>();
+    stats.particles = drawn.particles;
+    stats.culled_particles = particles.culled();
+    stats.refused_particles = particles.refused();
+    stats.waiting_emitters = particles.waiting();
     stats.entities = world.entity_count();
     stats.allocations = allocs.allocations;
     stats.allocated_bytes = allocs.bytes;
@@ -1922,6 +1928,45 @@ mod tests {
                 .any(|text| text == "culled 2 sprites, 7 glyphs"),
             "{shown:?}"
         );
+    }
+
+    #[test]
+    fn f1_counts_the_particles_drawn_culled_refused_and_waiting() {
+        // Out of view, a pool of one whose second burst is refused; then an
+        // emitter on an entity too big for the room left, which waits. (In
+        // one frame, the entity's emitter would take its pool first, and
+        // the burst would not fit.)
+        let (mut app, emitters, _) = crate::particles::tests::app(&[
+            (
+                "twice",
+                r#""capacity": 1, "bursts": [{ "at": 0, "count": 1 }, { "at": 0, "count": 1 }]"#,
+            ),
+            (
+                "huge",
+                r#""capacity": 20000, "bursts": [{ "at": 0, "count": 1 }]"#,
+            ),
+        ]);
+        app.world().resource_mut::<crate::Particles>().burst(
+            emitters[0],
+            Vec2::new(1000.0, 0.0),
+            0.0,
+        );
+        app.update(TICK, &[]);
+        app.world_mut()
+            .spawn()
+            .with(crate::Transform::default())
+            .with(crate::ParticleEmitter::new(emitters[1]));
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(OUTPUT);
+        // The renderer, which App::run drives, drew 5.
+        app.world().resource_mut::<FrameStats>().particles = 5;
+        app.update(TICK, &tap(Key::F1));
+        let shown = texts(&app);
+        for line in [
+            "particles 5, culled 1",
+            "refused 1 particles, 1 emitters waiting",
+        ] {
+            assert!(shown.iter().any(|text| text == line), "{line}: {shown:?}");
+        }
     }
 
     #[test]

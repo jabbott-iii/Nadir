@@ -17,7 +17,7 @@
 //! (ADR-0024). A cooked atlas's clips, from Aseprite's tags, are added with
 //! [`Clips::add_atlas`], each frame placed as its trimmed pixels (ADR-0035).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -310,6 +310,14 @@ impl Clips {
     /// in the atlas's order, and each sprite's clips by name. A looping clip
     /// is [`Playback::Loop`]; the others [`Playback::Once`].
     ///
+    /// A sprite with no clips, one that is not an Aseprite export with
+    /// tags, gets a clip of its first frame, named by the sprite alone, as
+    /// `sprites/glow`: played once, for 100 ms, Aseprite's default for a
+    /// new frame. A particle
+    /// emitter's file names such a clip ([`Emitter`](crate::Emitter)), and
+    /// an [`Animator`] can play it to show the sprite (ADR-0123). A tile set
+    /// gets none.
+    ///
     /// An atlas is known by its pages. One added before with the same
     /// `pages`, whose clips are not all removed, is not added again: the
     /// result is the handles it gave, and the atlas is held once more, as
@@ -321,7 +329,9 @@ impl Clips {
     ///
     /// [`ClipError::WrongPages`] if `pages` is not one texture a page, and
     /// [`ClipError::NameTaken`] if a clip has one of their names, as when
-    /// two atlases have a sprite of one name. Then none is added.
+    /// two atlases have a sprite of one name, or two of them have one name,
+    /// as a sprite `sprites/a/b` with no clips and a sprite `sprites/a`
+    /// with a clip `b` do. Then none is added.
     pub fn add_atlas(
         &mut self,
         atlas: &Atlas,
@@ -338,8 +348,11 @@ impl Clips {
             return Ok(known.clips.clone());
         }
         let mut made = Vec::new();
+        let mut seen = BTreeSet::new();
         for (name, clip) in atlas_clips(atlas, pages) {
-            if self.names.contains_key(&name) {
+            // A sprite with no clips is named as a clip of another sprite
+            // of the atlas may be.
+            if self.names.contains_key(&name) || !seen.insert(name.clone()) {
                 return Err(ClipError::NameTaken(name));
             }
             made.push((name, clip?));
@@ -375,8 +388,8 @@ impl Clips {
     /// added, as [`Clips::add_atlas`] adds one. A clip the atlas no longer
     /// has stays as it was, so that its handle stays good, and one that
     /// cannot be made, or whose name another atlas's clip has, is not
-    /// changed: the result names each. The atlas keeps its holds, now known
-    /// by `pages`.
+    /// changed: the result names each, as is the second clip of a name the
+    /// atlas gives twice. The atlas keeps its holds, now known by `pages`.
     #[cfg(feature = "dev")]
     pub(crate) fn reload_atlas(
         &mut self,
@@ -401,7 +414,14 @@ impl Clips {
             kept: Vec::new(),
             refused: Vec::new(),
         };
+        let mut seen = BTreeSet::new();
         for (name, clip) in made {
+            if !seen.insert(name.clone()) {
+                reload
+                    .refused
+                    .push((name.clone(), ClipError::NameTaken(name)));
+                continue;
+            }
             let clip = match clip {
                 Ok(clip) => clip,
                 Err(error) => {
@@ -536,12 +556,32 @@ pub(crate) struct AtlasReload {
     pub(crate) refused: Vec<(String, ClipError)>,
 }
 
+/// How long the clip that [`Clips::add_atlas`] makes of a sprite with no
+/// clips shows its one frame: 100 ms, Aseprite's default for a new frame.
+/// The clip plays once, so this is when an [`Animator`] playing it
+/// finishes.
+const STILL_FRAME: Duration = Duration::from_millis(100);
+
 /// Every clip of every sprite of `atlas`, named `<sprite>/<clip>`, in the
 /// atlas's order, its frames placed by [`ClipFrame::from_atlas`] in
-/// `pages`, the textures of its pages: as [`Clips::add_atlas`] makes them.
+/// `pages`, the textures of its pages, and a clip of the first frame of
+/// each sprite with none but a tile set, named `<sprite>`: as
+/// [`Clips::add_atlas`] makes them.
 fn atlas_clips(atlas: &Atlas, pages: &[Handle<Texture>]) -> Vec<(String, Result<Clip, ClipError>)> {
     let mut made = Vec::new();
     for sprite in atlas.sprites() {
+        if sprite.clips().is_empty() {
+            // A tile set has no pivot, so no frame of it is placed.
+            let still = sprite
+                .frame(0)
+                .and_then(|frame| pages.get(frame.page()))
+                .and_then(|&page| ClipFrame::from_atlas(page, sprite, 0, STILL_FRAME));
+            if let Some(frame) = still {
+                let clip = Clip::try_new(vec![frame], Playback::Once);
+                made.push((sprite.name().to_string(), clip));
+            }
+            continue;
+        }
         for clip in sprite.clips() {
             let name = format!("{}/{}", sprite.name(), clip.name());
             // The atlas reader checked that each step shows a frame of the
@@ -982,7 +1022,7 @@ mod tests {
     }
 
     /// An atlas of two pages: a person whose two frames are trimmed apart,
-    /// with two clips, and a tree with none.
+    /// with two clips, and a tree with none, which gets a clip of its own.
     fn atlas() -> Atlas {
         atlas_of(
             r#"{ "version": 2,
@@ -1022,8 +1062,9 @@ mod tests {
         let added = clips.add_atlas(&atlas, &pages).expect("the clips");
         let stand = clips.find("sprites/person/stand").expect("stand");
         let wave = clips.find("sprites/person/wave").expect("wave");
-        assert_eq!(added, [stand, wave]);
-        assert_eq!(clips.len(), 2);
+        let tree = clips.find("sprites/tree").expect("the tree's");
+        assert_eq!(added, [stand, wave, tree]);
+        assert_eq!(clips.len(), 3);
 
         let stand = clips.get(stand).expect("a clip");
         assert_eq!(stand.playback(), Playback::Loop);
@@ -1060,6 +1101,65 @@ mod tests {
                 pivot: Vec2::new(0.5, 1.0),
             })
         );
+    }
+
+    #[test]
+    fn a_sprite_with_no_clips_is_a_clip_of_its_first_frame_shown_once() {
+        let atlas = atlas();
+        let pages = [texture(7), texture(8)];
+        let mut clips = Clips::new();
+        clips.add_atlas(&atlas, &pages).expect("the clips");
+        let tree = clips.find("sprites/tree").expect("the tree's");
+        let clip = clips.get(tree).expect("a clip");
+        assert_eq!(clip.playback(), Playback::Once);
+        assert_eq!(clip.duration(), 100 * MS);
+        let sprite = atlas.sprite("sprites/tree").expect("the tree");
+        let expected = ClipFrame::from_atlas(pages[0], sprite, 0, 100 * MS).expect("a frame");
+        assert_eq!(clip.frames(), [expected]);
+        // Its trimmed 24 × 44 pixels, with its pivot at its feet.
+        assert_eq!(
+            expected.placement,
+            Some(Placement {
+                size: Vec2::new(24.0, 44.0),
+                pivot: Vec2::new(0.5, 1.0),
+            })
+        );
+        // A sprite with clips has no clip of its name alone.
+        assert_eq!(clips.find("sprites/person"), None);
+    }
+
+    #[test]
+    fn a_tile_set_gets_no_clip_and_a_sprite_named_as_a_clip_is_refused() {
+        let tiles = atlas_of(
+            r#"{ "version": 2,
+            "pages": [ { "path": "atlas/sprites/tiles.tiles.qoi", "w": 64, "h": 32 } ],
+            "sprites": [
+              { "name": "sprites/tiles",
+                "frames": [ { "page": 0, "x": 0, "y": 0, "w": 64, "h": 32, "ox": 0, "oy": 0, "sw": 64, "sh": 32 } ],
+                "tiles": [16, 16] } ] }"#,
+        );
+        let mut clips = Clips::new();
+        assert_eq!(clips.add_atlas(&tiles, &[texture(3)]), Ok(Vec::new()));
+        assert!(clips.is_empty());
+
+        // `sprites/a`'s clip `b` and the sprite `sprites/a/b` share a name.
+        let clash = atlas_of(
+            r#"{ "version": 2,
+            "pages": [ { "path": "atlas/sprites_0.qoi", "w": 64, "h": 64 } ],
+            "sprites": [
+              { "name": "sprites/a",
+                "frames": [ { "page": 0, "x": 0, "y": 0, "w": 4, "h": 4, "ox": 0, "oy": 0, "sw": 4, "sh": 4 } ],
+                "pivot": [2.0, 4.0],
+                "clips": [ { "name": "b", "loop": true, "frames": [[0, 100]] } ] },
+              { "name": "sprites/a/b",
+                "frames": [ { "page": 0, "x": 8, "y": 0, "w": 4, "h": 4, "ox": 0, "oy": 0, "sw": 4, "sh": 4 } ],
+                "pivot": [2.0, 4.0] } ] }"#,
+        );
+        assert_eq!(
+            clips.add_atlas(&clash, &[texture(4)]),
+            Err(ClipError::NameTaken("sprites/a/b".to_string()))
+        );
+        assert!(clips.is_empty());
     }
 
     #[test]
@@ -1170,7 +1270,8 @@ mod tests {
                 .expect("the atlas was added");
             assert_eq!(reload.old_pages, pages);
             assert_eq!((reload.replaced, reload.added), (1, 2));
-            assert_eq!(reload.kept, ["sprites/person/stand"]);
+            // The tree, which has a clip now, keeps its clip of one frame.
+            assert_eq!(reload.kept, ["sprites/person/stand", "sprites/tree"]);
             assert!(reload.refused.is_empty());
 
             // The wave, under its handle, as the reloaded atlas has it.
@@ -1230,11 +1331,44 @@ mod tests {
             assert!(!clips.is_empty());
             assert_eq!(
                 clips.add_atlas(&atlas_of(&three), &more).map(|it| it.len()),
-                Ok(4)
+                Ok(5)
             );
             assert!(!clips.release_atlas(&more));
             assert!(clips.release_atlas(&more));
             assert!(clips.is_empty());
+        }
+
+        #[test]
+        fn a_reloaded_atlas_refuses_the_second_clip_of_a_name_it_gives_twice() {
+            let pages = [texture(7), texture(8)];
+            let mut clips = Clips::new();
+            clips.add_atlas(&atlas(), &pages).expect("the clips");
+            let tree = clips.find("sprites/tree").expect("the tree's");
+            // A sprite `sprites/tree/sway` with no clips, beside the tree's
+            // clip `sway`.
+            let twice = RELOADED.replace(
+                r#""clips": [ { "name": "sway", "loop": true, "frames": [[0, 80]] } ] } ] }"#,
+                r#""clips": [ { "name": "sway", "loop": true, "frames": [[0, 80]] } ] },
+                  { "name": "sprites/tree/sway",
+                    "frames": [ { "page": 1, "x": 50, "y": 1, "w": 4, "h": 4, "ox": 0, "oy": 0, "sw": 4, "sh": 4 } ],
+                    "pivot": [2.0, 4.0] } ] }"#,
+            );
+            assert_ne!(twice, RELOADED);
+            let reload = clips
+                .reload_atlas(&atlas_of(&twice), &pages)
+                .expect("the atlas was added");
+            assert_eq!(
+                reload.refused,
+                [(
+                    "sprites/tree/sway".to_string(),
+                    ClipError::NameTaken("sprites/tree/sway".to_string())
+                )]
+            );
+            // The first, the tree's clip, was added.
+            let sway = clips.find("sprites/tree/sway").expect("the sway");
+            assert_eq!(clips.get(sway).map(Clip::playback), Some(Playback::Loop));
+            assert_eq!(clips.get(sway).map(Clip::duration), Some(80 * MS));
+            assert_eq!(clips.find("sprites/tree"), Some(tree));
         }
 
         #[test]

@@ -39,6 +39,8 @@ game: a ship flown by hand against waves of raiders (`cargo run -p fleet`).
     - a pixel-perfect camera, and culling of the sprites and texts out of
       its view;
     - bitmap text, in the world and in a UI drawn on the window;
+    - particles, from emitter files on entities or in one-off bursts,
+      only for show, so replays still match;
   - an entity component system (ECS), collision with move-and-slide,
     A* paths and flow fields for enemies, and replays checked for
     determinism;

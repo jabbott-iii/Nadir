@@ -109,20 +109,26 @@ pub(crate) enum Step<K> {
     Sprites { texture: K, start: u32, count: u32 },
     /// The tile layer of this index among the frame's layers to draw.
     Tiles(u32),
+    /// The run of particles of this index among the frame's runs to draw.
+    Particles(u32),
 }
 
 /// The draws of the world pass, into `out`: the sprite `batches`, with
-/// each tile layer of `tiles` before the sprite at its position. `tiles`
-/// holds (position in the sprites' order, layer index), in drawing order,
-/// so with positions that never go down. A batch that a tile layer goes
-/// into is split in two.
-pub(crate) fn steps<K: Copy>(batches: &[Batch<K>], tiles: &[(u32, u32)], out: &mut Vec<Step<K>>) {
+/// each of `inserts`, a tile layer or a run of particles, before the sprite
+/// at its position. `inserts` holds (position in the sprites' order, step),
+/// in drawing order, so with positions that never go down. A batch that
+/// one goes into is split in two.
+pub(crate) fn steps<K: Copy>(
+    batches: &[Batch<K>],
+    inserts: &[(u32, Step<K>)],
+    out: &mut Vec<Step<K>>,
+) {
     out.clear();
     let mut next = 0;
     for batch in batches {
         let mut start = batch.start;
         let end = batch.start + batch.count;
-        while let Some(&(at, tiles_index)) = tiles.get(next).filter(|&&(at, _)| at < end) {
+        while let Some(&(at, step)) = inserts.get(next).filter(|&&(at, _)| at < end) {
             if at > start {
                 out.push(Step::Sprites {
                     texture: batch.texture,
@@ -131,7 +137,7 @@ pub(crate) fn steps<K: Copy>(batches: &[Batch<K>], tiles: &[(u32, u32)], out: &m
                 });
                 start = at;
             }
-            out.push(Step::Tiles(tiles_index));
+            out.push(step);
             next += 1;
         }
         if start < end {
@@ -142,7 +148,7 @@ pub(crate) fn steps<K: Copy>(batches: &[Batch<K>], tiles: &[(u32, u32)], out: &m
             });
         }
     }
-    out.extend(tiles[next..].iter().map(|&(_, index)| Step::Tiles(index)));
+    out.extend(inserts[next..].iter().map(|&(_, step)| step));
 }
 
 /// One draw of a chunk: its buffer, and the instances in it.
@@ -484,8 +490,12 @@ mod tests {
     }
 
     fn plan(batches: &[Batch<u32>], tiles: &[(u32, u32)]) -> Vec<Step<u32>> {
+        let inserts: Vec<(u32, Step<u32>)> = tiles
+            .iter()
+            .map(|&(at, index)| (at, Step::Tiles(index)))
+            .collect();
         let mut out = vec![Step::Tiles(99)];
-        steps(batches, tiles, &mut out);
+        steps(batches, &inserts, &mut out);
         out
     }
 
@@ -518,6 +528,35 @@ mod tests {
         assert_eq!(
             plan(&[], &[(0, 1), (0, 0)]),
             [Step::Tiles(1), Step::Tiles(0)]
+        );
+    }
+
+    #[test]
+    fn runs_of_particles_go_between_the_sprites_as_tile_layers_do() {
+        let batches = [batch(7, 0, 3)];
+        let inserts = [
+            (0, Step::Tiles(0)),
+            (2, Step::Particles(4)),
+            (2, Step::Tiles(1)),
+            (3, Step::Particles(5)),
+        ];
+        let mut out = Vec::new();
+        steps(&batches, &inserts, &mut out);
+        let sprites = |start, count| Step::Sprites {
+            texture: 7,
+            start,
+            count,
+        };
+        assert_eq!(
+            out,
+            [
+                Step::Tiles(0),
+                sprites(0, 2),
+                Step::Particles(4),
+                Step::Tiles(1),
+                sprites(2, 1),
+                Step::Particles(5),
+            ]
         );
     }
 

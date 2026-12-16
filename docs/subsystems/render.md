@@ -54,14 +54,17 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
   text programs, and the golden scene `blend_modes`
 - M15.2: particle pools (ADR-0122), in "Particles" below: `ParticlePool`,
   `ParticleClip`, `ParticleFrame`, `EmitterPlace`, `ParticleRun` and
-  `MAX_PARTICLES`; the renderer does not draw their runs yet (M15.3)
+  `MAX_PARTICLES`
+- M15.3: drawing the particle pools' runs (ADR-0123), in "Particles"
+  below: `RenderFrame::particles`, `ParticleList`, `ParticleRun::y`,
+  `ParticlePool::restart` and `bounds`, `FrameStats::particles`, and the
+  golden scene `particle_burst`
 - Not built yet:
   - debug draw, and post-processing (M19.1, M19.2)
   - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
   - planned for the space fleet milestones (ADR-0104), each in a section
-    below: drawing the particle pools' runs, and emitters on entities
-    (M15.3), strips and vector shapes (M15.4), views inside the UI
+    below: strips and vector shapes (M15.4), views inside the UI
     (M16.5), and lighting (M19.3, M19.4)
 
 ```rust
@@ -87,7 +90,9 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
                         pub tiles: u32, pub chunks: u32,
                         pub texts: u32, pub glyphs: u32, pub skipped_texts: u32,  // texts: M7.1
                         pub ui_sprites: u32, pub ui_glyphs: u32, pub ui_texts: u32,
-                        pub ui_batches: u32 }                                    // the UI: M7.8
+                        pub ui_batches: u32,                                     // the UI: M7.8
+                        pub culled_glyphs: u32,                                  // M14.6
+                        pub particles: u32 }                                     // M15.3
 ```
 
 - Textures are looked up in the `AssetServer`.
@@ -138,8 +143,10 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
   - Sprites that share a page share a texture, so at the same feet y their
     order falls to the order they were drawn in, not to their textures'
     handles (see "Sort keys").
-- `FrameStats.batches` counts the draws of sprites and of texts' glyphs,
-  a batch split by a tile layer counting twice. `tiles` and `chunks` count
+- `FrameStats.batches` counts the draws of sprites, of texts' glyphs and,
+  from M15.3, of runs of particles, a batch split by a tile layer or a run
+  counting twice; `particles` counts the particles drawn, and `skipped`
+  those of runs whose texture is not ready, with the sprites. `tiles` and `chunks` count
   the tiles and the chunk draws, so a frame's draw calls into the virtual
   image are `batches + chunks`. `texts` counts the texts laid out,
   `glyphs` their glyph quads drawn, and `skipped_texts` the texts not laid
@@ -165,6 +172,7 @@ pub struct RenderFrame {
     pub tile_layers: Vec<TileLayerDraw>,  // layers in the TileLayers store + layer/depth info
     pub texts: TextList,                  // world space (ADR-0054)
     pub ui: UiList,                       // the UI's sprites and texts, in push order (M7.8, ADR-0055)
+    pub particles: ParticleList,          // packed particles and their runs (M15.3, ADR-0123)
     pub debug: DebugDrawList,             // lines/rects/circles, cleared per frame
     pub post: PostSettings,               // fade, tint, color grade LUT handle (optional)
     pub time: Duration,                   // for animated tiles/shaders (and the facade's clips, ADR-0024); whole ms reach the shader
@@ -220,6 +228,9 @@ Every world sprite gets a `u64` key, and the keys are sorted with
     shares a depth.
 - `Fixed(0)` is behind, and `Fixed(u32::MAX)` in front of, every y-sorted
   sprite of its layer. In-world UI goes in a higher layer.
+- A tile layer goes before the sprites and glyphs of its layer and
+  depth, and a run of particles after them (M15.3), its depth its
+  `ParticleRun::y` when it is y-sorted: where its emitter was.
 - **Batching:**
   - Consecutive sprites with the same texture and pipeline go into one
     instanced draw. Since M14.5 the pipeline is the program and the
@@ -761,22 +772,27 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
   and counts them in `FrameStats::culled_glyphs`. A text wholly out of
   view is still laid out, and counted in `texts`. The UI's texts are cut
   by their views' clips, not by the world's view.
-- Particles (M15.3) and strips (M15.5) will take the same test. A
-  spatial index for sprites that never move waits for the backlog's ECS
-  change detection.
+- **Particles:** the facade's `nadir::extract_particles` packs a pool
+  only when its box, `ParticlePool::bounds`, overlaps the cull rect, and
+  counts the particles of the rest for F1 (M15.3, below). The box holds
+  each particle's quad however it is turned: its position, grown on every
+  side by the farthest a corner of the clip's frames is from its pivot,
+  times its scale.
+- Strips (M15.5) will take the same test. A spatial index for sprites
+  that never move waits for the backlog's ECS change detection.
 
 ## Particles
 
-Built in M15.2 as described here, from `docs/space-fleet-games.md`, G9
-(ADR-0104, the space fleet milestones); the renderer draws the pools'
-runs from M15.3 (ADR-0122: at most 20,000 particles alive at once, a
-budget of their own, and the draw path moved to M15.3, the user's
-choices).
+Built in M15.2 and M15.3 as described here, from
+`docs/space-fleet-games.md`, G9 (ADR-0104, the space fleet milestones).
+ADR-0122 set the cap, at most 20,000 particles alive at once, with a
+budget of their own; ADR-0123 how the facade shares the cap among its
+pools, and the clip of a sprite with no tags.
 
 - Particles are cosmetic: no entity each, never saved, not in the world
-  hash, and never read by gameplay. From M15.3 they run in the `Animate`
-  frame stage with the frame's time step, on a random stream of their
-  own, so gameplay's random numbers don't change with the frame rate.
+  hash, and never read by gameplay. They run in the facade's `Animate`
+  frame stage with the frame's time step, on random numbers of their own,
+  so gameplay's random numbers don't change with the frame rate.
 - A `particles` module that knows nothing of entities: a pool per emitter
   with a fixed capacity, kept as arrays of positions, velocities, ages,
   lifetimes, rotations, scales and colors (one array per field, so that a
@@ -805,16 +821,26 @@ impl ParticleClip {
 
 pub struct ParticleRun {
     pub texture: Handle<Texture>, pub layer: u8, pub sort: SortMode, pub blend: SpriteBlend,
+    pub y: f32,                      // its depth when y-sorted: where its emitter last was
     pub start: u32, pub count: u32,  // instances, in the caller's buffer
 }
 
 impl ParticlePool {
     pub fn new(def: &EmitterDef, rng: Pcg32) -> Self;            // allocates its arrays once
     pub fn update(&mut self, dt: Duration, place: Option<EmitterPlace>);
+    pub fn restart(&mut self);                                   // emitting time back to 0
+    pub fn bounds(&self, clip: &ParticleClip) -> Option<Rect>;   // None with no particle
     pub fn pack(&self, clip: &ParticleClip, sort: SortMode,
                 instances: &mut Vec<f32>, runs: &mut Vec<ParticleRun>);
     pub fn len(&self) -> usize;  pub fn capacity(&self) -> usize;  pub fn refused(&self) -> u64;
     pub fn layer(&self) -> u8;   pub fn blend(&self) -> SpriteBlend;
+}
+
+pub struct ParticleList { /* instances and runs, kept from frame to frame */ }
+impl ParticleList {
+    pub fn push(&mut self, pool: &ParticlePool, clip: &ParticleClip, sort: SortMode);  // pack
+    pub fn instances(&self) -> &[f32];  pub fn runs(&self) -> &[ParticleRun];
+    pub fn clear(&mut self);
 }
 ```
 
@@ -862,13 +888,48 @@ impl ParticlePool {
     frame.
   - `pack` reads the pool and writes only to the caller's buffers, so
     `nadir-bench` times it without a GPU (`particles_20k`).
-- **Not built yet:** drawing the runs, where `RenderFrame` gets a list of
-  them and the plan places each at its sort key; the frame's count of
-  refused particles; culling a pool that is off screen; and loading
-  emitter files as assets, which checks that their clip exists (M15.3).
-- **In the facade (M15.3):** a `ParticleEmitter` component that follows
-  its entity and its rotation, and `Particles::burst(def, position,
-  direction)` for one-off effects.
+- **Restarting.** `restart` sets a pool's emitting time back to 0, so its
+  bursts fire again, and its next update that emits starts where it is
+  given, with no trail. Its particles stay. It allocates nothing, so the
+  facade plays a burst again in an empty pool.
+- **Drawing (M15.3).** `RenderFrame::particles`, a `ParticleList`, holds
+  the frame's packed particles and their runs; the frame clears it, and
+  its buffers are kept.
+  - Each run is drawn at its sort key ("Sort keys" above): after the
+    sprites and glyphs of its layer and depth. Its instances go in the
+    instance buffer after the world's sprites and glyphs, and before the
+    UI's.
+  - Its particles are drawn as they were packed, none moved to a whole
+    pixel, and counted in `FrameStats::particles`.
+  - A run whose texture is still loading is not drawn, and its particles
+    are counted in `skipped`. One whose texture failed shows all of its
+    placeholder on each particle, as a sprite does.
+- **In the facade (M15.3).** As built in `crates/engine/src/particles.rs`
+  (ADR-0123):
+  - An `Emitter` is the asset of an emitter file, `data/particles/*.kbj`.
+  - A `ParticleEmitter` component emits on its entity, from an offset
+    turned with it, toward its rotation plus an angle, while `emitting`.
+    It sorts by `SortMode`, y-sorted by default. It is added in code
+    only, not reflected (the user's choice; a backlog row waits on
+    M15.7).
+  - `Particles::burst(emitter, position, direction)` queues one play of
+    an emitter's bursts at a place: from a tick, it shows in that frame.
+  - The resource `Particles` keeps a pool for each emitter on an entity
+    and for each burst playing. Each pool reserves its emitter's
+    capacity under `MAX_PARTICLES`. An empty pool waits to be played
+    again, by a burst of its emitter or another entity; when there is no
+    room, the pools that waited longest are dropped first.
+  - A burst that does not fit is dropped, and its particles are counted
+    as refused, with those the pools refuse. An emitter on an entity that
+    does not fit waits, emitting nothing, and is counted. F1 shows both,
+    in amber once either is above 0, and the particles drawn and culled.
+  - A pool's clip is the one its emitter names in `Clips`. A sprite of
+    an atlas with no tags gets a clip of its first frame, so an emitter
+    can name a still sprite. An emitter whose clip is not in `Clips`, or
+    has a frame with no placement, draws nothing, and is logged once.
+  - While `cargo dev` runs, an emitter file that changes starts its
+    pools anew from it, and an atlas that changes changes the clips its
+    particles show.
 
 ## Strips and vector shapes
 
@@ -1007,6 +1068,10 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   - blend modes (`blend_modes`, M14.5: each mode's sprites, texts and UI
     quads over a dark and a light background, their texels clear, half
     clear and opaque)
+  - a burst of particles (`particle_burst`, M15.3: four additive
+    particles of a two-frame clip, y-sorted in front of one sprite and
+    behind a post that hides one; above, in layer 1, a particle at a
+    fixed depth in front of a sprite at the same depth)
   - debug draw primitives, once render's own debug draw is built (it is
     not yet)
 - **Benchmarks:** sort+batch for 10k sprites; chunk rebuild

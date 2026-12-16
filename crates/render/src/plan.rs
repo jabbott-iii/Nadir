@@ -194,6 +194,15 @@ impl<K: Copy + Eq> Plan<K> {
         // The plan numbers its sprites with a u32, so this fits.
         self.keys.partition_point(|&(key, _, _)| key >> 24 < bound) as u32
     }
+
+    /// Where particles of `layer` and `depth` go in the order: after every
+    /// drawn sprite and glyph of the same layer and depth or before, before
+    /// every one later.
+    pub(crate) fn position_after(&self, layer: u8, depth: u32) -> u32 {
+        let bound = u64::from(layer) << 32 | u64::from(depth);
+        // As in `position`, this fits.
+        self.keys.partition_point(|&(key, _, _)| key >> 24 <= bound) as u32
+    }
 }
 
 /// The sort key of the sprite or glyph `sprite`, the `index`th.
@@ -326,6 +335,32 @@ mod tests {
         assert_eq!(plan.position(1, 0), 3);
         assert_eq!(plan.position(2, 0), 3, "before the sprite above");
         assert_eq!(plan.position(3, 0), 4, "after everything");
+    }
+
+    #[test]
+    fn particles_go_after_the_sprites_and_glyphs_of_their_layer_and_depth() {
+        let mut ground = sprite(0, 100.0);
+        ground.sort = SortMode::Fixed(0);
+        let mut top = sprite(0, 0.0);
+        top.sort = SortMode::Fixed(u32::MAX);
+        let mut above = sprite(0, -100.0);
+        above.layer = 2;
+        // Drawn: ground, the glyph at 0, top, then above.
+        let plan = plan_with(&[above, top, ground], &[glyph(0, 1, 0)]);
+        assert_eq!(order(&plan), [2, 3, 1, 0]);
+        assert_eq!(
+            plan.position_after(0, 0),
+            2,
+            "after the ground and its glyph"
+        );
+        assert_eq!(plan.position_after(0, 1), 2, "before top");
+        assert_eq!(plan.position_after(0, u32::MAX), 3, "after top");
+        assert_eq!(plan.position_after(1, 0), 3);
+        assert_eq!(plan.position_after(2, 0), 3, "before the sprite at -100");
+        assert_eq!(plan.position_after(2, u32::MAX), 4, "after everything");
+        // The tiles of a depth go before what particles of it go after.
+        assert_eq!(plan.position(0, 0), 0);
+        assert_eq!(plan.position(0, 1), plan.position_after(0, 0));
     }
 
     /// A glyph of text `text`, on texture `texture`, at depth `depth` of

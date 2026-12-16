@@ -130,6 +130,7 @@ mod tests {
                 ui_glyphs: 0,
                 ui_texts: 0,
                 ui_batches: 0,
+                particles: 0,
             }
         );
     }

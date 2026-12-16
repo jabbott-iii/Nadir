@@ -12660,3 +12660,84 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   budget, or 30,000 quads below 60 fps, on the min-spec machine; a game
   refuses particles in normal play, as F1's count shows from M15.3; or a
   game needs an emitter of more than 20,000 particles.
+
+## ADR-0123 — Particles in the facade: each pool reserves its capacity under the 20,000 cap; `Clips::add_atlas` gives an untagged sprite a clip of its own; `ParticleEmitter` is added in code; `FrameStats` gains `particles`
+
+- **Status:** Accepted: the user chose the first three decisions on
+  2026-12-16; the fourth is the change to `FrameStats` that ADR-0122
+  foresaw.
+- **Date:** 2026-12-16
+- **Context:**
+  - M15.3 builds the facade's half of the space fleet study's G9
+    (`docs/space-fleet-games.md`, ADR-0104): a `ParticleEmitter`
+    component, `Particles::burst`, the renderer drawing the pools'
+    `ParticleRun`s, refusals counted in F1's stats, and emitter files
+    loaded as assets whose clip is checked. ADR-0122 caps the particles
+    alive in every pool together at 20,000 (`MAX_PARTICLES`), and leaves
+    keeping the total to the facade.
+  - A `ParticlePool` (M15.2) allocates its arrays for its whole capacity,
+    up to 20,000 particles, when it is made, and never again; its update
+    takes no limit from outside. A particle takes 48 bytes in its arrays.
+  - An emitter file names the clip its particles show (`"clip"`).
+    `Clips::add_atlas` names clips `<sprite>/<tag>`, from Aseprite's tags
+    alone, so an atlas sprite with no tags, such as the fleet's
+    `sprites/glow`, has no clip to name.
+  - The engine's reflected components can be written in prefabs and
+    levels (ADR-0038). Reflecting `ParticleEmitter` needs a written form
+    for its emitter file, its offset and its angle.
+  - `FrameStats` is a published struct (v0.5.0) whose fields are all
+    public and which is not `#[non_exhaustive]`: a new field breaks code
+    that builds one with a struct literal. ADR-0122 accepted that M15.3
+    adds a count to it.
+- **Decision** (the user chose the recommended option of each of the first
+  three questions on 2026-12-16):
+  - **Each pool reserves its capacity.** The facade's `Particles` makes a
+    pool only while the capacities of the pools it keeps sum to
+    `MAX_PARTICLES` or less. Empty pools kept for reuse count too, and the
+    ones emptied longest ago are dropped first to make room. A burst that
+    does not fit is dropped, and the particles of its emitter's bursts
+    are counted as refused. An emitter on an entity that does not fit
+    waits, emitting nothing, and F1's stats count it as waiting until
+    there is room.
+  - **An untagged sprite gets a clip.** `Clips::add_atlas` also adds each
+    sprite that has no tags as a clip of its first frame, played once,
+    named by the sprite: `sprites/glow`. An emitter's clip is looked up in
+    `Clips` by name. One that is not there, or that has a frame with no
+    placement, draws nothing, with a warning logged once.
+  - **`ParticleEmitter` is added in code.** It is not reflected, so prefabs
+    and levels cannot give it yet, and it is never saved or hashed.
+  - **`FrameStats` gains `particles`**, the particles the frame drew. This
+    breaks code that builds a `FrameStats` with a struct literal.
+- **Consequences:**
+  - Good: the particles' arrays take at most 960,000 bytes (20,000 × 48),
+    however many effects play. `ParticlePool::update` stays as it is. A
+    burst reuses an empty pool of its emitter, so steady play allocates
+    nothing.
+  - Good: any sprite of an atlas can be an emitter's clip, and an
+    animator can play it too.
+  - Bad: a pool holds its whole capacity while it lives, however few of
+    its particles are alive, so oversized capacities reach the cap with
+    fewer particles alive. F1 shows it, as refused particles and emitters
+    waiting.
+  - Bad: `Clips::add_atlas` returns more handles than before, and an
+    untagged sprite named as another sprite's clip (a sprite `a/b`, and a
+    sprite `a` with a tag `b`) makes the atlas refused with
+    `ClipError::NameTaken`.
+  - Bad: games that build a `FrameStats` themselves must add the field.
+  - Follow-up: the fleet sizes its emitters in M15.7; reflecting
+    `ParticleEmitter` waits for the backlog's item.
+- **Alternatives considered:**
+  - Sharing the room as the pools run: each pool told before its update
+    how much room is left under the cap. It uses the cap fully, but needs
+    a limit on `ParticlePool::update`, and the memory grows with the
+    number of pools alive at once.
+  - Clips only as they are: an untagged sprite would need a clip added in
+    the game's code, with `Clips::add_named`, before an emitter could show
+    it.
+  - Reflecting `ParticleEmitter` now: prefabs could give ships their
+    engines' trails, at the cost of a written form and its tests in this
+    task, before any game needs it.
+- **Revisit when:** F1 shows refused particles or emitters waiting in
+  normal play while far fewer than 20,000 particles are alive; a game
+  needs emitters in prefabs or levels; or an atlas is refused because an
+  untagged sprite's name is another sprite's clip.

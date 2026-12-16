@@ -58,8 +58,8 @@
 //! **What a frame draws.** A [`RenderFrame`] holds the [`Camera2D`], the
 //! clear color, the [`SpriteDraw`]s (each with a [`SortMode`], a [`Flip`]
 //! and a [`SpriteBlend`]), the [`TileLayerDraw`]s, the texts in a
-//! [`TextList`], the UI in a [`UiList`], and the time that animated tiles
-//! show.
+//! [`TextList`], the particles in a [`ParticleList`], the UI in a
+//! [`UiList`], and the time that animated tiles show.
 //!
 //! **Culling.** [`SpriteDraw::bounds`] is the box round a sprite's quad as
 //! drawn, and [`Camera2D::cull_rect`] the camera's view grown by half a
@@ -75,9 +75,13 @@
 //! [`ParticlePool::update`] moves them and makes new ones at an
 //! [`EmitterPlace`]; [`ParticlePool::pack`] writes them as sprite
 //! instances showing a [`ParticleClip`] of [`ParticleFrame`]s, in
-//! [`ParticleRun`]s that share their emitter's one sort key. The renderer
-//! does not draw the runs yet; roadmap task M15.3 adds them to the
-//! [`RenderFrame`] it draws.
+//! [`ParticleRun`]s that share their emitter's one sort key. A frame's
+//! [`ParticleList`], [`RenderFrame::particles`], holds them, and the
+//! renderer draws each run at its sort key among the sprites, texts and
+//! tile layers, counting the particles in [`FrameStats::particles`].
+//! [`ParticlePool::bounds`] is the box round a pool's particles, for
+//! culling a pool the camera's view misses. The engine's facade runs the
+//! pools of its emitters and bursts.
 //!
 //! **The UI.** A [`UiList`] holds sprites and texts in UI units, drawn on
 //! the output after the world, in the order they are pushed, each in the
@@ -492,7 +496,8 @@ pub use frame::{
 };
 pub use instance::SPRITE_INSTANCE_FLOATS;
 pub use particles::{
-    EmitterPlace, MAX_PARTICLES, ParticleClip, ParticleFrame, ParticlePool, ParticleRun,
+    EmitterPlace, MAX_PARTICLES, ParticleClip, ParticleFrame, ParticleList, ParticlePool,
+    ParticleRun,
 };
 pub use renderer::{FrameStats, Output, RenderConfig, Renderer};
 pub use shader::{Program, SHADER_DIR};

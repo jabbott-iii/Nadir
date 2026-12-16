@@ -140,14 +140,15 @@
 //! | [`AudioListener`] | Where the game hears from, in place of the camera |
 //! | [`AudioEmitter`] | A sound that plays at it, and follows it |
 //! | [`MusicArea`] | A box whose music plays while the listener is in it |
+//! | [`ParticleEmitter`] | Particles of an [`Emitter`] that it emits, from an offset that turns with it |
 //!
 //! [`Transform`], [`Velocity`], [`Player`], [`SaveId`], [`Facing`],
 //! [`Sprite`], [`Collider`], [`Hull`] and [`Animator`] are reflected, so
 //! prefabs and levels can give them. [`Parent`] is reflected too, but names another
 //! entity by its [`SaveId`], so only a save can give one. Saves keep
 //! [`Transform`], [`Player`], [`Facing`] and [`Parent`] ("Saves", below).
-//! [`AudioListener`], [`AudioEmitter`] and [`MusicArea`] are not
-//! reflected, and [`PrevTransform`] is the engine's own, and is never in
+//! [`AudioListener`], [`AudioEmitter`], [`MusicArea`] and
+//! [`ParticleEmitter`] are not reflected, and [`PrevTransform`] is the engine's own, and is never in
 //! data. A
 //! [`Sprite`] is written with its texture's path, and a prefab may name a
 //! frame of a cooked atlas instead, `{"atlas": "atlas/sprites.kbj",
@@ -284,9 +285,22 @@
 //! for a time, maybe with its own [`Placement`]. It loops or plays once
 //! ([`Playback`]). The resource [`Clips`] keeps the clips by handle and
 //! name, and [`Clips::add_atlas`] adds a cooked atlas's, from Aseprite's
-//! tags. An [`Animator`] plays one on its entity's [`Sprite`], and sends
+//! tags, and a clip of its first frame for each sprite with no tags. An
+//! [`Animator`] plays one on its entity's [`Sprite`], and sends
 //! [`AnimationFinished`] when a clip that plays once ends. [`ClipError`]
 //! says why a clip could not be made or added.
+//!
+//! # Particles
+//!
+//! An [`Emitter`] is a particle emitter file, which the cook makes from a
+//! JSON one: how many particles live at once, at what rate or in what
+//! bursts they are born, and how they move, grow and fade, with the clip
+//! they show. A [`ParticleEmitter`] emits on its entity, from an offset
+//! that turns with it; [`Particles::burst`] plays an emitter's bursts once,
+//! at a place. The particles are only for show: they run in the frames,
+//! on random numbers of their own, and are never saved or hashed, so a
+//! replay matches with them on. The resource [`Particles`] caps the
+//! particles alive at once at 20,000, and counts those it refuses.
 //!
 //! # Sound
 //!
@@ -367,7 +381,9 @@
 //! - the current level is made again from its files, behind the handles of
 //!   its assets, tile layers and clips, once its file, an atlas or a prefab
 //!   changed; its entities are spawned anew;
-//! - a program is rebuilt from its shader files.
+//! - a program is rebuilt from its shader files;
+//! - a particle emitter's pools start anew from its new file, and its
+//!   particles show the clips of their atlas's new frames.
 //!
 //! A file that fails to load, a level that cannot be made again, or shaders
 //! that do not compile or fit their program are logged, and what they
@@ -659,6 +675,7 @@ mod log_file;
 pub mod menu;
 mod navigation;
 mod pack;
+mod particles;
 mod quote;
 mod reflected;
 mod regular_file;
@@ -704,6 +721,7 @@ pub use gamepads::{ButtonPrompts, Gamepads};
 pub use level::{CurrentLevel, LevelError, load_level, unload_level};
 pub use nadir_scene::{SaveId, SaveIds};
 pub use navigation::Navigation;
+pub use particles::{Emitter, ParticleEmitter, Particles};
 pub use reflected::{CollisionLayers, loading_context, reflect_context};
 pub use replay::{Replay, world_hash};
 pub use saves::{SaveEvent, SavedLevel, Saves};
@@ -737,9 +755,10 @@ pub mod prelude {
 
     pub use crate::{
         AnimationFinished, Animator, App, AudioEmitter, AudioListener, AudioState, ButtonPrompts,
-        Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Facing, GamepadFamily,
-        Gamepads, Hull, MusicArea, Navigation, Parent, Placement, Playback, Player, PrevTransform,
-        SaveEvent, SaveId, SaveIds, Saves, Sprite, TickStats, TimerFired, TimerKey, Timers,
-        Transform, TriggerEnter, TriggerExit, Velocity, Volumes,
+        Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Emitter, Facing,
+        GamepadFamily, Gamepads, Hull, MusicArea, Navigation, Parent, ParticleEmitter, Particles,
+        Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves, Sprite,
+        TickStats, TimerFired, TimerKey, Timers, Transform, TriggerEnter, TriggerExit, Velocity,
+        Volumes,
     };
 }

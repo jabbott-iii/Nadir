@@ -563,6 +563,10 @@ impl EngineCore {
 ///   writes its frame into its [`Sprite`], sends [`AnimationFinished`],
 ///   mirrors the Sprite of each entity that faces [`Facing::Left`], and
 ///   unmirrors the rest with a [`Facing`];
+/// - `nadir::particles` (frame `Animate`): runs the
+///   [`Particles`](crate::Particles): the pools of each
+///   [`ParticleEmitter`](crate::ParticleEmitter), where its entity is
+///   drawn, and the bursts asked for, over the frame's time;
 /// - `nadir::sound` (frame `Extract`): puts the listener at the
 ///   [`AudioListener`], or else the camera, plays each [`AudioEmitter`] at
 ///   its entity, sends the track of the [`MusicArea`] the listener is in,
@@ -571,13 +575,15 @@ impl EngineCore {
 ///   into the [`RenderFrame`], between the last two ticks, turned by its
 ///   entity's rotation and its own;
 /// - `nadir::extract_level` (frame `Extract`): draws the tile layers of the
-///   [`CurrentLevel`], with its background as the clear color.
+///   [`CurrentLevel`], with its background as the clear color;
+/// - `nadir::extract_particles` (frame `Extract`): draws the particles of
+///   each pool the camera's view meets.
 ///
 /// While the game is paused ([`StateMachine`]), `nadir::timers`,
 /// `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
 /// `nadir::navigation` do not run, and the timers' clock stands still;
-/// while it loads, `nadir::extract_sprites` and
-/// `nadir::extract_level` do not, and no tick does ([`App::update`],
+/// while it loads, `nadir::extract_sprites`, `nadir::extract_level` and
+/// `nadir::extract_particles` do not, and no tick does ([`App::update`],
 /// ADR-0067).
 ///
 /// So a game sets velocities in `Gameplay`, and reacts to the moves after
@@ -630,6 +636,8 @@ impl EngineCore {
 /// - [`Timers`](crate::Timers), the game's timers, of the key types
 ///   [`App::add_timers`] adds, each with its event,
 ///   [`TimerFired`](crate::TimerFired)
+/// - [`Particles`](crate::Particles), the particles of the emitters and
+///   the bursts
 /// - the events [`TriggerEnter`], [`TriggerExit`] and [`AnimationFinished`]
 /// - with the `dev` feature, `FrameAllocs`, what the last frame allocated,
 ///   and `DebugDraw`, the game's debug drawing
@@ -806,6 +814,7 @@ impl App {
         world.add_event::<crate::SaveEvent>();
         world.insert_resource(crate::Timers::new());
         world.insert_resource(crate::timers::TimerKeys::new());
+        world.insert_resource(crate::Particles::new());
 
         let mut registry = TypeRegistry::new();
         registry.register_saved_component::<Transform>();
@@ -831,6 +840,7 @@ impl App {
         world.register::<AudioEmitter>();
         world.register::<MusicArea>();
         world.register::<Tracked>();
+        world.register::<crate::ParticleEmitter>();
 
         // Paused, the world stands still; loading, it is not drawn.
         let still = crate::states::not_paused;
@@ -870,6 +880,11 @@ impl App {
                 still,
             )
             .add_frame(FrameStage::Animate, "nadir::animate", glue::animate)
+            .add_frame(
+                FrameStage::Animate,
+                "nadir::particles",
+                crate::particles::particles,
+            )
             .add_frame(FrameStage::Extract, "nadir::sound", crate::sound::sound)
             .add_frame_if(
                 FrameStage::Extract,
@@ -881,6 +896,12 @@ impl App {
                 FrameStage::Extract,
                 "nadir::extract_level",
                 crate::level::extract_level,
+                hidden,
+            )
+            .add_frame_if(
+                FrameStage::Extract,
+                "nadir::extract_particles",
+                crate::particles::extract_particles,
                 hidden,
             );
         let volumes = config.volumes;
@@ -2343,12 +2364,14 @@ mod tests {
                 "tick  PostMovement: nadir::triggers (conditional)",
                 "tick  PostMovement: nadir::navigation (conditional)",
                 "frame Animate: nadir::animate",
+                "frame Animate: nadir::particles",
                 "frame Animate: react",
                 "frame Camera: follow",
                 "frame Ui: menu (conditional)",
                 "frame Extract: nadir::sound",
                 "frame Extract: nadir::extract_sprites (conditional)",
                 "frame Extract: nadir::extract_level (conditional)",
+                "frame Extract: nadir::extract_particles (conditional)",
                 "frame Extract: draw_ground",
             ]
         );
@@ -4825,6 +4848,7 @@ mod tests {
                     ui_glyphs: 0,
                     ui_texts: 0,
                     ui_batches: 0,
+                    particles: 0,
                 };
                 assert_eq!(seen[WARM_UP].1, all, "drawn before the counting starts");
                 assert_eq!(seen[WARM_UP + COUNTED - 1].1, all);

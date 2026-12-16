@@ -31,12 +31,13 @@ use crate::batcher::Pipe;
 use crate::chunks::{self, ChunkDraw, Step, TileCache};
 use crate::glyphs::{Server, TextPass};
 use crate::shader::{BLIT, Interface, Program, SPRITE, TEXT, TILE_CHUNK, packed};
+use crate::sort::sortable_bits;
 use crate::timing::{GpuTimes, TimerRing};
 use crate::ui::UiPass;
 use crate::view::{self, Upscale, View};
 use crate::{
-    Camera2D, RenderError, RenderFrame, SPRITE_INSTANCE_FLOATS, SpriteBatcher, SpriteBlend,
-    Texture, TileLayers, UiScale, UiSpace,
+    Camera2D, RenderError, RenderFrame, SPRITE_INSTANCE_FLOATS, SortMode, SpriteBatcher,
+    SpriteBlend, Texture, TileLayers, UiScale, UiSpace,
 };
 
 /// How the renderer draws.
@@ -60,17 +61,21 @@ pub struct Output {
 
 /// What a frame drew. Its draw calls into the virtual image are `batches`
 /// and `chunks`, and onto the output the blit and `ui_batches`.
+///
+/// Every field is public, and more come with later tasks: a struct
+/// literal of it breaks when one does (ADR-0123).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameStats {
     /// The sprites of the world drawn.
     pub sprites: u32,
-    /// The sprites, and the glyphs of texts laid out, of the world and of
-    /// the UI, not drawn because their texture is not ready: still loading,
-    /// failed with no placeholder to show
+    /// The sprites, the glyphs of texts laid out and the particles, of the
+    /// world and of the UI, not drawn because their texture is not ready:
+    /// still loading, failed with no placeholder to show
     /// ([`OnFailure::Nothing`](nadir_assets::OnFailure)), or unknown to the
     /// asset server.
     pub skipped: u32,
-    /// The instanced draws of the world's sprites and texts' glyphs.
+    /// The instanced draws of the world's sprites, texts' glyphs and runs
+    /// of particles.
     pub batches: u32,
     /// The tiles drawn, of every tile layer.
     pub tiles: u32,
@@ -89,6 +94,9 @@ pub struct FrameStats {
     /// The texts of the world and of the UI not drawn: their font, its
     /// atlas or its sprite not ready, not loaded, or not the font's.
     pub skipped_texts: u32,
+    /// The particles drawn, of every run of [`RenderFrame::particles`]
+    /// whose texture is ready: each a quad, as a sprite is.
+    pub particles: u32,
     /// The UI's sprites drawn: not those wholly outside their view's clip.
     pub ui_sprites: u32,
     /// The UI's glyphs drawn: not those wholly outside their view's clip.
@@ -152,6 +160,34 @@ struct ReadyLayer {
     end: u32,
 }
 
+/// A run of particles of the frame whose texture is ready.
+#[derive(Clone, Copy, Debug)]
+struct ReadyRun {
+    /// Its layer and depth, as the high bits of a sprite's sort key.
+    layer: u8,
+    depth: u32,
+    texture: TextureId,
+    /// Whether its texture failed, and it shows the placeholder.
+    placeholder: bool,
+    blend: SpriteBlend,
+    /// Its instances, counted from the first particle's.
+    start: u32,
+    count: u32,
+}
+
+/// A tile layer or a run of particles, to place among the sprites.
+#[derive(Clone, Copy, Debug)]
+struct Insert {
+    layer: u8,
+    depth: u32,
+    /// Whether it goes after the sprites of its layer and depth, as
+    /// particles do, or before them, as tiles do.
+    after: bool,
+    /// Its place among those of its kind, layer and depth.
+    order: u32,
+    step: Step<(TextureId, Pipe)>,
+}
+
 /// The program a pass has bound last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bound {
@@ -211,9 +247,16 @@ pub struct Renderer {
     // The tile work of a frame, in lists reused from frame to frame.
     ready: Vec<ReadyLayer>,
     chunk_draws: Vec<ChunkDraw>,
-    /// (Position among the sprites, index in `ready`) of each ready layer.
-    positions: Vec<(u32, u32)>,
+    /// The frame's runs of particles whose texture is ready.
+    ready_runs: Vec<ReadyRun>,
+    /// The ready layers and runs, in the order they are drawn.
+    inserts: Vec<Insert>,
+    /// (Position among the sprites, step) of each ready layer and run.
+    positions: Vec<(u32, Step<(TextureId, Pipe)>)>,
     steps: Vec<Step<(TextureId, Pipe)>>,
+    /// The instances of a run of particles whose texture failed, with the
+    /// uv of all of its placeholder.
+    placeholder_instances: Vec<f32>,
     /// Whether the passes are timed on the GPU.
     gpu_timing: bool,
     timing: TimerRing<TimerId>,
@@ -271,8 +314,11 @@ impl Renderer {
             tiles: TileCache::default(),
             ready: Vec::new(),
             chunk_draws: Vec::new(),
+            ready_runs: Vec::new(),
+            inserts: Vec::new(),
             positions: Vec::new(),
             steps: Vec::new(),
+            placeholder_instances: Vec::new(),
             gpu_timing: false,
             timing: TimerRing::new(),
         })
@@ -418,6 +464,16 @@ impl Renderer {
     /// skipping those the view misses is up to whoever pushes them, as the
     /// facade's extraction does.
     ///
+    /// Each run of the frame's particles is drawn at its sort key: after
+    /// the sprites and texts of its layer and depth, its depth the run's y
+    /// when it is y-sorted ([`ParticleRun::y`](crate::ParticleRun::y)).
+    /// Its particles are drawn as they were packed, none moved to a whole
+    /// pixel, and are counted in [`FrameStats::particles`]. A run whose
+    /// texture is still loading is not drawn, and its particles are
+    /// counted in `skipped`; one whose texture failed shows all of its
+    /// placeholder on each particle, as a sprite does. Culling the pools
+    /// the view misses is up to whoever packs them, as for sprites.
+    ///
     /// Sprites whose texture is still loading are not drawn. A texture that
     /// failed to load shows its placeholder, all of it, whatever the
     /// sprite's `uv`, when the server shows placeholders
@@ -486,20 +542,23 @@ impl Renderer {
         );
 
         let view = View::new(&frame.camera, self.virtual_size);
-        self.prepare_tiles(device, tiles, frame, &view, texture)?;
+        let skipped_particles = self.prepare_world(device, tiles, frame, &view, texture)?;
         let mut stats = self.batcher.stats();
         let (texts, skipped_texts, skipped_glyphs, culled_glyphs) = world_texts;
         stats.skipped += skipped_glyphs + self.ui.skipped + self.texts.skipped_glyphs;
+        stats.skipped = stats.skipped.saturating_add(skipped_particles);
         stats.texts = texts;
         stats.culled_glyphs = culled_glyphs;
         stats.skipped_texts = skipped_texts + self.texts.skipped_texts;
         stats.ui_sprites = self.ui.sprites;
         stats.ui_glyphs = self.ui.glyphs;
         stats.ui_texts = self.texts.texts;
-        // Each plan numbers its sprites and glyphs together with a u32;
-        // the UI's instances go after the world's.
+        // Each plan numbers its sprites and glyphs together with a u32; the
+        // particles' instances go after the world's, and the UI's after
+        // them.
         let world = (stats.sprites + stats.glyphs) as usize;
-        let count = world + (self.ui.sprites + self.ui.glyphs) as usize;
+        let particles = world + frame.particles.len();
+        let count = particles + (self.ui.sprites + self.ui.glyphs) as usize;
         if count > self.capacity {
             let capacity = count.next_power_of_two().max(self.capacity * 2);
             let instances = instance_buffer(device, capacity)?;
@@ -510,8 +569,13 @@ impl Renderer {
         if world > 0 {
             device.write_buffer(self.instances, 0, self.batcher.instances())?;
         }
-        if count > world {
+        if particles > world {
             let offset = world * SPRITE_INSTANCE_FLOATS;
+            device.write_buffer(self.instances, offset, frame.particles.instances())?;
+            self.write_placeholder_runs(device, frame, world)?;
+        }
+        if count > particles {
+            let offset = particles * SPRITE_INSTANCE_FLOATS;
             device.write_buffer(self.instances, offset, &self.ui.packed)?;
         }
 
@@ -540,6 +604,23 @@ impl Renderer {
                         pass.set_texture(0, texture, Sampler::NearestClamp)?;
                         pass.draw(0..4, start..start + count)?;
                         stats.batches += 1;
+                    }
+                    Step::Particles(index) => {
+                        let run = self.ready_runs[index as usize];
+                        let pipe = Pipe::Sprite(run.blend);
+                        if bound != Bound::Pipe(pipe) {
+                            pass.set_pipeline(self.pipeline_of(pipe))?;
+                            pass.set_vertex_buffer(0, self.instances, 0)?;
+                            pass.set_vertex_buffer(1, self.quad, 0)?;
+                            bound = Bound::Pipe(pipe);
+                        }
+                        pass.set_texture(0, run.texture, Sampler::NearestClamp)?;
+                        // The particles' instances follow the world's
+                        // sprites and glyphs, fewer than u32::MAX in all.
+                        let start = world as u32 + run.start;
+                        pass.draw(0..4, start..start + run.count)?;
+                        stats.batches += 1;
+                        stats.particles += run.count;
                     }
                     Step::Tiles(index) => {
                         let layer = self.ready[index as usize];
@@ -578,8 +659,9 @@ impl Renderer {
                 pass.set_viewport(IRect::new(IVec2::ZERO, pixels));
                 let size = output.size.as_vec2();
                 pass.set_uniforms(0, &[2.0 / size.x, -2.0 / size.y, -1.0, 1.0])?;
-                // The UI's instances follow the world's, fewer than u32::MAX.
-                let base = world as u32;
+                // The UI's instances follow the world's and the particles',
+                // fewer than u32::MAX.
+                let base = particles as u32;
                 let mut bound = Bound::Nothing;
                 let mut view = None;
                 for batch in &self.ui.batches {
@@ -608,16 +690,18 @@ impl Renderer {
 
     /// Before the world pass, which borrows the device: frees the chunks of
     /// layers gone from `tiles`, culls and uploads the chunks of the frame's
-    /// tile layers, and orders the pass's draws, with each layer that draws
-    /// a chunk among the sprites.
-    fn prepare_tiles(
+    /// tile layers, finds the textures of its runs of particles, and orders
+    /// the pass's draws, with each layer that draws a chunk, and each run
+    /// whose texture is ready, among the sprites. Returns the particles not
+    /// drawn because their texture is not ready.
+    fn prepare_world(
         &mut self,
         device: &mut Device,
         tiles: &TileLayers,
         frame: &RenderFrame,
         view: &View,
         texture: impl Fn(nadir_assets::Handle<Texture>) -> Option<(TextureId, bool)>,
-    ) -> Result<(), RenderError> {
+    ) -> Result<u32, RenderError> {
         self.tiles.evict(device, tiles);
         self.ready.clear();
         self.chunk_draws.clear();
@@ -654,12 +738,95 @@ impl Renderer {
         }
         self.ready
             .sort_unstable_by_key(|layer| (layer.layer, layer.depth, layer.submission));
+
+        self.ready_runs.clear();
+        let mut skipped = 0u32;
+        for run in frame.particles.runs() {
+            let Some((texture, placeholder)) = texture(run.texture) else {
+                skipped = skipped.saturating_add(run.count);
+                continue;
+            };
+            let depth = match run.sort {
+                SortMode::YSort => sortable_bits(run.y),
+                SortMode::Fixed(depth) => depth,
+            };
+            self.ready_runs.push(ReadyRun {
+                layer: run.layer,
+                depth,
+                texture,
+                placeholder,
+                blend: run.blend,
+                start: run.start,
+                count: run.count,
+            });
+        }
+
+        // The layers, then the runs, each in their order, at each layer
+        // and depth: so the positions never go down, as a layer's goes
+        // before the sprites of its layer and depth and a run's after.
+        self.inserts.clear();
+        for (order, layer) in (0..).zip(&self.ready) {
+            self.inserts.push(Insert {
+                layer: layer.layer,
+                depth: layer.depth,
+                after: false,
+                order,
+                step: Step::Tiles(order),
+            });
+        }
+        for (order, run) in (0..).zip(&self.ready_runs) {
+            self.inserts.push(Insert {
+                layer: run.layer,
+                depth: run.depth,
+                after: true,
+                order,
+                step: Step::Particles(order),
+            });
+        }
+        self.inserts.sort_unstable_by_key(|insert| {
+            (insert.layer, insert.depth, insert.after, insert.order)
+        });
         self.positions.clear();
-        for (index, layer) in (0..).zip(&self.ready) {
-            let position = self.batcher.position(layer.layer, layer.depth);
-            self.positions.push((position, index));
+        for insert in &self.inserts {
+            let position = if insert.after {
+                self.batcher.position_after(insert.layer, insert.depth)
+            } else {
+                self.batcher.position(insert.layer, insert.depth)
+            };
+            self.positions.push((position, insert.step));
         }
         chunks::steps(self.batcher.batches(), &self.positions, &mut self.steps);
+        Ok(skipped)
+    }
+
+    /// Writes again the instances of each run of particles whose texture
+    /// failed, with the uv of all of its placeholder, over those written
+    /// from `frame` after the `world`'s instances.
+    fn write_placeholder_runs(
+        &mut self,
+        device: &mut Device,
+        frame: &RenderFrame,
+        world: usize,
+    ) -> Result<(), RenderError> {
+        const UV: usize = 6;
+        let instances = frame.particles.instances();
+        for run in self.ready_runs.iter().filter(|run| run.placeholder) {
+            let start = run.start as usize * SPRITE_INSTANCE_FLOATS;
+            let end = start + run.count as usize * SPRITE_INSTANCE_FLOATS;
+            let Some(packed) = instances.get(start..end) else {
+                continue;
+            };
+            self.placeholder_instances.clear();
+            self.placeholder_instances.extend_from_slice(packed);
+            let (quads, _) = self
+                .placeholder_instances
+                .as_chunks_mut::<SPRITE_INSTANCE_FLOATS>();
+            for instance in quads {
+                instance[UV..UV + 4].copy_from_slice(&[0.0, 0.0, 1.0, 1.0]);
+            }
+            let offset = (world + run.start as usize) * SPRITE_INSTANCE_FLOATS;
+            device.write_buffer(self.instances, offset, &self.placeholder_instances)?;
+        }
         Ok(())
     }
 

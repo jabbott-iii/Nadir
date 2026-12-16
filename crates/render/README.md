@@ -54,12 +54,12 @@ Built:
 - particle pools: one emitter's particles, from its cooked emitter file,
   kept in arrays of a fixed size (20,000 particles at most, in all pools),
   made at its rate and in its bursts, moved, and packed into sprite
-  instances that share their emitter's one sort key.
+  instances that share their emitter's one sort key, at which the
+  renderer draws them among the frame's sprites, with the box round a
+  pool's particles for culling it.
 
 Not yet:
 
-- drawing the particle pools' instances, and particle emitters on
-  entities (M15.3);
 - a debug draw list (the engine's debug overlays are sprites, M7.6);
 - post effects, camera rotation, and the smooth-camera and
   native-resolution modes;

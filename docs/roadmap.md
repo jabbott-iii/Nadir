@@ -8798,7 +8798,24 @@ round each other; saved timers that schedule a game's work.
   - Verify: `cargo test -p nadir-render -p nadir-cook`;
     `cargo xtask bench particles`; `cargo xtask cook`
 
-- [ ] **M15.3 — facade: particle emitters and bursts**
+- [x] **M15.3 — facade: particle emitters and bursts**
+  - Note (2026-12-16): done. `crates/engine/src/particles.rs` has the
+    `Emitter` asset, the `ParticleEmitter` component and the `Particles`
+    resource, run by `nadir::particles` (frame `Animate`) and drawn by
+    `nadir::extract_particles` (frame `Extract`, not while loading).
+    Render draws `RenderFrame::particles`, a `ParticleList`, each run
+    after the sprites and glyphs of its layer and depth, counted in
+    `FrameStats::particles`; the golden scene `particle_burst` shows it.
+    F1 has two more lines: the particles drawn and culled, and those
+    refused with the emitters waiting, amber once either is above 0.
+    The clip is checked as a pool is drawn, not as its file loads, since
+    a game may make the clip in code; one missing is logged once. The
+    determinism test (`crates/engine/tests/determinism.rs`) gives trails
+    to the walkers with flags and bursts each pickup, and still matches
+    its hashes, blessed before particles existed, at three pacings. A
+    steady frame of particles allocates nothing (`dev`'s counter). Not
+    measured: the facade's extraction against the 2 ms budget, which
+    M15.2's `particles_20k` bench covers for the pools alone.
   - Note (2026-12-11): the study's G9, second part (ADR-0104).
   - Note (from M15.2, 2026-12-15, the user's choice, ADR-0122): this task
     also draws the pools' `ParticleRun`s: a list of them in
@@ -8810,6 +8827,13 @@ round each other; saved timers that schedule a game's work.
   - Note (from M14.6, ADR-0119): cull particles with
     `Camera2D::cull_rect`, as `nadir::extract_sprites` culls sprites: a
     box that only touches the rect is culled.
+  - Note (2026-12-16): the user's choices, asked on that date
+    (ADR-0123): each pool reserves its capacity under the cap, so a burst
+    that does not fit is dropped and counted as refused, and an emitter
+    that does not fit waits; `Clips::add_atlas` gives each untagged sprite
+    a clip of its first frame, named by the sprite, which an emitter file
+    may name; and `ParticleEmitter` is added in code, not reflected (the
+    backlog has reflecting it).
   - Depends: M15.2, M14.1, M14.6, M5.8
   - Do: a `ParticleEmitter` component that follows its entity and its
     rotation; `Particles::burst(def, position, direction)`; particles run
@@ -9983,3 +10007,4 @@ complete for them.
 | `inflate_10mb` times stored and fixed-Huffman blocks only: the workspace has no DEFLATE encoder, so the bench writes its own stream. The dynamic blocks that zlib writes for most PNG image data are not timed: their headers, and their codes longer than 9 bits, which the decoder reads a bit at a time. A stream of them needs a Huffman code builder in the bench, or an encoder | When cook times matter (M5.4), or inflate shows in a profile |
 | A determinism lint (clippy `disallowed-methods` or `xtask`): std `HashMap::new`/`HashSet::new`, `Instant::now`, `sin`/`cos`/`atan2` in tick systems; and `FxLikeHasher`'s rustdoc saying its order holds on one target only (ADR-0025) | A determinism regression that slipped past review, or CI disagreeing with the stored hashes |
 | Coverage guidance for the fuzzer, written in-house: the smoke fuzzer keeps no inputs for the code they reach, so it gets deep into a format only through its seeds, the checksums its targets repair, and chance. On stable Rust, the counters of `-C instrument-coverage`, or the callbacks of LLVM's SanitizerCoverage, are reached only through linker symbols and `unsafe`, whose home is the user's decision; about 2 to 4 weeks. `cargo fuzz`, policy item 29, was rejected on 2026-12-07 (ADR-0099) | A parser bug that the nightly runs could have found reaches a player, or is found by hand or by review |
+| Reflecting `ParticleEmitter`, so that prefabs and levels can give an entity its particle effects: M15.3 adds it in code alone (ADR-0123) | A game needs emitters in its prefabs or levels, as the fleet's ships might once their engines leave trails (M15.7) |

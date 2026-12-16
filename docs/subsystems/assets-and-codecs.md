@@ -1195,8 +1195,11 @@ largest `capacity`):
   time of life from 0 to 1 and a value, each time above the one before it.
   A color is `#rrggbb` or `#rrggbbaa`, sRGB, as a `Color` is written in a
   prefab.
-- **The clip:** a name, not empty. That an atlas has it is checked where
-  the game loads the emitter (M15.3).
+- **The clip:** a name, not empty. The reader cannot know the game's
+  clips, so the facade checks it as it draws (M15.3, ADR-0123): an
+  emitter whose clip is not in `Clips`, or has a frame with no
+  placement, draws nothing, with a warning logged once, until the clip
+  is there.
 - **Errors** name where: `CodecError::Emitter { at, kind }`, such as
   `bursts[1].count` or `color[0][1]`, with an `emitter::ErrorKind` for
   what is wrong.
@@ -2441,8 +2444,11 @@ layer. Its job is a data job (above, "Data"): the cook reads it with
 `nadir_codec::emitter::read` before it writes it to
 `data/particles/<path>.kbj`, and fails on a malformed definition with
 `CookError::Decode`, naming its file and, through
-`CodecError::Emitter`, its field. That its clip exists, and loading it as
-an asset that reloads while `cargo dev` runs, come with M15.3.
+`CodecError::Emitter`, its field. The cook does not check that its clip
+exists, as an emitter may name a clip the game makes in code. Since
+M15.3 the game loads it as the facade's `Emitter` asset, which reloads
+while `cargo dev` runs, its pools starting anew (`render.md`,
+"Particles").
 
 ### UI styles
 

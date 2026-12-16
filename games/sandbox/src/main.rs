@@ -1715,6 +1715,7 @@ mod tests {
                 "tick  Cleanup: count_ticks",
                 "tick  Cleanup: footsteps",
                 "frame Animate: nadir::animate",
+                "frame Animate: nadir::particles",
                 "frame Camera: follow_camera",
                 "frame Ui: report",
                 "frame Ui: draw_hud (conditional)",
@@ -1725,6 +1726,7 @@ mod tests {
                 "frame Extract: nadir::sound",
                 "frame Extract: nadir::extract_sprites (conditional)",
                 "frame Extract: nadir::extract_level (conditional)",
+                "frame Extract: nadir::extract_particles (conditional)",
             ]
         );
     }
