@@ -299,18 +299,107 @@ pub struct Parent {
 
 ### Saved timers
 
-Not built: M15.1 will build it (ADR-0104), from `docs/space-fleet-games.md`,
-G5.
+Built in M15.1 as described here (ADR-0121), from the reasoning in
+`docs/space-fleet-games.md`, G5, in the facade's `timers` module. Games
+schedule work by tick, such as a factory that finishes, a cooldown, a
+respawn or an entry that expires, without counting ticks themselves, and
+the schedule survives a save.
 
-- A `Timers` resource, a binary heap of `(due_tick, sequence, key)` where the
-  key is a reflected value of the game's, such as a kind and a `SaveId`, with
-  `schedule_in(ticks, key)`, `schedule_every(period, key)` and `cancel(key)`.
-- An engine system, first in `Gameplay`, will turn due timers into
-  `TimerFired` events, by due tick, then by sequence.
-- Timers will run on ticks, so they pause with the game and follow its speed
-  (M18.1). A repeating timer is due at its last due tick plus its period, so
-  it never drifts. Timers will be saved, naming entities by `SaveId`; a timer
-  whose entity is gone is dropped.
+```rust
+pub trait TimerKey: FromValue + Clone + PartialEq {
+    fn entity(&self) -> Option<Entity> { None } // the entity the timer is for
+}
+pub struct TimerFired<K> { pub key: K, pub tick: u64 } // an event per key type
+
+impl App {
+    pub fn add_timers<K: TimerKey>(self) -> Self;
+}
+impl Timers { // a resource of every App
+    pub fn schedule_in<K: TimerKey>(&mut self, ticks: u64, key: K) -> u64; // the due tick
+    pub fn schedule_every<K: TimerKey>(&mut self, period: u64, key: K) -> u64;
+    pub fn cancel<K: TimerKey>(&mut self, key: &K) -> usize; // how many it dropped
+    pub fn tick(&self) -> u64;
+    pub fn len(&self) -> usize;
+}
+```
+
+- **Keys.** A key is a reflected value of the game's, such as a kind of
+  timer and the entity it is for (the user's choice, 2026-12-15). It comes
+  back in the timer's `TimerFired`, and names the timers `cancel` drops,
+  by equality. `App::add_timers::<K>()` adds a key type: a list of its
+  timers inside the one `Timers` resource, and the event
+  `TimerFired<K>`. A game may add several, and engine crates such as
+  stats (M17.5) and rules (M18.8) add their own. Two key types of one
+  reflected name panic, as their timers would be one list in a save.
+  Scheduling a type the game did not add panics, as a command for an
+  unregistered component does.
+- **The clock.** `Timers` count ticks of their own: one for each tick that
+  runs while the game is not paused, counted as the tick starts, before its
+  `Input` stage, so that every system of a tick reads the same. So timers
+  pause with the game, and will follow its speed (M18.1) as ticks do. A
+  load puts the clock back where the save had it.
+- **Scheduling.** `schedule_in(ticks, key)` is due at the clock plus
+  `ticks`; `schedule_every(period, key)` at the clock plus `period`, then
+  every `period` after. A wait or period of 0 counts as 1, so the soonest a
+  timer fires is the tick after the one that scheduled it, from whichever
+  stage, and a repeating timer can never fire forever in one tick. Each
+  timer takes the next number of a sequence that all key types share.
+- **Firing.** The engine's system `nadir::timers`, first in `Gameplay`
+  and not while paused, sends a `TimerFired` for each timer due, by due
+  tick, then by sequence, one key type after another, in the order they
+  were added. A repeating timer is next due at its due tick plus its
+  period, not at the tick it fired in plus its period, so it never drifts;
+  one that fired late, which only a save with its timer due before its
+  clock can cause, fires once and comes due again on its grid. One whose
+  next due tick is past the clock's last, `u64::MAX`, is dropped.
+- **Entities.** A timer whose key names an entity (`TimerKey::entity`) that
+  is despawned is dropped when it comes due, without firing: an `Entity`
+  has a generation, so a newer entity in the same slot is not the timer's.
+  Until then `len` counts it.
+- **Storage.** Each key type's timers are a binary heap of `(due_tick,
+  sequence, key)`, the soonest on top. Scheduling and firing take time
+  logarithmic in the type's timers; `cancel` takes time linear in them, as
+  it compares every key. Once a heap and its type's event buffers have
+  grown to the most they held, nothing allocates, if cloning a key does
+  not.
+- **Saves.** Once the game adds a key type, `Timers` is a saved resource
+  (`docs/subsystems/scene.md`, "Saves"), written as:
+
+  ```jsonc
+  {"tick": 41, "next_sequence": 3, "timers": {"ShipTimer": [
+    {"due": 60, "sequence": 1, "every": 30, "key": {"wait": "Cooldown", "ship": null}},
+    {"due": 100, "sequence": 0, "key": {"wait": "Repaired", "ship": 7}}
+  ]}}
+  ```
+
+  Timers are written by due tick, then by sequence, and `every` only for a
+  repeating one; a key type with none is left out. A key's `Entity` is
+  written as its entity's `SaveId`, as every reflected `Entity` is, and a
+  timer whose entity has no save id, or is despawned, is left out of the
+  save, as the entity is. Reading needs the game's key types, which the
+  facade's reflect contexts carry; a key type the game did not add, a timer
+  without its `due`, `sequence` or `key`, a period of 0, or an entity the
+  save lacks is an error, and the load fails. The sequence read goes past
+  every timer read. A load replaces every timer with the save's, those the
+  enter systems of the save's level scheduled too, and a save without
+  timers, such as one written before the game added a key type, leaves them
+  as they are. The save format's version stays 1: `Timers` is one more
+  value among a save's resources.
+- The facade's tests (`timers/tests.rs`) check: the firing order by due
+  tick, then sequence, in the tick and the frame; a wait from each stage of
+  a tick, and one from before the first tick, ending in the same tick; a
+  cancel of every timer of a key, of a repeating timer as it first fires,
+  and of none of another entity's; a repeating timer's due ticks over 10^6
+  periods, fired late by up to 6 ticks each time; the end of the clock; a
+  despawned entity's timers dropped, and not a newer entity's in its slot;
+  the clock and the timers standing still while paused; a save and load in
+  the middle of a wait firing at the same ticks, the save's exact value,
+  the entity found again, and a timer scheduled since the save dropped; two
+  key types saved side by side; two key types of one name, and a type not
+  added, refused; a save's timers read back, and each way one can be
+  refused; and a frame of 15 ticks of 2,000 timers that allocates nothing.
+  `timers_tick_100k` and `timers_cancel_100k` in `nadir-bench` measure a
+  tick and a cancel among 100,000 timers.
 
 ### Groups
 

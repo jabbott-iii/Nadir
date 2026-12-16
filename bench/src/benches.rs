@@ -26,6 +26,7 @@ mod mixer;
 mod qoi;
 mod sprite;
 mod tiles;
+mod timers;
 
 use crate::harness::Bencher;
 
@@ -76,6 +77,8 @@ pub(crate) const ALL: &[Benchmark] = &[
     Benchmark::plain("facade_tick_5k", facade::tick),
     Benchmark::plain("facade_frame_10k", facade::frame),
     Benchmark::plain("facade_cull_50k", facade::cull),
+    Benchmark::plain("timers_tick_100k", timers::tick),
+    Benchmark::plain("timers_cancel_100k", timers::cancel),
     Benchmark::plain("mixer_32_voices", mixer::voices),
     Benchmark {
         name: "diagnostics_tick_5k",
@@ -140,6 +143,8 @@ mod tests {
                 ("facade_tick_5k", !with),
                 ("facade_frame_10k", !with),
                 ("facade_cull_50k", !with),
+                ("timers_tick_100k", !with),
+                ("timers_cancel_100k", !with),
                 ("mixer_32_voices", !with),
                 ("diagnostics_tick_5k", with),
                 ("diagnostics_frame_10k", with),

@@ -117,6 +117,10 @@
 //! - [`App::add_event`] adds an event type, the resource
 //!   [`Events`](ecs::Events): tick systems read a tick's events, and frame
 //!   systems all those since the last frame.
+//! - [`App::add_timers`] adds a type of key for [`Timers`], which schedule
+//!   a game's work by tick, once or repeating, and pause with the game; the
+//!   event [`TimerFired`] says when a timer comes due, and saves keep the
+//!   timers.
 //!
 //! # The engine's components
 //!
@@ -664,6 +668,7 @@ mod settings;
 mod sound;
 mod states;
 mod tick_stats;
+mod timers;
 mod window_size;
 
 pub use nadir_core::{cli, log};
@@ -705,6 +710,7 @@ pub use saves::{SaveEvent, SavedLevel, Saves};
 pub use settings::UiSettings;
 pub use sound::AudioState;
 pub use tick_stats::TickStats;
+pub use timers::{TimerFired, TimerKey, Timers};
 pub use window_size::{ScaleFactor, VirtualResolution, WindowSize};
 
 /// What most games use, for one `use nadir::prelude::*`.
@@ -733,7 +739,7 @@ pub mod prelude {
         AnimationFinished, Animator, App, AudioEmitter, AudioListener, AudioState, ButtonPrompts,
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Facing, GamepadFamily,
         Gamepads, Hull, MusicArea, Navigation, Parent, Placement, Playback, Player, PrevTransform,
-        SaveEvent, SaveId, SaveIds, Saves, Sprite, TickStats, Transform, TriggerEnter, TriggerExit,
-        Velocity, Volumes,
+        SaveEvent, SaveId, SaveIds, Saves, Sprite, TickStats, TimerFired, TimerKey, Timers,
+        Transform, TriggerEnter, TriggerExit, Velocity, Volumes,
     };
 }

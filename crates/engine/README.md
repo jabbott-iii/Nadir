@@ -92,6 +92,9 @@ Built:
   temporary file beside a backup of the save before, and loaded through
   the save's level, a level's entities found again by the ids the cook
   gives them;
+- timers that schedule a game's work by tick, once or repeating, keyed by
+  the game's own values: they pause with the game, fire as events, drop a
+  despawned entity's, and are saved with the game;
 - a settings file, `settings.jsonc` in the game's settings folder, which
   `App::run` reads as the game starts and writes after each frame that
   changes a setting: fullscreen and vsync, the buses' volumes, the UI

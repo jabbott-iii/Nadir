@@ -60,6 +60,7 @@ use nadir_scene::{
     Value,
 };
 
+use crate::timers::TimerKeys;
 use crate::{Animator, Clips, Collider, Hull, Parent, Sprite};
 
 /// The names of the game's collision layers: the layer of bit `n` of a
@@ -132,8 +133,9 @@ impl CollisionLayers {
 
 /// Runs `f` with a [`ReflectContext`] for `source` that has what the
 /// engine's components need to be written: the [`AssetServer`], the
-/// [`Clips`] and the [`CollisionLayers`] of `world`, each if `world` has
-/// it. For writing values, such as a save's, or, with
+/// [`Clips`] and the [`CollisionLayers`] of `world`, and the timer key
+/// types the game added ([`App::add_timers`](crate::App::add_timers)),
+/// each if `world` has it. For writing values, such as a save's, or, with
 /// [`ReflectContext::hashing`], a hash's, as [`world_hash`](crate::world_hash)
 /// does; it never loads, so it cannot read a handle.
 ///
@@ -154,6 +156,9 @@ pub fn reflect_context<R>(
     let layers = world
         .contains_resource::<CollisionLayers>()
         .then(|| world.resource::<CollisionLayers>());
+    let timer_keys = world
+        .contains_resource::<TimerKeys>()
+        .then(|| world.resource::<TimerKeys>());
     let mut cx = ReflectContext::new(source);
     if let Some(server) = &server {
         cx = cx.with_assets(server);
@@ -164,6 +169,9 @@ pub fn reflect_context<R>(
     if let Some(layers) = &layers {
         cx = cx.with_resource::<CollisionLayers>(layers);
     }
+    if let Some(timer_keys) = &timer_keys {
+        cx = cx.with_resource::<TimerKeys>(timer_keys);
+    }
     f(cx)
 }
 
@@ -171,7 +179,8 @@ pub fn reflect_context<R>(
 /// components too: as [`reflect_context`], with the [`AssetServer`] to load
 /// each handle read in `scope` ([`ReflectContext::loading`]). For spawning
 /// prefabs and a level's entities
-/// ([`PrefabLibrary`](nadir_scene::PrefabLibrary)).
+/// ([`PrefabLibrary`](nadir_scene::PrefabLibrary)), and restoring a save,
+/// whose [`Timers`](crate::Timers) it reads.
 ///
 /// # Panics
 ///
@@ -190,12 +199,18 @@ pub fn loading_context<R>(
     let layers = world
         .contains_resource::<CollisionLayers>()
         .then(|| world.resource::<CollisionLayers>());
+    let timer_keys = world
+        .contains_resource::<TimerKeys>()
+        .then(|| world.resource::<TimerKeys>());
     let mut cx = ReflectContext::new(source).loading(&mut server, scope);
     if let Some(clips) = &clips {
         cx = cx.with_resource::<Clips>(clips);
     }
     if let Some(layers) = &layers {
         cx = cx.with_resource::<CollisionLayers>(layers);
+    }
+    if let Some(timer_keys) = &timer_keys {
+        cx = cx.with_resource::<TimerKeys>(timer_keys);
     }
     f(cx)
 }

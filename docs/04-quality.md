@@ -436,6 +436,9 @@ pub fn check_sized<T: std::fmt::Debug>(
     sprites (`facade_frame_10k`, M4.6, ADR-0024), and a frame of 50,000
     sprites, half of them turned and about 1% in view, which extraction
     culls (`facade_cull_50k`, M14.6, ADR-0119)
+  - a tick of the facade with 100,000 timers waiting, about 77 firing in a
+    tick, and a cancel among them (`timers_tick_100k`,
+    `timers_cancel_100k`, M15.1, ADR-0121)
   - the same tick and frame in a demo build, with every check of the
     `diagnostics` feature at work and finding nothing
     (`diagnostics_tick_5k`, `diagnostics_frame_10k`, M12.4, ADR-0113),

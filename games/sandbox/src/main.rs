@@ -1699,6 +1699,7 @@ mod tests {
             [
                 "tick  Input: nadir::snapshot",
                 "tick  Input: nadir::saves",
+                "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: move_player (conditional)",
                 "tick  Gameplay: nav_grid (conditional)",
                 "tick  Gameplay: guards (conditional)",

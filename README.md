@@ -49,6 +49,8 @@ game: a ship flown by hand against waves of raiders (`cargo run -p fleet`).
     between ticks, atomically with a backup, and reads back strictly,
     through the save's level, finding the level's entities again by the
     ids the cook gives them;
+  - timers that schedule a game's work by tick, once or repeating: they
+    pause with the game, fire as events, and are saved with it;
   - crash reports: each of a run's first 8 panics writes a report into
     the game's data folder, and the next launch tells the player; on Linux,
     `cargo xtask symbolicate` names a report's frames from the symbols

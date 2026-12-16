@@ -545,6 +545,9 @@ impl EngineCore {
 /// - `nadir::saves` (tick `Input`): sends a [`SaveEvent`](crate::SaveEvent)
 ///   for each save or load made since the last tick
 ///   ([`Saves`](crate::Saves));
+/// - `nadir::timers` (tick `Gameplay`): sends a
+///   [`TimerFired`](crate::TimerFired) for each timer of the
+///   [`Timers`](crate::Timers) that is due;
 /// - `nadir::movement` (tick `Movement`): rebuilds [`Collisions`] and
 ///   moves every entity with a [`Velocity`], sliding the ones with a
 ///   [`Collider`];
@@ -570,9 +573,10 @@ impl EngineCore {
 /// - `nadir::extract_level` (frame `Extract`): draws the tile layers of the
 ///   [`CurrentLevel`], with its background as the clear color.
 ///
-/// While the game is paused ([`StateMachine`]), `nadir::movement`,
-/// `nadir::parent_offsets`, `nadir::triggers` and `nadir::navigation` do
-/// not run; while it loads, `nadir::extract_sprites` and
+/// While the game is paused ([`StateMachine`]), `nadir::timers`,
+/// `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
+/// `nadir::navigation` do not run, and the timers' clock stands still;
+/// while it loads, `nadir::extract_sprites` and
 /// `nadir::extract_level` do not, and no tick does ([`App::update`],
 /// ADR-0067).
 ///
@@ -623,6 +627,9 @@ impl EngineCore {
 ///   and the language, at their defaults: [`App::run`] sets these and
 ///   [`DisplaySettings`](crate::DisplaySettings) from the settings file
 /// - [`Quit`](crate::Quit), which ends [`App::run`] once a system asks
+/// - [`Timers`](crate::Timers), the game's timers, of the key types
+///   [`App::add_timers`] adds, each with its event,
+///   [`TimerFired`](crate::TimerFired)
 /// - the events [`TriggerEnter`], [`TriggerExit`] and [`AnimationFinished`]
 /// - with the `dev` feature, `FrameAllocs`, what the last frame allocated,
 ///   and `DebugDraw`, the game's debug drawing
@@ -713,8 +720,9 @@ impl App {
     /// [`PrefabLibrary`] with no prefabs, [`CollisionLayers`] with no names
     /// ([`App::collision_layers`]), [`SaveIds`](nadir_scene::SaveIds), which
     /// gives out save ids from 1, [`Saves`](crate::Saves), in no folder
-    /// until [`App::run`], and [`UiEvents`](nadir_input::UiEvents), which
-    /// [`App::update`] fills.
+    /// until [`App::run`], [`Timers`](crate::Timers), at tick 0 and of no
+    /// key type until [`App::add_timers`] adds one, and
+    /// [`UiEvents`](nadir_input::UiEvents), which [`App::update`] fills.
     ///
     /// It makes the mixer, of [`AudioConfig::default`], and sets each bus
     /// to [`Config::volumes`], which it puts in the [`Volumes`] resource.
@@ -796,6 +804,8 @@ impl App {
         world.insert_resource(crate::Saves::new(&config.version));
         world.insert_resource(crate::SavedLevel::default());
         world.add_event::<crate::SaveEvent>();
+        world.insert_resource(crate::Timers::new());
+        world.insert_resource(crate::timers::TimerKeys::new());
 
         let mut registry = TypeRegistry::new();
         registry.register_saved_component::<Transform>();
@@ -829,6 +839,12 @@ impl App {
         schedule
             .add_fixed(FixedStage::Input, "nadir::snapshot", glue::snapshot)
             .add_fixed(FixedStage::Input, "nadir::saves", crate::saves::send_events)
+            .add_fixed_if(
+                FixedStage::Gameplay,
+                "nadir::timers",
+                crate::timers::fire,
+                still,
+            )
             .add_fixed_if(
                 FixedStage::Movement,
                 "nadir::movement",
@@ -963,6 +979,22 @@ impl App {
         self.world
             .resource_mut::<TypeRegistry>()
             .register_saved_resource::<T>();
+        self
+    }
+
+    /// Adds the timer key type `K` ([`TimerKey`](crate::TimerKey)): the
+    /// [`Timers`](crate::Timers) schedule timers keyed by it, and the
+    /// game's systems hear them fire through the event
+    /// [`TimerFired<K>`](crate::TimerFired). From then on, saves keep the
+    /// timers ([`Saves`](crate::Saves)). Adding it again does nothing.
+    ///
+    /// # Panics
+    ///
+    /// If another key type has the same reflected name: a save could not
+    /// tell their timers apart.
+    #[must_use]
+    pub fn add_timers<K: crate::TimerKey>(mut self) -> Self {
+        crate::timers::add::<K>(&mut self.world);
         self
     }
 
@@ -1556,6 +1588,12 @@ impl App {
             // The tick counts off the debug drawing's marks of ticks.
             #[cfg(feature = "dev")]
             self.world.resource_mut::<crate::DebugDraw>().start_tick();
+            // The timers' clock counts the ticks that move the world, from
+            // before the tick's first stage, so that each of its systems
+            // reads the same tick.
+            if crate::states::not_paused(&self.world) {
+                self.world.resource_mut::<crate::Timers>().advance();
+            }
             self.schedule.run_fixed(&mut self.world, &tick);
             if replayed {
                 self.end_replay_tick();
@@ -2297,6 +2335,7 @@ mod tests {
             [
                 "tick  Input: nadir::snapshot",
                 "tick  Input: nadir::saves",
+                "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: walk (conditional)",
                 "tick  Movement: nadir::movement (conditional)",
                 "tick  Movement: bounce",

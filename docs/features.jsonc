@@ -355,8 +355,9 @@
     {
       "name": "Saved timers",
       "area": "Simulation",
-      "summary": "Games will schedule work by tick, once or repeating, without drift: factories that finish, cooldowns, respawns, and entries that expire. Timers will pause and speed up with the game, be saved with it, and fire as events in a fixed order.",
-      "tasks": ["M15.1"]
+      "summary": "Games schedule work by tick, once or repeating, without drift: factories that finish, cooldowns, respawns, and entries that expire. Timers are keyed by a game's own values, pause with the game, fire as events by due tick, then in the order they were scheduled, and are saved with the game, each naming its entity by its save id; a despawned entity's timers are dropped.",
+      "tasks": ["M15.1"],
+      "ticked": ["M15.1"]
     },
     {
       "name": "Steering and graph routes",

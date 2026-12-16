@@ -8695,9 +8695,35 @@ glow, and F1 shows the sprites off screen culled.
 **Goal:** particles, trails, beams and vector shapes; ships that steer
 round each other; saved timers that schedule a game's work.
 
-- [ ] **M15.1 — facade: saved timers**
+- [x] **M15.1 — facade: saved timers**
   - Note (2026-12-11): the study's G5 (ADR-0104). Stats (M17.5) and rules
     (M18.8) expire their entries through it.
+  - Note (2026-12-15): the user's choice, asked on that date (ADR-0121):
+    a key names the entity its timer is for as an `Entity`, through
+    `TimerKey::entity`, not as a `SaveId` in the key, as the study's
+    example had it. A save writes the entity as its `SaveId`, as it
+    writes a `Parent`, and a due timer whose entity is despawned is
+    dropped unfired, a check of the entity's generation.
+  - Note (2026-12-15): built in `crates/engine/src/timers.rs`. One
+    `Timers` resource holds a binary heap for each key type, which
+    `App::add_timers::<K>()` adds with its `TimerFired<K>` event. The
+    timers keep a clock of their own, which `App::update` moves on as
+    each tick starts unless the game is paused; `nadir::timers`, first
+    in `Gameplay`, doesn't run while paused. A wait or period of 0 counts
+    as 1, a repeating timer that fired late comes due again on its grid,
+    and `cancel` reads every timer of its key type. A save writes the
+    global `Timers`: the clock, the next sequence, and each key type's
+    timers by due tick and sequence, leaving out those whose entity has
+    no `SaveId`. The save format stays at version 1.
+  - Note (2026-12-15): 15 tests in `crates/engine/src/timers/tests.rs`,
+    of which the one that counts allocations needs `dev`, and two doc
+    examples.
+    Of 25 bugs planted by hand in `timers.rs`, `app.rs` and
+    `reflected.rs`, one at a time, each applied and compiled, the tests
+    caught all 25. `cargo xtask bench timers` on December 15, 2026, on an
+    x86_64 Linux machine under a load average of 12 to 20:
+    `timers_tick_100k` 15.8 µs median and `timers_cancel_100k` 332 µs.
+    Neither is in `bench/baseline.json` yet.
   - Depends: M9.8
   - Do: a `Timers` resource with `schedule_in`, `schedule_every` and
     `cancel`, keyed by a reflected value of the game's; an engine system,
@@ -8820,6 +8846,12 @@ round each other; saved timers that schedule a game's work.
     a ring round the player's ship and pushing off each other within
     48 px, which the steering of M15.6 replaces; its glows are sprites
     with a `Fade`, which particles replace.
+  - Note (from M15.1, ADR-0121): give each kind of timer a key type of
+    its own, add it with `App::add_timers::<K>()` before scheduling one,
+    and read its `TimerFired<K>` events in `Gameplay`. A timer whose
+    key names the ship through `TimerKey::entity` is dropped unfired
+    when it comes due after the ship is despawned, so a destroyed
+    turret's cooldown needs no cancel.
   - Depends: M14.8, M15.1, M15.3, M15.5, M15.6
   - Do: engine trails, explosions, hits on shields, beams and shield
     arcs; weapon cooldowns and respawns on timers; AI ships that hold
@@ -9021,6 +9053,12 @@ or traced from them; stats with modifiers.
 - [ ] **M17.5 — stats: stats and modifiers**
   - Note (2026-12-11): the study's L1, an engine crate, the user's choice
     on 2026-12-10 (ADR-0104).
+  - Note (from M15.1, ADR-0121): `Timers::cancel` reads every timer of
+    its key type: 332 µs among 100,000 in the `timers_cancel_100k`
+    benchmark. A modifier removed early can leave its timer to fire and
+    be ignored, rather than cancel it. A timer whose key names its
+    entity through `TimerKey::entity` is dropped unfired when it comes
+    due after the entity is despawned.
   - Depends: M15.1, M4.2
   - Decide first: the crate's place (recommended: `crates/stats`,
     package `nadir-stats`, over `nadir-core` alone, with the facade
@@ -9181,6 +9219,12 @@ graph, a camera that zooms out, and rules for encounters and dialog.
   - Note (2026-12-11): the study's L2, an engine crate, the user's choice
     on 2026-12-10 (ADR-0104). M20.7 adds conditions and commands written in
     Lunaferra.
+  - Note (from M15.1, ADR-0121): a save writes a timer whose key names
+    an entity only if the entity has a `SaveId`, so memory at entity
+    and person scopes expires across a save only for saved entities.
+    `Timers::cancel` reads every timer of its key type (332 µs among
+    100,000), so let an entry's timer fire and be ignored rather than
+    cancel it when the entry is replaced.
   - Depends: M17.2, M15.1
   - Decide first: the crate's place (recommended: `crates/rules`,
     package `nadir-rules`, over `nadir-core` alone, with the facade

@@ -448,6 +448,10 @@ nadir-scene's functions are unchanged:
   restored entities of the level's ids replace the old ones in
   `CurrentLevel`, so the next level's load despawns them. A save of no
   level is restored at once, between ticks.
+- **Timers:** once a game adds a timer key type (`App::add_timers`,
+  M15.1, ADR-0121), the facade's `Timers` is a saved resource too: the
+  timers' clock and each timer, its entity by its `SaveId`, which a load
+  puts back with the rest (`docs/subsystems/ecs.md`, "Saved timers").
 - **The outcome** is a `SaveEvent` (`Saved`, `Loaded` with `from_backup`,
   `SaveFailed`, `LoadFailed` with `missing`), which the engine's
   `nadir::saves` sends in the next tick, to its readers and the frame's.

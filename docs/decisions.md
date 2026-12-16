@@ -12465,3 +12465,109 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** the fleet game's content needs a name of its own
   (M16.6 or later); a third game joins the workspace; or the fleet game
   is dropped or moved to a repository of its own (ADR-0104's trigger).
+
+## ADR-0121 — Saved timers: keys of the game's that name their entity through `TimerKey`, one `Timers` resource for every key type, a clock that counts the ticks that move the world, and a save that keeps the timers of saved entities
+
+- **Status:** Accepted: the user chose on 2026-12-15 that a key names its
+  entity as an `Entity`, through a trait, and accepted the rest, M15.1's
+  own, on 2026-12-15.
+- **Date:** 2026-12-15
+- **Context:**
+  - M15.1 builds the space fleet study's G5
+    (`docs/space-fleet-games.md`): a `Timers` resource of `(due_tick,
+    sequence, key)`, keyed by a reflected value of the game's, with
+    `schedule_in`, `schedule_every` and `cancel`; an engine system first
+    in `Gameplay` that sends `TimerFired` events; timers saved, naming
+    entities by `SaveId`; and a timer for a despawned entity dropped.
+    Stats (M17.5) and rules (M18.8) will expire their entries through it,
+    each with keys of its own.
+  - The study's example key holds "a kind and a `SaveId`", but the engine
+    keeps no index from save ids to entities: checking that a timer's
+    entity is alive would cost a pass over every saved entity each tick,
+    or bookkeeping of its own. A reflected `Entity` is already written in
+    a save as its entity's `SaveId` and read back as the new entity of
+    that id, as `Parent` does (ADR-0068).
+  - Saves keep resources through nadir-scene's `TypeRegistry`, by a
+    `TYPE_NAME` that is a `&'static str` constant, and make each saved
+    resource anew from its value (`FromValue`), with only what the
+    reflect context carries.
+  - The tick index of `nadir_core::time::Tick` counts every tick, paused
+    ones too; a paused game runs ticks whose engine systems that move the
+    world do not run (ADR-0067). The tick index is not saved.
+  - Game systems in the tick's `Input` stage run before `Gameplay`.
+- **Decision** (the user chose the first point on 2026-12-15):
+  - A key type implements `TimerKey: FromValue + Clone + PartialEq`, whose
+    `entity()` gives the `Entity` the timer is for, `None` by default. A
+    due timer whose entity is despawned is dropped without firing, a check
+    of the entity's generation. A save writes the key through reflection,
+    its entity as the entity's `SaveId`, and leaves out a timer whose
+    entity has no save id or is despawned, as it leaves out the entity.
+  - One `Timers` resource in every `App` holds a binary heap of timers for
+    each key type, which `App::add_timers::<K>()` adds, with the event
+    `TimerFired<K> { key, tick }`. Two key types of one reflected name
+    panic. A save writes the resource as `Timers`, registered as saved
+    when the game adds its first key type: the clock, the next sequence,
+    and each type's timers by the type's name. The facade's reflect
+    contexts carry the key types, which reading a save's timers needs.
+  - The timers count ticks of their own: `App::update` moves their clock
+    on as each tick starts, before its `Input` stage, unless the game is
+    paused, and `nadir::timers`, first in `Gameplay`, does not run while
+    paused. `schedule_in(n, key)` from any system of a tick is due in the
+    tick `n` later; a wait or period of 0 counts as 1. A repeating timer
+    is next due at its due tick plus its period; one that fired late
+    comes due again on that grid, and one past the clock's last tick is
+    dropped. A load sets the clock to the save's.
+  - The timers of each key type fire by due tick, then by a sequence that
+    all key types share, the types in the order the game added them.
+    `cancel(&key)` drops every timer of an equal key, and says how many.
+  - The save format stays at version 1: the timers are one more value
+    among a save's resources.
+- **Consequences:**
+  - Good: a game schedules work by tick that pauses with it and survives a
+    save, with no counters of its own. A key names its entity the way the
+    rest of the engine does, and a handler gets the `Entity` to use.
+  - Good: in `cargo xtask bench` on December 15, 2026, on this x86_64
+    Linux machine under a load average of 12 to 20, a tick of the facade
+    with 100,000 timers waiting, about 77 of them firing in a tick, took a
+    median of 15.8 µs (`timers_tick_100k`). A frame of 15 ticks of 2,000
+    timers, half scheduled again as they fire, allocates nothing.
+  - Bad: `cancel` compares every timer of its key type: 332 µs among
+    100,000 (`timers_cancel_100k`), so a game that cancels often among that
+    many would spend milliseconds a tick on it.
+  - Bad: a key type implements `TimerKey` by hand, one line for a key of
+    no entity, and a struct with an `Entity` needs it in an `Option`, as
+    the reflection macros start a struct from its `Default`.
+  - Bad: a timer of a despawned entity stays in its heap, and in
+    `Timers::len`, until it comes due.
+  - Bad: a load replaces the timers with the save's, so those that the
+    enter systems of the save's level scheduled are gone, as are the
+    entities they spawned that have save ids. A save without timers leaves
+    the world's as they are.
+  - Follow-up: game speed (M18.1) runs more or fewer ticks, which the
+    timers follow; stats (M17.5) and rules (M18.8) add key types of their
+    own.
+- **Alternatives considered:**
+  - A `SaveId` in the key, as the study's example: liveness needs an index
+    from save ids to entities, which the engine does not keep.
+  - The entity beside the key, `schedule_in_for(entity, ticks, key)` and
+    `cancel_for(entity, key)`: no trait, but twice the methods.
+  - A `Timers<K>` resource for each key type: each would need a saved
+    name of its own, which a `&'static str` constant of a generic type
+    cannot build from its key's, without a change to nadir-scene or a name
+    leaked at run time.
+  - The clock moved on by `nadir::timers` itself: then a system of the
+    tick's `Input` stage, before it, would read the tick before, and its
+    waits would end a tick sooner than the same wait from `Gameplay`.
+  - The tick index of `Tick` as the clock: it counts paused ticks, so a
+    pause would not hold the timers, and it is not saved.
+  - Cancels marked and skipped as their timers come due, or found through
+    a map of keys: faster for many timers, but each needs keys that hash,
+    and bookkeeping that a save would have to keep apart from the heaps.
+  - Firing an overdue repeating timer once for each period it missed: a
+    save with its clock far past a timer's due tick could then hold the
+    first tick for as many periods.
+- **Revisit when:** a game cancels timers often among thousands, or a
+  profile shows `cancel` taking more than 1% of a tick; a game needs the
+  timers of a despawned entity gone at once; game speed (M18.1), stats
+  (M17.5) or rules (M18.8) need what the timers do not give; or a save's
+  timers are found to fire at another tick than the run that wrote them.

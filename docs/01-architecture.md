@@ -293,6 +293,7 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | :- | :- | :- |
   | tick `Input` | `nadir::snapshot` | copies `Transform` into `PrevTransform` |
   | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each save or load that `Saves` made between ticks since the last tick (M9.8, ADR-0078) |
+  | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M15.1, ADR-0121) |
   | tick `Movement` | `nadir::movement` | rebuilds `Collisions`, moves each `Velocity`, sliding `Collider`s |
   | tick `PostMovement` | `nadir::parent_offsets` | puts each `Parent`'s child at its root plus the offsets |
   | tick `PostMovement` | `nadir::triggers` | sends `TriggerEnter` and `TriggerExit` |
@@ -302,8 +303,9 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those the camera's view misses, which it culls (M14.6, ADR-0119) |
   | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |
 
-  `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
-  `nadir::navigation` do not run while the game state is `Paused`, and
+  `nadir::timers`, `nadir::movement`, `nadir::parent_offsets`,
+  `nadir::triggers` and `nadir::navigation` do not run while the game
+  state is `Paused`, when the timers' clock stands still too, and
   `nadir::extract_sprites` and `nadir::extract_level` not while it is
   `Loading`, when no tick runs either (M9.1, ADR-0067;
   `docs/subsystems/scene.md`, "Game states").
