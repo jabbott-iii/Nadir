@@ -29,6 +29,8 @@
 //! the time controls, F5 to F7, which pause, step and scale the game's time,
 //! a label in the corner saying so (roadmap M7.6, ADR-0064); F4's window
 //! ticks the game's overlays too, whose marks it draws (roadmap M14.7).
+//! Both draw their lines as render's strips, a pixel of the output wide,
+//! in the UI over the world (roadmap M15.5, ADR-0125).
 
 mod draw;
 mod font;
@@ -618,10 +620,10 @@ impl DebugTools {
     /// of the way from the last tick's place to this one's. With the
     /// console open, it gives it the log's records since it last read
     /// them, and runs the commands typed, which reach `schedule`. With the
-    /// debug drawing open, it draws the overlays ticked into the frame's
-    /// sprites and texts, as the inspector's outline is, and the marks of
-    /// the game's ticked overlays ([`DebugDraw`](crate::DebugDraw)), those
-    /// on the screen into its UI before the windows; and while the game's
+    /// debug drawing open, it draws the marks of the game's ticked overlays
+    /// ([`DebugDraw`](crate::DebugDraw)) and the overlays ticked: their
+    /// lines into the frame's UI, a pixel of the output wide, before the
+    /// windows, and their texts into the world, or the UI; and while the game's
     /// time is not real, a label at the top-right says so. Then it drops
     /// the game's marks of the frame, and those of overlays that no longer
     /// draw.
@@ -714,7 +716,7 @@ impl DebugTools {
                 &world.resource::<crate::DebugDraw>(),
                 &mut world.resource_mut::<RenderFrame>(),
                 (white, font),
-                virtual_resolution,
+                (virtual_resolution, output),
             );
         }
         let mut frame = ui.frame(&mut self.input, virtual_resolution, output);
@@ -759,11 +761,13 @@ impl DebugTools {
                 }),
             };
         }
-        frame.finish(&mut world.resource_mut::<RenderFrame>().ui);
+        // The engine's overlays, as the window's boxes now leave them,
+        // before the windows, which cover them.
         if drawing && let (Some(white), Some(font)) = (self.white, self.font) {
             self.overlays
-                .draw(world, white, font, virtual_resolution, alpha);
+                .draw(world, (white, font), (virtual_resolution, output), alpha);
         }
+        frame.finish(&mut world.resource_mut::<RenderFrame>().ui);
         world.resource_mut::<crate::DebugDraw>().end_frame();
         let inspecting = self
             .windows
@@ -2597,28 +2601,83 @@ mod tests {
         assert!(!texts(&app).iter().any(|text| text == "Console"));
     }
 
-    /// The frame's sprites of `color`: where each is, how large, and how
-    /// turned.
-    fn colored(app: &App, color: Color) -> Vec<(Vec2, Vec2, f32)> {
+    /// The output pixels a world unit, and a virtual pixel, spans in the
+    /// tests' output of 1280 × 720: the virtual image of 480 × 270 scaled
+    /// up twice, at (160, 90).
+    const SCALE: f32 = 2.0;
+    /// Where the world's (0, 0) is on the output, the camera at (0, 0).
+    const WORLD_ORIGIN: Vec2 = Vec2::new(640.0, 360.0);
+
+    /// The frame's UI strips of `color`, each as its pairs of vertices on
+    /// the output, `v` 0 then 1: a line's left and right, an outline's
+    /// outer and inner corners.
+    fn strips(app: &App, color: Color) -> Vec<Vec<(Vec2, Vec2)>> {
         let frame = app.world().resource::<RenderFrame>();
         frame
-            .sprites
+            .ui
             .iter()
-            .filter(|sprite| sprite.color == color)
-            .map(|sprite| (sprite.position, sprite.size, sprite.rotation))
+            .filter_map(|(draw, _)| match draw {
+                UiDraw::Strip(_, vertices)
+                    if vertices.first().is_some_and(|it| it.color == color) =>
+                {
+                    Some(
+                        vertices
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|[left, right]| (left.position, right.position))
+                            .collect(),
+                    )
+                }
+                _ => None,
+            })
             .collect()
     }
 
-    /// The rect around unturned sprites with their pivots at their
-    /// top-left corners.
-    fn around(sprites: &[(Vec2, Vec2, f32)]) -> Option<Rect> {
-        let mut rects = sprites
+    /// `at`, a point on the output, in the world.
+    fn in_world(at: Vec2) -> Vec2 {
+        (at - WORLD_ORIGIN) / SCALE
+    }
+
+    /// The path of a line's strip, in the world: the middle of each pair.
+    fn path(pairs: &[(Vec2, Vec2)]) -> Vec<Vec2> {
+        pairs
             .iter()
-            .map(|&(at, size, _)| Rect::new(at, at + size));
-        let first = rects.next()?;
-        Some(rects.fold(first, |all, rect| {
-            Rect::new(all.min.min(rect.min), all.max.max(rect.max))
-        }))
+            .map(|&(left, right)| in_world((left + right) * 0.5))
+            .collect()
+    }
+
+    /// The rects round an outline's outer corners and round its inner
+    /// ones, in the world.
+    fn ring(pairs: &[(Vec2, Vec2)]) -> (Rect, Rect) {
+        let around = |corners: &mut dyn Iterator<Item = Vec2>| {
+            let first = corners.next().expect("a corner");
+            corners.fold(Rect::new(first, first), |all, at| {
+                Rect::new(all.min.min(at), all.max.max(at))
+            })
+        };
+        let outer = around(&mut pairs.iter().map(|&(outer, _)| in_world(outer)));
+        let inner = around(&mut pairs.iter().map(|&(_, inner)| in_world(inner)));
+        (outer, inner)
+    }
+
+    /// Whether the points of `found` are those of `expected`, each within a
+    /// thousandth of a world unit.
+    fn near(found: &[Vec2], expected: &[Vec2]) -> bool {
+        found.len() == expected.len()
+            && found
+                .iter()
+                .zip(expected)
+                .all(|(found, expected)| found.distance(*expected) < 1e-3)
+    }
+
+    /// The lines' strips of `color`, two pairs each, and the outlines' and
+    /// fills', five pairs each.
+    fn lines_and_boxes(app: &App, color: Color) -> (Vec<Vec<Vec2>>, Vec<(Rect, Rect)>) {
+        let all = strips(app, color);
+        let lines = all.iter().filter(|it| it.len() == 2).map(|it| path(it));
+        let boxes = all.iter().filter(|it| it.len() == 5).map(|it| ring(it));
+        (lines.collect(), boxes.collect())
     }
 
     /// The tile layer a frame system of the test draws.
@@ -2673,34 +2732,44 @@ mod tests {
         world.insert_resource(Chunked(tiles));
 
         app.update(TICK, &[]);
-        assert!(colored(&app, draw::SOLID).is_empty(), "closed");
+        assert!(strips(&app, draw::SOLID).is_empty(), "closed");
         app.update(TICK, &tap(Key::F4));
         app.update(TICK, &[]);
-        // The colliders, the triggers and the grid, at first: a box's edges
-        // inside it, a line wide; a circle's sides; a solid cell, filled.
-        let solid = colored(&app, draw::SOLID);
-        assert_eq!(solid.len(), 4, "the box out of view is not drawn");
-        let expected = Rect::new(Vec2::new(35.0, 37.0), Vec2::new(45.0, 43.0));
-        assert_eq!(around(&solid), Some(expected));
+        // The colliders, the triggers and the grid, at first, each a strip:
+        // a box's outline inside it, a pixel of the output wide, half a
+        // world unit; a circle round its center; a solid cell, filled.
+        let solid = strips(&app, draw::SOLID);
+        assert_eq!(solid.len(), 1, "the box out of view is not drawn");
+        let outer = Rect::new(Vec2::new(35.0, 37.0), Vec2::new(45.0, 43.0));
+        let inner = Rect::new(Vec2::new(35.5, 37.5), Vec2::new(44.5, 42.5));
+        assert_eq!(ring(&solid[0]), (outer, inner));
+        let trigger = strips(&app, draw::TRIGGER);
+        assert_eq!(trigger.len(), 1);
+        let center = Vec2::new(-100.0, 50.0);
         assert!(
-            solid
+            path(&trigger[0])
                 .iter()
-                .all(|&(_, size, _)| size.x == 1.0 || size.y == 1.0)
+                .all(|at| (at.distance(center) - 8.0).abs() < 1e-3)
         );
-        assert_eq!(colored(&app, draw::TRIGGER).len(), 24);
-        let grid = colored(&app, draw::GRID);
-        let cell = Rect::new(Vec2::new(-48.0, -32.0), Vec2::new(-32.0, -16.0));
-        assert_eq!(around(&grid), Some(cell));
+        assert!(
+            trigger[0]
+                .iter()
+                .all(|&(left, right)| (left.distance(right) - 1.0).abs() < 1e-3)
+        );
+        let grid = strips(&app, draw::GRID);
         assert_eq!(grid.len(), 1);
+        let cell = Rect::new(Vec2::new(-48.0, -32.0), Vec2::new(-32.0, -16.0));
+        let middle = Rect::new(Vec2::new(-40.0, -24.0), Vec2::new(-40.0, -24.0));
+        assert_eq!(ring(&grid[0]), (cell, middle), "filled to its middle");
         for color in [draw::HASH, draw::CHUNK, draw::CAMERA] {
-            assert!(colored(&app, color).is_empty());
+            assert!(strips(&app, color).is_empty());
         }
 
         // A click on the colliders' box, the first row's, unticks them.
         app.update(TICK, &click(Vec2::new(960.0, 31.0)));
         app.update(TICK, &[]);
-        assert!(colored(&app, draw::SOLID).is_empty());
-        assert_eq!(colored(&app, draw::TRIGGER).len(), 24);
+        assert!(strips(&app, draw::SOLID).is_empty());
+        assert_eq!(strips(&app, draw::TRIGGER).len(), 1);
 
         let overlays = &mut app.debug_tools().overlays;
         overlays.hash = true;
@@ -2709,8 +2778,16 @@ mod tests {
         app.update(TICK, &[]);
         // The hash's cells of 64 that hold a collider in the view, and how
         // many each holds.
-        let hash = colored(&app, draw::HASH);
-        assert_eq!(hash.len(), 8);
+        let (lines, hash) = lines_and_boxes(&app, draw::HASH);
+        assert!(lines.is_empty());
+        let cells: Vec<Rect> = hash.iter().map(|&(outer, _)| outer).collect();
+        assert_eq!(
+            cells,
+            [
+                Rect::new(Vec2::new(-128.0, 0.0), Vec2::new(-64.0, 64.0)),
+                Rect::new(Vec2::new(0.0, 0.0), Vec2::new(64.0, 64.0)),
+            ]
+        );
         let counts: Vec<(Vec2, String)> = app
             .world()
             .resource::<RenderFrame>()
@@ -2727,17 +2804,42 @@ mod tests {
             ]
         );
         // The layer's first chunk of 32 tiles; the second is out of view.
-        let chunk = colored(&app, draw::CHUNK);
+        let (_, chunk) = lines_and_boxes(&app, draw::CHUNK);
         let expected = Rect::new(Vec2::new(-200.0, -100.0), Vec2::new(312.0, 60.0));
-        assert_eq!((chunk.len(), around(&chunk)), (4, Some(expected)));
-        // The camera's cross, two lines turned, and its view.
-        let camera = colored(&app, draw::CAMERA);
-        let (cross, view): (Vec<_>, Vec<_>) = camera
-            .iter()
-            .partition(|&&(_, size, _)| size == Vec2::new(12.0, 1.0));
-        assert_eq!(cross.len(), 2);
+        assert_eq!(chunk.len(), 1);
+        assert_eq!(chunk[0].0, expected);
+        // The camera's cross, two lines, and its view.
+        let (cross, view) = lines_and_boxes(&app, draw::CAMERA);
+        assert_eq!(
+            cross,
+            [
+                [Vec2::new(-6.0, 0.0), Vec2::new(6.0, 0.0)],
+                [Vec2::new(0.0, -6.0), Vec2::new(0.0, 6.0)],
+            ]
+        );
         let expected = Rect::new(Vec2::new(-240.0, -135.0), Vec2::new(240.0, 135.0));
-        assert_eq!((view.len(), around(&view)), (4, Some(expected)));
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].0, expected);
+        // Every line is in the UI, in the output's pixels over the virtual
+        // image, under the windows.
+        let frame = app.world().resource::<RenderFrame>();
+        let image = Rect::new(Vec2::new(160.0, 90.0), Vec2::new(1120.0, 630.0));
+        let lines_view = UiView::new(UiScale::Free(1.0)).clipped(image);
+        let kinds: Vec<(bool, UiView)> = frame
+            .ui
+            .iter()
+            .filter_map(|(draw, view)| match draw {
+                UiDraw::Strip(..) => Some((true, view)),
+                UiDraw::Text(_, "Debug draw") => Some((false, view)),
+                _ => None,
+            })
+            .collect();
+        // The trigger, the cell, two of the hash, the chunk, the cross's
+        // two lines and the view, then the window.
+        assert_eq!(kinds.len(), 9);
+        assert!(kinds[..8].iter().all(|&kind| kind == (true, lines_view)));
+        assert!(!kinds[8].0, "the window's title is after the lines");
+        drop(frame);
 
         // Closed, it draws nothing.
         app.update(TICK, &tap(Key::F4));
@@ -2748,7 +2850,7 @@ mod tests {
             draw::CHUNK,
             draw::CAMERA,
         ] {
-            assert!(colored(&app, color).is_empty());
+            assert!(strips(&app, color).is_empty());
         }
     }
 
@@ -2773,14 +2875,16 @@ mod tests {
         app.update(TICK, &[]);
         // The paths at first, not the nav grid. Round the solid cell: down
         // column 0, then right, two legs, and a mark at each leg's end.
-        let path = colored(&app, draw::PATH);
-        let (legs, marks): (Vec<_>, Vec<_>) = path
-            .iter()
-            .partition(|&&(_, size, _)| size.y == 1.0 && size.x > 3.0);
-        assert_eq!((legs.len(), marks.len()), (2, 2), "{path:?}");
-        // The corner at (-24, 16), on whole pixels.
-        assert!(marks.contains(&&(Vec2::new(-25.0, 15.0), Vec2::splat(3.0), 0.0)));
-        assert!(colored(&app, draw::NAV).is_empty());
+        let (legs, marks) = lines_and_boxes(&app, draw::PATH);
+        assert_eq!(legs.len(), 2, "{legs:?}");
+        assert_eq!(legs[0][1], legs[1][0], "{legs:?}");
+        // The corner at (-24, 16), 3 virtual pixels wide on whole pixels,
+        // filled.
+        let corner = Rect::new(Vec2::new(-25.0, 15.0), Vec2::new(-22.0, 18.0));
+        let middle = Rect::new(Vec2::new(-23.5, 16.5), Vec2::new(-23.5, 16.5));
+        assert_eq!(marks.len(), 2);
+        assert!(marks.contains(&(corner, middle)), "{marks:?}");
+        assert!(strips(&app, draw::NAV).is_empty());
 
         let overlays = &mut app.debug_tools().overlays;
         overlays.nav_grid = true;
@@ -2791,29 +2895,35 @@ mod tests {
             .grid_mut()
             .set_solid(IVec2::new(2, 1), true);
         app.update(TICK, &[]);
-        // A dot two pixels wide in the middle of each of the 10 open cells:
-        // none in (1, 1) or (2, 1), one in (1, 2).
-        let dots = colored(&app, draw::NAV);
-        let dot = |x: i32, y: i32| {
-            (
-                Vec2::new(-25.0 + 16.0 * x as f32, -17.0 + 16.0 * y as f32),
-                Vec2::splat(2.0),
-                0.0,
-            )
+        // A dot two virtual pixels wide in the middle of each of the 10
+        // open cells, filled: none in (1, 1) or (2, 1), one in (1, 2).
+        let dots = |app: &App| -> Vec<Rect> {
+            let (lines, dots) = lines_and_boxes(app, draw::NAV);
+            assert!(lines.is_empty());
+            for &(outer, inner) in &dots {
+                assert_eq!(inner.min, outer.center(), "{outer:?} filled");
+                assert_eq!(inner.max, outer.center(), "{outer:?} filled");
+            }
+            dots.into_iter().map(|(outer, _)| outer).collect()
         };
-        assert_eq!(dots.len(), 10);
-        assert!(dots.contains(&dot(0, 0)));
-        assert!(!dots.contains(&dot(1, 1)) && !dots.contains(&dot(2, 1)));
-        assert!(dots.contains(&dot(1, 2)));
-        assert!(colored(&app, draw::PATH).is_empty());
+        let dot = |x: i32, y: i32| {
+            let min = Vec2::new(-25.0 + 16.0 * x as f32, -17.0 + 16.0 * y as f32);
+            Rect::new(min, min + Vec2::splat(2.0))
+        };
+        let shown = dots(&app);
+        assert_eq!(shown.len(), 10);
+        assert!(shown.contains(&dot(0, 0)));
+        assert!(!shown.contains(&dot(1, 1)) && !shown.contains(&dot(2, 1)));
+        assert!(shown.contains(&dot(1, 2)));
+        assert!(strips(&app, draw::PATH).is_empty());
         // Navigation's own grid is the one drawn, when it has one.
         let mut own = TileGrid::new(4, 3, 16.0, Vec2::new(-32.0, -24.0));
         own.set_solid(IVec2::new(0, 0), true);
         app.world().resource_mut::<Navigation>().set_grid(Some(own));
         app.update(TICK, &[]);
-        let dots = colored(&app, draw::NAV);
-        assert_eq!(dots.len(), 11);
-        assert!(!dots.contains(&dot(0, 0)) && dots.contains(&dot(1, 1)));
+        let shown = dots(&app);
+        assert_eq!(shown.len(), 11);
+        assert!(!shown.contains(&dot(0, 0)) && shown.contains(&dot(1, 1)));
     }
 
     #[test]
@@ -2845,14 +2955,20 @@ mod tests {
             other => panic!("{other:?}"),
         };
         // Every leg reaches the view, the last one leaving it to the left.
-        let path = colored(&app, draw::PATH);
-        let drawn = path.iter().filter(|&&(_, size, _)| size.x > 3.0).count();
-        assert_eq!(drawn, legs, "{path:?}");
+        let (drawn, _) = lines_and_boxes(&app, draw::PATH);
+        assert_eq!(drawn.len(), legs, "{drawn:?}");
+        assert!(
+            drawn.last().is_some_and(|leg| leg[1].x < -240.0),
+            "{drawn:?}"
+        );
         // The dots of the cells the view touches, columns 5 to 35, not the
         // rest of the grid's 40.
-        let dots = colored(&app, draw::NAV);
+        let (_, dots) = lines_and_boxes(&app, draw::NAV);
         assert_eq!(dots.len(), 31 * 3);
-        assert!(dots.iter().all(|&(at, _, _)| at.x > -240.0 && at.x < 256.0));
+        assert!(
+            dots.iter()
+                .all(|&(outer, _)| outer.min.x > -240.0 && outer.min.x < 256.0)
+        );
     }
 
     #[test]
@@ -2860,6 +2976,7 @@ mod tests {
         use nadir_collision::Shape;
 
         let mut app = app();
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
         app.world_mut()
             .spawn()
             .with(Transform::at(Vec2::new(40.2, 40.2)))
@@ -2874,21 +2991,21 @@ mod tests {
             }));
         app.update(TICK, &tap(Key::F4));
         app.update(TICK, &[]);
-        // Its corners on whole pixels, its four edges meeting and never
-        // overlapping: the renderer, which puts each sprite's corner on a
-        // whole pixel, draws them as they are.
-        let ring = colored(&app, draw::SOLID);
-        assert_eq!(ring.len(), 4);
-        let whole = |v: Vec2| v.x.fract() == 0.0 && v.y.fract() == 0.0;
-        assert!(ring.iter().all(|&(at, size, _)| whole(at) && whole(size)));
-        let expected = Rect::new(Vec2::new(34.0, 36.0), Vec2::new(46.0, 44.0));
-        assert_eq!(around(&ring), Some(expected));
-        let area: f32 = ring.iter().map(|&(_, size, _)| size.x * size.y).sum();
-        assert_eq!(area, 12.0 * 8.0 - 10.0 * 6.0);
-        // Too thin for two edges: one sprite, a pixel wide at least.
-        let thin = colored(&app, draw::TRIGGER);
-        let expected = Rect::new(Vec2::new(-20.0, -5.0), Vec2::new(-19.0, 5.0));
-        assert_eq!((thin.len(), around(&thin)), (1, Some(expected)));
+        // Its corners on whole virtual pixels, as a sprite's are, and one
+        // strip round it, a pixel of the output wide: half a world unit.
+        let solid = strips(&app, draw::SOLID);
+        assert_eq!(solid.len(), 1);
+        let outer = Rect::new(Vec2::new(34.0, 36.0), Vec2::new(46.0, 44.0));
+        let inner = Rect::new(Vec2::new(34.5, 36.5), Vec2::new(45.5, 43.5));
+        assert_eq!(ring(&solid[0]), (outer, inner));
+        // Too thin for two edges: filled, a pixel of the output wide at
+        // least.
+        let thin = strips(&app, draw::TRIGGER);
+        assert_eq!(thin.len(), 1);
+        let outer = Rect::new(Vec2::new(-20.0, -5.0), Vec2::new(-19.5, 5.0));
+        let (found, inner) = ring(&thin[0]);
+        assert_eq!(found, outer);
+        assert_eq!(inner.min.x, inner.max.x, "filled across");
     }
 
     #[test]
@@ -2896,6 +3013,7 @@ mod tests {
         use nadir_collision::{ConvexPolygon, Shape};
 
         let mut app = app();
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
         let points = [
             Vec2::new(0.0, -6.0),
             Vec2::new(8.0, 4.0),
@@ -2910,23 +3028,28 @@ mod tests {
             .with(Collider::solid(Shape::Polygon(polygon)));
         app.update(TICK, &tap(Key::F4));
         app.update(TICK, &[]);
-        // A line from each point to the next, round the outline, turned
-        // about the center as the entity is (ADR-0117).
+        // A line round the outline, through each point, turned about the
+        // center as the entity is (ADR-0117).
         let center = Vec2::new(30.0, 20.0);
-        assert_eq!(colored(&app, draw::SOLID), outline(center, 0.5, &points));
+        let solid = strips(&app, draw::SOLID);
+        assert_eq!(solid.len(), 1);
+        let found = path(&solid[0]);
+        let expected = outline(center, 0.5, &points);
+        assert!(near(&found, &expected), "{found:?} {expected:?}");
     }
 
-    /// The lines F4 draws round `points`, turned by `rotation` about
-    /// `center`: each from a point to the next, a world unit wide.
-    fn outline(center: Vec2, rotation: f32, points: &[Vec2]) -> Vec<(Vec2, Vec2, f32)> {
-        let turned = |index: usize| center + points[index % points.len()].rotate(rotation);
-        (0..points.len())
-            .map(|index| {
-                let (from, to) = (turned(index), turned(index + 1));
-                let along = to - from;
-                (from, Vec2::new(along.length(), 1.0), along.y.atan2(along.x))
-            })
-            .collect()
+    /// The path of the line F4 draws round `points`, turned by `rotation`
+    /// about `center`: from half way along the edge from the last point to
+    /// the first, through each point, and back there, so every corner is
+    /// joined.
+    fn outline(center: Vec2, rotation: f32, points: &[Vec2]) -> Vec<Vec2> {
+        let turned = |at: Vec2| center + at.rotate(rotation);
+        let last = points[points.len() - 1];
+        let middle = turned((last + points[0]) * 0.5);
+        let mut path = vec![middle];
+        path.extend(points.iter().map(|&at| turned(at)));
+        path.push(middle);
+        path
     }
 
     #[test]
@@ -2936,6 +3059,7 @@ mod tests {
         use crate::Hull;
 
         let mut app = app();
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
         let square = [
             Vec2::new(-10.0, -10.0),
             Vec2::new(10.0, -10.0),
@@ -2959,8 +3083,13 @@ mod tests {
         app.update(TICK, &tap(Key::F4));
         app.update(TICK, &[]);
         let center = Vec2::new(60.0, 40.0);
-        assert_eq!(colored(&app, draw::SOLID), outline(center, -0.4, &square));
-        assert_eq!(colored(&app, draw::TRIGGER), outline(center, -0.4, &bar));
+        for (color, points) in [(draw::SOLID, &square), (draw::TRIGGER, &bar)] {
+            let drawn = strips(&app, color);
+            assert_eq!(drawn.len(), 1);
+            let found = path(&drawn[0]);
+            let expected = outline(center, -0.4, points);
+            assert!(near(&found, &expected), "{found:?} {expected:?}");
+        }
     }
 
     #[test]
@@ -2970,6 +3099,7 @@ mod tests {
         use crate::{Parent, Velocity};
 
         let mut app = app();
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
         let root = app
             .world_mut()
             .spawn()
@@ -2999,13 +3129,22 @@ mod tests {
                 .find(|sprite| sprite.texture == game_box())
                 .map(|sprite| sprite.position)
                 .expect("the root's sprite");
-            let sides = colored(&app, draw::TRIGGER);
-            assert_eq!(sides.len(), 24);
-            let center = sides.iter().fold(Vec2::ZERO, |sum, &(at, _, _)| sum + at) / 24.0;
+            // The circle's points, but the last, which closes it on the
+            // first, round its center, 4 from it.
+            let circle = strips(&app, draw::TRIGGER);
+            assert_eq!(circle.len(), 1);
+            let points = path(&circle[0]);
+            let points = &points[..points.len() - 1];
+            let center = points.iter().fold(Vec2::ZERO, |sum, &at| sum + at) / points.len() as f32;
             let expected = drawn + Vec2::new(20.0, 0.0);
             assert!(
                 (center - expected).length() < 1e-3,
                 "{center:?} {expected:?}"
+            );
+            assert!(
+                points
+                    .iter()
+                    .all(|at| (at.distance(center) - 4.0).abs() < 1e-3)
             );
         }
     }
@@ -3156,9 +3295,9 @@ mod tests {
             app.update(TICK, &[]);
         }
         let allocated = nadir_platform::thread_alloc_counts().since(start);
-        assert!(!colored(&app, draw::SOLID).is_empty());
-        assert!(!colored(&app, draw::NAV).is_empty());
-        assert!(!colored(&app, draw::PATH).is_empty());
+        assert_eq!(strips(&app, draw::SOLID).len(), 2);
+        assert!(!strips(&app, draw::NAV).is_empty());
+        assert!(!strips(&app, draw::PATH).is_empty());
         assert!(texts(&app).iter().any(|text| text == "time x2"));
         assert_eq!(allocated, nadir_platform::AllocCounts::default());
     }
@@ -3229,19 +3368,30 @@ mod tests {
         UiView::new(UiScale::Free(2.0))
     }
 
-    /// The frame's UI sprites of `color`: where each is, how large, and how
-    /// turned.
-    fn ui_colored(app: &App, color: Color) -> Vec<(Vec2, Vec2, f32)> {
-        let frame = app.world().resource::<RenderFrame>();
-        frame
-            .ui
+    /// The path of a line's strip on the screen, in the virtual image's
+    /// pixels: the middle of each pair.
+    fn screen_path(pairs: &[(Vec2, Vec2)]) -> Vec<Vec2> {
+        let origin = Vec2::new(160.0, 90.0);
+        pairs
             .iter()
-            .filter_map(|(draw, _)| match draw {
-                UiDraw::Sprite(sprite) if sprite.color == color => Some(sprite),
-                _ => None,
-            })
-            .map(|sprite| (sprite.position, sprite.size, sprite.rotation))
+            .map(|&(left, right)| ((left + right) * 0.5 - origin) / SCALE)
             .collect()
+    }
+
+    /// Whether every point of `path` is `radius` from `center`, within a
+    /// thousandth.
+    fn round(path: &[Vec2], center: Vec2, radius: f32) -> bool {
+        !path.is_empty()
+            && path
+                .iter()
+                .all(|at| (at.distance(center) - radius).abs() < 1e-3)
+    }
+
+    /// An arrow's head at `tip`, its lines `length` long, back along
+    /// `back`, turned half a radian each way: its path through the tip.
+    fn head(tip: Vec2, back: Vec2, length: f32) -> [Vec2; 3] {
+        let back = back.normalize_or_zero() * length;
+        [tip + back.rotate(0.5), tip, tip + back.rotate(-0.5)]
     }
 
     /// The frame's world texts of `color`, where each is.
@@ -3275,7 +3425,7 @@ mod tests {
     fn a_game_s_overlay_is_a_box_in_f4_and_draws_its_marks_only_while_it_is_ticked() {
         let mut app = wishes_app();
         app.update(TICK, &[]);
-        assert!(colored(&app, LINE).is_empty(), "F4 is closed");
+        assert!(strips(&app, LINE).is_empty(), "F4 is closed");
         app.update(TICK, &tap(Key::F4));
         app.update(TICK, &[]);
         // One box for the name added twice, ticked, under the engine's.
@@ -3284,92 +3434,97 @@ mod tests {
             1
         );
 
-        // A line a virtual pixel wide, turned about its start.
+        // A line a pixel of the output wide, a strip of the white texel in
+        // the UI, over the virtual image.
+        let line = strips(&app, LINE);
+        assert_eq!(line.len(), 1, "the line out of the view is left out");
         assert_eq!(
-            colored(&app, LINE),
-            [(Vec2::new(10.0, 10.0), Vec2::new(10.0, 1.0), 0.0)],
-            "the line out of the view is left out"
+            path(&line[0]),
+            [Vec2::new(10.0, 10.0), Vec2::new(20.0, 10.0)]
         );
-        let world = app.world().resource::<RenderFrame>();
-        let line = world
-            .sprites
-            .iter()
-            .find(|sprite| sprite.color == LINE)
-            .expect("drawn");
-        assert_eq!(
-            (line.layer, line.sort, line.pivot),
-            (u8::MAX, SortMode::Fixed(u32::MAX), Vec2::new(0.0, 0.5))
+        assert!(
+            line[0]
+                .iter()
+                .all(|&(left, right)| left.distance(right) == 1.0)
         );
-        drop(world);
         // An arrow: its line, and a head of two lines 4 long at its tip,
-        // turned back from it by half a radian each way.
-        let arrow = colored(&app, ARROW);
-        assert_eq!(arrow.len(), 3);
-        assert_eq!(arrow[0], (Vec2::new(0.0, 30.0), Vec2::new(30.0, 1.0), 0.0));
-        for (&(at, size, rotation), turn) in arrow[1..].iter().zip([0.5_f32, -0.5]) {
-            assert_eq!((at, size.y), (Vec2::new(30.0, 30.0), 1.0));
-            assert!((size.x - 4.0).abs() < 1e-4, "{size:?}");
-            let back = std::f32::consts::PI + turn;
-            let angle = (rotation - back).rem_euclid(std::f32::consts::TAU);
-            assert!(
-                angle.min(std::f32::consts::TAU - angle) < 1e-4,
-                "{rotation}"
-            );
-        }
+        // turned back from it by half a radian each way, one strip.
+        let arrow = strips(&app, ARROW);
+        assert_eq!(arrow.len(), 2);
+        assert_eq!(
+            path(&arrow[0]),
+            [Vec2::new(0.0, 30.0), Vec2::new(30.0, 30.0)]
+        );
+        let expected = head(Vec2::new(30.0, 30.0), Vec2::new(-1.0, 0.0), 4.0);
+        assert!(near(&path(&arrow[1]), &expected), "{:?}", path(&arrow[1]));
         // An arrow 4 long: its head's lines are half of it.
-        let short = colored(&app, SHORT);
-        assert_eq!(short.len(), 3);
-        for &(_, size, _) in &short[1..] {
-            assert!((size.x - 2.0).abs() < 1e-4, "{size:?}");
-        }
+        let short = strips(&app, SHORT);
+        assert_eq!(short.len(), 2);
+        let expected = head(Vec2::new(104.0, 0.0), Vec2::new(-1.0, 0.0), 2.0);
+        assert!(near(&path(&short[1]), &expected), "{:?}", path(&short[1]));
         // An arrow a pixel under the view, whose head reaches into it.
-        assert_eq!(colored(&app, EDGE).len(), 3);
-        // A circle of 24 lines, the one at no number left out; an arc of a
-        // radian counterclockwise in 4 lines, 3.8 of 24 a turn rounded up,
-        // from (-40, 50); one of more than a turn is a turn.
-        assert_eq!(colored(&app, CIRCLE).len(), 24);
-        let arc = colored(&app, ARC);
-        assert_eq!(arc.len(), 4);
-        assert_eq!(arc[0].0, Vec2::new(-40.0, 50.0));
-        let end = arc[3].0 + Vec2::from_angle(arc[3].2) * arc[3].1.x;
-        let expected = Vec2::new(-50.0, 50.0) + Vec2::from_angle(-1.0) * 10.0;
-        assert!(end.distance(expected) < 1e-4, "{end:?}");
-        assert_eq!(colored(&app, TURN).len(), 24);
+        assert_eq!(strips(&app, EDGE).len(), 2);
+        // A circle, the one at no number left out; an arc of a radian
+        // counterclockwise from (-40, 50); one of more than a turn is a
+        // turn, which ends where it starts.
+        let circle = strips(&app, CIRCLE);
+        assert_eq!(circle.len(), 1);
+        assert!(round(&path(&circle[0]), Vec2::new(-50.0, 0.0), 10.0));
+        let arc = strips(&app, ARC);
+        assert_eq!(arc.len(), 1);
+        let arc = path(&arc[0]);
+        assert!(round(&arc, Vec2::new(-50.0, 50.0), 10.0));
+        let end = Vec2::new(-50.0, 50.0) + Vec2::from_angle(-1.0) * 10.0;
+        let ends = [arc[0], arc[arc.len() - 1]];
+        assert!(near(&ends, &[Vec2::new(-40.0, 50.0), end]), "{arc:?}");
+        let turn = strips(&app, TURN);
+        assert_eq!(turn.len(), 1);
+        let turn = path(&turn[0]);
+        assert!(round(&turn, Vec2::new(50.0, -50.0), 10.0));
+        assert!(near(&[turn[turn.len() - 1]], &[turn[0]]), "{turn:?}");
         // A rect's edges, inside it; the one of infinite corners left out.
-        let rect = colored(&app, RECT);
-        let expected = Rect::new(Vec2::new(60.0, 60.0), Vec2::new(70.0, 66.0));
-        assert_eq!((rect.len(), around(&rect)), (4, Some(expected)));
+        let rect = strips(&app, RECT);
+        assert_eq!(rect.len(), 1);
+        let outer = Rect::new(Vec2::new(60.0, 60.0), Vec2::new(70.0, 66.0));
+        let inner = Rect::new(Vec2::new(60.5, 60.5), Vec2::new(69.5, 65.5));
+        assert_eq!(ring(&rect[0]), (outer, inner));
         assert_eq!(
             texts_colored(&app, WORDS),
             [(Vec2::new(5.0, -20.0), "12 hp".to_string())]
         );
-        // On the screen, in the UI's default view, before the windows,
-        // which cover them; the one at no number left out.
-        assert!(colored(&app, SCREEN).is_empty());
+        // On the screen, in the virtual image's pixels, before the windows,
+        // which cover them; the one at no number left out. Its line is in
+        // the world's lines' view, its text in the UI's default view.
+        let screen = strips(&app, SCREEN);
+        assert_eq!(screen.len(), 1);
         assert_eq!(
-            ui_colored(&app, SCREEN),
-            [(
-                Vec2::new(4.0, 4.0),
-                Vec2::new(10.0, 1.0),
-                std::f32::consts::FRAC_PI_2
-            )]
+            screen_path(&screen[0]),
+            [Vec2::new(4.0, 4.0), Vec2::new(4.0, 14.0)]
         );
         let shown = texts(&app);
         let at = |text: &str| shown.iter().position(|shown| shown == text);
         assert!(at("on screen") < at("Debug draw"), "{shown:?}");
         assert!(at("on screen").is_some());
         let frame = app.world().resource::<RenderFrame>();
+        let image = Rect::new(Vec2::new(160.0, 90.0), Vec2::new(1120.0, 630.0));
+        let lines_view = UiView::new(UiScale::Free(1.0)).clipped(image);
+        let marked = [LINE, ARROW, SHORT, EDGE, CIRCLE, ARC, TURN, RECT, SCREEN];
         let views: Vec<UiView> = frame
             .ui
             .iter()
             .filter(|(draw, _)| match draw {
-                UiDraw::Sprite(sprite) => sprite.color == SCREEN,
+                UiDraw::Strip(_, vertices) => vertices
+                    .first()
+                    .is_some_and(|it| marked.contains(&it.color)),
                 UiDraw::Text(draw, _) => draw.color == SCREEN,
                 _ => false,
             })
             .map(|(_, view)| view)
             .collect();
-        assert_eq!(views, [UiView::default(); 2]);
+        // The world's 11 strips and the screen's line, then its text.
+        let mut expected = vec![lines_view; 12];
+        expected.push(UiView::default());
+        assert_eq!(views, expected);
         assert_eq!(frame.ui.view(), game_view(), "the game's view is put back");
         drop(frame);
 
@@ -3377,11 +3532,10 @@ mod tests {
         // it, and the engine's overlays draw on.
         app.update(TICK, &click(GAME_BOX));
         app.update(TICK, &[]);
-        for color in [LINE, ARROW, SHORT, EDGE, CIRCLE, ARC, TURN, RECT] {
-            assert!(colored(&app, color).is_empty());
+        for color in [LINE, ARROW, SHORT, EDGE, CIRCLE, ARC, TURN, RECT, SCREEN] {
+            assert!(strips(&app, color).is_empty());
         }
         assert!(texts_colored(&app, WORDS).is_empty());
-        assert!(ui_colored(&app, SCREEN).is_empty());
         assert!(
             app.world_mut()
                 .resource_mut::<crate::DebugDraw>()
@@ -3391,11 +3545,40 @@ mod tests {
         // Ticked again, it draws again; F4 closed, it stops.
         app.update(TICK, &click(GAME_BOX));
         app.update(TICK, &[]);
-        assert_eq!(colored(&app, CIRCLE).len(), 24);
+        assert_eq!(strips(&app, CIRCLE).len(), 1);
         app.update(TICK, &tap(Key::F4));
-        assert!(colored(&app, CIRCLE).is_empty());
+        assert!(strips(&app, CIRCLE).is_empty());
         app.update(TICK, &[]);
-        assert!(colored(&app, CIRCLE).is_empty());
+        assert!(strips(&app, CIRCLE).is_empty());
+    }
+
+    /// Draws an arc of a negative radius in the overlay `wishes`.
+    fn draw_backward_arc(world: &World, _: &nadir_core::time::Frame) {
+        let mut draw = world.resource_mut::<crate::DebugDraw>();
+        if let Some(mut pen) = draw.pen("wishes") {
+            pen.arc(Vec2::new(-50.0, 50.0), -10.0, 0.0, -1.0, ARC);
+        }
+    }
+
+    #[test]
+    fn an_arc_of_a_negative_radius_is_drawn_through_its_center_on_the_other_side() {
+        let mut app = app().add_debug_overlay("wishes").add_frame_system(
+            FrameStage::Ui,
+            "draw_backward_arc",
+            draw_backward_arc,
+        );
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
+        app.update(TICK, &tap(Key::F4));
+        app.update(TICK, &[]);
+        // The arc of radius 10 turned half a turn about its center: from
+        // (-60, 50), a radian counterclockwise.
+        let arc = strips(&app, ARC);
+        assert_eq!(arc.len(), 1);
+        let arc = path(&arc[0]);
+        assert!(round(&arc, Vec2::new(-50.0, 50.0), 10.0), "{arc:?}");
+        let end = Vec2::new(-50.0, 50.0) - Vec2::from_angle(-1.0) * 10.0;
+        let ends = [arc[0], arc[arc.len() - 1]];
+        assert!(near(&ends, &[Vec2::new(-60.0, 50.0), end]), "{arc:?}");
     }
 
     #[test]
@@ -3456,7 +3639,7 @@ mod tests {
     #[test]
     fn a_mark_of_ticks_lasts_its_ticks_and_stays_while_the_time_is_paused() {
         let mut app = marked_app(crate::DebugLifetime::Ticks(3));
-        let drawn = |app: &App| colored(app, TICKS).len();
+        let drawn = |app: &App| strips(app, TICKS).len();
         app.update(TICK, &[]);
         assert_eq!(drawn(&app), 1, "drawn by the first tick");
         // A frame with no tick keeps it.
@@ -3483,23 +3666,23 @@ mod tests {
     fn a_tick_s_mark_of_a_frame_is_drawn_only_in_the_frame_of_its_tick() {
         let mut app = marked_app(crate::DebugLifetime::Frame);
         app.update(TICK, &[]);
-        assert_eq!(colored(&app, TICKS).len(), 1);
+        assert_eq!(strips(&app, TICKS).len(), 1);
         app.update(TICK / 2, &[]);
         assert_eq!(app.world().resource::<TickStats>().ticks, 0);
-        assert!(colored(&app, TICKS).is_empty());
+        assert!(strips(&app, TICKS).is_empty());
     }
 
     #[test]
     fn a_mark_of_ticks_is_dropped_once_its_box_is_unticked() {
         let mut app = marked_app(crate::DebugLifetime::Ticks(1000));
         app.update(TICK, &[]);
-        assert_eq!(colored(&app, TICKS).len(), 1);
+        assert_eq!(strips(&app, TICKS).len(), 1);
         app.update(TICK, &click(GAME_BOX));
         app.update(TICK, &[]);
-        assert!(colored(&app, TICKS).is_empty());
+        assert!(strips(&app, TICKS).is_empty());
         app.update(TICK, &click(GAME_BOX));
         app.update(TICK, &[]);
-        assert!(colored(&app, TICKS).is_empty(), "it does not come back");
+        assert!(strips(&app, TICKS).is_empty(), "it does not come back");
     }
 
     /// Draws a mark of each kind for the frame, and a text of the tick's
@@ -3527,8 +3710,8 @@ mod tests {
             app.update(TICK, &[]);
         }
         let allocated = nadir_platform::thread_alloc_counts().since(start);
-        assert_eq!(colored(&app, CIRCLE).len(), 24);
-        assert_eq!(ui_colored(&app, SCREEN).len(), 1);
+        assert_eq!(strips(&app, CIRCLE).len(), 1);
+        assert_eq!(strips(&app, SCREEN).len(), 1);
         // The last two ticks' texts, in the world and on the screen.
         assert_eq!(texts_colored(&app, TICKS).len(), 2);
         assert_eq!(

@@ -128,16 +128,21 @@ pub fn check_sized<T: std::fmt::Debug>(
 
     Each sprite is drawn at a whole number of pixels per texel, with its
     corner on a whole pixel, so that every GPU draws it alike.
-  - The facade's scene, from M7.10, draws through `App::offscreen` in its
+  - The facade's scenes, from M7.10, draw through `App::offscreen` in its
     unit tests behind `dev`, in `crates/engine/src/debug_ui/golden.rs`:
-    `debug_window`, two debug windows at a free scale of 1 in the engine's
-    font over a game's UI box: `Tools`, behind, with a label, a checkbox,
-    two sliders, a text field, two buttons in a row, a separator, a combo
-    and a tree node, too tall for it, so that it shows a scrollbar; and
-    `Stats`, collapsed, in front (ADR-0058). It has no plot, whose lines
-    are rotated sprites.
+    - `debug_window`, two debug windows at a free scale of 1 in the
+      engine's font over a game's UI box: `Tools`, behind, with a label, a
+      checkbox, two sliders, a text field, two buttons in a row, a
+      separator, a combo and a tree node, too tall for it, so that it
+      shows a scrollbar; and `Stats`, collapsed, in front (ADR-0058). It
+      has no plot, whose lines are rotated sprites.
+    - `trail` (M15.5, ADR-0125): a trail 30 ticks long and 8 pixels wide
+      behind an entity that turns a right-angled corner, drawn half way
+      between two ticks, with a square in front where the entity is
+      drawn: it narrows and fades to nothing, mitered at the corner.
+
     `cargo xtask golden` runs `cargo test -p nadir_engine --features dev
-    --lib -- golden::` for it, after the gfx and render scenes.
+    --lib -- golden::` for them, after the gfx and render scenes.
   - The studio's scenes, from M12.1, draw through `App::offscreen` in its
     unit tests, in `tools/studio/src/golden.rs`, at 800×480 and 1 pixel a
     unit, in its theme and cooked fonts, on a fixed project path:

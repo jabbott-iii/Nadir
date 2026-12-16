@@ -550,7 +550,10 @@ Every design here keeps Nadir's rules:
   - The world list and the UI list (`UiList`) both take strips, the UI's inside its views and
     clips.
   - A `Trail` component in the facade keeps an entity's last N positions, one per tick, in a ring
-    buffer, and draws them as a strip that narrows and fades.
+    buffer, and draws them as a strip that narrows and fades. As built in M15.5, the strip runs
+    from where the entity is drawn between ticks, and its end lies between its two oldest
+    places, so it shrinks smoothly; trails are added in code and never saved (ADR-0125: debug
+    drawing goes in the UI as strips a window pixel wide, and trails are not saved).
   - A strip sorts by layer and depth, like a sprite.
 - **Tests.** Golden scenes of joins, thin lines at zoom 1, and arcs; no allocation once warm;
   repeated points, zero widths, and NaN drawn as nothing, without a panic.
@@ -836,7 +839,9 @@ Every design here keeps Nadir's rules:
   text, each with a color and a lifetime of one frame or N ticks, in world or screen space, in
   front of every sprite. `App::add_debug_overlay(name)` adds a checkbox to F4, and a system
   draws only while its box is ticked. It draws with G10's strips, or with today's thin sprites
-  until G10 lands.
+  until G10 lands. As built in M15.5, F4's overlays and the game's marks draw their lines as
+  strips in the UI, a pixel of the window wide at any zoom, over the game's HUD and under the
+  debug windows (ADR-0125).
 - **Tests.** Nothing drawn while the box is off; lifetimes; no allocation in a steady frame; not
   in a release build's dependency tree.
 - **Size.** S.

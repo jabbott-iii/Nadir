@@ -141,14 +141,15 @@
 //! | [`AudioEmitter`] | A sound that plays at it, and follows it |
 //! | [`MusicArea`] | A box whose music plays while the listener is in it |
 //! | [`ParticleEmitter`] | Particles of an [`Emitter`] that it emits, from an offset that turns with it |
+//! | [`Trail`] | Its last places, one a tick, drawn behind it as a strip that narrows and fades |
 //!
 //! [`Transform`], [`Velocity`], [`Player`], [`SaveId`], [`Facing`],
 //! [`Sprite`], [`Collider`], [`Hull`] and [`Animator`] are reflected, so
 //! prefabs and levels can give them. [`Parent`] is reflected too, but names another
 //! entity by its [`SaveId`], so only a save can give one. Saves keep
 //! [`Transform`], [`Player`], [`Facing`] and [`Parent`] ("Saves", below).
-//! [`AudioListener`], [`AudioEmitter`], [`MusicArea`] and
-//! [`ParticleEmitter`] are not reflected, and [`PrevTransform`] is the engine's own, and is never in
+//! [`AudioListener`], [`AudioEmitter`], [`MusicArea`], [`ParticleEmitter`]
+//! and [`Trail`] are not reflected, and [`PrevTransform`] is the engine's own, and is never in
 //! data. A
 //! [`Sprite`] is written with its texture's path, and a prefab may name a
 //! frame of a cooked atlas instead, `{"atlas": "atlas/sprites.kbj",
@@ -290,7 +291,7 @@
 //! [`AnimationFinished`] when a clip that plays once ends. [`ClipError`]
 //! says why a clip could not be made or added.
 //!
-//! # Particles
+//! # Particles and trails
 //!
 //! An [`Emitter`] is a particle emitter file, which the cook makes from a
 //! JSON one: how many particles live at once, at what rate or in what
@@ -301,6 +302,12 @@
 //! on random numbers of their own, and are never saved or hashed, so a
 //! replay matches with them on. The resource [`Particles`] caps the
 //! particles alive at once at 20,000, and counts those it refuses.
+//!
+//! A [`Trail`] keeps its entity's last places, one a tick, up to
+//! [`MAX_TRAIL_TICKS`], and draws them each frame as one of render's strips,
+//! from where the entity is drawn back to the oldest, narrowing and fading
+//! to nothing (roadmap M15.5, ADR-0125). Like the particles, trails are
+//! added in code and never saved or hashed.
 //!
 //! # Sound
 //!
@@ -405,8 +412,8 @@
 //! see them; and [`App::run`] keeps their places in `debug_ui.jsonc` in the
 //! game's settings folder.
 //! The engine's own windows are the stats overlay (F1), the inspector (F2),
-//! the profiler (F3), the debug drawing (F4), whose overlays draw into the
-//! world, and the console (the backtick), which runs the engine's commands
+//! the profiler (F3), the debug drawing (F4), whose overlays draw over
+//! the world, their lines a pixel of the window wide, and the console (the backtick), which runs the engine's commands
 //! and those a game adds with `App::add_console_command`. F5 pauses the
 //! game's time and runs it again, F6 steps it a tick, and F7 and Shift+F7
 //! scale it, a label at the top-right saying so. A game adds overlays of
@@ -686,6 +693,7 @@ mod sound;
 mod states;
 mod tick_stats;
 mod timers;
+mod trails;
 mod window_size;
 
 pub use nadir_core::{cli, log};
@@ -729,6 +737,7 @@ pub use settings::UiSettings;
 pub use sound::AudioState;
 pub use tick_stats::TickStats;
 pub use timers::{TimerFired, TimerKey, Timers};
+pub use trails::{MAX_TRAIL_TICKS, Trail};
 pub use window_size::{ScaleFactor, VirtualResolution, WindowSize};
 
 /// What most games use, for one `use nadir::prelude::*`.
@@ -758,7 +767,7 @@ pub mod prelude {
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Emitter, Facing,
         GamepadFamily, Gamepads, Hull, MusicArea, Navigation, Parent, ParticleEmitter, Particles,
         Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves, Sprite,
-        TickStats, TimerFired, TimerKey, Timers, Transform, TriggerEnter, TriggerExit, Velocity,
-        Volumes,
+        TickStats, TimerFired, TimerKey, Timers, Trail, Transform, TriggerEnter, TriggerExit,
+        Velocity, Volumes,
     };
 }

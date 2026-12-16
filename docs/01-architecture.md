@@ -293,6 +293,7 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | :- | :- | :- |
   | tick `Input` | `nadir::snapshot` | copies `Transform` into `PrevTransform` |
   | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each save or load that `Saves` made between ticks since the last tick (M9.8, ADR-0078) |
+  | tick `Input` | `nadir::trails` | keeps where the last tick left each entity with a `Trail` in its ring of places (M15.5, ADR-0125) |
   | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M15.1, ADR-0121) |
   | tick `Movement` | `nadir::movement` | rebuilds `Collisions`, moves each `Velocity`, sliding `Collider`s |
   | tick `PostMovement` | `nadir::parent_offsets` | puts each `Parent`'s child at its root plus the offsets |
@@ -302,12 +303,14 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | frame `Extract` | `nadir::sound` | puts the listener at the first `AudioListener` or the camera, plays each `AudioEmitter` at its entity between the last two ticks, sends the track of the `MusicArea` the listener is in, then calls `Audio::update` (ADR-0051) |
   | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those the camera's view misses, which it culls (M14.6, ADR-0119) |
   | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |
+  | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view misses (M15.5, ADR-0125) |
 
-  `nadir::timers`, `nadir::movement`, `nadir::parent_offsets`,
-  `nadir::triggers` and `nadir::navigation` do not run while the game
-  state is `Paused`, when the timers' clock stands still too, and
-  `nadir::extract_sprites` and `nadir::extract_level` not while it is
-  `Loading`, when no tick runs either (M9.1, ADR-0067;
+  `nadir::trails`, `nadir::timers`, `nadir::movement`,
+  `nadir::parent_offsets`, `nadir::triggers` and `nadir::navigation` do
+  not run while the game state is `Paused`, when the timers' clock stands
+  still too, and `nadir::extract_sprites`, `nadir::extract_level` and
+  `nadir::extract_trails` not while it is `Loading`, when no tick runs
+  either (M9.1, ADR-0067;
   `docs/subsystems/scene.md`, "Game states").
 - **Game states** change only between ticks: `App::update` makes the
   transition queued as the frame starts, after each tick, and after the

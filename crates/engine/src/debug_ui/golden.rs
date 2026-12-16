@@ -12,12 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The facade's golden scene, which `cargo xtask golden` compares with
-//! `tests/golden/<scene>.qoi` (`docs/04-quality.md`, ADR-0017): a fixed
-//! layout of debug windows over the game's UI, drawn offscreen in the
-//! engine's font, as render's scenes are drawn.
+//! The facade's golden scenes, which `cargo xtask golden` compares with
+//! `tests/golden/<scene>.qoi` (`docs/04-quality.md`, ADR-0017), drawn
+//! offscreen as render's scenes are drawn: a fixed layout of debug windows
+//! over the game's UI, in the engine's font; and a trail behind an entity
+//! that turns a corner (roadmap M15.5).
 //!
-//! When `NADIR_GOLDEN_DIR` names a directory, the scene writes its pixels
+//! When `NADIR_GOLDEN_DIR` names a directory, each scene writes its pixels
 //! there as `<scene>.pam`; without it, it still draws and checks them.
 
 use std::env;
@@ -26,15 +27,16 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
+use nadir_core::time::Tick;
 use nadir_core::{Color, Key, MouseButton, Rect, UVec2, Vec2};
 use nadir_debug::Ui;
-use nadir_ecs::{FrameStage, World};
+use nadir_ecs::{FixedStage, FrameStage, World};
 use nadir_gfx::GfxError;
 use nadir_platform::Event;
-use nadir_render::{RenderError, RenderFrame, SpriteDraw, Texture};
+use nadir_render::{RenderError, RenderFrame, SpriteDraw, StripDraw, Texture};
 
 use super::font;
-use crate::{App, Config, Error, Offscreen};
+use crate::{App, Config, Error, Offscreen, Sprite, Trail, Transform};
 
 /// Names the directory the scene writes its pixels to.
 const DIR_VAR: &str = "NADIR_GOLDEN_DIR";
@@ -109,11 +111,11 @@ fn key(key: Key, pressed: bool) -> Event {
     }
 }
 
-/// `app()` drawn offscreen, or `None` where this system has no offscreen
+/// `app` drawn offscreen, or `None` where this system has no offscreen
 /// context yet and no renderer is asked for.
-fn offscreen() -> Option<Offscreen> {
+fn offscreen(app: App) -> Option<Offscreen> {
     let expected = env::var(EXPECT_RENDERER).unwrap_or_default();
-    match app().offscreen(SIZE) {
+    match app.offscreen(SIZE) {
         Ok(offscreen) => Some(offscreen),
         Err(Error::Render(RenderError::Gfx(
             GfxError::NoOffscreenContext
@@ -128,7 +130,7 @@ fn offscreen() -> Option<Offscreen> {
 /// front.
 #[test]
 fn debug_window() {
-    let Some(mut offscreen) = offscreen() else {
+    let Some(mut offscreen) = offscreen(app()) else {
         return;
     };
     let frame = |offscreen: &mut Offscreen, events: &[Event]| {
@@ -206,6 +208,120 @@ fn debug_window() {
             "the renderer is `{renderer}`, and {EXPECT_RENDERER} asks for `{expected}`"
         ));
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The trail's color.
+const ORANGE: [u8; 4] = [255, 160, 64, 255];
+/// How many ticks the trail reaches back.
+const TRAIL_TICKS: u32 = 30;
+
+/// Where the trail's entity is at the end of tick `index`, from the end of
+/// the tick before the first: 3 pixels a tick right from (-50, -30), 25
+/// ticks, then down.
+fn corner_path(index: Option<u64>) -> Vec2 {
+    let steps = index.map_or(0.0, |index| index as f32 + 1.0);
+    if steps <= 25.0 {
+        Vec2::new(-50.0 + 3.0 * steps, -30.0)
+    } else {
+        Vec2::new(25.0, -30.0 + 3.0 * (steps - 25.0))
+    }
+}
+
+/// Moves the trail's entity along [`corner_path`].
+fn steer(world: &World, tick: &Tick) {
+    for (_, transform) in world.write::<Transform>().iter_mut() {
+        transform.position = corner_path(Some(tick.index));
+    }
+}
+
+/// A trail 30 ticks long and 8 pixels wide, behind an entity that turns a
+/// corner, with a gold square drawn where the entity is drawn: it narrows
+/// and fades to nothing, joined at the corner, from where the entity is
+/// drawn half way between two ticks.
+#[test]
+fn trail() {
+    let mut app = App::new(Config {
+        virtual_resolution: VIRTUAL,
+        ..Config::default()
+    })
+    .add_fixed_system(FixedStage::Gameplay, "steer", steer)
+    .add_frame_system(FrameStage::Ui, "clear", |world, _| {
+        world.resource_mut::<RenderFrame>().clear = Color::rgb(CLEAR[0], CLEAR[1], CLEAR[2]);
+    });
+    let white = app
+        .world()
+        .resource_mut::<nadir_assets::AssetServer>()
+        .load::<Texture>(font::WHITE);
+    let mut square = Sprite::new(white, Vec2::splat(4.0));
+    square.pivot = Vec2::splat(0.5);
+    // In front of the trail, which starts where it is.
+    square.layer = 1;
+    square.color = Color::rgb(GOLD[0], GOLD[1], GOLD[2]);
+    let orange = Color::rgb(ORANGE[0], ORANGE[1], ORANGE[2]);
+    let trail = Trail::new(StripDraw::new(white), TRAIL_TICKS, 8.0, orange);
+    let entity = app
+        .world_mut()
+        .spawn()
+        .with(Transform::at(corner_path(None)))
+        .with(square)
+        .with(trail)
+        .id();
+    let Some(mut offscreen) = offscreen(app) else {
+        return;
+    };
+    // The white texel made, with no tick; then 54 frames of 12.5 ms, three
+    // quarters of a tick each: 40 ticks and a half.
+    offscreen.frame(Duration::ZERO, &[]).expect("a frame");
+    let mut bytes = Vec::new();
+    for _ in 0..54 {
+        bytes = offscreen
+            .frame(Duration::from_micros(12_500), &[])
+            .expect("a frame");
+    }
+    let pixels: Vec<[u8; 4]> = bytes.as_chunks::<4>().0.to_vec();
+    save("trail", offscreen.renderer(), &pixels);
+
+    let world = offscreen.app().world();
+    let places: Vec<Vec2> = world
+        .read::<Trail>()
+        .get(entity)
+        .expect("the trail")
+        .places()
+        .collect();
+    assert_eq!(places.len(), TRAIL_TICKS as usize + 1, "full");
+    assert_eq!(places[0], corner_path(Some(38)));
+    // A world point's pixel: the camera at (0, 0), two pixels a unit.
+    let pixel = |at: Vec2| {
+        let at = at * 2.0 + SIZE.as_vec2() * 0.5;
+        (at.x as u32, at.y as u32)
+    };
+    let mut failed = Vec::new();
+    let mut check = |at: Vec2, what: &str, ok: &dyn Fn([u8; 4]) -> bool| {
+        let (x, y) = pixel(at);
+        let found = pixels[(y * SIZE.x + x) as usize];
+        if !ok(found) {
+            failed.push(format!("{what} at ({x}, {y}) is {found:?}"));
+        }
+    };
+    let near = |expected: [u8; 4]| {
+        move |found: [u8; 4]| found.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 2)
+    };
+    // Drawn half way from the tick before the last to the last.
+    let head = (corner_path(Some(38)) + corner_path(Some(39))) * 0.5;
+    check(head, "the entity's square", &near(GOLD));
+    // Two ticks and a half back, nearly opaque; at the corner, 14 ticks
+    // and a half back, about half faded.
+    check(places[2], "the trail near its head", &|found| {
+        found[0] > 230 && found[1] > 130 && found[2] < 90
+    });
+    check(places[14], "the trail at the corner", &|found| {
+        found[0] > CLEAR[0] + 60 && found[0] < 235 && found[2] < 90
+    });
+    // Past its end, between the places 29 and 30 ticks back, and off it.
+    let past = places[30] - Vec2::new(10.0, 0.0);
+    check(past, "the world past the trail's end", &near(CLEAR));
+    check(Vec2::ZERO, "the world off the trail", &near(CLEAR));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 

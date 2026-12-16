@@ -66,13 +66,16 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
   `UiList::strip` and `shape`, the `strip` program,
   `FrameStats::strips` and `ui_strips`, and the golden scenes
   `strip_joins`, `strip_thin_lines` and `strip_arcs`
+- M15.5: `WorldToScreen`, which maps world points onto an output with no
+  renderer (ADR-0125), for the facade's debug drawing, which now draws
+  with strips, as do its trails ("Debug draw" and "Strips and vector
+  shapes" below)
 - Not built yet:
-  - debug draw, and post-processing (M19.1, M19.2)
+  - render's own debug draw, and post-processing (M19.1, M19.2)
   - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
   - planned for the space fleet milestones (ADR-0104), each in a section
-    below: trails (M15.5), views inside the UI (M16.5), and lighting
-    (M19.3, M19.4)
+    below: views inside the UI (M16.5), and lighting (M19.3, M19.4)
 
 ```rust
 impl Renderer {
@@ -430,6 +433,11 @@ pub struct TileLayerDraw { pub tiles: Handle<TileLayer>, pub layer: u8, pub dept
   `assets-and-codecs.md`, "Atlas groups", says how the cook pads them.
 - `screen_to_world` and `world_to_screen` account for the letterbox and
   scale, for mouse aiming.
+- `WorldToScreen::new(camera, virtual_size, output_size)` maps world points
+  onto an output as `world_to_screen` does, through the snapped view and
+  the upscale, with no renderer: `point(world)`, and `scale()`, the output
+  pixels a world unit spans (M15.5, ADR-0125). The facade's debug drawing
+  uses it, in a frame system, where the renderer is out of reach.
 - UI renders after the upscale, at native resolution. It has two choices:
   - a pixel-UI scale (an integer multiple of virtual pixels), or
   - a free scale from the settings UI-scale value (the facade's
@@ -701,14 +709,15 @@ impl UiSpace { new(scale, virtual_resolution, output_size), to_ui(screen), to_sc
   `text(pos, str)`.
 - Compiled in every build, but only the facade's `dev` systems fill it. In
   release it stays empty and costs one branch.
-- Not built: M7.6's overlays are the facade's, drawn as sprites of the
-  debug UI's white texel in the world's top layer, a virtual pixel wide,
-  and texts (ADR-0064). A list of render's own would draw lines a screen
-  pixel wide at any zoom, and outside `dev` too.
+- Not built: M7.6's overlays are the facade's (ADR-0064). Since M15.5
+  (ADR-0125) they draw their lines as strips of the debug UI's white
+  texel in the frame's UI, a pixel of the output wide at any zoom, in a
+  view at a free scale of 1 cut to the virtual image, mapped there by
+  `WorldToScreen`; and their texts as texts. A list of render's own would
+  draw outside `dev` too.
 - Games draw debug marks of their own through the facade's `DebugDraw`
   (M14.7; `debug-tools.md`, "Debug drawing for games"), drawn as M7.6's
-  overlays are until M15.5 draws both with strips ("Strips and vector
-  shapes").
+  overlays are.
 
 ## Blend modes
 
@@ -801,8 +810,9 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
   times its scale.
 - **Strips:** the renderer draws every strip of `RenderFrame::strips`,
   and the GPU cuts what falls outside the view; the UI's are left out
-  when wholly outside their view's clip (M15.4). The facade's trails
-  (M15.5) will take the particles' test. A spatial index for sprites that
+  when wholly outside their view's clip (M15.4). The facade leaves out a
+  trail whose points' box, grown by half its width, misses the camera's
+  cull rect (M15.5). A spatial index for sprites that
   never move waits for the backlog's ECS change detection.
 
 ## Particles
@@ -959,7 +969,7 @@ impl ParticleList {
 
 Built in M15.4 as described here (ADR-0124: a strip snaps as a whole by
 its first point), from `docs/space-fleet-games.md`, G10 (ADR-0104). The
-facade's trails come in M15.5.
+facade's trails and debug drawing use them since M15.5 (ADR-0125).
 
 A strip is a run of points, each with a width, a color and a `u`
 coordinate along a texture, drawn as a band of triangles, two vertices a
@@ -1066,9 +1076,14 @@ pub const STRIP_MITER_LIMIT: f32 = 4.0;
   renderer's plan, runs and packed vertices are reused. The facade's
   steady-frame test draws strips in the world and the UI, and counts no
   allocation.
-- In the facade (M15.5), a `Trail` component that keeps an entity's last
-  positions, one a tick, in a ring buffer, and draws them as a strip that
-  narrows and fades. Not built.
+- In the facade, built in M15.5 (ADR-0125): a `Trail` component keeps its
+  entity's last places, one a tick, in a ring of its length in ticks and
+  one more, and draws them each frame as one strip of its `StripDraw`:
+  from where the entity is drawn, between its last two ticks, back to the
+  oldest, its width and its color's alpha falling to nothing with each
+  point's age, which is also its `u`. Its end lies between its two oldest
+  places, so it moves smoothly as each place is kept. The facade's golden
+  scene `trail` draws one.
 
 ## Views inside the UI
 

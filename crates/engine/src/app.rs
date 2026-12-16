@@ -540,11 +540,13 @@ impl EngineCore {
 /// their stages:
 ///
 /// - `nadir::snapshot` (tick `Input`): copies each [`Transform`] into its
-///   [`PrevTransform`], and gives one to every entity with a [`Sprite`]
-///   and to the root of every drawn child;
+///   [`PrevTransform`], and gives one to every entity with a [`Sprite`] or
+///   a [`Trail`](crate::Trail) and to the root of every drawn child;
 /// - `nadir::saves` (tick `Input`): sends a [`SaveEvent`](crate::SaveEvent)
 ///   for each save or load made since the last tick
 ///   ([`Saves`](crate::Saves));
+/// - `nadir::trails` (tick `Input`): keeps where the last tick left each
+///   entity with a [`Trail`](crate::Trail) in its trail;
 /// - `nadir::timers` (tick `Gameplay`): sends a
 ///   [`TimerFired`](crate::TimerFired) for each timer of the
 ///   [`Timers`](crate::Timers) that is due;
@@ -577,13 +579,17 @@ impl EngineCore {
 /// - `nadir::extract_level` (frame `Extract`): draws the tile layers of the
 ///   [`CurrentLevel`], with its background as the clear color;
 /// - `nadir::extract_particles` (frame `Extract`): draws the particles of
-///   each pool the camera's view meets.
+///   each pool the camera's view meets;
+/// - `nadir::extract_trails` (frame `Extract`): draws each
+///   [`Trail`](crate::Trail) the camera's view meets, as a strip from where
+///   its entity is drawn.
 ///
-/// While the game is paused ([`StateMachine`]), `nadir::timers`,
-/// `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
-/// `nadir::navigation` do not run, and the timers' clock stands still;
-/// while it loads, `nadir::extract_sprites`, `nadir::extract_level` and
-/// `nadir::extract_particles` do not, and no tick does ([`App::update`],
+/// While the game is paused ([`StateMachine`]), `nadir::trails`,
+/// `nadir::timers`, `nadir::movement`, `nadir::parent_offsets`,
+/// `nadir::triggers` and `nadir::navigation` do not run, and the timers'
+/// clock stands still; while it loads, `nadir::extract_sprites`,
+/// `nadir::extract_level`, `nadir::extract_particles` and
+/// `nadir::extract_trails` do not, and no tick does ([`App::update`],
 /// ADR-0067).
 ///
 /// So a game sets velocities in `Gameplay`, and reacts to the moves after
@@ -815,6 +821,7 @@ impl App {
         world.insert_resource(crate::Timers::new());
         world.insert_resource(crate::timers::TimerKeys::new());
         world.insert_resource(crate::Particles::new());
+        world.insert_resource(crate::trails::TrailPoints::default());
 
         let mut registry = TypeRegistry::new();
         registry.register_saved_component::<Transform>();
@@ -841,6 +848,7 @@ impl App {
         world.register::<MusicArea>();
         world.register::<Tracked>();
         world.register::<crate::ParticleEmitter>();
+        world.register::<crate::Trail>();
 
         // Paused, the world stands still; loading, it is not drawn.
         let still = crate::states::not_paused;
@@ -849,6 +857,12 @@ impl App {
         schedule
             .add_fixed(FixedStage::Input, "nadir::snapshot", glue::snapshot)
             .add_fixed(FixedStage::Input, "nadir::saves", crate::saves::send_events)
+            .add_fixed_if(
+                FixedStage::Input,
+                "nadir::trails",
+                crate::trails::record,
+                still,
+            )
             .add_fixed_if(
                 FixedStage::Gameplay,
                 "nadir::timers",
@@ -902,6 +916,12 @@ impl App {
                 FrameStage::Extract,
                 "nadir::extract_particles",
                 crate::particles::extract_particles,
+                hidden,
+            )
+            .add_frame_if(
+                FrameStage::Extract,
+                "nadir::extract_trails",
+                crate::trails::extract_trails,
                 hidden,
             );
         let volumes = config.volumes;
@@ -2356,6 +2376,7 @@ mod tests {
             [
                 "tick  Input: nadir::snapshot",
                 "tick  Input: nadir::saves",
+                "tick  Input: nadir::trails (conditional)",
                 "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: walk (conditional)",
                 "tick  Movement: nadir::movement (conditional)",
@@ -2372,6 +2393,7 @@ mod tests {
                 "frame Extract: nadir::extract_sprites (conditional)",
                 "frame Extract: nadir::extract_level (conditional)",
                 "frame Extract: nadir::extract_particles (conditional)",
+                "frame Extract: nadir::extract_trails (conditional)",
                 "frame Extract: draw_ground",
             ]
         );
@@ -2395,6 +2417,8 @@ mod tests {
         assert!(world.is_registered::<AudioListener>());
         assert!(world.is_registered::<AudioEmitter>());
         assert!(world.is_registered::<MusicArea>());
+        assert!(world.is_registered::<crate::ParticleEmitter>());
+        assert!(world.is_registered::<crate::Trail>());
         let registry = world.resource::<TypeRegistry>();
         let names: Vec<&str> = registry.iter().map(|it| it.name()).collect();
         assert_eq!(
@@ -4496,6 +4520,8 @@ mod tests {
 
         /// How many sprites walk about.
         const CROWD: usize = 10_000;
+        /// How many trails go about with them.
+        const TRAILS: usize = 4;
         /// The ground under them: a tile layer of 64 × 64 cells of 16
         /// pixels, so chunks of 32 × 32 cells, a quarter of them animated.
         /// Its four chunks meet at the view's center.
@@ -4808,6 +4834,25 @@ mod tests {
                     .with(Animator::starting_at(walk, phase))
                     .with(facing_of(velocity));
             }
+            // Trails with no sprite, drawn with the strips of `trace`, in
+            // the same draw; their rings full from the start, so each is
+            // as long from the first frame to the last.
+            for index in 0..TRAILS {
+                let position = Vec2::new(40.0 + 100.0 * index as f32, 100.0);
+                let velocity = Vec2::new(45.0, 30.0);
+                let mut draw = StripDraw::new(walker);
+                draw.layer = 2;
+                draw.sort = SortMode::Fixed(0);
+                let mut trail = crate::Trail::new(draw, 6, 3.0, Color::WHITE);
+                for age in (1..=7).rev() {
+                    trail.record(position - velocity * (age as f32 / 60.0));
+                }
+                app.world_mut()
+                    .spawn()
+                    .with(Transform::at(position))
+                    .with(Velocity(velocity))
+                    .with(trail);
+            }
             app.insert_resource(Ground(0))
         }
 
@@ -4894,7 +4939,8 @@ mod tests {
                     seen[full].0.allocations > 0,
                     "the first full draw grows its lists"
                 );
-                // The sprites, then the strips, in one draw each.
+                // The sprites, then the strips, the trails' and `trace`'s,
+                // in one draw each.
                 let all = FrameStats {
                     sprites: CROWD as u32,
                     skipped: 0,
@@ -4910,7 +4956,7 @@ mod tests {
                     ui_texts: 0,
                     ui_batches: 1,
                     particles: 0,
-                    strips: 3,
+                    strips: 3 + TRAILS as u32,
                     ui_strips: 1,
                 };
                 assert_eq!(seen[WARM_UP].1, all, "drawn before the counting starts");

@@ -48,6 +48,9 @@ Built:
   20,000 particles alive at once, run each frame on random numbers of
   their own, so replays still match, and left out where the camera's view
   misses them;
+- trails behind entities, a `Trail` each: their last places, one a tick,
+  drawn as a strip that narrows and fades to nothing behind where the
+  entity is drawn;
 - sound on Linux, through ALSA: a mixer of voices on four buses, sounds
   that play at entities and pan and fade by where they are from the
   listener, and music that crossfades as the listener goes from one area
@@ -88,7 +91,8 @@ Built:
   spatial hash, tile chunks, the camera), with overlays the game adds and
   draws in through the `DebugDraw` resource (lines, arrows, circles, arcs,
   rectangles and texts, in the world or on the screen, for a frame or a
-  number of ticks); and time controls, F5 to pause, F6 to step a tick, F7
+  number of ticks), its lines a pixel of the window wide at any zoom; and
+  time controls, F5 to pause, F6 to step a tick, F7
   to scale the game's time;
 - a world hash, to check that a replay gives the same simulation;
 - crash reports: from the start of `App::run`, each of a run's first 8

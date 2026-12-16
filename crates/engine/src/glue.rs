@@ -48,11 +48,13 @@ static WARNED_OF_CLIP: AtomicBool = AtomicBool::new(false);
 
 /// `nadir::snapshot`, first in the tick's `Input` stage: remembers where
 /// each entity is before the tick moves it, for frames to draw from. It
-/// gives a [`PrevTransform`] to every drawn entity that has none, and to
-/// the root of every drawn child, which the child is drawn from.
+/// gives a [`PrevTransform`] to every drawn entity that has none, one with
+/// a [`Sprite`] or a [`Trail`](crate::Trail), and to the root of every
+/// drawn child, which the child is drawn from.
 pub(crate) fn snapshot(world: &World, _tick: &Tick) {
     let transforms = world.read::<Transform>();
     let sprites = world.read::<Sprite>();
+    let trails = world.read::<crate::Trail>();
     let parents = world.read::<Parent>();
     let mut previous = world.write::<PrevTransform>();
     for (entity, previous) in previous.iter_mut() {
@@ -62,7 +64,9 @@ pub(crate) fn snapshot(world: &World, _tick: &Tick) {
     }
     // Added at once, not through a command, so that a system later in this
     // tick can write it: a teleport in an entity's first tick.
-    for (drawn, _) in sprites.iter() {
+    let sprited = sprites.iter().map(|(entity, _)| entity);
+    let trailed = trails.iter().map(|(entity, _)| entity);
+    for drawn in sprited.chain(trailed) {
         let root = if parents.contains(drawn) {
             root(&parents, drawn).map(|(root, _)| root)
         } else {

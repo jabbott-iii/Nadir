@@ -119,6 +119,42 @@ impl View {
     }
 }
 
+/// Where a camera puts world points on an output, as the renderer draws
+/// them: through the view, its zoom rounded to a whole number and its
+/// top-left corner on a whole virtual pixel, then the upscale into the
+/// output. It needs no renderer, so the facade's debug drawing maps its
+/// lines with it (ADR-0125), as [`Renderer::world_to_screen`] does.
+///
+/// [`Renderer::world_to_screen`]: crate::Renderer::world_to_screen
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldToScreen {
+    view: View,
+    upscale: Upscale,
+}
+
+impl WorldToScreen {
+    /// The mapping of `camera`'s view of a virtual image of
+    /// `virtual_size`, scaled up into an output of `output_size` pixels.
+    pub fn new(camera: &Camera2D, virtual_size: UVec2, output_size: UVec2) -> Self {
+        let virtual_size = virtual_size.max(UVec2::ONE);
+        Self {
+            view: View::new(camera, virtual_size),
+            upscale: Upscale::new(virtual_size, output_size),
+        }
+    }
+
+    /// Where `world` is on the output, in pixels from its top left.
+    pub fn point(&self, world: Vec2) -> Vec2 {
+        virtual_to_screen(&self.upscale, self.view.project(world))
+    }
+
+    /// The output pixels a world unit spans: the zoom times the upscale's
+    /// factor, a whole number.
+    pub fn scale(&self) -> f32 {
+        self.view.zoom() * self.upscale.factor as f32
+    }
+}
+
 /// An output point in pixels from its top left, in virtual pixels.
 pub(crate) fn screen_to_virtual(upscale: &Upscale, screen: Vec2) -> Vec2 {
     (screen - upscale.rect.min.as_vec2()) / upscale.factor as f32
@@ -238,6 +274,63 @@ mod tests {
         let clip = |world: Vec2| Vec2::new(world.x * sx + ox, world.y * sy + oy);
         assert_eq!(clip(Vec2::new(16.0, 9.0)), Vec2::new(-1.0, 1.0));
         assert_eq!(clip(Vec2::new(48.0, 27.0)), Vec2::new(1.0, -1.0));
+    }
+
+    #[test]
+    fn world_to_screen_goes_through_the_snapped_view_and_the_upscale() {
+        // 64 × 36 scaled 3 times into 200 × 120: the image at (4, 6). The
+        // camera at (10.25, 0) at zoom 2.4, which is 2: its corner at
+        // (20.5 - 32, -18) virtual pixels, snapped to (-11, -18).
+        let camera = Camera2D {
+            position: Vec2::new(10.25, 0.0),
+            zoom: 2.4,
+            shake: Vec2::ZERO,
+        };
+        let map = WorldToScreen::new(&camera, UVec2::new(64, 36), UVec2::new(200, 120));
+        assert_eq!(map.scale(), 6.0);
+        assert_eq!(map.point(Vec2::ZERO), Vec2::new(4.0 + 33.0, 6.0 + 54.0));
+        assert_eq!(
+            map.point(Vec2::new(1.5, -2.0)),
+            Vec2::new(37.0 + 9.0, 60.0 - 12.0)
+        );
+        // An empty virtual image is one pixel, as the renderer's is never
+        // empty; in an empty output, at a factor of 1, it is centered with
+        // its odd pixel past the output's top left, at (-1, -1).
+        let one = WorldToScreen::new(&Camera2D::default(), UVec2::ZERO, UVec2::ZERO);
+        assert_eq!(one.scale(), 1.0);
+        assert_eq!(one.point(Vec2::new(2.0, 3.0)), Vec2::new(1.0, 2.0));
+    }
+
+    #[test]
+    fn world_to_screen_is_the_view_s_projection_then_the_upscale() {
+        check(
+            "world to screen",
+            5_000,
+            |rng| {
+                let pick = |rng: &mut nadir_core::Pcg32, range: u32| rng.range(0..range) as f32;
+                let camera = Camera2D {
+                    position: Vec2::new(pick(rng, 2000) - 1000.0, pick(rng, 2000) - 1000.0) * 0.25,
+                    zoom: 0.5 + pick(rng, 4),
+                    shake: Vec2::new(pick(rng, 5) - 2.0, 0.0),
+                };
+                let output = UVec2::new(rng.range(0..800u32), rng.range(0..600u32));
+                let world = Vec2::new(pick(rng, 800) - 400.0, pick(rng, 600) - 300.0) * 0.125;
+                (camera, output, world)
+            },
+            |&(camera, output, world)| {
+                let size = UVec2::new(64, 36);
+                let map = WorldToScreen::new(&camera, size, output);
+                let upscale = Upscale::new(size, output);
+                let view = View::new(&camera, size);
+                let expected = virtual_to_screen(&upscale, view.project(world));
+                let scale = view.zoom() * upscale.factor as f32;
+                if map.point(world) == expected && map.scale() == scale {
+                    Ok(())
+                } else {
+                    Err(format!("{:?} {}", map.point(world), map.scale()))
+                }
+            },
+        );
     }
 
     #[test]

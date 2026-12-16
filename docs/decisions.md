@@ -12744,9 +12744,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0124 — Strips snap as a whole by their first point, in the world and the UI; fills snap to whole pixels; a strip stands at its first point
 
-- **Status:** Accepted for the snapping of strips, the user's choice on
-  2026-12-16; the rest is M15.4's own design, Proposed, for the user to
-  accept or change.
+- **Status:** Accepted: the user chose the snapping of strips on
+  2026-12-16, and accepted the rest, M15.4's own design, as it stands on
+  2026-12-16, when M15.5 was started.
 - **Date:** 2026-12-16
 - **Context:**
   - M15.4 builds the space fleet study's G10 (`docs/space-fleet-games.md`;
@@ -12825,3 +12825,97 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** a game needs strips whose points stay on the pixel grid
   each on its own; lines of even widths show uneven edges on a GPU the
   game ships on; or the native-resolution mode (M18.6) is built.
+
+## ADR-0125 — Debug drawing goes in the UI as strips a window pixel wide; trails keep a ring of their ticks' places, in code only
+
+- **Status:** Proposed: the user chose where the debug lines go and that
+  trails are not saved on 2026-12-16; the rest is M15.5's own design, for
+  the user to accept.
+- **Date:** 2026-12-16
+- **Context:**
+  - M15.5 builds the rest of the space fleet study's G10
+    (`docs/space-fleet-games.md`; ADR-0104, the space fleet milestones) on
+    M15.4's strips (ADR-0124, strips snap as a whole by their first
+    point): a `Trail` component, an entity's last positions drawn as a
+    strip that narrows and fades; and F4's overlays and the game's marks
+    of `DebugDraw` (M14.7) drawn with strips, a screen pixel wide at any
+    zoom (`debug-tools.md`, "Debug drawing for games").
+  - Until M15.5, both drew sprites of the debug UI's white texel into the
+    world's sprites, in layer 255 at a fixed depth, a virtual pixel wide:
+    `1 / zoom` world units. The world is drawn into the virtual image,
+    which is then scaled up into the window, so a line in it can be no
+    thinner than a virtual pixel: 4 window pixels at an upscale of 4. A
+    circle was 24 lines.
+  - The user was asked on 2026-12-16 whether the lines go in the world's
+    strips, a virtual pixel wide, or in the UI at the window's pixels;
+    and whether a trail is saved and reflected, or added in code only, as
+    a particle emitter is (ADR-0123, particle emitters are added in code
+    and not saved).
+- **Decision** (the user chose the first option of each question on
+  2026-12-16):
+  - **Debug lines in the UI, a window pixel wide.** F4's overlays and the
+    game's marks push their lines, outlines, fills and dots into the
+    frame's UI as strips of the white texel, 1 output pixel wide, in a
+    view at a free scale of 1 cut to where the virtual image lands in the
+    window. They go after the game's UI and before the debug windows: over
+    the game's HUD, under the windows. Their texts stay where they were:
+    in the world's texts, and in the UI's default view for marks on the
+    screen. The inspector's outline stays four world sprites.
+  - **Trails in code only.** A `Trail` is added in code, never read from
+    a prefab, written to a save or counted in the world's hash; a loaded
+    entity's trail starts empty.
+  - Proposed, M15.5's own:
+    - **A ring of ticks' places.** `Trail::new(draw, ticks, width, color)`
+      keeps `ticks + 1` places, `ticks` held to 1 through
+      `MAX_TRAIL_TICKS` (3,600, a minute at 60 Hz). The system
+      `nadir::trails`, in each tick's `Input` stage after the snapshot,
+      records where the last tick left each entity with a trail, and
+      skips a place that is not finite. While the world is paused, it
+      records nothing.
+    - **Drawn from where the entity is drawn.** `nadir::extract_trails`
+      draws each trail as one strip: from where its entity is drawn
+      between its last two ticks (a child's, from its root's), at age 0;
+      then each place, `k` ticks back, at age `k + alpha`; and, once the
+      ring is full, its end at age `ticks`, between its two oldest places.
+      A point's width and the alpha of its color fall by `age / ticks`,
+      which is also its `u`, so the strip narrows and fades to nothing and
+      goes on smoothly as each place is kept. Paused, it is drawn as at
+      the end of a tick. A trail whose points' box, grown by half its
+      width, misses the view is not drawn.
+    - **A world-to-window map without a renderer.** Render's
+      `WorldToScreen` maps a world point through the view the camera
+      gives, snapped as the renderer snaps it, and the upscale, with no
+      renderer; `Renderer::world_to_screen` uses it.
+    - **Shapes on the window's pixels.** A rectangle's outline keeps its
+      corners on whole virtual pixels, as a sprite's corners are, and is
+      at least an output pixel each way; a fill or a dot is an outline as
+      wide as it is; a polygon's outline starts half way along its last
+      edge, so every corner is joined.
+- **Consequences:**
+  - Good: debug lines stay 1 window pixel wide at any zoom and upscale;
+    circles and arcs are smooth strips; the windows cover the overlays.
+  - Good: a trail costs one ring a trail and one strip a frame; a steady
+    frame of trails allocates nothing.
+  - Bad: the world's overlays now cover the game's HUD, and no longer
+    sort among the world's sprites; their lines are on the window's
+    pixels, not the virtual image's, so at an upscale of 2 or more they
+    are thinner than the game's pixels.
+  - Bad: a trail whose entity is moved far in one tick draws a long
+    segment; `Trail::clear` empties it.
+  - Bad: a trail's older points move by up to half a pixel as its head
+    moves (ADR-0124).
+  - Follow-up: none planned.
+- **Alternatives considered:**
+  - Lines in the world's strips, a virtual pixel wide: they would sort
+    with the world and stay under the HUD, but could be no thinner than a
+    virtual pixel.
+  - Trails saved and reflected: a save would hold derived state, a ring
+    of up to 3,601 places an entity, and prefabs would gain a field few
+    games set.
+  - A trail's end on its oldest place: it would jump back a tick's length
+    each tick.
+  - Places recorded each frame: a trail's length would depend on the
+    frame rate.
+- **Revisit when:** a game needs a trail kept in a save; a debug overlay
+  needs to sort among the world's sprites; or a game needs a trail's
+  width or color to vary other than by age.

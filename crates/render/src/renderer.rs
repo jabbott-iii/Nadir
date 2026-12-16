@@ -35,7 +35,7 @@ use crate::sort::sortable_bits;
 use crate::strip::{STRIP_VERTEX_FLOATS, StripPass};
 use crate::timing::{GpuTimes, TimerRing};
 use crate::ui::UiPass;
-use crate::view::{self, Upscale, View};
+use crate::view::{self, Upscale, View, WorldToScreen};
 use crate::{
     Camera2D, RenderError, RenderFrame, SPRITE_INSTANCE_FLOATS, SortMode, SpriteBatcher,
     SpriteBlend, Texture, TileLayers, UiScale, UiSpace,
@@ -1013,8 +1013,7 @@ impl Renderer {
     /// Where `world` is in an output of `size`, in pixels from its top
     /// left, as `camera` shows it.
     pub fn world_to_screen(&self, camera: &Camera2D, size: UVec2, world: Vec2) -> Vec2 {
-        let view = View::new(camera, self.virtual_size);
-        view::virtual_to_screen(&self.upscale(size), view.project(world))
+        WorldToScreen::new(camera, self.virtual_size, size).point(world)
     }
 }
 

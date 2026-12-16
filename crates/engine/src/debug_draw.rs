@@ -59,7 +59,7 @@ pub enum DebugLifetime {
 
 /// A game's debug drawing, in development builds (feature `dev`): lines,
 /// arrows, circles, arcs, rectangles and texts, in the world or on the
-/// screen, each for a frame or a number of ticks, drawn over every sprite
+/// screen, each for a frame or a number of ticks, drawn over the game
 /// while the debug drawing's window (F4) is open and their overlay's
 /// checkbox in it is ticked. A resource of the [`App`](crate::App)'s.
 ///
@@ -69,11 +69,12 @@ pub enum DebugLifetime {
 /// - A system takes a pen for an overlay with [`DebugDraw::pen`], which
 ///   gives none while the overlay is not drawn, and draws with it: a
 ///   [`DebugPen`] in the world, for one frame, until told otherwise.
-/// - A mark is drawn as F4's overlays are: with sprites of the debug UI's
-///   white texel, lines a virtual pixel wide, in the top layer in front of
-///   every sprite, and texts in the debug UI's font, a font pixel a world
-///   pixel in the world. The marks on the screen are drawn in the frame's
-///   UI, behind the debug UI's windows. A world mark wholly outside the
+/// - A mark is drawn as F4's overlays are (roadmap M15.5, ADR-0125): its
+///   lines as render's strips of the debug UI's white texel, a pixel of
+///   the window wide at any zoom, in the frame's UI over the game's image,
+///   after the game's UI and behind the debug UI's windows; its texts in
+///   the debug UI's font, a font pixel a world pixel in the world, and in
+///   the UI's default view on the screen. A world mark wholly outside the
 ///   camera's view is left out.
 /// - A mark is drawn where the game puts it: a tick system's at the tick's
 ///   places, which sprites are drawn between (`alpha`), so it may lead
@@ -311,9 +312,8 @@ impl DebugDraw {
 ///
 /// Angles are in radians, clockwise on screen from +X, as
 /// [`Vec2::from_angle`] gives them, and the points in the pen's space. A
-/// mark is drawn with sprites as wide as a virtual pixel, whatever the
-/// zoom: a circle of 24 lines, an arc of as many as its part of a turn
-/// needs, at least one.
+/// mark's lines are a pixel of the window wide, whatever the zoom: a
+/// circle or an arc is one strip, with as many sides as its size needs.
 #[derive(Debug)]
 pub struct DebugPen<'a> {
     draw: &'a mut DebugDraw,

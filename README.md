@@ -44,7 +44,7 @@ game: a ship flown by hand against waves of raiders (`cargo run -p fleet`).
     - strips and vector shapes, in the world and in the UI: lines,
       polylines, circles, arcs, rectangle outlines, convex polygons,
       rings and sectors, mitered where they turn and textured along
-      their length;
+      their length; and trails behind entities, which narrow and fade;
   - an entity component system (ECS), collision with move-and-slide,
     A* paths and flow fields for enemies, and replays checked for
     determinism;

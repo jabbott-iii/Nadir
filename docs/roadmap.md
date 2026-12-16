@@ -8877,6 +8877,8 @@ round each other; saved timers that schedule a game's work.
     that puts its first point on a pixel's center (lines) or on a whole
     pixel (fills), in the world and in the UI. The rest of ADR-0124 is
     this task's own design, Proposed.
+  - Note (2026-12-16, as M15.5 started): the user accepted the rest of
+    ADR-0124 as it stood, which is now Accepted.
   - Note (2026-12-11): the study's G10, first part (ADR-0104).
   - Depends: M14.5, M7.8
   - Decide first: whether pixel-perfect mode snaps a strip's points to
@@ -8894,7 +8896,49 @@ round each other; saved timers that schedule a game's work.
     nothing, without a panic; the shader parity test passes.
   - Verify: `cargo test -p nadir-render`; `cargo xtask golden`
 
-- [ ] **M15.5 — facade: trails, and debug drawing on strips**
+- [x] **M15.5 — facade: trails, and debug drawing on strips**
+  - Note (2026-12-16): done. `crates/engine/src/trails.rs` has `Trail`
+    (`#[non_exhaustive]`: `new(draw, ticks, width, color)`, `ticks`,
+    `places` and `clear`, and the public fields `draw`, `width` and
+    `color`) and `MAX_TRAIL_TICKS` (3,600). `nadir::trails`, in the
+    tick's `Input` stage after `nadir::saves`, and not while paused, keeps
+    where the last tick left each trailed entity, in a ring of `ticks + 1`
+    places made with the trail; `nadir::extract_trails`, in `Extract`
+    after the particles, and not while loading, draws each trail as one
+    strip from where its entity is drawn, each place `k + alpha` ticks
+    old, its end between its two oldest places at `ticks` old, so it
+    shrinks smoothly; the width, the color's alpha and the `u` follow the
+    age. Paused, a trail is drawn at `alpha` 1, where the paused sprites
+    stand. `nadir::snapshot` gives a trailed entity a `PrevTransform`.
+    Render has `WorldToScreen`, which `Renderer::world_to_screen` now uses.
+    F4's overlays and the game's marks draw their lines as UI strips 1
+    output pixel wide, in a view at `UiScale::Free(1.0)` cut to the
+    virtual image, after the game's UI and before the debug windows (their
+    texts and the inspector's outline are as they were); a circle is one
+    strip, not 24 lines. The 13 debug UI tests that read the overlays'
+    sprites now read the UI strips, mapped back to the world, for the same
+    shapes, and fleet's
+    `the_headings_overlay_draws_each_ships_headings_while_f4_shows_it`
+    counts strips: an arrow is 2, not 3 sprites. A test was added for an
+    arc of a negative radius, drawn through its center on the other side,
+    as before. The facade's golden scene `trail` (320 × 180), a trail 30
+    ticks long turning a corner, was drawn on llvmpipe and blessed after
+    the session looked at it, 3 times enlarged; a person should look at
+    it before it is committed. It shows the virtual image's pixels: the
+    width falls 2 pixels at a time, the last stretch under a pixel wide
+    is not drawn, and one pixel stands out at the head's corner, where
+    width 8 puts an edge on a pixel center (ADR-0124's even widths). The
+    facade's steady-frame test draws four trails beside its strips (7
+    strips in 2 batches) and counts no allocation, as does
+    `a_steady_frame_of_trails_allocates_nothing`. Of 15 bugs planted by
+    hand, each applied and compiled, the tests catch all 15; one, an arc
+    of a negative radius on the wrong side, only through the test added
+    for it.
+  - Note (2026-12-16): the user's choices, asked on that date
+    (ADR-0125): the debug lines go in the UI at the window's pixels, over
+    the game's HUD and under the debug windows; trails are added in code
+    only, never reflected, saved or hashed. The rest of ADR-0125 is this
+    task's own design, Proposed.
   - Note (2026-12-11): the study's G10, second part (ADR-0104).
   - Note (from M15.4, ADR-0124): a strip snaps and y-sorts by its first
     point, so a trail should push its newest point, at its entity, first:
@@ -8954,6 +8998,15 @@ round each other; saved timers that schedule a game's work.
     a ring round the player's ship and pushing off each other within
     48 px, which the steering of M15.6 replaces; its glows are sprites
     with a `Fade`, which particles replace.
+  - Note (from M15.5, ADR-0125): add a ship's trail in code,
+    `Trail::new(draw, ticks, width, color)`, with an additive
+    `StripDraw` of a glow texture. A trail sorts by its first point,
+    where its entity is drawn, and a strip is drawn after the sprites of
+    its layer and depth, so one in the ship's layer covers the ship: give
+    its `StripDraw` a lower layer to draw it under the ships. Give the
+    trail to the ship's entity, or to a child at its engines, which it
+    follows. A respawn that moves a ship draws a line from where it died:
+    call `Trail::clear` then.
   - Note (from M15.1, ADR-0121): give each kind of timer a key type of
     its own, add it with `App::add_timers::<K>()` before scheduling one,
     and read its `TimerFired<K>` events in `Gameplay`. A timer whose

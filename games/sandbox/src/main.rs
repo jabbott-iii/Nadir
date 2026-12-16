@@ -1699,6 +1699,7 @@ mod tests {
             [
                 "tick  Input: nadir::snapshot",
                 "tick  Input: nadir::saves",
+                "tick  Input: nadir::trails (conditional)",
                 "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: move_player (conditional)",
                 "tick  Gameplay: nav_grid (conditional)",
@@ -1727,6 +1728,7 @@ mod tests {
                 "frame Extract: nadir::extract_sprites (conditional)",
                 "frame Extract: nadir::extract_level (conditional)",
                 "frame Extract: nadir::extract_particles (conditional)",
+                "frame Extract: nadir::extract_trails (conditional)",
             ]
         );
     }

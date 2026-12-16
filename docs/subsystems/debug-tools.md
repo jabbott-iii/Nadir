@@ -677,7 +677,7 @@ impl App { pub fn add_console_command(self, usage: &str, help: &str,
 ### As built (M7.6): debug drawing and time control
 
 In the facade's debug UI, under `dev` (ADR-0064): F4's window, whose ticked
-overlays draw into the world, and the time keys F5 to F7, a label in the
+overlays draw over the world, and the time keys F5 to F7, a label in the
 corner while the game's time is not real time.
 
 ```rust
@@ -697,7 +697,7 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 
   | Overlay | Drawn | Color |
   | :- | :- | :- |
-  | Colliders | each solid `Collider`'s, and each solid part of a `Hull`'s: a box, a circle of 24 sides, or a polygon's outline turned by its entity's rotation (M14.2, M14.4), at its entity's `Transform` | cyan |
+  | Colliders | each solid `Collider`'s, and each solid part of a `Hull`'s: a box, a circle, or a polygon's outline turned by its entity's rotation (M14.2, M14.4), at its entity's `Transform` | cyan |
   | Triggers | the same, of each trigger | magenta |
   | Tile grid | the collision grid's solid cells, filled | cyan, faint |
   | Nav grid | a dot two virtual pixels wide in the middle of each open cell of the grid paths cross: `Navigation`'s own, or else the collision grid (M9.5) | green |
@@ -708,17 +708,23 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 
   The nav grid and the paths are M9.5's (ADR-0069). The engine has no
   camera limits, so the camera's overlay is its view.
-- **Drawing:** sprites of the debug UI's white texel in the world's
-  sprites, layer 255 at `SortMode::Fixed(u32::MAX)`, in front of every
-  sprite, as the inspector's outline: an outline is four sprites inside the
-  rect, its corners first put on whole virtual pixels, as the renderer puts
-  each sprite's, so that the edges meet and never overlap (a rect too thin
-  for two edges is one sprite, a pixel each way at least); a fill's corners
-  too; a line, one sprite turned about its start; lines a virtual pixel
-  wide (one world unit over the zoom). A child's collider (`Parent`) is
-  drawn where its root is drawn, with its offset, as its sprite would be.
-  A box of no area is drawn. The hash's counts are world texts in the debug
-  font, in the same layer. Render's `DebugDrawList` is not built. A steady
+- **Drawing** (since M15.5, ADR-0125; until then, sprites a virtual
+  pixel wide in the world's top layer): render's strips of the debug UI's
+  white texel in the frame's UI, 1 pixel of the output wide at any zoom
+  and upscale, in a view at a free scale of 1 cut to where the virtual
+  image lands, after the game's UI and before the debug windows, which
+  cover them. Render's `WorldToScreen` maps each world point there, as the
+  renderer maps a sprite's. An outline is one strip inside its rect, its
+  corners first put on whole virtual pixels, as the renderer puts each
+  sprite's, and at least an output pixel apart each way (a rect too thin
+  for two edges is filled); a fill is an outline as wide as its rect; a
+  circle is one strip; a polygon's outline is one strip from half way
+  along its last edge, so every corner is joined; a line is a strip of two
+  points. A child's collider (`Parent`) is drawn where its root is drawn,
+  with its offset, as its sprite would be. A box of no area is drawn. The
+  hash's counts are world texts in the debug font, in the world's layer
+  255 at `SortMode::Fixed(u32::MAX)`, as the inspector's outline, which
+  stays four sprites. Render's `DebugDrawList` is not built. A steady
   frame of every overlay allocates nothing once the frame's buffers have
   grown.
 - **Time:** the keys reach the debug tools as the window's events come,
@@ -758,19 +764,20 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 ### Debug drawing for games
 
 Built in M14.7 as described here, from `docs/space-fleet-games.md`, G21
-(ADR-0104, which planned the engine work the space fleet games need);
-M15.5 will draw it with strips. F4's overlays are the engine's, with no
-public API, so before it a game tuning its AI couldn't draw what it sees.
+(ADR-0104, which planned the engine work the space fleet games need), and
+drawn with strips since M15.5 (ADR-0125). F4's overlays are the engine's,
+with no public API, so before it a game tuning its AI couldn't draw what
+it sees.
 
 - A `DebugDraw` resource with `dev` only, compiled out of release builds,
   which `cargo xtask release-no-dev` checks: lines, arrows, circles, arcs,
   rectangles and texts, each with a color and a lifetime of one frame or a
-  number of ticks, in world or screen space, over every sprite.
+  number of ticks, in world or screen space, over the game.
 - `App::add_debug_overlay(name)` adds a checkbox to F4, and the game's
   system draws only while it is ticked.
-- Until M15.5, it draws as F4's overlays do, with thin sprites a virtual
-  pixel wide; from M15.5, both draw with render's strips, a screen pixel
-  wide at any zoom (`render.md`, "Strips and vector shapes").
+- It draws as F4's overlays do: until M15.5 with thin sprites a virtual
+  pixel wide, and since, with render's strips, a screen pixel wide at any
+  zoom (`render.md`, "Strips and vector shapes").
 
 ```rust
 pub enum DebugSpace { World, Screen }      // World by default
@@ -815,15 +822,17 @@ What the code settled (M14.7):
 - **Spaces:** a world mark is in world pixels, and left out if its box,
   grown by an arrow's head, misses the camera's view. A screen mark is in
   the UI's default view, pixel UI (`UiScale::Pixel(1)`): the virtual
-  image's pixels from its top-left corner. Screen marks go into the
-  frame's UI before the debug UI's windows, which cover them, and the
-  list's view is put back after.
+  image's pixels from its top-left corner. The lines of both, and the
+  texts on the screen, go into the frame's UI before the debug UI's
+  windows, which cover them, and the list's view is put back after
+  (M15.5: the lines in the view of F4's own; the screen's texts in the
+  default view).
 - **Shapes:** angles are radians, clockwise on screen from +X. A circle is
-  24 lines, as a collider's is; an arc is as many of those as its part of
-  a turn needs, at least one, its sweep held to a turn either way, and
-  draws the curve alone. An arrow's head is two lines 4 virtual pixels
-  long, or half the arrow if shorter, turned half a radian each way back
-  from the tip. A rectangle is an outline inside its rect, as a box
+  one strip, as a collider's is, and so is an arc, its sweep held to a
+  turn either way, which draws the curve alone (until M15.5, 24 lines a
+  circle). An arrow's head is two lines, one strip joined at the tip, 4
+  virtual pixels long, or half the arrow if shorter, turned half a radian
+  each way back from it. A rectangle is an outline inside its rect, as a box
   collider's is. A text is in the debug UI's font with no markup, its
   top-left corner at its point, a font pixel a world pixel in the world.
   A mark with a number that is not finite is left out.
@@ -922,8 +931,8 @@ nadir-debug's `Console::register(usage, help, command)`.
   checks the pen given only while F4's window is open and the box ticked,
   lifetimes counted off by ticks (0 lasting as 1), the marks of an overlay
   that stops drawing dropped, and texts kept whole as the marks round them
-  go. `debug_ui.rs` checks, through the app, each kind of mark's sprites
-  and texts, the ones out of the view or at no number left out, screen
+  go. `debug_ui.rs` checks, through the app, each kind of mark's strips
+  and texts, mapped back to the world from the output, the ones out of the view or at no number left out, screen
   marks in the UI before the windows, a click on the game's box stopping
   its marks, the window grown a row an overlay, a mark of ticks lasting
   its ticks and staying while paused, a tick's mark of a frame missing

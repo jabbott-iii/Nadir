@@ -36,7 +36,8 @@
 //! says what it drew in [`FrameStats`]. [`Renderer::upscale`] gives where
 //! the virtual image lands in an output ([`Upscale`]), and
 //! [`Renderer::screen_to_world`] and [`Renderer::world_to_screen`] map
-//! points between the two. [`Renderer::ui_space`], or [`UiSpace::new`]
+//! points between the two; [`WorldToScreen`] maps world points onto an
+//! output with no renderer. [`Renderer::ui_space`], or [`UiSpace::new`]
 //! with no renderer, gives where the UI lands at a [`UiScale`], and maps
 //! the pointer to UI units. Failures are [`RenderError`]s.
 //!
@@ -528,4 +529,4 @@ pub use texture::{DecodedTexture, Texture};
 pub use tiles::{TILE_INSTANCE_FLOATS, Tile, TileLayer, TileLayerDraw, TileLayers, TileSet};
 pub use timing::GpuTimes;
 pub use ui::{UiDraw, UiList, UiScale, UiSpace, UiView};
-pub use view::Upscale;
+pub use view::{Upscale, WorldToScreen};

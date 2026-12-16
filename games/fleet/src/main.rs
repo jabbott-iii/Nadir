@@ -959,9 +959,14 @@ mod tests {
     fn the_headings_overlay_draws_each_ships_headings_while_f4_shows_it() {
         let mut app = battle(Opening::Quiet);
         raider_at(&mut app, Vec2::new(100.0, 40.0), 1.0);
+        // The engine draws the overlays' lines as strips in the frame's UI,
+        // a pixel of the window wide (M15.5): count the strips of a color.
         let colored = |app: &App, color: Color| {
             let out = app.world().resource::<RenderFrame>();
-            let drawn = out.sprites.iter().filter(|sprite| sprite.color == color);
+            let drawn = out.ui.iter().filter(|(draw, _)| {
+                matches!(draw, nadir::render::UiDraw::Strip(_, vertices)
+                    if vertices.first().is_some_and(|it| it.color == color))
+            });
             drawn.count()
         };
         let facing = Color::rgb(240, 240, 240);
@@ -971,10 +976,11 @@ mod tests {
         assert_eq!(colored(&app, facing), 0, "F4's window is closed");
         app.update(TICK, &[key(Key::F4, true), key(Key::F4, false)]);
         run(&mut app, 2, &[]);
-        // An arrow is drawn as three lines, its shaft and its head's two.
-        // Both ships face, only the raider wishes, and both move.
-        assert_eq!(colored(&app, facing), 2 * 3);
-        assert_eq!(colored(&app, wish), 3);
+        // An arrow is drawn as two strips, its shaft and its head, and a
+        // line as one. Both ships face, only the raider wishes, and both
+        // move.
+        assert_eq!(colored(&app, facing), 2 * 2);
+        assert_eq!(colored(&app, wish), 2);
         assert_eq!(colored(&app, course), 2);
         app.update(TICK, &[key(Key::F4, true), key(Key::F4, false)]);
         run(&mut app, 2, &[]);
