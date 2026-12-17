@@ -42,6 +42,10 @@ Built:
   tiles, move-and-slide, triggers, queries and casts, which meet a polygon
   by its outline; and paths, by A* through `Navigation` within a budget
   each tick, and flow fields for crowds;
+- steering: a `Steering` component holds the velocity a game's AI wants,
+  which the engine turns aside from the entity's neighbors and the danger
+  zones of the `Dangers` resource, and writes into its `Velocity`, the
+  same on every system;
 - sprite animation, from clips made in code or from Aseprite's tags;
 - particles, only for show: emitter files the cook checks, emitters on
   entities that turn with them, and bursts played once at a place, up to
@@ -87,7 +91,8 @@ Built:
   entity despawned or written as a prefab; a console on the backtick,
   over the log, with history, Tab completion, the engine's commands and
   the game's; debug drawing on F4
-  (colliders, triggers, the collision grid, the nav grid, the paths, the
+  (colliders, triggers, the collision grid, the nav grid, the paths,
+  steering's desired and chosen velocities and its danger zones, the
   spatial hash, tile chunks, the camera), with overlays the game adds and
   draws in through the `DebugDraw` resource (lines, arrows, circles, arcs,
   rectangles and texts, in the world or on the screen, for a frame or a

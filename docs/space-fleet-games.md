@@ -462,7 +462,10 @@ Every design here keeps Nadir's rules:
     their velocities, and by danger zones the game registers, each with a weight. Take the best,
     breaking ties the same way every run. Reciprocal velocity obstacles (each agent takes half
     the work of avoiding the other) are more exact but need a small linear-programming solver,
-    so sampling comes first.
+    so sampling comes first. As built in M15.6, a neighbor that steers is moved on at the
+    velocity it wants, not the one it last chose, and a small cost on turning counterclockwise
+    makes two agents pass on opposite sides (ADR-0126: tests of pairs and crowds showed plain
+    and reciprocal sampling switching direction tick after tick).
   - In the facade, a `Steering` component and an engine system before movement that writes
     `Velocity` for the entities that opt in, with its overlays in F4 (G21).
   - At most eight neighbors per agent, to bound the cost.

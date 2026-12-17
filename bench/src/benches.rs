@@ -26,6 +26,7 @@ mod mixer;
 mod particles;
 mod qoi;
 mod sprite;
+mod steering;
 mod tiles;
 mod timers;
 
@@ -75,6 +76,7 @@ pub(crate) const ALL: &[Benchmark] = &[
     Benchmark::plain("collision_polygons_5k", collision::polygon_hash),
     Benchmark::plain("collision_slide_5k", collision::slide),
     Benchmark::plain("astar_256", collision::astar),
+    Benchmark::plain("steering_1k", steering::steer),
     Benchmark::plain("facade_tick_5k", facade::tick),
     Benchmark::plain("facade_frame_10k", facade::frame),
     Benchmark::plain("facade_cull_50k", facade::cull),
@@ -142,6 +144,7 @@ mod tests {
                 ("collision_polygons_5k", !with),
                 ("collision_slide_5k", !with),
                 ("astar_256", !with),
+                ("steering_1k", !with),
                 ("facade_tick_5k", !with),
                 ("facade_frame_10k", !with),
                 ("facade_cull_50k", !with),

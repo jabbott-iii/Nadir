@@ -362,8 +362,9 @@
     {
       "name": "Steering and graph routes",
       "area": "Simulation",
-      "summary": "Agents will steer: seek, arrive, flee, orbit, follow a path, and pursue a moving target by leading it, while avoiding each other and the danger zones a game marks. Pathfinding will also work on graphs of places joined by links, such as star systems or rooms, with link costs and requirements, budgeted like the tile grid's searches.",
-      "tasks": ["M15.6", "M18.5"]
+      "summary": "Agents steer: a game's AI seeks, arrives, flees, orbits, follows a path, or pursues a moving target by leading it, and the engine turns that velocity aside from the agents' neighbors and the danger zones a game marks, the same on every system, with an F4 overlay of wanted against chosen velocities. Pathfinding will also work on graphs of places joined by links, such as star systems or rooms, with link costs and requirements, budgeted like the tile grid's searches.",
+      "tasks": ["M15.6", "M18.5"],
+      "ticked": ["M15.6"]
     },
     {
       "name": "Game UI toolkit and world views",

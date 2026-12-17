@@ -688,10 +688,11 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 ```
 
 - **The window** (F4, `nadir::debug_draw`, first at (952, 8) to (1092,
-  162), 128 before M9.5's two rows): a checkbox for each overlay, its name
-  in its color. While the
+  178), 162 before M15.6's row and 128 before M9.5's two): a checkbox for
+  each overlay, its name in its color. While the
   window is open, collapsed or not, the ticked overlays draw; closed, none
-  do. At first: colliders, triggers, the tile grid and the paths.
+  do. At first: colliders, triggers, the tile grid, the paths and
+  steering.
 - **The overlays,** each as the frame draws it, entities `alpha` of the
   way from the last tick's place, culled to the camera's view:
 
@@ -702,11 +703,13 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
   | Tile grid | the collision grid's solid cells, filled | cyan, faint |
   | Nav grid | a dot two virtual pixels wide in the middle of each open cell of the grid paths cross: `Navigation`'s own, or else the collision grid (M9.5) | green |
   | Paths | each path of `Navigation` found: its legs, and a mark three pixels wide at each point after its first (M9.5) | yellow |
+  | Steering | for each entity with a `Steering`, two arrows from its center, its `Collider`'s or else its position: its `desired` velocity and its `Velocity`, each as far as it would take it in the `Steering`'s horizon; and each zone of `Dangers`, a circle (M15.6, ADR-0126) | lavender, mint and the dangers red-orange |
   | Spatial hash | each cell that holds colliders, as the last tick's rebuild left it (`hash_cells`), with its count | white, faint |
   | Tile chunks | each chunk of each tile layer drawn this frame, `TileLayer::CHUNK` tiles a side, cut at the layer's edge | orange |
   | Camera | a cross at the camera's position, 6 virtual pixels each way, and the view's rect: the zoom rounded to a whole number, at least 1, about the position and the shake | red |
 
-  The nav grid and the paths are M9.5's (ADR-0069). The engine has no
+  The nav grid and the paths are M9.5's (ADR-0069), and steering's is
+  M15.6's. The engine has no
   camera limits, so the camera's overlay is its view.
 - **Drawing** (since M15.5, ADR-0125; until then, sprites a virtual
   pixel wide in the world's top layer): render's strips of the debug UI's
@@ -850,7 +853,7 @@ What the code settled (M14.7):
 | Inspector | F2 | Entity list (filter by name/component), selection highlight in world, component editors via `Reflect`, add/remove component, despawn, "save as prefab" (writes JSONC) |
 | Console | ` (backtick) | Command line with history and Tab completion; output from the log ring buffer |
 | Profiler | F3 | Frame-time graph (300 frames), click a frame for its scope tree with durations, `profile dump` writes Chrome trace JSON |
-| Debug draw | F4 | Colliders, trigger volumes, spatial hash cells, nav grid, current paths, chunk bounds, camera bounds; the game's overlays (`App::add_debug_overlay`) |
+| Debug draw | F4 | Colliders, trigger volumes, spatial hash cells, nav grid, current paths, steering's desired and chosen velocities and danger zones, chunk bounds, camera bounds; the game's overlays (`App::add_debug_overlay`) |
 | Time control | F5–F7 | Pause/step one tick/time scale (0.25×–4×) |
 
 ## Console commands (initial set)

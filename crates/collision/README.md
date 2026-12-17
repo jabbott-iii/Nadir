@@ -1,9 +1,9 @@
 # nadir-collision
 
-Kinematic collision, spatial queries and pathfinding for top-down 2D
-games: box, circle and convex polygon colliders, a grid of solid tiles, a
-spatial hash, move-and-slide, casts, overlap queries, triggers, A* and
-flow fields.
+Kinematic collision, spatial queries, pathfinding and steering for
+top-down 2D games: box, circle and convex polygon colliders, a grid of
+solid tiles, a spatial hash, move-and-slide, casts, overlap queries,
+triggers, A*, flow fields, steering behaviors and local avoidance.
 
 It is part of [Nadir](https://github.com/jabbott-iii/Nadir), a 2D engine
 for top-down games on Windows, macOS and Linux, written in Rust with no
@@ -37,7 +37,12 @@ Built:
 - A* on the tile grid, 8-connected with no corner cut, its path smoothed
   for an agent's box, and a queue that searches many agents' requests a
   budget of expansions a tick;
-- flow fields: the way to one goal from every cell, for a crowd.
+- flow fields: the way to one goal from every cell, for a crowd;
+- steering: seek, flee, arrive, orbit, follow a path and pursue, each a
+  pure function giving a desired velocity; the intercept point for
+  leading a moving target; and local avoidance, which turns a desired
+  velocity aside from at most eight neighbors and from danger zones by
+  trying 16 directions round it, with the same bits on every system.
 
 Not yet:
 
@@ -108,6 +113,28 @@ let hit = world
 assert_eq!(hit.obstacle, Obstacle::Tile(IVec2::new(4, 3)));
 assert_eq!(hit.normal, Vec2::new(-1.0, 0.0));
 assert_eq!(hit.point, Vec2::new(64.0, 56.0));
+```
+
+Steering gives a desired velocity, which avoidance turns aside from what
+is in the way:
+
+```rust
+use nadir_collision::{Agent, Arrival, Neighbor, arrive, avoid};
+use nadir_core::Vec2;
+
+// A ship of 8 px heads for (200, 0) at 100 px/s, and another comes head on.
+let ship = Agent::new(Vec2::ZERO, 8.0);
+let goal = Vec2::new(200.0, 0.0);
+let desired = arrive(ship.position, goal, 100.0, Arrival::new(20.0, 0.5));
+let other = Neighbor {
+    position: Vec2::new(60.0, 0.0),
+    velocity: Vec2::new(-100.0, 0.0),
+    radius: 8.0,
+};
+let velocity = avoid(&ship, desired, &[other], &[]);
+// It keeps right, down the screen, at the speed it wanted.
+assert!(velocity.y > 0.0);
+assert!((velocity.length() - 100.0).abs() < 1e-3);
 ```
 
 ## Documentation

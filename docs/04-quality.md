@@ -467,6 +467,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     counting allocator, which a steady tick or frame does not call
   - A* on 256×256 (`astar_256`, M9.5: from corner to corner of 256 × 256
     cells, 30% solid, smoothed for a 10 × 6 box, ADR-0069)
+  - a tick of steering for 1,000 agents (`steering_1k`, M15.6, ADR-0126:
+    each agent's neighbors found by a `circle` query in a square of 2,048
+    px, and its velocity chosen among 16 or more against them and 4
+    danger zones)
   - mixer with 32 voices (`mixer_32_voices`, M6.2: a callback of 512
     frames at 48 kHz with 32 looping voices, most resampled and half at a
     position, and a QOA track streaming)

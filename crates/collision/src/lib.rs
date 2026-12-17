@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Kinematic collision, spatial queries and pathfinding for top-down 2D
-//! games: shapes, solid tiles, a spatial hash, move-and-slide, casts,
-//! overlap queries, triggers, A* and flow fields.
+//! Kinematic collision, spatial queries, pathfinding and steering for
+//! top-down 2D games: shapes, solid tiles, a spatial hash, move-and-slide,
+//! casts, overlap queries, triggers, A*, flow fields, steering behaviors
+//! and local avoidance.
 //!
 //! It is the collision of [Nadir](https://github.com/jabbott-iii/Nadir),
 //! a plain library over `nadir-core`, with no rigid-body physics
@@ -73,6 +74,13 @@
 //!   agent's size with [`line_of_sight`]; [`PathQueue`], requests by key
 //!   searched a budget of expansions a tick; [`FlowField`], the way to one
 //!   goal from every cell, for a crowd.
+//! - **Steering:** pure functions that each give a desired velocity:
+//!   [`seek`], [`flee`], [`arrive`] (with an [`Arrival`]), [`orbit`] (in a
+//!   [`Turn`]), [`follow_path`], and [`pursue`], which leads a moving
+//!   target with [`intercept_point`]. [`avoid`] turns a desired velocity
+//!   aside from an [`Agent`]'s [`Neighbor`]s, which [`neighbors`] finds,
+//!   and from [`Danger`] zones, by trying [`DIRECTIONS`] directions round
+//!   it (ADR-0126).
 //!
 //! # Example
 //!
@@ -361,6 +369,7 @@ mod path;
 mod polygon;
 mod shape;
 mod slide;
+mod steering;
 mod sweep;
 #[cfg(test)]
 mod tests;
@@ -375,6 +384,10 @@ pub use path::{
 pub use polygon::{ConvexPolygon, ShapeError};
 pub use shape::{Collider, ColliderKind, LayerMask, Shape};
 pub use slide::{Contact, move_and_slide};
+pub use steering::{
+    Agent, Arrival, DEFAULT_HORIZON, DIRECTIONS, Danger, MAX_NEIGHBORS, Neighbor, Turn, arrive,
+    avoid, flee, follow_path, intercept_point, neighbors, orbit, pursue, seek,
+};
 pub use sweep::{Obstacle, SweepHit};
 pub use trigger::{TriggerPair, Triggers};
 pub use world::CollisionWorld;

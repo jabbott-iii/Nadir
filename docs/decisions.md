@@ -12919,3 +12919,148 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** a game needs a trail kept in a save; a debug overlay
   needs to sort among the world's sprites; or a game needs a trail's
   width or color to vary other than by age.
+
+## ADR-0126 — Steering: the game's AI writes a desired velocity, which `nadir::steering` turns into `Velocity` by sampling 16 directions, predicting each neighbor that steers by the velocity it wants; `Steering` is added in code
+
+- **Status:** Proposed: the user chose who picks the desired velocity, how
+  a neighbor that steers is predicted and a `Steering` added in code on
+  2026-12-16; the rest is M15.6's own design, for the user to accept.
+- **Date:** 2026-12-16
+- **Context:**
+  - M15.6 builds G7 of the space fleet study
+    (`docs/space-fleet-games.md`; ADR-0104, the space fleet milestones):
+    pure steering functions in `nadir-collision`, avoidance by sampling 16
+    directions round the desired one against at most eight neighbors and
+    the danger zones a game registers, and in the facade a `Steering`
+    component with an engine system before movement that writes
+    `Velocity` (`collision.md`, "Steering").
+  - The spec left open what the component holds, how two agents that
+    both steer predict each other, and whether the component is
+    reflected.
+  - The user was asked on 2026-12-16 whether the game's AI writes the
+    desired velocity or the component names a behavior, and whether
+    `Steering` is reflected and saved or added in code, as `Trail` and
+    `ParticleEmitter` are (ADR-0123, ADR-0125).
+  - On avoidance, a first prototype the same day ran two agents of equal
+    size and speed head on. There, plain sampling (each neighbor moved on
+    at its velocity now) switched direction every tick: both dodged, so
+    the next tick each saw the way clear, went straight, and dodged again.
+    Reciprocal sampling (each takes half the avoiding, as reciprocal
+    velocity obstacles do: van den Berg, Lin and Manocha, 2008) switched
+    four times, and the user chose it.
+  - Wider tests the same day overturned that: 2,000 random head-on pairs
+    of 4 to 16 px at 40 to 200 px/s, 60 ticks a second, horizons of 0.5
+    to 2 s. Reciprocal sampling overlapped by up to 1.1 px and switched
+    direction up to 75 times: two agents that start at rest, or that see
+    each other a little differently, turn to the same side of the world,
+    and then each flips every tick, as each expects the other to keep
+    still. A cost for turning counterclockwise (keeping right) and
+    narrowing the chosen turn fixed the head-on pairs, but 1,000 random
+    crossings still overlapped by up to 0.06 px with 60 switches.
+    Predicting a neighbor that steers by the velocity it wants this tick,
+    with the same two changes, never overlapped in either set, switched
+    at most 7 times, and left no pair stuck; without the cost for turning
+    counterclockwise, it left a pair running side by side forever, each in
+    the other's way. Crowds of 6 to 12 agents crossing a circle to its
+    far side overlapped by up to 8.6 px in that form, and 4.4 px in the
+    reciprocal one. The user was asked again, with these numbers, and
+    chose prediction by the wanted velocity.
+- **Decision** (the user chose on 2026-12-16):
+  - **The game's AI writes the desired velocity.** `Steering` holds
+    `desired`, which a game's system in `Gameplay` writes, in pixels a
+    second, from nadir-collision's behaviors or its own; the engine only
+    avoids. The behaviors are pure functions: `seek`, `flee`, `arrive`
+    (with an `Arrival` of a slowing radius and a tolerance), `orbit` (in a
+    `Turn`, clockwise or counterclockwise), `follow_path` and `pursue`,
+    which leads a moving target with `intercept_point`.
+  - **A neighbor that steers is predicted by its desired velocity.**
+    `avoid` moves each `Neighbor` on at the velocity it is given; the
+    facade gives a neighbor with a `Steering` its `desired`, and anything
+    else its `Velocity`. Neither of two agents reacts to the other's
+    dodges, so each takes the whole avoiding, and they pass a little
+    wider than they need.
+  - **In code only.** `Steering` is added in code, never read from a
+    prefab, written to a save or counted in the world's hash; a game adds
+    it again after a load. Its effect on `Velocity` and `Transform`, which
+    are hashed, is checked by replays.
+  - Proposed, M15.6's own:
+    - **The score.** The 16 candidates have the desired speed, at
+      sixteenths of a turn from the desired direction, tried in the order
+      0, 1, -1, 2, -2, … 7, -7, 8 steps (positive clockwise on screen).
+      Each scores `|v - desired| / speed + 0.5 × |v - velocity| / speed`,
+      plus 0.15 if it turns counterclockwise, plus `4 × (urgency + Σ
+      weight × urgency of each danger)`, where a meeting `t` seconds away
+      within the horizon has an urgency of `1 - t / horizon`, and the
+      neighbors' urgency is that of the earliest meeting. The lowest wins,
+      the first tried of equal scores. Free of meetings, the desired
+      velocity always wins; the second term keeps an agent on the side it
+      chose; the third is the convention to keep right. A meeting is when
+      the two circles, the agent's `radius` and the neighbor's bounding
+      circle, first touch; one already overlapping counts as now if the
+      two close, and not at all if they part.
+    - **Narrowing.** When the winner turns away from a meeting, and the
+      direction a sixteenth nearer the desired one meets something, the
+      turn is halved 6 times toward the desired direction, keeping the
+      smallest that meets nothing, so an agent skirts what is in its way.
+    - **Neighbors.** `neighbors` gives the solid colliders that a
+      `circle` query finds, the agent's own body left out, nearest first
+      by the gap to their bounding circles, at most `MAX_NEIGHBORS` (8),
+      ties to the lower index; triggers are not neighbors.
+    - **Dangers.** A `Danger` is a circle that moves at a velocity, with a
+      weight (1 counts as much as a neighbor) and a layer: an agent heeds
+      the dangers on a layer of its mask whose weight is above 0. The
+      facade's `Dangers` resource holds a game's, which the game adds and
+      clears.
+    - **The system.** `nadir::steering`, first in the tick's `Movement`
+      stage, before `nadir::movement`, and not while the game is paused,
+      works out every agent's velocity, then writes them all, giving a
+      `Velocity` to an agent that has none. It reads the `Collisions`
+      world as the last tick left it, as `Gameplay` does: an agent's
+      center is its `Collider`'s, or its position, and its neighbors are
+      found within its `radius` plus twice as far as it goes in its
+      horizon at the faster of its desired and current speeds.
+    - **Determinism.** The functions use `+`, `-`, `*`, `/`, `sqrt` and
+      comparisons alone, and turn by constants, so each gives the same
+      bits on every system (ADR-0025, ADR-0106).
+    - **F4.** The overlay "Steering", ticked at first, draws each agent's
+      desired and chosen velocities as arrows reaching where each would
+      take it in its horizon, and the danger zones as circles.
+- **Consequences:**
+  - Good: two agents pass each other, head on or crossing, without
+    overlapping and with few changes of direction, and none waits on the
+    other; agents stay apart from colliders that do not steer and from
+    dangers a game marks.
+  - Good: a tick of 1,000 agents costs one `circle` query an agent, and
+    16 to 22 scores of at most 8 neighbors only for an agent whose desired
+    velocity meets something: 3.1 to 3.4 ms on an i7-11800H, one thread
+    (`steering_1k`, about 400 of the 1,000 turning aside), of which the
+    queries are about 1.4 ms. No budget in `docs/00-overview.md` covers
+    steering yet.
+  - Bad: two agents that steer each dodge the whole way, so they pass
+    wider than either needs to.
+  - Bad: only directions at the desired speed are tried, so an agent
+    never slows to let another by; in a crowd converging on one place,
+    every candidate may meet someone, the least urgent wins, and agents
+    without solid colliders may overlap.
+  - Bad: an agent spawned this tick is not seen as a neighbor until the
+    next, and a neighbor faster than twice the agent's speed may be seen
+    late.
+  - Bad: tiles are not neighbors: an agent dodging toward a wall slides
+    along it.
+  - Follow-up: M15.7 moves the fleet's raiders onto `Steering`.
+- **Alternatives considered:**
+  - The component naming a behavior: less code in a game, but the engine
+    would hold targets by entity, follow `Navigation`'s paths itself, and
+    grow with every behavior.
+  - Plain sampling, as the spec first worded it: the jitter above, and
+    overlaps of up to 2.8 px head on.
+  - Reciprocal sampling, which the user chose first: the overlaps and
+    jitter above, even with the convention to keep right and narrowing.
+  - Optimal reciprocal collision avoidance (ORCA), or hybrid reciprocal
+    velocity obstacles: exact, but they need a small linear-programming
+    solver per agent, or cones built per neighbor.
+  - `Steering` reflected and saved: prefabs would gain fields few games
+    set, and `desired` is rewritten each tick anyway.
+- **Revisit when:** a game's agents need to slow or wait for each other;
+  a crowd of a game jams or overlaps where agents should flow; or a game
+  needs steering in prefabs or saves.

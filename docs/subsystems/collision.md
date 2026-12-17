@@ -1,7 +1,7 @@
 # Subsystem: `nadir-collision`
 
 Kinematic collision and spatial queries for top-down games, plus
-pathfinding (M9.5). It is a pure library: it depends only on `nadir-core`. The
+pathfinding (M9.5) and steering (M15.6). It is a pure library: it depends only on `nadir-core`. The
 facade wires it to the ECS. There is no rigid-body physics (ADR-0011).
 
 ## Shapes and colliders
@@ -176,7 +176,18 @@ pub fn move_and_slide(
 
 The facade's systems drive the world each tick (ADR-0022):
 
-- `nadir::movement` (first in `Movement`) rebuilds the world, with
+- `nadir::steering` (first in `Movement`, M15.6, ADR-0126) writes the
+  `Velocity` of each entity with a `Steering`, giving one to an entity
+  that has none: the velocity its `desired` field wants, turned aside by
+  `avoid` from its neighbors and the `Dangers` resource's zones. It reads
+  the world as the last tick left it, as a game's `Gameplay` systems do.
+  An entity steers from its `Collider`'s center, or else its position,
+  with its own body left out of its neighbors. A neighbor whose entity
+  has a `Steering` moves on at its `desired`, one with a `Velocity` at
+  that, and one with neither stands still; one despawned since is left
+  out. Every entity's velocity is chosen before any is written, so their
+  order does not matter. It does not run while the game is paused.
+- `nadir::movement` (after `nadir::steering`) rebuilds the world, with
   `rebuild_turned`, from every entity with a `Transform` and a `Collider`,
   a `Hull` or both, with the entity's generation and index as the id of
   each of its colliders (ADR-0117):
@@ -517,23 +528,92 @@ impl CollisionWorld {
 
 ## Steering
 
-Not built: M15.6 will build it (ADR-0104), from
-`docs/space-fleet-games.md`, G7. Agents follow paths and flow fields and
-slide along what they meet, but nothing makes moving agents keep clear of
-each other.
+Built in M15.6 (ADR-0126, from `docs/space-fleet-games.md`, G7): agents
+that keep clear of each other and of danger zones as they move. A game's
+AI picks the velocity each agent wants, and avoidance turns it aside from
+what is in its way; the engine only avoids.
 
-- Pure functions over the queries, each giving a desired velocity: seek,
-  arrive (slowing inside a radius), flee, orbit, follow a path, and pursue,
-  which leads a moving target with `intercept_point(from, speed,
-  target_position, target_velocity)`.
-- Avoidance by sampling: 16 directions round the desired one, each scored
-  by the time until it would meet one of at most eight neighbors (found
-  by a `circle` query and moved on at their velocities) and by the danger
-  zones a game registers, each with a weight. The best wins, with ties
-  broken the same way every run.
-- In the facade, a `Steering` component and an engine system before
-  movement that writes `Velocity` for the entities that have one, with an
-  F4 overlay of desired against actual velocity.
+```rust
+// Behaviors: each gives a desired velocity, in pixels a second.
+pub fn seek(position: Vec2, target: Vec2, speed: f32) -> Vec2;
+pub fn flee(position: Vec2, threat: Vec2, speed: f32) -> Vec2;
+pub fn arrive(position: Vec2, target: Vec2, speed: f32, arrival: Arrival) -> Vec2;
+pub fn orbit(position: Vec2, center: Vec2, radius: f32, speed: f32, turn: Turn) -> Vec2;
+pub fn follow_path(position: Vec2, path: &[Vec2], next: &mut usize,
+                   speed: f32, arrival: Arrival) -> Vec2;
+pub fn pursue(position: Vec2, speed: f32, target_position: Vec2, target_velocity: Vec2) -> Vec2;
+pub fn intercept_point(from: Vec2, speed: f32, target_position: Vec2,
+                       target_velocity: Vec2) -> Option<Vec2>;
+
+// Avoidance.
+pub struct Agent { pub position: Vec2, pub velocity: Vec2, pub radius: f32,
+                   pub horizon: f32, pub mask: LayerMask }
+pub struct Neighbor { pub position: Vec2, pub velocity: Vec2, pub radius: f32 }
+pub struct Danger { pub center: Vec2, pub radius: f32, pub velocity: Vec2,
+                    pub weight: f32, pub layer: LayerMask }
+pub fn neighbors(world: &CollisionWorld, agent: &Agent, desired: Vec2,
+                 ignore: Option<u32>, out: &mut Vec<u32>);
+pub fn avoid(agent: &Agent, desired: Vec2, neighbors: &[Neighbor], dangers: &[Danger]) -> Vec2;
+```
+
+- **Behaviors.** `arrive` slows in step with the distance left inside
+  `Arrival::slowing`, and stands still within `Arrival::tolerance`: with a
+  slowing radius of at least one tick's travel, it never passes its
+  target. `orbit` goes round a ring, heading back onto it in step with how
+  far off it is; `follow_path` heads for a path's points in turn, passing
+  one once it is within the tolerance or has crossed the line through it
+  square to its leg, and arrives at the last. `pursue` heads for the
+  `intercept_point`, the place a target moving at a constant velocity
+  will be when a shot or ship from `from` at `speed` gets there, the
+  earliest such time, or `None` if it never can be caught.
+- **Neighbors.** `neighbors` gives the solid colliders that a `circle`
+  query finds within the agent's radius plus twice as far as it goes in
+  its horizon (enough for one coming head on as fast), on a layer of the
+  agent's mask, its own body left out: at most `MAX_NEIGHBORS` (8), the
+  nearest first by the gap to the circle round each, ties to the lower
+  index. `Neighbor::of` makes one of a collider: its shape's center, and
+  the radius of the circle that holds it.
+- **Avoidance by sampling.** `avoid` tries `DIRECTIONS` (16) velocities of
+  the desired speed: the desired one, then turned by 1, -1, 2, -2, … 7,
+  -7 and 8 sixteenths of a turn, positive clockwise on screen. Each
+  scores `|v - desired| / speed + 0.5 × |v - velocity| / speed`, plus 0.15
+  if it turns counterclockwise, plus `4 × (urgency + Σ weight × urgency
+  of each danger)`. A meeting `t` seconds away, when the two circles first
+  touch, each moving on at its velocity, has an urgency of
+  `1 - t / horizon` within the horizon; the neighbors' is the earliest
+  meeting's. The lowest score wins, the first tried of equal ones.
+  - Free of meetings, `desired` always wins: turning costs more than it
+    saves, so the others are not tried.
+  - The second term keeps an agent on the side it chose while it passes;
+    the third, keeping right, makes two agents that see each other alike
+    pass on opposite sides.
+  - A winner that turns away from a meeting is narrowed: halved 6 times
+    toward the desired direction, keeping the smallest turn that meets
+    nothing, so an agent skirts what is in its way.
+- **Who moves how.** A caller gives each neighbor the velocity it is
+  expected to keep. For one that steers too, that is the velocity it
+  wants this tick, not the one it last chose, so neither of two agents
+  reacts to the other's dodges: each takes the whole avoiding, and they
+  pass a little wider than they need. Plain sampling, which moved a
+  steering neighbor on at its last velocity, and reciprocal sampling,
+  where each takes half, switched direction tick after tick in tests of
+  head-on pairs (ADR-0126).
+- **Dangers.** A `Danger` is a circle, which may move at its velocity,
+  with a weight (1 counts as much as a neighbor) and a layer. An agent
+  heeds the dangers on a layer of its mask whose weight is above 0.
+- **Limits.** Only directions at the desired speed are tried: an agent
+  never slows to let another by, and in a crowd converging on one place,
+  where every direction meets someone, the least urgent wins and agents
+  may overlap: by up to 8.6 px in the prototype's crowds of 6 to 12
+  agents crossing a circle to its far side (ADR-0126), and by 6.2 px in
+  `tests/steering.rs`'s crowd of 12. Tiles are not neighbors.
+- **Determinism.** The functions use `+`, `-`, `*`, `/`, `sqrt` and
+  comparisons, and turn by constants, so each gives the same bits on every
+  system (ADR-0025, ADR-0106).
+- **In the facade.** A `Steering` component (`desired`, `radius`, `mask`,
+  `horizon`), the `Dangers` resource, and `nadir::steering` before
+  `nadir::movement` ("The facade's glue"); F4's overlay "Steering" draws
+  each agent's desired and chosen velocities and the danger zones.
 
 ## Graphs
 
@@ -593,6 +673,11 @@ aren't a battle's pixels, rather than one world.
 - Colliders of one id are one body: no move, cast that ignores one of
   them, or trigger meets another of them.
 - Results don't depend on hash-map iteration order.
+- Steering: two agents head on or crossing, starting apart, never
+  overlap, whether they move between ticks or at them, and both arrive;
+  `arrive` never passes its target while its slowing radius is at least a
+  tick's travel; `avoid` keeps the desired speed; `neighbors` gives the
+  nearest solids on the mask, its own body left out, at most 8.
 
 ## Tests
 
@@ -763,6 +848,35 @@ aren't a battle's pixels, rather than one world.
     grid moved or edited at once; a point off the field has no way.
   - A steady tick of requests keeps every buffer of the queue
     (`src/path.rs`).
+- **Steering** (`tests/steering.rs`, M15.6, ADR-0126):
+  - 2,000 random head-on pairs and 1,000 random crossings, of 4 to 16 px
+    at 40 to 200 px/s with horizons of 0.5 to 2 s, driven tick by tick as
+    the facade drives them: the closest the two circles come, within a
+    tick too, is never under their radii less 10^-3 px; each agent
+    changes direction by more than about 11.5° at most 10 times (7 when
+    the tests were written); and both arrive. The same for an agent
+    passing a rock and a cart that crosses its way.
+  - `arrive` over 500 random cases, never further from its target, never
+    past it, and stopped within its tolerance; `orbit` settling on its
+    ring each way round; `follow_path` passing every corner within a tick
+    of travel and arriving at the last; `pursue` meeting a slower target
+    where and when `intercept_point` said; `intercept_point` against an
+    `f64` oracle in 20,000 cases.
+  - Dangers turn an agent aside by their weight and layer, a moving one
+    too, and one of weight 3 wins over a neighbor; only the first 8
+    neighbors count; `neighbors` against a search of every collider,
+    with ties by index; no function gives NaN for finite input.
+  - A crowd of 12 swapping places across a ring, through a collision
+    world rebuilt each tick, ends at the same bits on every run, pinned by
+    a hash, and every agent arrives.
+  - The facade (`crates/engine/src/steering/tests.rs`): two ships pass
+    head on through `App::update` and arrive; a neighbor that steers is
+    predicted by its `desired`, one that does not by its `Velocity`, and
+    one despawned not at all; its own colliders, a hull's tail too, are
+    not its neighbors; dangers; a desired velocity of zero stops
+    an entity; nothing steers while paused; the same world hashes every
+    run; and a steady tick of 40 steering ships allocates nothing
+    (feature `dev`). `debug_ui.rs` checks F4's arrows and circles.
 - **Benchmarks** (`cargo xtask bench collision`):
   - `collision_hash_5k`: rebuild plus 5k overlap queries;
   - `collision_polygons_5k`: the same for 5,000 convex polygons of 3 to 8
@@ -777,3 +891,8 @@ aren't a battle's pixels, rather than one world.
     corner of 256 × 256 cells, 30% solid, smoothed for a 10 × 6 box: about
     22,000 expansions, 5.3 ms on an i7-11800H, of which the smoothing is
     1.1 ms.
+  - `steering_1k` (`cargo xtask bench steering`, M15.6): a tick of
+    steering for 1,000 agents of 6 to 9 px heading across a square of
+    2,048 px at 60 to 120 px/s, among 4 danger zones, about 400 of them
+    turning aside: 3.1 to 3.4 ms on an i7-11800H, of which the `circle`
+    queries are about 1.4 ms.

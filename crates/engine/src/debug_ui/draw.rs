@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! F4's debug drawing (roadmap M7.6, ADR-0064; the nav grid and the paths
-//! M9.5, ADR-0069): the overlays its window ticks; and the game's overlays,
+//! M9.5, ADR-0069; steering M15.6, ADR-0126): the overlays its window
+//! ticks; and the game's overlays,
 //! whose marks of [`DebugDraw`](crate::DebugDraw) are in the world or on
 //! the screen (roadmap M14.7). Both draw their lines, outlines and fills as
 //! render's strips of the debug UI's white texel, a pixel of the output
@@ -35,7 +36,8 @@ use nadir_render::{
 
 use crate::debug_draw::{MarkKind, Overlay};
 use crate::{
-    Collider, Collisions, DebugDraw, DebugSpace, Hull, Navigation, Parent, PrevTransform, Transform,
+    Collider, Collisions, Dangers, DebugDraw, DebugSpace, Hull, Navigation, Parent, PrevTransform,
+    Steering, Transform, Velocity,
 };
 
 /// The solid colliders' outlines.
@@ -49,6 +51,13 @@ pub(crate) const GRID: Color = Color::rgba(0, 220, 255, 56);
 pub(crate) const NAV: Color = Color::rgba(160, 255, 96, 176);
 /// The paths of [`Navigation`]: their legs, and a mark at the end of each.
 pub(crate) const PATH: Color = Color::rgb(255, 214, 0);
+/// The velocity each [`Steering`] entity wants, as an arrow from its
+/// center to where it would take it in its horizon.
+pub(crate) const DESIRED: Color = Color::rgb(176, 176, 255);
+/// The velocity steering chose for it, its [`Velocity`], the same way.
+pub(crate) const STEERED: Color = Color::rgb(64, 255, 160);
+/// The [`Dangers`]' circles.
+pub(crate) const DANGER: Color = Color::rgb(255, 112, 64);
 /// The spatial hash's cells and their counts.
 pub(crate) const HASH: Color = Color::rgba(255, 255, 255, 160);
 /// The tile layers' chunks.
@@ -78,15 +87,16 @@ pub(crate) struct Overlays {
     pub(crate) grid: bool,
     pub(crate) nav_grid: bool,
     pub(crate) paths: bool,
+    pub(crate) steering: bool,
     pub(crate) hash: bool,
     pub(crate) chunks: bool,
     pub(crate) camera: bool,
 }
 
 impl Overlays {
-    /// The colliders, the triggers, the grid and the paths: what a game's
-    /// collision and its agents' ways are made of. The rest are the
-    /// engine's insides.
+    /// The colliders, the triggers, the grid, the paths and steering: what
+    /// a game's collision and its agents' ways are made of. The rest are
+    /// the engine's insides.
     pub(crate) fn new() -> Self {
         Self {
             colliders: true,
@@ -94,6 +104,7 @@ impl Overlays {
             grid: true,
             nav_grid: false,
             paths: true,
+            steering: true,
             hash: false,
             chunks: false,
             camera: false,
@@ -103,7 +114,7 @@ impl Overlays {
     /// Fills the window: a checkbox for each overlay, its name in its color,
     /// then one for each of `game`'s, the game's, named in the text's color.
     pub(crate) fn show(&mut self, ui: &mut Ui<'_>, game: &mut [Overlay]) {
-        let rows: [(&str, Color, &mut bool); 8] = [
+        let rows: [(&str, Color, &mut bool); 9] = [
             ("Colliders##colliders", SOLID, &mut self.colliders),
             ("Triggers##triggers", TRIGGER, &mut self.triggers),
             ("Tile grid##grid", Color::rgb(0, 220, 255), &mut self.grid),
@@ -113,6 +124,7 @@ impl Overlays {
                 &mut self.nav_grid,
             ),
             ("Paths##paths", PATH, &mut self.paths),
+            ("Steering##steering", STEERED, &mut self.steering),
             (
                 "Spatial hash##hash",
                 Color::rgb(255, 255, 255),
@@ -286,6 +298,41 @@ impl Overlays {
                     if touches(Rect::new(corner, corner), view) {
                         pen.dot(corner, 1.5, PATH);
                     }
+                }
+            }
+        }
+
+        if self.steering {
+            let transforms = world.read::<Transform>();
+            let previous = world.read::<PrevTransform>();
+            let parents = world.read::<Parent>();
+            let colliders = world.read::<Collider>();
+            let velocities = world.read::<Velocity>();
+            for (entity, steering) in world.read::<Steering>().iter() {
+                let place = crate::glue::drawn(&transforms, &previous, &parents, entity, alpha);
+                let Some(place) = place else {
+                    continue;
+                };
+                // From where its center is drawn, to where each velocity
+                // would take it in its horizon.
+                let center = crate::steering::center(&place, colliders.get(entity));
+                let velocity = velocities
+                    .get(entity)
+                    .map_or(Vec2::ZERO, |velocity| velocity.0);
+                for (velocity, color) in [(steering.desired, DESIRED), (velocity, STEERED)] {
+                    let to = center + velocity * steering.horizon;
+                    if touches(Rect::new(center.min(to), center.max(to)), view) {
+                        pen.arrow(center, to, color);
+                    }
+                }
+            }
+            for danger in world.resource::<Dangers>().as_slice() {
+                let reach = Vec2::splat(danger.radius.abs());
+                if touches(
+                    Rect::new(danger.center - reach, danger.center + reach),
+                    view,
+                ) {
+                    pen.circle(danger.center, danger.radius, DANGER);
                 }
             }
         }

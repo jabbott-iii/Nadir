@@ -550,6 +550,10 @@ impl EngineCore {
 /// - `nadir::timers` (tick `Gameplay`): sends a
 ///   [`TimerFired`](crate::TimerFired) for each timer of the
 ///   [`Timers`](crate::Timers) that is due;
+/// - `nadir::steering` (tick `Movement`): writes into the [`Velocity`] of
+///   each entity with a [`Steering`](crate::Steering) the velocity its AI
+///   wants, turned aside from its neighbors and the
+///   [`Dangers`](crate::Dangers);
 /// - `nadir::movement` (tick `Movement`): rebuilds [`Collisions`] and
 ///   moves every entity with a [`Velocity`], sliding the ones with a
 ///   [`Collider`];
@@ -585,7 +589,8 @@ impl EngineCore {
 ///   its entity is drawn.
 ///
 /// While the game is paused ([`StateMachine`]), `nadir::trails`,
-/// `nadir::timers`, `nadir::movement`, `nadir::parent_offsets`,
+/// `nadir::timers`, `nadir::steering`, `nadir::movement`,
+/// `nadir::parent_offsets`,
 /// `nadir::triggers` and `nadir::navigation` do not run, and the timers'
 /// clock stands still; while it loads, `nadir::extract_sprites`,
 /// `nadir::extract_level`, `nadir::extract_particles` and
@@ -644,6 +649,8 @@ impl EngineCore {
 ///   [`TimerFired`](crate::TimerFired)
 /// - [`Particles`](crate::Particles), the particles of the emitters and
 ///   the bursts
+/// - [`Dangers`](crate::Dangers), the danger zones that steering keeps
+///   out of, none until the game adds them
 /// - the events [`TriggerEnter`], [`TriggerExit`] and [`AnimationFinished`]
 /// - with the `dev` feature, `FrameAllocs`, what the last frame allocated,
 ///   and `DebugDraw`, the game's debug drawing
@@ -822,6 +829,8 @@ impl App {
         world.insert_resource(crate::timers::TimerKeys::new());
         world.insert_resource(crate::Particles::new());
         world.insert_resource(crate::trails::TrailPoints::default());
+        world.insert_resource(crate::Dangers::new());
+        world.insert_resource(crate::steering::SteeringScratch::default());
 
         let mut registry = TypeRegistry::new();
         registry.register_saved_component::<Transform>();
@@ -849,6 +858,7 @@ impl App {
         world.register::<Tracked>();
         world.register::<crate::ParticleEmitter>();
         world.register::<crate::Trail>();
+        world.register::<crate::Steering>();
 
         // Paused, the world stands still; loading, it is not drawn.
         let still = crate::states::not_paused;
@@ -867,6 +877,12 @@ impl App {
                 FixedStage::Gameplay,
                 "nadir::timers",
                 crate::timers::fire,
+                still,
+            )
+            .add_fixed_if(
+                FixedStage::Movement,
+                "nadir::steering",
+                crate::steering::steering,
                 still,
             )
             .add_fixed_if(
@@ -2379,6 +2395,7 @@ mod tests {
                 "tick  Input: nadir::trails (conditional)",
                 "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: walk (conditional)",
+                "tick  Movement: nadir::steering (conditional)",
                 "tick  Movement: nadir::movement (conditional)",
                 "tick  Movement: bounce",
                 "tick  PostMovement: nadir::parent_offsets (conditional)",
@@ -2419,6 +2436,7 @@ mod tests {
         assert!(world.is_registered::<MusicArea>());
         assert!(world.is_registered::<crate::ParticleEmitter>());
         assert!(world.is_registered::<crate::Trail>());
+        assert!(world.is_registered::<crate::Steering>());
         let registry = world.resource::<TypeRegistry>();
         let names: Vec<&str> = registry.iter().map(|it| it.name()).collect();
         assert_eq!(
@@ -2443,6 +2461,7 @@ mod tests {
         assert_eq!(world.resource::<CurrentLevel>().name(), None);
         assert!(world.contains_resource::<nadir_audio::Audio>());
         assert_eq!(world.resource::<AudioState>().music_area(), None);
+        assert!(world.resource::<crate::Dangers>().as_slice().is_empty());
     }
 
     nadir_scene::reflect_newtype! {

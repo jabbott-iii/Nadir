@@ -119,7 +119,7 @@ const CONSOLE: (Key, &str, Rect) = (
 const DEBUG_DRAW: (Key, &str, Rect) = (
     Key::F4,
     "Debug draw##nadir::debug_draw",
-    Rect::new(Vec2::new(952.0, 8.0), Vec2::new(1092.0, 162.0)),
+    Rect::new(Vec2::new(952.0, 8.0), Vec2::new(1092.0, 178.0)),
 );
 
 /// How far the time controls' label is from the screen's top-right
@@ -2927,6 +2927,76 @@ mod tests {
     }
 
     #[test]
+    fn f4_draws_each_steering_s_desired_and_chosen_velocities_and_the_dangers() {
+        use nadir_collision::{Danger, Shape};
+        use nadir_scene::{GameState, StateMachine};
+
+        use crate::{Dangers, Steering, Velocity};
+
+        let mut app = app();
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
+        // Paused, so that the velocities stay as the test sets them.
+        app.world_mut()
+            .insert_resource(StateMachine::new(GameState::Paused));
+        let mut collider = Collider::solid(Shape::Circle { radius: 4.0 });
+        collider.0.offset = Vec2::new(0.0, -4.0);
+        let mut steering = Steering::new(4.0);
+        steering.desired = Vec2::new(40.0, 0.0);
+        steering.horizon = 0.5;
+        app.world_mut()
+            .spawn()
+            .with(Transform::at(Vec2::ZERO))
+            .with(collider)
+            .with(Velocity(Vec2::new(0.0, 30.0)))
+            .with(steering);
+        {
+            let mut dangers = app.world().resource_mut::<Dangers>();
+            dangers.add(Danger::new(Vec2::new(50.0, 50.0), 10.0, 1.0));
+            // Out of the view, (-240, -135) to (240, 135): not drawn.
+            dangers.add(Danger::new(Vec2::new(1000.0, 0.0), 5.0, 1.0));
+        }
+        app.update(TICK, &tap(Key::F4));
+        app.update(TICK, &[]);
+        // From the collider's center, to where each velocity takes it in
+        // half a second, with a head.
+        let (wanted, _) = lines_and_boxes(&app, draw::DESIRED);
+        assert_eq!(wanted.len(), 1, "{wanted:?}");
+        let center = Vec2::new(0.0, -4.0);
+        assert!(
+            near(&wanted[0], &[center, Vec2::new(20.0, -4.0)]),
+            "{wanted:?}"
+        );
+        assert_eq!(
+            strips(&app, draw::DESIRED).len(),
+            2,
+            "the line and its head"
+        );
+        let (chosen, _) = lines_and_boxes(&app, draw::STEERED);
+        assert_eq!(chosen.len(), 1, "{chosen:?}");
+        assert!(
+            near(&chosen[0], &[center, Vec2::new(0.0, 11.0)]),
+            "{chosen:?}"
+        );
+        let dangers = strips(&app, draw::DANGER);
+        assert_eq!(dangers.len(), 1);
+        let middle = Vec2::new(50.0, 50.0);
+        assert!(
+            path(&dangers[0])
+                .iter()
+                .all(|at| (at.distance(middle) - 10.0).abs() < 1e-3)
+        );
+
+        // A click on the steering's box, the sixth row's, unticks it.
+        app.update(TICK, &click(Vec2::new(960.0, 31.0 + 5.0 * 16.0)));
+        app.update(TICK, &[]);
+        assert!(!app.debug_tools().overlays.steering);
+        for color in [draw::DESIRED, draw::STEERED, draw::DANGER] {
+            assert!(strips(&app, color).is_empty());
+        }
+        assert_eq!(strips(&app, draw::SOLID).len(), 1, "the collider still");
+    }
+
+    #[test]
     fn f4_draws_only_the_cells_in_view_and_every_leg_that_reaches_it() {
         use nadir_collision::{PathRequest, PathResult, TileGrid};
 
@@ -3330,8 +3400,8 @@ mod tests {
 
     /// Where the box of the game's first overlay is in F4's window, with
     /// the window where it starts in an output of 1280 by 720: under the
-    /// engine's eight rows, 16 apart.
-    const GAME_BOX: Vec2 = Vec2::new(960.0, 31.0 + 8.0 * 16.0);
+    /// engine's nine rows, 16 apart.
+    const GAME_BOX: Vec2 = Vec2::new(960.0, 31.0 + 9.0 * 16.0);
 
     /// Draws a mark of each kind in the overlay `wishes`, for a frame: in
     /// the world, some left out (one out of the view, some at numbers that

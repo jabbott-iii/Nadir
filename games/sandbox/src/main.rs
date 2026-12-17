@@ -1708,6 +1708,7 @@ mod tests {
                 "tick  Gameplay: main_menu (conditional)",
                 "tick  Gameplay: pause_menu (conditional)",
                 "tick  Gameplay: pause (conditional)",
+                "tick  Movement: nadir::steering (conditional)",
                 "tick  Movement: nadir::movement (conditional)",
                 "tick  PostMovement: nadir::parent_offsets (conditional)",
                 "tick  PostMovement: nadir::triggers (conditional)",

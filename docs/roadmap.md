@@ -8966,11 +8966,40 @@ round each other; saved timers that schedule a game's work.
   - Verify: `cargo test -p nadir_engine --features dev`;
     `cargo xtask golden`
 
-- [ ] **M15.6 — collision and facade: steering and local avoidance**
+- [x] **M15.6 — collision and facade: steering and local avoidance**
   - Note (2026-12-11): the study's G7 (ADR-0104).
   - Note (from M14.1): sample directions round the desired one with
     `Vec2::rotate`, which gives the same bits on every system; nadir-core
     has no `atan2` of its own, and ADR-0025 bars std's from the tick.
+  - Note (2026-12-16, the user's choices, ADR-0126): the game's AI writes
+    the desired velocity into `Steering`, and the engine only avoids; and
+    `Steering` is added in code, not reflected or saved. The user first
+    chose reciprocal sampling (each of two agents that steer takes half
+    the avoiding), from a prototype of two agents of equal speed; wider
+    tests the same day showed it overlapping and switching direction up
+    to 75 times, and the user then chose to predict a neighbor that
+    steers by the velocity it wants, with a convention to keep right.
+  - Note (2026-12-16, as built): `nadir-collision`'s behaviors (`seek`,
+    `flee`, `arrive`, `orbit`, `follow_path`, `pursue`,
+    `intercept_point`) and avoidance (`Agent`, `Neighbor`, `Danger`,
+    `neighbors`, `avoid`); the facade's `Steering` component, `Dangers`
+    resource and `nadir::steering`, first in `Movement` and held while
+    paused; F4's overlay "Steering"; and `steering_1k`
+    (`collision.md`, "Steering"; ADR-0126, still `Proposed` in the parts
+    that are M15.6's own design).
+  - Note (2026-12-16, measured on an i7-11800H, one thread):
+    `steering_1k`'s median is 3.1 to 3.4 ms over three runs (p95 3.4 to
+    3.6 ms), of which the `circle` queries are about 1.4 ms; it was 4.1
+    ms before `neighbors` kept the 8 nearest in one pass and `avoid`
+    returned a desired velocity that meets nothing at once. It has no
+    entry in `bench/baseline.json`, like the other benchmarks of M14 and
+    M15. The 2,000 head-on pairs and 1,000 crossings never overlap, and
+    changed direction at most 7 times when the tests were written (they
+    allow 10); the crowd of
+    12 overlaps by 6.24 px, which is not asserted, and its hash is pinned
+    at `7_751_119_967_361_036_951`. Of 14 bugs planted by hand, the tests
+    caught 13, and the last (an agent's own hull taken for its neighbor)
+    once a test of a ship with a tail was added.
   - Depends: M9.5, M14.7
   - Do:
     - Pure functions in `nadir-collision`: seek, arrive, flee, orbit,
@@ -9007,6 +9036,14 @@ round each other; saved timers that schedule a game's work.
     trail to the ship's entity, or to a child at its engines, which it
     follows. A respawn that moves a ship draws a line from where it died:
     call `Trail::clear` then.
+  - Note (from M15.6, ADR-0126): give each raider `Steering::new(radius)`
+    and, in `Gameplay`, write its `desired` from `orbit` round the
+    player's ship or `pursue`, in place of `raiders.rs`'s push within
+    48 px. `nadir::steering` writes the `Velocity` of every entity with a
+    `Steering` each tick, so the game sets only `desired`; to slow a
+    ship, give it a slower `desired`, as avoidance keeps its speed. A
+    neighbor is a solid collider on a layer in the `Steering`'s `mask`,
+    and incoming fire can be `Dangers` zones that move.
   - Note (from M15.1, ADR-0121): give each kind of timer a key type of
     its own, add it with `App::add_timers::<K>()` before scheduling one,
     and read its `TimerFired<K>` events in `Gameplay`. A timer whose
