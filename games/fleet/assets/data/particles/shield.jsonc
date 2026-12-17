@@ -1,0 +1,15 @@
+// A hit on a shield: a splash of pale blue light back the way the shot or
+// the beam came, wider and softer than a hull's sparks.
+{
+  "capacity": 14,
+  "bursts": [{ "at": 0, "count": 12 }],
+  "lifetime": [0.15, 0.35],
+  "speed": [30, 90],
+  "spread": [-1.4, 1.4],
+  "drag": 2,
+  "scale": [[0, 0.5], [1, 0.15]],
+  "color": [[0, "#e0f8ff"], [0.5, "#60c0ff"], [1, "#2060ff00"]],
+  "clip": "sprites/glow",
+  "blend": "additive",
+  "layer": 6
+}

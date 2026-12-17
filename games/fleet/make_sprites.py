@@ -29,7 +29,12 @@ a PNG and its sidecar, which gives its pivot:
                        its pivot the middle of the base
   sprites/shot.png     a bolt, 8 x 2, brightest at its front, drawn added
   sprites/glow.png     a soft round glow, 16 x 16, drawn added: engine
-                       flames, sparks and bursts
+                       flames, trails, shields and the particles of hits
+                       and explosions
+  sprites/beam.png     a beam's texture, 16 x 6, drawn added and repeated
+                       along the beam: a bright core with soft edges, which
+                       brightens and dims along it, so that it is seen to
+                       move as it scrolls; kept whole
   sprites/star.png     a star, 4 x 4, kept whole
   sprites/white.png    one white pixel, which the hull bars are drawn of
 
@@ -193,6 +198,21 @@ def glow():
     return pixels
 
 
+def beam():
+    """A beam's texture, 16 x 6, white: across it, opaque in its middle two
+    rows and fading to its edges; along it, its alpha rising and falling
+    once, from three quarters to whole, so that it repeats seamlessly."""
+    across = (0.25, 0.65, 1.0, 1.0, 0.65, 0.25)
+    pixels = []
+    for a in across:
+        row = []
+        for i in range(16):
+            along = 0.875 + 0.125 * math.cos(2 * math.pi * (i + 0.5) / 16)
+            row.append((255, 255, 255, round(255 * a * along)))
+        pixels.append(row)
+    return pixels
+
+
 def star():
     """A star, 4 x 4: a white middle of 2 x 2, dimmer arms, clear corners."""
     rows = [".oo.", "o##o", "o##o", ".oo."]
@@ -241,6 +261,7 @@ def main():
         ("turret", turret(), (3, 3), True),
         ("shot", shot(), (4, 1), True),
         ("glow", glow(), (8, 8), True),
+        ("beam", beam(), (0, 3), False),
         ("star", star(), (2, 2), False),
         ("white", [[(255, 255, 255, 255)]], None, True),
     ]

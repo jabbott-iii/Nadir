@@ -1,0 +1,15 @@
+// What is left of a ship that broke up: a few glowing embers that drift
+// out farther than its fire and fade over a second or more.
+{
+  "capacity": 16,
+  "bursts": [{ "at": 0, "count": 12 }],
+  "lifetime": [0.8, 1.6],
+  "speed": [30, 70],
+  "spread": [-3.1416, 3.1416],
+  "drag": 0.6,
+  "scale": [[0, 0.35], [1, 0.2]],
+  "color": [[0, "#ffd080"], [0.6, "#ff8040"], [1, "#40100000"]],
+  "clip": "sprites/glow",
+  "blend": "additive",
+  "layer": 6
+}

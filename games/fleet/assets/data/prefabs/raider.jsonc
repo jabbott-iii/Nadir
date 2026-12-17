@@ -1,8 +1,8 @@
 // A raider: its sprite and hull from `raider_hull.jsonc`, which
-// games/fleet/make_sprites.py writes, and how it flies and what it takes,
-// as games/fleet/src/flight.rs and weapons.rs read them. Its turret and its
-// engine's flame are children the game spawns with it (battle.rs), and
-// raiders.rs flies it.
+// games/fleet/make_sprites.py writes, and how it flies, what it takes and
+// its shield, as games/fleet/src/raiders.rs, weapons.rs and shields.rs read
+// them. Its turret and its engine's flame are children the game spawns with
+// it (battle.rs), and raiders.rs flies it through the engine's steering.
 {
   "name": "raider",
   "extends": "raider_hull",
@@ -11,6 +11,9 @@
     "Velocity": [0, 0],
     "Helm": {},
     "Flight": { "thrust": 200, "turn_rate": 2.4, "top_speed": 130, "damping": 0.6 },
-    "Integrity": { "points": 24, "max": 24 }
+    "Integrity": { "points": 24, "max": 24 },
+    // A third of a turn round the nose: a raider is shielded head on, and
+    // not from the side.
+    "Shield": { "points": 12, "max": 12, "arc": 2.0944, "radius": 20, "recharge": 300 }
   }
 }

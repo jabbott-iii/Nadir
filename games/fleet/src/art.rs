@@ -13,8 +13,9 @@
 // limitations under the License.
 
 //! The game's art and sounds, from its cooked assets: the sprites the game
-//! draws itself, and the prefabs of its two ships, whose own sprites and
-//! hulls `make_sprites.py` wrote.
+//! draws itself, the particle emitters of its hits and explosions, and the
+//! prefabs of its two ships, whose own sprites and hulls `make_sprites.py`
+//! wrote.
 
 use std::error::Error;
 
@@ -35,25 +36,41 @@ const SHOT: &str = "audio/sfx/shot.kpcm";
 const HIT: &str = "audio/sfx/hit.kpcm";
 const BOOM: &str = "audio/sfx/boom.kpcm";
 
+/// The cooked particle emitters of `games/fleet/assets/data/particles/`.
+const SPARK: &str = "data/particles/spark.kbj";
+const SHIELD_HIT: &str = "data/particles/shield.kbj";
+const EXPLOSION: &str = "data/particles/explosion.kbj";
+const DEBRIS: &str = "data/particles/debris.kbj";
+
 /// The prefabs of the ships: the player's and a raider's.
 pub(crate) const SHIP: &str = "ship";
 pub(crate) const RAIDER: &str = "raider";
 
 /// The sprites the game draws of its own, each in its atlas page's texture
-/// and placed by its pivot, and its sounds, each unless it did not load. A
-/// resource.
+/// and placed by its pivot; the particle emitters it bursts; and its
+/// sounds, each unless it did not load. A resource.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Art {
     /// A turret: a base round its pivot, and a barrel to +X.
     pub(crate) turret: Sprite,
     /// A bolt, 8 × 2, its pivot in its middle, to +X.
     pub(crate) shot: Sprite,
-    /// A soft round glow, 16 × 16, round its middle.
+    /// A soft round glow, 16 × 16, round its middle: the flames, and the
+    /// texture of the trails and the shields.
     pub(crate) glow: Sprite,
+    /// A beam's texture, 16 × 6, which repeats along it.
+    pub(crate) beam: Sprite,
     /// A star, 4 × 4.
     pub(crate) star: Sprite,
     /// A white pixel.
     pub(crate) white: Sprite,
+    /// The sparks of a hit on a hull, back the way the hit came.
+    pub(crate) spark: Handle<Emitter>,
+    /// The splash of a hit on a shield, back the way the hit came.
+    pub(crate) shield_hit: Handle<Emitter>,
+    /// The fire of a ship breaking up, and its embers, all round it.
+    pub(crate) explosion: Handle<Emitter>,
+    pub(crate) debris: Handle<Emitter>,
     /// A turret's shot, a shot meeting a hull, and a ship breaking up.
     pub(crate) shot_sound: Option<Handle<Sound>>,
     pub(crate) hit_sound: Option<Handle<Sound>>,
@@ -62,12 +79,14 @@ pub(crate) struct Art {
 
 impl Art {
     /// Loads the atlas from the cooked assets, now, its pages in the
-    /// background, the sounds, and the ships' prefabs.
+    /// background, with its sprites' clips, which the particles show
+    /// ([`Clips::add_atlas`]); the particle emitters; the sounds; and the
+    /// ships' prefabs.
     ///
     /// # Errors
     ///
-    /// If the atlas or a prefab is not there, or the atlas is not
-    /// `games/fleet/assets/` as it is now cooked: the error says to cook
+    /// If the atlas, an emitter or a prefab is not there, or the atlas is
+    /// not `games/fleet/assets/` as it is now cooked: the error says to cook
     /// the assets. A sound that does not load is logged, and the game goes
     /// on without it.
     pub(crate) fn load(app: &App) -> Result<Self, Box<dyn Error>> {
@@ -80,6 +99,17 @@ impl Art {
             })?;
         let atlas = server.get(atlas).cloned().ok_or("the atlas did not load")?;
         let pages = atlas.load_pages(&mut server, Scope::Global);
+        world
+            .resource_mut::<Clips>()
+            .add_atlas(&atlas, &pages)
+            .map_err(|error| format!("the clips of `{ATLAS}` cannot be made: {error}; {COOK}"))?;
+        let mut emitter = |path: &str| -> Result<Handle<Emitter>, String> {
+            server
+                .load_now::<Emitter>(path, &mut FinalizeCtx::new())
+                .map_err(|error| format!("the emitter `{path}` cannot be loaded: {error}; {COOK}"))
+        };
+        let (spark, shield_hit) = (emitter(SPARK)?, emitter(SHIELD_HIT)?);
+        let (explosion, debris) = (emitter(EXPLOSION)?, emitter(DEBRIS)?);
         let sprite = |name: &str| -> Result<Sprite, String> {
             let stale = || format!("`{ATLAS}` has no sprite `{name}`; {COOK}");
             let sprite = atlas.sprite(name).ok_or_else(stale)?;
@@ -91,8 +121,13 @@ impl Art {
             turret: sprite("sprites/turret")?,
             shot: sprite("sprites/shot")?,
             glow: sprite("sprites/glow")?,
+            beam: sprite("sprites/beam")?,
             star: sprite("sprites/star")?,
             white: sprite("sprites/white")?,
+            spark,
+            shield_hit,
+            explosion,
+            debris,
             shot_sound: sound(&mut server, SHOT, "the turrets fire in silence"),
             hit_sound: sound(&mut server, HIT, "hits are silent"),
             boom_sound: sound(&mut server, BOOM, "ships break up in silence"),

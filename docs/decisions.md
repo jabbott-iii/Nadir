@@ -12828,9 +12828,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0125 — Debug drawing goes in the UI as strips a window pixel wide; trails keep a ring of their ticks' places, in code only
 
-- **Status:** Proposed: the user chose where the debug lines go and that
-  trails are not saved on 2026-12-16; the rest is M15.5's own design, for
-  the user to accept.
+- **Status:** Accepted: the user chose where the debug lines go and that
+  trails are not saved on 2026-12-16, and accepted the rest, M15.5's own
+  design, on 2026-12-17, when M15.7 was started.
 - **Date:** 2026-12-16
 - **Context:**
   - M15.5 builds the rest of the space fleet study's G10
@@ -12922,9 +12922,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0126 — Steering: the game's AI writes a desired velocity, which `nadir::steering` turns into `Velocity` by sampling 16 directions, predicting each neighbor that steers by the velocity it wants; `Steering` is added in code
 
-- **Status:** Proposed: the user chose who picks the desired velocity, how
+- **Status:** Accepted: the user chose who picks the desired velocity, how
   a neighbor that steers is predicted and a `Steering` added in code on
-  2026-12-16; the rest is M15.6's own design, for the user to accept.
+  2026-12-16, and accepted the rest, M15.6's own design, on 2026-12-17,
+  when M15.7 was started.
 - **Date:** 2026-12-16
 - **Context:**
   - M15.6 builds G7 of the space fleet study

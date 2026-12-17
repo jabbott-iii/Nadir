@@ -257,7 +257,8 @@ mod tests {
     const FIGHT: usize = 600;
 
     /// Records ten seconds of a fight against the first wave: firing all
-    /// along, ahead, then turning to port, then astern and to starboard.
+    /// along, ahead, then turning to port, then astern and to starboard,
+    /// with the beam held for a while.
     /// Returns the world's hash before the first tick and after each.
     fn record_a_fight(path: &Path) -> (Vec<u64>, Recording, App) {
         let (mut app, recording) = record(battle(Opening::Battle), path).expect("a recording");
@@ -269,6 +270,8 @@ mod tests {
             (260, Key::W, false),
             (260, Key::S, true),
             (300, Key::D, true),
+            (330, Key::LeftShift, true),
+            (400, Key::LeftShift, false),
             (420, Key::S, false),
             (480, Key::D, false),
         ];

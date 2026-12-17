@@ -12,23 +12,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Weapons: turrets, the shots they fire, and what a shot does to the hull
-//! it meets.
+//! Weapons: turrets, the shots they fire, and what a shot or a beam does to
+//! the shield or the hull it meets.
 //!
 //! - A [`Turret`] is a child of its ship (`Parent`), so it goes and turns
 //!   with it; `aim_and_fire` turns it, within its ship, toward the nearest
-//!   foe in its reach, and fires while its ship's helm says to.
+//!   foe in its reach, and fires while its ship's helm says to. Then it
+//!   cools for its cooldown, which a timer of the engine's counts
+//!   ([`Reload`]; `Timers`, ADR-0121).
 //! - A [`Shot`] has a sprite, drawn added (`SpriteBlend::Additive`), and no
 //!   collider: `fly_shots` casts a segment along each tick of its flight
-//!   against the collision world, where the engine keeps each ship's hull,
-//!   its convex parts turned with it (ADR-0117). So a shot meets a hull's
-//!   outline, not a circle round it, and passes through the notches
-//!   between its parts. It counts against the sprites' budget, not the
-//!   colliders' (`docs/space-fleet-games.md`, Part 2).
-//! - A shot that meets a hull sends a [`Hit`], with the part it met and the
-//!   point in the ship's own coordinates; `take_hits` takes its damage off
-//!   the ship's [`Integrity`], with a spark and a sound, and breaks up a
-//!   ship with nothing left.
+//!   against the foes' shields (`shields.rs`) and the collision world,
+//!   where the engine keeps each ship's hull, its convex parts turned with
+//!   it (ADR-0117). So a shot meets a shield's arc, or a hull's outline,
+//!   not a circle round it, and passes through the notches between its
+//!   parts. It counts against the sprites' budget, not the colliders'
+//!   (`docs/space-fleet-games.md`, Part 2).
+//! - A shot or a beam (`beam.rs`) that meets a shield sends a
+//!   [`ShieldHit`]; one that meets a hull, a [`Hit`], with the part it met
+//!   and the point in the ship's own coordinates. `take_hits` takes each
+//!   off the shield's points or the ship's [`Integrity`], with a burst of
+//!   particles and a sound, and breaks up a ship with nothing left, in an
+//!   explosion of particles.
+
+use std::f32::consts::PI;
 
 use nadir::collision::Obstacle;
 use nadir::prelude::*;
@@ -36,6 +43,7 @@ use nadir::prelude::*;
 use crate::art::Art;
 use crate::flight::{Helm, heading, turn_toward, wrap};
 use crate::raiders::Raider;
+use crate::shields::{self, Shield};
 
 /// The collision layers' names, bit by bit: the player's hull's, then the
 /// raiders', as the hulls' prefabs name them.
@@ -51,15 +59,24 @@ const BARREL: f32 = 7.0;
 /// the sine of the angle between, about 4.6°.
 const SIGHTS: f32 = 0.08;
 
-/// The sprite layers: stars, then flames, hulls, turrets, shots and
-/// sparks, and the hulls' bars over them. Each effect drawn added has a
-/// layer of its own, as a batch breaks where the blend changes.
+/// Each how many ticks a beam's touch bursts into particles: a beam meets
+/// what it touches every tick, and a burst each tick would hide it.
+pub(crate) const BEAM_SPARKS: u64 = 4;
+
+/// The sprite layers: stars, then flames and trails, hulls (2, which the
+/// hulls' prefabs give), turrets, shots and beams, shields, the particles
+/// of hits and explosions, and the hulls' bars over them. Each effect drawn
+/// added has a layer of its own, as a batch breaks where the blend changes.
 pub(crate) const STAR_LAYER: u8 = 0;
 pub(crate) const FLAME_LAYER: u8 = 1;
 pub(crate) const TURRET_LAYER: u8 = 3;
 pub(crate) const SHOT_LAYER: u8 = 4;
-pub(crate) const SPARK_LAYER: u8 = 5;
-pub(crate) const BAR_LAYER: u8 = 6;
+pub(crate) const SHIELD_LAYER: u8 = 5;
+/// The particles' layer, which the emitter files in `data/particles/` give
+/// themselves: the tests check it.
+#[cfg(test)]
+pub(crate) const SPARK_LAYER: u8 = 6;
+pub(crate) const BAR_LAYER: u8 = 7;
 
 nadir::scene::reflect_enum! {
     /// Whose a turret or a shot is.
@@ -103,8 +120,8 @@ nadir::scene::reflect_struct! {
         pub(crate) turn_rate: f32,
         /// The ticks from one shot to the next.
         pub(crate) cooldown: u32,
-        /// The ticks until it may fire again.
-        pub(crate) wait: u32,
+        /// Whether it waits for its [`Reload`] before it may fire again.
+        pub(crate) cooling: bool,
         /// How fast its shots fly, in pixels a second, on top of its ship's
         /// velocity.
         pub(crate) shot_speed: f32,
@@ -119,16 +136,33 @@ nadir::scene::reflect_struct! {
 impl Component for Turret {}
 
 nadir::scene::reflect_struct! {
+    /// The timer of a turret that cools: when it fires, the turret may fire
+    /// again. It names its turret, so that a turret broken up with its ship
+    /// drops its timer (`TimerKey::entity`).
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub(crate) struct Reload {
+        /// The turret.
+        pub(crate) turret: Option<Entity>,
+    }
+}
+
+impl TimerKey for Reload {
+    fn entity(&self) -> Option<Entity> {
+        self.turret
+    }
+}
+
+nadir::scene::reflect_struct! {
     /// A shot in flight, which `fly_shots` moves and casts.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub(crate) struct Shot {
-        /// Whose it is: it meets only its foes' hulls.
+        /// Whose it is: it meets only its foes' shields and hulls.
         pub(crate) side: Side,
         /// Its velocity, in pixels a second.
         pub(crate) velocity: Vec2,
         /// The ticks it has left.
         pub(crate) ticks: u32,
-        /// What it takes off the hull it meets.
+        /// What it takes off the shield or the hull it meets.
         pub(crate) damage: f32,
     }
 }
@@ -149,31 +183,25 @@ nadir::scene::reflect_struct! {
 impl Component for Integrity {}
 
 nadir::scene::reflect_struct! {
-    /// A glow that fades out: a spark or a piece of a burst. It loses
-    /// alpha each tick, in step with its ticks left, grows, and goes.
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub(crate) struct Fade {
-        /// The ticks it has left.
-        pub(crate) ticks: u32,
-        /// The ticks it had.
-        pub(crate) total: u32,
-        /// How much wider it grows each tick, in pixels.
-        pub(crate) grow: f32,
-    }
-}
-
-impl Component for Fade {}
-
-nadir::scene::reflect_struct! {
     /// A ship's engine flame, a child of it, which burns as bright as its
-    /// ship's thrust ahead.
+    /// ship's thrust ahead, and leaves its ship's trail (`Trail`).
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub(crate) struct Flame;
 }
 
 impl Component for Flame {}
 
-/// A shot meeting a ship's hull: an event of the tick.
+/// What dealt a hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Weapon {
+    /// A turret's shot: each hit bursts into particles, with a sound.
+    Shot,
+    /// A beam, which meets what it touches each tick: it bursts into
+    /// particles each [`BEAM_SPARKS`] ticks, silently.
+    Beam,
+}
+
+/// A shot or a beam meeting a ship's hull: an event of the tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hit {
     /// The ship.
@@ -187,6 +215,140 @@ pub(crate) struct Hit {
     pub(crate) local: Vec2,
     /// What it takes off the ship's integrity.
     pub(crate) damage: f32,
+    /// The way it came, in radians clockwise from +X: its sparks fly back
+    /// the other way.
+    pub(crate) heading: f32,
+    /// What dealt it.
+    pub(crate) weapon: Weapon,
+}
+
+/// A shot or a beam meeting a ship's shield, before its hull: an event of
+/// the tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ShieldHit {
+    /// The ship whose shield it met.
+    pub(crate) ship: Entity,
+    /// Where, in world pixels: on the shield's arc.
+    pub(crate) point: Vec2,
+    /// What it takes off the shield's points.
+    pub(crate) damage: f32,
+    /// The way it came, in radians clockwise from +X.
+    pub(crate) heading: f32,
+    /// What dealt it.
+    pub(crate) weapon: Weapon,
+}
+
+/// What a segment cast from a weapon meets first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Struck {
+    /// A foe's shield, `t` of the way along, at `point`.
+    Shield { ship: Entity, point: Vec2, t: f32 },
+    /// A foe's hull part, `t` of the way along, at `point`: `local` in the
+    /// ship's own pixels.
+    Hull {
+        ship: Entity,
+        part: u32,
+        point: Vec2,
+        local: Vec2,
+        t: f32,
+    },
+    /// Something else in the collision world, or a hull whose ship is gone,
+    /// at `point`, `t` of the way along: it stops there, and hits nothing.
+    Other { point: Vec2, t: f32 },
+}
+
+impl Struck {
+    /// Where along the segment it is met, from 0 to 1.
+    pub(crate) fn t(self) -> f32 {
+        match self {
+            Self::Shield { t, .. } | Self::Hull { t, .. } | Self::Other { t, .. } => t,
+        }
+    }
+
+    /// Where it is met, in world pixels.
+    pub(crate) fn point(self) -> Vec2 {
+        match self {
+            Self::Shield { point, .. } | Self::Hull { point, .. } | Self::Other { point, .. } => {
+                point
+            }
+        }
+    }
+}
+
+/// The ships of `side`: the player's, or the raiders.
+pub(crate) fn ships_of<'a>(
+    side: Side,
+    players: &'a [Entity],
+    raiders: &'a [Entity],
+) -> &'a [Entity] {
+    match side {
+        Side::Player => players,
+        Side::Raiders => raiders,
+    }
+}
+
+/// A side's foes, as a weapon of the side meets them: their ships, their
+/// shields and where each ship is, as the tick left it.
+pub(crate) struct Foes<'a, S, P> {
+    /// The foes' ships.
+    pub(crate) ships: &'a [Entity],
+    /// The collision layer of their hulls.
+    pub(crate) layer: LayerMask,
+    /// A ship's shield, if it has one.
+    pub(crate) shield: S,
+    /// Where a ship is.
+    pub(crate) place: P,
+}
+
+impl<S, P> Foes<'_, S, P>
+where
+    S: Fn(Entity) -> Option<Shield>,
+    P: Fn(Entity) -> Option<Transform>,
+{
+    /// What the segment from `from` to `to` meets first of the foes'
+    /// shields that are up ([`shields::meets`]) and of the solids of the
+    /// collision world on their layer, their hulls among them; a shield as
+    /// near as a hull first. `None` if it meets nothing.
+    pub(crate) fn strike(
+        &self,
+        world: &World,
+        collisions: &Collisions,
+        from: Vec2,
+        to: Vec2,
+    ) -> Option<Struck> {
+        let hit = collisions.world().segment(from, to, self.layer, None);
+        let mut first = hit.map(|hit| {
+            let (point, t) = (hit.point, hit.t);
+            let Obstacle::Collider(index) = hit.obstacle else {
+                return Struck::Other { point, t };
+            };
+            let ship = collisions.entity(index);
+            match (self.place)(ship).filter(|_| world.is_alive(ship)) {
+                Some(placed) => Struck::Hull {
+                    ship,
+                    part: collisions.part(index),
+                    point,
+                    local: (point - placed.position).rotate(-placed.rotation),
+                    t,
+                },
+                None => Struck::Other { point, t },
+            }
+        });
+        for &ship in self.ships {
+            let (Some(shield), Some(placed)) = ((self.shield)(ship), (self.place)(ship)) else {
+                continue;
+            };
+            let Some(t) = shields::meets(&shield, placed.position, placed.rotation, from, to)
+            else {
+                continue;
+            };
+            if first.is_none_or(|met| t <= met.t()) {
+                let point = from + (to - from) * t;
+                first = Some(Struck::Shield { ship, point, t });
+            }
+        }
+        first
+    }
 }
 
 /// The position of the nearest of `foes` within `reach` of `from`, if any:
@@ -203,22 +365,39 @@ fn nearest(foes: impl IntoIterator<Item = Vec2>, from: Vec2, reach: f32) -> Opti
 }
 
 /// Moves each shot along this tick of its flight, unless a segment cast
-/// along it meets a foe's hull: then it sends a [`Hit`] and goes. A shot
-/// whose ticks run out goes too. It runs after the engine's movement, so
-/// the hulls are where this tick left them, turned as they are.
+/// along it meets a foe's shield or hull first ([`Foes::strike`]): then it
+/// sends a [`ShieldHit`] or a [`Hit`], and goes. A shot whose ticks run
+/// out goes too. It runs after the engine's movement, so the hulls are
+/// where this tick left them, turned as they are, and before `take_hits`,
+/// so a shield takes every shot that reaches it this tick.
 pub(crate) fn fly_shots(world: &World, tick: &Tick) {
     let collisions = world.resource::<Collisions>();
-    let mut events = world.resource_mut::<Events<Hit>>();
+    let mut hits = world.resource_mut::<Events<Hit>>();
+    let mut blocked = world.resource_mut::<Events<ShieldHit>>();
+    let players = world.read::<Player>();
+    let raiders = world.read::<Raider>();
+    let shields = world.read::<Shield>();
     let mut shots = world.write::<Shot>();
     let mut transforms = world.write::<Transform>();
     let mut commands = world.commands();
     for (entity, shot) in shots.iter_mut() {
-        let Some(from) = transforms.get(entity).map(|transform| transform.position) else {
+        let Some(&Transform {
+            position: from,
+            rotation,
+        }) = transforms.get(entity)
+        else {
             continue;
         };
         let to = from + shot.velocity * tick.dt;
-        let foes = shot.side.foe().layer();
-        let Some(hit) = collisions.world().segment(from, to, foes, None) else {
+        let foe = shot.side.foe();
+        let foes = Foes {
+            ships: ships_of(foe, players.entities(), raiders.entities()),
+            layer: foe.layer(),
+            shield: |ship| shields.get(ship).copied(),
+            place: |ship| transforms.get(ship).copied(),
+        };
+        let struck = foes.strike(world, &collisions, from, to);
+        let Some(struck) = struck else {
             shot.ticks = shot.ticks.saturating_sub(1);
             if shot.ticks == 0 {
                 commands.despawn(entity);
@@ -230,39 +409,71 @@ pub(crate) fn fly_shots(world: &World, tick: &Tick) {
         };
         commands.despawn(entity);
         if let Some(transform) = transforms.get_mut(entity) {
-            transform.position = hit.point;
+            transform.position = struck.point();
         }
-        let Obstacle::Collider(index) = hit.obstacle else {
-            continue;
-        };
-        let ship = collisions.entity(index);
-        let Some(placed) = transforms.get(ship).filter(|_| world.is_alive(ship)) else {
-            continue;
-        };
-        events.send(Hit {
-            ship,
-            part: collisions.part(index),
-            point: hit.point,
-            local: (hit.point - placed.position).rotate(-placed.rotation),
-            damage: shot.damage,
-        });
+        match struck {
+            Struck::Shield { ship, point, .. } => blocked.send(ShieldHit {
+                ship,
+                point,
+                damage: shot.damage,
+                heading: rotation,
+                weapon: Weapon::Shot,
+            }),
+            Struck::Hull {
+                ship,
+                part,
+                point,
+                local,
+                ..
+            } => hits.send(Hit {
+                ship,
+                part,
+                point,
+                local,
+                damage: shot.damage,
+                heading: rotation,
+                weapon: Weapon::Shot,
+            }),
+            Struck::Other { .. } => {}
+        }
     }
 }
 
-/// Takes each of the tick's hits off its ship's integrity, with a spark
-/// and a sound where it met, and breaks up a ship that has none left: it
-/// and its children go, in a burst of glows and a boom. A ship already
-/// broken up this tick takes no more.
+/// Takes each of the tick's hits off what it met: a [`ShieldHit`] off the
+/// shield's points ([`shields::take`]), and a [`Hit`] off its ship's
+/// integrity, each with a burst of particles back the way it came, and a
+/// sound for a shot's. A ship with no integrity left breaks up: it and its
+/// children go, in an explosion and a boom. A ship already broken up this
+/// tick takes no more.
 pub(crate) fn take_hits(world: &World, _tick: &Tick) {
     let art = *world.resource::<Art>();
-    let events = world.resource::<Events<Hit>>();
+    let shield_hits = world.resource::<Events<ShieldHit>>();
+    let hull_hits = world.resource::<Events<Hit>>();
     let mut broken = Vec::new();
     {
+        let mut timers = world.resource_mut::<Timers>();
+        let mut particles = world.resource_mut::<Particles>();
+        let clock = timers.tick();
+        let mut shields = world.write::<Shield>();
         let mut integrity = world.write::<Integrity>();
-        let mut commands = world.commands();
-        for hit in events.tick_events() {
-            spawn_glow(&mut commands, &art, hit.point, SPARK, 12, 0.6);
-            play(world, art.hit_sound, hit.point, 0.5);
+        for hit in shield_hits.tick_events() {
+            if shows(hit.weapon, clock) {
+                particles.burst(art.shield_hit, hit.point, wrap(hit.heading + PI));
+            }
+            if hit.weapon == Weapon::Shot {
+                play(world, art.hit_sound, hit.point, 0.4);
+            }
+            if let Some(shield) = shields.get_mut(hit.ship) {
+                shields::take(shield, hit.ship, hit.damage, &mut timers);
+            }
+        }
+        for hit in hull_hits.tick_events() {
+            if shows(hit.weapon, clock) {
+                particles.burst(art.spark, hit.point, wrap(hit.heading + PI));
+            }
+            if hit.weapon == Weapon::Shot {
+                play(world, art.hit_sound, hit.point, 0.5);
+            }
             let Some(ship) = integrity.get_mut(hit.ship) else {
                 continue;
             };
@@ -280,12 +491,17 @@ pub(crate) fn take_hits(world: &World, _tick: &Tick) {
     }
 }
 
-/// A spark's color, and a burst's.
-const SPARK: Color = Color::rgb(255, 230, 160);
-const BURST: Color = Color::rgb(255, 150, 70);
+/// Whether a hit by `weapon` in the tick `clock` of the timers bursts into
+/// particles: each of a shot's, and a beam's each [`BEAM_SPARKS`] ticks.
+fn shows(weapon: Weapon, clock: u64) -> bool {
+    match weapon {
+        Weapon::Shot => true,
+        Weapon::Beam => clock.is_multiple_of(BEAM_SPARKS),
+    }
+}
 
-/// Despawns `ship` and its children, in a burst of six glows round it and
-/// a boom.
+/// Despawns `ship` and its children, in an explosion of fire and embers
+/// all round it, and a boom.
 fn break_up(world: &World, art: &Art, ship: Entity) {
     let Some(at) = world
         .read::<Transform>()
@@ -301,38 +517,10 @@ fn break_up(world: &World, art: &Art, ship: Entity) {
             commands.despawn(child);
         }
     }
-    spawn_glow(&mut commands, art, at, BURST, 40, 1.0);
-    for k in 0..6 {
-        let around = heading(k as f32 * std::f32::consts::TAU / 6.0) * 9.0;
-        spawn_glow(&mut commands, art, at + around, BURST, 28, 0.5);
-    }
+    let mut particles = world.resource_mut::<Particles>();
+    particles.burst(art.explosion, at, 0.0);
+    particles.burst(art.debris, at, 0.0);
     play(world, art.boom_sound, at, 0.8);
-}
-
-/// Spawns a glow at `at` in `color`, drawn added, which fades out over
-/// `ticks`, growing by `grow` pixels a tick.
-fn spawn_glow(
-    commands: &mut Commands<'_>,
-    art: &Art,
-    at: Vec2,
-    color: Color,
-    ticks: u32,
-    grow: f32,
-) {
-    let mut glow = art.glow;
-    glow.color = color;
-    glow.layer = SPARK_LAYER;
-    glow.blend = SpriteBlend::Additive;
-    glow.size = Vec2::splat(10.0);
-    commands
-        .spawn()
-        .with(Transform::at(at))
-        .with(glow)
-        .with(Fade {
-            ticks,
-            total: ticks,
-            grow,
-        });
 }
 
 /// Plays `sound` at `at`, at `volume`, if it loaded.
@@ -363,16 +551,28 @@ pub(crate) fn allow_for(carried: Vec2, toward: Vec2, speed: f32) -> Vec2 {
     (toward * along.sqrt() - across) * (1.0 / speed)
 }
 
+/// Each turret's [`Reload`] that fired this tick: it may fire again.
+pub(crate) fn reload(world: &World, _tick: &Tick) {
+    let fired = world.resource::<Events<TimerFired<Reload>>>();
+    let mut turrets = world.write::<Turret>();
+    for fired in fired.tick_events() {
+        if let Some(turret) = fired.key.turret.and_then(|turret| turrets.get_mut(turret)) {
+            turret.cooling = false;
+        }
+    }
+}
+
 /// Turns each turret within its ship toward the nearest foe in its reach,
 /// allowing for its ship's velocity, which its shots carry ([`allow_for`]),
 /// or back to its ship's heading with none, by at most its turn rate; then,
-/// once it may fire again, fires a shot from its barrel's end while its
-/// ship's helm says to, if its foe is in its sights or it need not be. It
-/// runs after the engine's movement and its children's offsets, and places
-/// each turret from where its ship is now, so a shot leaves the barrel
-/// where it is drawn.
+/// unless it is cooling, fires a shot from its barrel's end while its
+/// ship's helm says to, if its foe is in its sights or it need not be, and
+/// cools for its cooldown ([`Reload`]). It runs after the engine's movement
+/// and its children's offsets, and places each turret from where its ship
+/// is now, so a shot leaves the barrel where it is drawn.
 pub(crate) fn aim_and_fire(world: &World, tick: &Tick) {
     let art = *world.resource::<Art>();
+    let mut timers = world.resource_mut::<Timers>();
     let players = world.read::<Player>();
     let raiders = world.read::<Raider>();
     let transforms = world.read::<Transform>();
@@ -390,10 +590,7 @@ pub(crate) fn aim_and_fire(world: &World, tick: &Tick) {
         };
         let pivot = ship.position + parent.offset.rotate(ship.rotation);
         let facing = heading(ship.rotation + parent.rotation);
-        let foes = match turret.side {
-            Side::Player => raiders.entities(),
-            Side::Raiders => players.entities(),
-        };
+        let foes = ships_of(turret.side.foe(), players.entities(), raiders.entities());
         let step = turret.turn_rate * tick.dt;
         let carried = velocities
             .get(parent.entity)
@@ -411,17 +608,21 @@ pub(crate) fn aim_and_fire(world: &World, tick: &Tick) {
             None => (turn_toward(facing, heading(ship.rotation), step), false),
         };
         parent.rotation = wrap(parent.rotation + turn);
-        // It may fire on the tick its wait runs out, so that a cooldown of
-        // 10 fires every 10 ticks.
-        turret.wait = turret.wait.saturating_sub(1);
-        if turret.wait > 0 {
+        if turret.cooling {
             continue;
         }
         let ordered = helms.get(parent.entity).is_some_and(|helm| helm.fire);
         if !ordered || (turret.sighted_only && !sighted) {
             continue;
         }
-        turret.wait = turret.cooldown;
+        // It may fire again in the tick its cooldown's timer fires, so that
+        // a cooldown of 10 fires every 10 ticks. It has no timer now: only
+        // its timer firing ends its cooling.
+        turret.cooling = true;
+        let reload = Reload {
+            turret: Some(entity),
+        };
+        timers.schedule_in(u64::from(turret.cooldown), reload);
         let rotation = ship.rotation + parent.rotation;
         let aim = heading(rotation);
         let muzzle = pivot + aim * BARREL;
@@ -449,40 +650,26 @@ pub(crate) fn aim_and_fire(world: &World, tick: &Tick) {
     }
 }
 
-/// Burns each ship's flame as bright and as large as its ship's thrust
-/// ahead: dim at rest, full at full thrust.
+/// Burns each ship's flame, and its trail, as bright as its ship's thrust
+/// ahead, and the flame as large: dim at rest, full at full thrust.
 pub(crate) fn burn_flames(world: &World, _tick: &Tick) {
     let flames = world.read::<Flame>();
     let parents = world.read::<Parent>();
     let helms = world.read::<Helm>();
     let mut sprites = world.write::<Sprite>();
+    let mut trails = world.write::<Trail>();
     for &flame in flames.entities() {
         let thrust = parents
             .get(flame)
             .and_then(|parent| helms.get(parent.entity))
             .map_or(0.0, |helm| helm.thrust.clamp(0.0, 1.0));
+        let alpha = (60.0 + 195.0 * thrust).round() as u8;
         if let Some(sprite) = sprites.get_mut(flame) {
-            sprite.color.a = (60.0 + 195.0 * thrust).round() as u8;
+            sprite.color.a = alpha;
             sprite.size = Vec2::splat(6.0 + 6.0 * thrust);
         }
-    }
-}
-
-/// Fades each glow by a tick: its alpha in step with its ticks left, its
-/// size grown, and it gone once they run out.
-pub(crate) fn fade(world: &World, _tick: &Tick) {
-    let mut fades = world.write::<Fade>();
-    let mut sprites = world.write::<Sprite>();
-    let mut commands = world.commands();
-    for (entity, fade) in fades.iter_mut() {
-        fade.ticks = fade.ticks.saturating_sub(1);
-        if fade.ticks == 0 {
-            commands.despawn(entity);
-            continue;
-        }
-        if let Some(sprite) = sprites.get_mut(entity) {
-            sprite.color.a = (255.0 * fade.ticks as f32 / fade.total.max(1) as f32).round() as u8;
-            sprite.size += Vec2::splat(fade.grow);
+        if let Some(trail) = trails.get_mut(flame) {
+            trail.color.a = alpha;
         }
     }
 }

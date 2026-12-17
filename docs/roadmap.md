@@ -8897,6 +8897,8 @@ round each other; saved timers that schedule a game's work.
   - Verify: `cargo test -p nadir-render`; `cargo xtask golden`
 
 - [x] **M15.5 — facade: trails, and debug drawing on strips**
+  - Note (2026-12-17): the user accepted the rest of ADR-0125, this
+    task's own design, when M15.7 was started.
   - Note (2026-12-16): done. `crates/engine/src/trails.rs` has `Trail`
     (`#[non_exhaustive]`: `new(draw, ticks, width, color)`, `ticks`,
     `places` and `clear`, and the public fields `draw`, `width` and
@@ -8967,6 +8969,8 @@ round each other; saved timers that schedule a game's work.
     `cargo xtask golden`
 
 - [x] **M15.6 — collision and facade: steering and local avoidance**
+  - Note (2026-12-17): the user accepted the rest of ADR-0126, this
+    task's own design, when M15.7 was started.
   - Note (2026-12-11): the study's G7 (ADR-0104).
   - Note (from M14.1): sample directions round the desired one with
     `Vec2::rotate`, which gives the same bits on every system; nadir-core
@@ -9018,7 +9022,146 @@ round each other; saved timers that schedule a game's work.
   - Verify: `cargo test -p nadir-collision -p nadir_engine`;
     `cargo xtask bench steering`
 
-- [ ] **M15.7 — fleet: effects, cooldowns and ships that steer**
+- [x] **M15.7 — fleet: effects, cooldowns and ships that steer**
+  - Note (2026-12-17): the user played `cargo run -p fleet` and asked
+    for the box to be ticked, which closed the check by hand this task
+    was waiting on: that the trails, bursts and explosions, the
+    shields' arcs and flashes, the beam and its cooldown, and a wave
+    that comes in its V and breaks off to circle the ship play as a
+    fight. Which of the beam's three bindings were tried was not said.
+  - Note (2026-12-17): the user's choices, asked on that date: every
+    ship has a shield, an arc round its nose that stops shots before its
+    hull, the player's strong and wide and a raider's weak and narrow, so
+    that flanking a raider gets past it; it drops when its points run out
+    and comes back after a delay on a timer. The player fires a beam, a
+    second weapon held on Shift, the right mouse button or the pad's `B`,
+    with a cooldown on a timer; replays recorded before it no longer
+    play. A wave arrives in a V behind a leader that heads for the
+    player's ship, and breaks off to circle it once near or once one of
+    them is hit. The user also accepted ADR-0125 and ADR-0126 whole.
+  - Note (2026-12-17): built in `games/fleet/src/`: `shields.rs` and
+    `beam.rs` (new), `weapons.rs`, `raiders.rs`, `battle.rs`,
+    `flight.rs`, `art.rs`, `main.rs` and `replay.rs`; the emitters
+    `data/particles/spark`, `shield`, `explosion` and `debris.jsonc`;
+    `sprites/beam.png`, from `make_sprites.py`; and a `Shield` in both
+    ships' prefabs and a `Beam` in the player's.
+  - Note (2026-12-17): effects. Each flame leaves a `Trail` (the ship's
+    30 ticks and 5 px wide, a raider's 20 and 4), of the glow's right
+    half, drawn added in the flames' layer under the hulls, as bright as
+    the flame: alpha 60 at rest to 255 at full thrust. A hit bursts
+    particles back the way the shot came (`Particles::burst`, the shot's
+    rotation plus π, no `atan2`): 10 sparks on a hull, 12 blue on a
+    shield; a ship that breaks up bursts 40 of fire and 12 embers. The
+    bursts are made in code, so no entity carries an emitter, and the
+    backlog's reflected `ParticleEmitter` is still not needed. The
+    sprite glows with a `Fade` are gone.
+  - Note (2026-12-17): shields. `Shield { points, max, arc, radius,
+    recharge, flash }`: the player's 40 points, half a turn wide, 22 px
+    out, full again 240 ticks after the last hit on it; a raider's 12, a
+    third of a turn, 20 px, 300 ticks. A shot or the beam that crosses
+    the shield's circle where its arc covers it stops there (a segment's
+    entry into a circle, with `+ - * / sqrt` alone), before the hull: a
+    weapon checks the foes' shields and the hulls in the collision
+    world, and a shield as near as a hull wins. At 0 points it is down
+    and lets everything through until its `Recharge` timer fires; a hit
+    on it puts the timer back. It is drawn as an `Arc` strip of the glow,
+    4 px wide, added, in its side's color with alpha 70 to 200 as its
+    points go, and white for the 6 ticks after a hit; one that is down
+    is not drawn.
+  - Note (2026-12-17): the beam. `Beam { reach: 240, damage: 0.75,
+    most: 60, cooldown: 180 }`, from the ship's nose, 15 px ahead, on
+    `Act::Beam` (the left Shift, the right mouse button, the pad's `B`):
+    each tick it fires, a segment cast along the ship's heading stops at
+    the first shield or hull, which takes its damage. It fires 60 ticks at
+    most, then cools 180 on its `Cooled` timer, from the tick it is let
+    go if sooner. Its touch bursts particles each fourth tick of the
+    timers' clock, and plays no sound. It is drawn as a strip of
+    `sprites/beam`, repeated each 16 px and scrolling outward 8 lengths a
+    second with the simulation's time, so it stands still in a pause.
+  - Note (2026-12-17): timers, one key type each: `Reload` (a turret's
+    cooldown; a raider's turrets also wait 90 ticks after it comes, which
+    was `Turret::wait`), `Recharge`, `Cooled`, and `Next` (`Wave`,
+    `Return`). The first three name an entity, so a broken-up ship's are
+    dropped. A wave now comes exactly `WAVE_PAUSE` (120) ticks after the
+    tick that finds the raiders gone, and the player's ship `RESPAWN`
+    (150) ticks after it breaks up: a tick sooner than the counters
+    were. The turrets fire on the same ticks as before.
+  - Note (2026-12-17): the raiders steer with `Steering::new(19)`, their
+    hull reaching 18.4 px. Each tick `pilot_raiders` writes `desired`: in
+    formation, the leader `pursue`s the player's ship at 90 px/s and each
+    of the others goes at the leader's velocity plus `arrive` at its slot
+    (60 px/s, slowing within 45 px); once the wave breaks off, each
+    `orbit`s the ship 150 px out at its top speed, every other one the
+    other way. `course` first holds that to what the raider's flight
+    allows in a tick (a turn of 2.4 rad/s, a change of speed of its
+    thrust, its top speed), and its hull turns toward it; `fly` skips a
+    ship that steers, so a raider's `damping` goes unused. The wave comes
+    in a V, its leader 520 px out the way of `wave_bearing`, each rank
+    30 px further back and 32 px further out, the odd ones to port; it
+    breaks off when its leader is within 260 px of the ship, when one of
+    it is hit, on its shield or its hull, or when its leader is gone.
+  - Note (2026-12-17): measured over 900 ticks of a wave against a ship
+    that sits still, sampled each 10 ticks to tick 300 and each 30 after:
+    the others held their slots within 1.5 px; the wave broke off between
+    ticks 181 and 190, its leader just within 260 px; the first raider
+    fired between ticks 201 and 210; from tick 600 they circled 146 to
+    184 px out; and two raiders came as near as 35.8 px, center to
+    center, under twice the steering's radius, as avoidance does its best
+    (ADR-0126). Counted each tick, their 24 shots all met the ship's
+    shield or hull. The battle's test checks each tick that no hull meets
+    another, by an exact test of their convex parts, the others within
+    2 px of their slots, the break within 4 px inside 260, and the ring
+    from tick 600 within 140 to 230 px.
+  - Note (2026-12-17): 50 tests with no window, 51 with `dev`: flight
+    (7), the turrets' aim (2), the raiders (5: the V's slots, `course`
+    turning by the turn rate, changing speed by the thrust up to the top
+    speed, and stopping on a wish that is not a number), the shields (5:
+    a segment's entry into a circle and each way it misses, the arc's
+    cover, meeting only while up, the arc's color), the game (28, among
+    them the opening in a V with shields, the beam, steering and trails;
+    a trail as bright as the thrust; sparks where a hit lands, back the
+    way the shot came, gone after 0.3 s; a shot stopped on a shield and
+    one from the side on the hull; a shield's flash and color; a shield
+    with no points letting shots through until it recharges on tick 303;
+    the beam stopping at the shield, then the hull, its damage each tick,
+    its bursts each fourth tick, and its draw; the beam's 60 ticks, then
+    180 of cooling, and cooling from the tick it is let go; a hit or a
+    lost leader breaking the V; a 900-tick battle; a raider with no ship
+    slowing to a stop; the drawn place and turn across ±π; the wave and
+    the return each on one timer), and the replay (3), now with Shift
+    held from frame 330 to 400.
+  - Note (2026-12-17): the tests M14.8 wrote that changed: the opening
+    (a V 520 px out, not a ring at 320); the shots at a hull's outline,
+    which first take the raider's shield down, as it now stops a shot
+    from ahead; the spark and the break-up, which count particles, not
+    glows; the sights (`cooling` for `wait`); the raiders' thrust and
+    push apart, gone with the push, for `course`'s tests, the stop and
+    the battle's hulls; the raiders closing in, now the 900-tick battle;
+    the next wave and the player's return, on their timers, a tick
+    sooner, and with no second timer; and the replay's fight, which
+    holds the beam.
+  - Note (2026-12-17): 25 bugs planted by hand, one at a time, each
+    applied and compiled: the tests catch all 25. The first round caught
+    23 of 24; the one left, a ship drawn at its new rotation rather than
+    turned between its last two ticks, is caught by the test of the drawn
+    place and turn added then, as is a second, a turn the long way
+    across ±π. Before the round, a reading of what no test checked added
+    the beam's bursts each fourth tick to its test, and dropped the
+    turrets' `Timers::cancel` before a reload as dead code: a turret
+    fires only while it is not cooling, so it has no timer then.
+  - Note (2026-12-17): Linux check of `cargo run -p fleet --features
+    dev` in this XWayland session, driven by `XSendEvent` from a script,
+    not played by a person, with Mesa forced, the config and data
+    folders in a scratch folder and `NADIR_ALSA_DEVICE=null`, and the
+    window captured: the wave came in its V with its shield arcs ahead of
+    it; the engines left trails; the player's shield arc showed round
+    its nose; Shift drew the beam from the nose; the first wave broke up
+    in bursts of fire, and the second came. F1 said 60 fps, no
+    allocations a frame, and no particles refused. That run's first
+    capture, before the script sent a key, showed a trail behind the
+    ship, as if it had moved, which is not explained; a second run that
+    sent no input showed the ship still, with no trail. The captures
+    are stills: the beam's scroll was not seen moving.
   - Note (2026-12-11): the fleet game pulls in M15 (ADR-0104).
   - Note (from M14.8): the game counts its cooldowns and respawns in
     ticks itself: `Turret::wait` and `cooldown`, and `Battle`'s

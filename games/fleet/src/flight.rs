@@ -14,11 +14,14 @@
 
 //! Flight: how a ship turns and thrusts. A [`Helm`] holds what its pilot
 //! asks, the player's keys (`steer_player`) or a raider's mind
-//! (`raiders.rs`), and [`fly`] turns and pushes the ship by it, within its
-//! [`Flight`]: a turn rate, a thrust, a top speed and damping. The engine's
-//! movement then moves it by its `Velocity`, with no physics engine
-//! (ADR-0011). A ship faces its `Transform::rotation`, which the engine
-//! turns its sprite, its hull and its children by (ADR-0106).
+//! (`raiders.rs`), and [`fly`] turns and pushes the player's ship by it,
+//! within its [`Flight`]: a turn rate, a thrust, a top speed and damping.
+//! A raider flies by the engine's steering instead (`Steering`, ADR-0126),
+//! within the same turn rate, thrust and top speed (`raiders::course`).
+//! The engine's movement then moves each ship by its `Velocity`, with no
+//! physics engine (ADR-0011). A ship faces its `Transform::rotation`,
+//! which the engine turns its sprite, its hull and its children by
+//! (ADR-0106).
 //!
 //! Every angle here turns through `Vec2::rotate`, whose sine and cosine are
 //! nadir-core's own and give the same bits on every system, so that a
@@ -70,6 +73,8 @@ nadir::scene::reflect_struct! {
         pub(crate) turn: f32,
         /// Whether its turrets fire.
         pub(crate) fire: bool,
+        /// Whether its beam fires, if it has one (`beam.rs`).
+        pub(crate) beam: bool,
         /// Where its pilot wants it to face, a unit vector, or zero for no
         /// wish: a raider's. The player's keys turn the ship with none. The
         /// overlay of headings draws it.
@@ -140,6 +145,13 @@ pub(crate) fn step(
     if speed > flight.top_speed {
         velocity *= flight.top_speed / speed;
     }
+    (rotation, hold_in_arena(position, velocity, dt))
+}
+
+/// `velocity`, of a ship at `position`, with each axis along which it
+/// would take the ship past the arena's edge in `dt` seconds stopped.
+pub(crate) fn hold_in_arena(position: Vec2, velocity: Vec2, dt: f32) -> Vec2 {
+    let mut velocity = velocity;
     let next = position + velocity * dt;
     if (next.x < ARENA.min.x && velocity.x < 0.0) || (next.x > ARENA.max.x && velocity.x > 0.0) {
         velocity.x = 0.0;
@@ -147,17 +159,19 @@ pub(crate) fn step(
     if (next.y < ARENA.min.y && velocity.y < 0.0) || (next.y > ARENA.max.y && velocity.y > 0.0) {
         velocity.y = 0.0;
     }
-    (rotation, velocity)
+    velocity
 }
 
 /// Sets the player's helm from the keys or the pad: ahead less astern, and
 /// starboard less port, each from 0 to 1, so that a diagonal of the stick
-/// or two keys at once give both in full; and the turrets' fire.
+/// or two keys at once give both in full; the turrets' fire; and the
+/// beam's.
 pub(crate) fn steer_player(world: &World, _tick: &Tick) {
     let actions = world.resource::<ActionState<Act>>();
     let thrust = actions.value(Act::Ahead) - actions.value(Act::Astern);
     let turn = actions.value(Act::Starboard) - actions.value(Act::Port);
     let fire = actions.pressed(Act::Fire);
+    let beam = actions.pressed(Act::Beam);
     let players = world.read::<Player>();
     let mut helms = world.write::<Helm>();
     for &ship in players.entities() {
@@ -166,6 +180,7 @@ pub(crate) fn steer_player(world: &World, _tick: &Tick) {
                 thrust,
                 turn,
                 fire,
+                beam,
                 wish: Vec2::ZERO,
             };
         }
@@ -173,13 +188,18 @@ pub(crate) fn steer_player(world: &World, _tick: &Tick) {
 }
 
 /// Flies each ship with a helm one tick ([`step`]): its rotation now, and
-/// its velocity, which the engine's movement moves it by.
+/// its velocity, which the engine's movement moves it by. A ship that
+/// steers, a raider, is left to the engine's steering (`Steering`).
 pub(crate) fn fly(world: &World, tick: &Tick) {
     let helms = world.read::<Helm>();
     let flights = world.read::<Flight>();
+    let steered = world.read::<Steering>();
     let mut transforms = world.write::<Transform>();
     let mut velocities = world.write::<Velocity>();
     for (ship, helm) in helms.iter() {
+        if steered.get(ship).is_some() {
+            continue;
+        }
         let (Some(flight), Some(transform), Some(velocity)) = (
             flights.get(ship),
             transforms.get_mut(ship),

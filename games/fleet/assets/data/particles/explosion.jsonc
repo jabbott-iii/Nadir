@@ -1,0 +1,15 @@
+// A ship breaking up: a ball of fire all round it, white at first, then
+// orange, then dark red as it spreads, slows and goes out.
+{
+  "capacity": 48,
+  "bursts": [{ "at": 0, "count": 40 }],
+  "lifetime": [0.35, 0.8],
+  "speed": [20, 110],
+  "spread": [-3.1416, 3.1416],
+  "drag": 2.5,
+  "scale": [[0, 1.4], [0.3, 1], [1, 0.2]],
+  "color": [[0, "#fff0c0"], [0.25, "#ffa040"], [1, "#80200000"]],
+  "clip": "sprites/glow",
+  "blend": "additive",
+  "layer": 6
+}

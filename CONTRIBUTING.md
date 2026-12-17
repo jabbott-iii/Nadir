@@ -148,8 +148,9 @@ a second, but for what the game copied at setup (the sandbox's crate
 docs say which).
 
 `cargo run -p fleet` runs the second game, of ships in space: W, A, S
-and D, or the arrows, fly the ship, and Space fires its turrets at the
-nearest raider. `cargo xtask cook` cooks its assets, `games/fleet/assets/`,
+and D, or the arrows, fly the ship, Space fires its turrets at the
+nearest raider, and Shift fires its beam for up to a second, which then
+cools for three. `cargo xtask cook` cooks its assets, `games/fleet/assets/`,
 into `target/cooked-fleet` (ADR-0120); with `--features dev`, F1 and F4
 work as in the sandbox, and F4's window has the overlay `headings`.
 

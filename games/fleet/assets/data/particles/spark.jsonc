@@ -1,0 +1,15 @@
+// A hit on a hull: a spray of white-hot sparks back the way the shot or the
+// beam came, which cool to orange and go out within a third of a second.
+{
+  "capacity": 12,
+  "bursts": [{ "at": 0, "count": 10 }],
+  "lifetime": [0.12, 0.3],
+  "speed": [60, 180],
+  "spread": [-0.9, 0.9],
+  "drag": 3,
+  "scale": [[0, 0.45], [1, 0.1]],
+  "color": [[0, "#ffffff"], [0.4, "#ffe0a0"], [1, "#ff802000"]],
+  "clip": "sprites/glow",
+  "blend": "additive",
+  "layer": 6
+}
