@@ -711,15 +711,16 @@ mod tests {
     }
 
     /// Fires a player's shot from `from` with `velocity` into `app`, turned
-    /// the way it flies, as a turret's is.
-    fn fire(app: &mut App, from: Vec2, velocity: Vec2) {
+    /// by `rotation`, the way it flies, as a turret's is: given, not worked
+    /// out with the platform's `atan2`, which rounds `atan2(0, -600)` below
+    /// π on macOS.
+    fn fire(app: &mut App, from: Vec2, velocity: Vec2, rotation: f32) {
         let shot = Shot {
             side: Side::Player,
             velocity,
             ticks: 50,
             damage: 4.0,
         };
-        let rotation = velocity.y.atan2(velocity.x);
         let world = app.world_mut();
         world
             .spawn()
@@ -740,9 +741,15 @@ mod tests {
 
     /// Flies a shot at the raider at `at`, turned by `rotation`, with its
     /// shield down, from `start` in the raider's own pixels with `velocity`
-    /// in them, until it meets the raider or 20 ticks pass. Returns the
-    /// hits on its hull.
-    fn shoot_at(at: Vec2, rotation: f32, start: Vec2, velocity: Vec2) -> (Vec<Hit>, Entity) {
+    /// in them, turned by `turn` in them the way it flies, until it meets
+    /// the raider or 20 ticks pass. Returns the hits on its hull.
+    fn shoot_at(
+        at: Vec2,
+        rotation: f32,
+        start: Vec2,
+        velocity: Vec2,
+        turn: f32,
+    ) -> (Vec<Hit>, Entity) {
         let mut app = empty_sky();
         let raider = raider_at(&mut app, at, rotation);
         drop_shield(&mut app, raider);
@@ -750,6 +757,7 @@ mod tests {
             &mut app,
             at + start.rotate(rotation),
             velocity.rotate(rotation),
+            rotation + turn,
         );
         for _ in 0..20 {
             app.update(TICK, &[]);
@@ -768,7 +776,13 @@ mod tests {
         // Into the notch between the body and the upper wing, from ahead:
         // past where one convex hull round the whole raider would stop it,
         // x = 14, to the body's edge from (10, 0) to (2, -5).
-        let (hits, raider) = shoot_at(at, rotation, Vec2::new(60.0, -4.5), Vec2::new(-600.0, 0.0));
+        let (hits, raider) = shoot_at(
+            at,
+            rotation,
+            Vec2::new(60.0, -4.5),
+            Vec2::new(-600.0, 0.0),
+            PI,
+        );
         assert_eq!(hits.len(), 1, "{hits:?}");
         let hit = hits[0];
         assert_eq!((hit.ship, hit.part, hit.damage), (raider, 1, 4.0));
@@ -776,14 +790,26 @@ mod tests {
         assert!(close(hit.point, at + hit.local.rotate(rotation)));
         // The upper wing's tip, from ahead: its edge from (14, -9) to
         // (10, -12).
-        let (hits, _) = shoot_at(at, rotation, Vec2::new(60.0, -11.0), Vec2::new(-600.0, 0.0));
+        let (hits, _) = shoot_at(
+            at,
+            rotation,
+            Vec2::new(60.0, -11.0),
+            Vec2::new(-600.0, 0.0),
+            PI,
+        );
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert_eq!(hits[0].part, 2);
         let tip = Vec2::new(14.0 - 4.0 * 2.0 / 3.0, -11.0);
         assert!(close(hits[0].local, tip), "{:?}", hits[0].local);
         // From above, past the body's nose: the upper wing, its edge from
         // (14, -9) to (10, -12), and not the lower one behind it.
-        let (hits, _) = shoot_at(at, rotation, Vec2::new(12.0, -40.0), Vec2::new(0.0, 600.0));
+        let (hits, _) = shoot_at(
+            at,
+            rotation,
+            Vec2::new(12.0, -40.0),
+            Vec2::new(0.0, 600.0),
+            PI / 2.0,
+        );
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert_eq!(hits[0].part, 2);
         assert!(
@@ -798,7 +824,7 @@ mod tests {
         // A row below the lower wing's tip at y = 12, inside a circle of
         // 16.7 round the raider's middle, which would have met it.
         let at = Vec2::new(-300.0, 100.0);
-        let (hits, _) = shoot_at(at, -2.0, Vec2::new(60.0, 13.0), Vec2::new(-600.0, 0.0));
+        let (hits, _) = shoot_at(at, -2.0, Vec2::new(60.0, 13.0), Vec2::new(-600.0, 0.0), PI);
         assert_eq!(hits, []);
 
         let mut app = empty_sky();
@@ -816,6 +842,7 @@ mod tests {
                 &mut app,
                 at + Vec2::new(40.0 + 10.0 * k as f32, 0.0),
                 Vec2::new(-600.0, 0.0),
+                PI,
             );
         }
         run(&mut app, 12, &[]);
@@ -826,7 +853,12 @@ mod tests {
         assert_eq!(app.world().resource::<Particles>().alive(), 0);
         // The sixth breaks it up, with its turret and its flame, in its
         // spark and an explosion of fire and embers: 10, 40 and 12.
-        fire(&mut app, at + Vec2::new(40.0, 0.0), Vec2::new(-600.0, 0.0));
+        fire(
+            &mut app,
+            at + Vec2::new(40.0, 0.0),
+            Vec2::new(-600.0, 0.0),
+            PI,
+        );
         let mut broke = None;
         for tick in 1..=6 {
             app.update(TICK, &[]);
@@ -845,7 +877,7 @@ mod tests {
     #[test]
     fn a_shot_that_meets_nothing_fades_after_its_ticks() {
         let mut app = empty_sky();
-        fire(&mut app, Vec2::ZERO, Vec2::new(60.0, 0.0));
+        fire(&mut app, Vec2::ZERO, Vec2::new(60.0, 0.0), 0.0);
         run(&mut app, 49, &[]);
         let shots = app.world().read::<Shot>();
         assert_eq!(shots.len(), 1);
@@ -871,7 +903,12 @@ mod tests {
         let at = Vec2::new(100.0, 0.0);
         let raider = raider_at(&mut app, at, 0.0);
         drop_shield(&mut app, raider);
-        fire(&mut app, at + Vec2::new(40.0, 0.0), Vec2::new(-600.0, 0.0));
+        fire(
+            &mut app,
+            at + Vec2::new(40.0, 0.0),
+            Vec2::new(-600.0, 0.0),
+            PI,
+        );
         let mut hit = None;
         for _ in 0..10 {
             app.update(TICK, &[]);
@@ -920,7 +957,12 @@ mod tests {
         let raider = raider_at(&mut app, at, 0.0);
         // From ahead, 10 pixels a tick: into the shield's circle of 20 at
         // the end of the fourth tick's flight, where its arc covers it.
-        fire(&mut app, at + Vec2::new(60.0, 0.0), Vec2::new(-600.0, 0.0));
+        fire(
+            &mut app,
+            at + Vec2::new(60.0, 0.0),
+            Vec2::new(-600.0, 0.0),
+            PI,
+        );
         run(&mut app, 3, &[]);
         assert_eq!(hits(&app), (vec![], vec![]));
         run(&mut app, 1, &[]);
@@ -949,7 +991,12 @@ mod tests {
         drop(out);
         // From the side, 90° off its nose, outside its arc of 120°: on to
         // the hull, and the shield keeps what it had.
-        fire(&mut app, at + Vec2::new(0.0, 60.0), Vec2::new(0.0, -600.0));
+        fire(
+            &mut app,
+            at + Vec2::new(0.0, 60.0),
+            Vec2::new(0.0, -600.0),
+            -PI / 2.0,
+        );
         let mut reached = Vec::new();
         for _ in 0..8 {
             app.update(TICK, &[]);
@@ -983,7 +1030,12 @@ mod tests {
         let full = Color::rgba(255, 90, 140, 200);
         assert_eq!(arcs(&app), (vec![SpriteBlend::Additive], vec![full]));
         // A shot from ahead meets the shield on its second tick.
-        fire(&mut app, at + Vec2::new(40.0, 0.0), Vec2::new(-600.0, 0.0));
+        fire(
+            &mut app,
+            at + Vec2::new(40.0, 0.0),
+            Vec2::new(-600.0, 0.0),
+            PI,
+        );
         run(&mut app, 2, &[]);
         assert_eq!(shield(&app, raider).flash, FLASH_TICKS);
         let white = Color::rgb(235, 248, 255);
@@ -1008,6 +1060,7 @@ mod tests {
                 &mut app,
                 at + Vec2::new(30.0 + 10.0 * k as f32, 0.0),
                 Vec2::new(-600.0, 0.0),
+                PI,
             );
         }
         let mut last = 0;
@@ -1025,7 +1078,12 @@ mod tests {
             "a shield that is down is not drawn"
         );
         // The fourth flies on to the hull.
-        fire(&mut app, at + Vec2::new(40.0, 0.0), Vec2::new(-600.0, 0.0));
+        fire(
+            &mut app,
+            at + Vec2::new(40.0, 0.0),
+            Vec2::new(-600.0, 0.0),
+            PI,
+        );
         run(&mut app, 3, &[]);
         let integrity = app
             .world()
@@ -1262,7 +1320,12 @@ mod tests {
         // A shot at the last of the V, from its side.
         let side = transform(&app, raiders[2]);
         let across = heading(side.rotation + PI / 2.0);
-        fire(&mut app, side.position + across * 40.0, across * -600.0);
+        fire(
+            &mut app,
+            side.position + across * 40.0,
+            across * -600.0,
+            side.rotation - PI / 2.0,
+        );
         let mut hit = None;
         for tick in 1..=10 {
             assert_eq!(formed(&app, &raiders), [true; 3], "before tick {tick}");
