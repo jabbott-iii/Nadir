@@ -28,7 +28,7 @@ so they can fill them in. Until **Git access** is filled in, treat it as "read-o
   which `make release` makes, starts the release workflow (`release.yml`), which publishes the
   release files and the crates.
 - **Scopes:** the crates by their folder names: `core`, `sys`, `platform`, `gfx`, `codec`, `ecs`,
-  `input`, `render`, `audio`, `assets`, `collision`, `scene`, and `debug`; `facade` for
+  `input`, `render`, `audio`, `assets`, `collision`, `scene`, `debug`, and `ui`; `facade` for
   `crates/engine` (`nadir_engine`); `cook`, `xtask`, `sandbox`, `fleet`, `bench`, `site`, and
   `docs`; `ci` for `.github/`; and `claude` for `.claude/`. Leave the scope out when a change
   spans several, as most roadmap tasks do.
@@ -38,7 +38,7 @@ so they can fill them in. Until **Git access** is filled in, treat it as "read-o
   document that states it; and a manifest with `Cargo.lock`.
 - **Task IDs:** end the summary with the roadmap task's ID in parentheses:
   `feat(scene): restore a save over its level (M9.8)`.
-- **Breaking changes:** a break in the public API of a crate published to crates.io (the 15 that
+- **Breaking changes:** a break in the public API of a crate published to crates.io (the 16 that
   `cargo xtask crates` lists), or in an on-disk format (`.klvl`, `.ksav`, `.kpak`, KBJ, KLZ, the
   settings file, the cook's cache), whose version it bumps. Name the decision record in
   `docs/decisions.md` that records it (`AGENTS.md`, rule 6). Before 1.0 (the workspace is at

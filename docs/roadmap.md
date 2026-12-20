@@ -9214,9 +9214,42 @@ saved timers.
 widgets, scrolling, tooltips, modal windows, drag and drop, styles, and
 views of the world inside a panel.
 
-- [ ] **M16.1 — facade: the UI toolkit's layout and containers**
+- [x] **M16.1 — facade: the UI toolkit's layout and containers**
   - Note (2026-12-11): the study's G16, first part (ADR-0104). It grows
     the menu kit's immediate-mode model (ADR-0076).
+  - Note (2026-12-19): the user's choices, asked on that date: the
+    toolkit is a crate of its own, `nadir-ui`, at layer 4 over
+    nadir-render (not layer 3, which a crate over nadir-render cannot
+    be), and nadir-debug's UI keeps its own code (ADR-0127, whose other
+    part, M16.1's own design, is proposed until the user accepts it).
+  - Note (2026-12-19): the user accepted the rest of ADR-0127, M16.1's
+    own design, later that day.
+  - Note (2026-12-19): built in `crates/ui/` (new: `id.rs`, `layout.rs`,
+    `anchor.rs` and `focus.rs`, their tests, `tests/allocations.rs`, a
+    README, and copies of `LICENSE` and `NOTICE`), re-exported as
+    `nadir::ui`; the menu kit in `crates/engine/src/menu.rs` on its
+    `Layout`, its API unchanged; `docs/subsystems/ui.md`. nadir-ui is in
+    the dependency matrix (`docs/01-architecture.md`,
+    `xtask/src/layers.rs`) and is the 16th crate for crates.io
+    (`xtask/src/crates.rs`): the release after 0.5.0 publishes it first,
+    with a token that may make new crates (`docs/05-release.md`).
+  - Note (2026-12-19): no golden scene drew the sandbox's menus, so
+    four were added (`games/sandbox/src/golden.rs`: `menu_main`,
+    `menu_display`, `menu_audio`, `menu_controls`, at 480×270 in the
+    cooked font) and blessed from the menu kit before it moved; after,
+    each matched with 0 pixels differing.
+  - Note (2026-12-19): review found that a fill along the flow of a row
+    or a column that fits its children grew each pass by the room of
+    the children after it, as it took the rest of the size from the
+    pass before. It now fits there, with a regression test that failed
+    before the fix.
+  - Note (2026-12-19): 24 bugs planted by hand (19 in nadir-ui, 5 in the
+    menu kit's move), each checked to apply once and compile. The tests
+    caught 21; two tests were then added (a hundred widgets of one id,
+    whose first a sort that drops their order loses, and the weight of
+    a gap across against one along), and they caught 23. The 24th,
+    `space` moving a grid's cursor, changes nothing, as a grid never
+    reads its cursor.
   - Depends: M9.2, M7.8
   - Decide first: whether the toolkit stays in the facade's `menu`
     module or becomes a crate of its own, `nadir-ui` at layer 3 over
@@ -9242,6 +9275,11 @@ views of the world inside a panel.
 
 - [ ] **M16.2 — facade: the UI toolkit's widgets**
   - Note (2026-12-11): the study's G16, second part (ADR-0104).
+  - Note (from M16.1, 2026-12-19): the toolkit is the crate nadir-ui
+    (ADR-0127): build the widgets there, each measuring itself and
+    placed by `Layout::widget` or `Layout::focusable`, and the facade's
+    glue in the facade. nadir-ui gets nadir-input as a dependency when a
+    widget reads input; the matrix allows it already.
   - Depends: M16.1, M7.9
   - Do: panels framed by nine-slice sprites (corners kept, edges and
     middle stretched), labels that wrap, rich text
@@ -9310,6 +9348,168 @@ views of the world inside a panel.
 
 **Exit criteria (M16):** the fleet game's refit, cargo and map screens
 work with a mouse and with a pad, styled from cooked data.
+
+---
+
+## M22 — Threads: a job pool, background jobs and a parallel schedule
+
+**Goal:** heavy loops split across worker threads, slow work that runs
+in the background and lands on a fixed tick, and a schedule that runs
+systems at the same time when their data doesn't overlap. A game
+chooses the single-threaded schedule, the default, or the parallel
+one, and both give the same world hash (ADR-0128).
+
+- [ ] **M22.1 — core: the job pool**
+  - Note (2026-12-19): the user's request: a job pool and background
+    jobs for the single-threaded schedule, and a parallel schedule a
+    game may choose; `unsafe` only if absolutely necessary (ADR-0128).
+  - Note (2026-12-19): the milestone is listed after M16, the user's
+    choice, so that the bounds M22.4 adds to `Component` come before
+    scripting (M13) and mods (M20) freeze the API.
+  - Depends: —
+  - Decide first: where the pool lives: `nadir_core::jobs`, which every
+    crate can reach (recommended), or a crate of its own; and accept
+    ADR-0128's pool design, in which a chunk's data is copied into
+    buffers the workers own, so that no `unsafe` lends them the
+    caller's slices.
+  - Do: `JobPool`, its number of workers fixed when it starts (0 for
+    none), the calling thread working too; `map_chunks` splits a slice
+    into chunks whose size depends on its length alone, never on the
+    number of workers, and writes the results in chunk order; a job's
+    panic reaches the caller with the job's name; dropping the pool
+    joins its workers; a benchmark `jobs_map_5k` (`core.md`, "Jobs").
+  - Accept: results equal, bit for bit, with 0, 1, 2 and 7 workers; a
+    warm `map_chunks` allocates nothing (a test with the `dev`
+    allocation counter in the facade's tests, as nadir-core may not
+    depend on nadir-platform); no new `unsafe`; `jobs_map_5k` measured
+    with 0 workers and with all of them, the numbers in a note.
+  - Verify: `cargo test -p nadir-core`; `cargo test -p nadir_engine
+    --features dev`; `cargo xtask bench jobs`; `cargo xtask ci`
+
+- [ ] **M22.2 — facade and collision: the engine's heavy loops on the pool**
+  - Note (2026-12-19): the user's request (ADR-0128).
+  - Depends: M22.1
+  - Do: `Config::threads` sets the workers (`Workers::Auto`, one fewer
+    than the cores, or `Workers::Count(n)`) and puts the `JobPool` in
+    the world as a resource; the loops of `nadir::movement`,
+    `nadir::triggers` and `nadir::steering` whose entities don't read
+    each other's results that tick split their entities across it, and
+    a loop that does stays on one thread (`ecs.md`, "The pool in the
+    facade").
+  - Accept: the world hash after 600 ticks of 5,000 steering entities
+    matches with 0, 1 and 4 workers; a warm tick with workers allocates
+    nothing; `facade_tick_5k` measured with 0 workers and with all,
+    the numbers in a note.
+  - Verify: `cargo test -p nadir-collision`; `cargo test -p nadir_engine
+    --all-features`; `cargo xtask bench facade`; `cargo xtask ci`
+
+- [ ] **M22.3 — facade: background jobs that land on a fixed tick**
+  - Note (2026-12-19): the user's request (ADR-0128).
+  - Depends: M22.2
+  - Decide first: whether frame systems may also take a result as soon
+    as it is ready, which no replay can repeat (recommended: not until
+    a game asks).
+  - Do: a `Jobs` resource whose `spawn` takes a name, an owned input, a
+    function and a number of ticks, and returns a `JobId`; the result
+    comes back at the start of the tick that many ticks later, and that
+    tick waits for it if no worker has finished it, so a slow machine
+    gives the same world as a fast one; with no workers the job runs on
+    the main thread when its tick comes; `Navigation` may search its
+    paths as a background job (`ecs.md`, "Background jobs").
+  - Accept: a replay with background jobs gives the same hashes with 0
+    and 4 workers, and with a job slowed past its tick on purpose; a
+    256 × 256 A* search in the background, the tick's time measured
+    with and without it, the numbers in a note; a tick that spawns no
+    job allocates nothing, and the allocations of one that does are
+    counted in a note.
+  - Verify: `cargo test -p nadir_engine --all-features`; `cargo xtask ci`
+
+- [ ] **M22.4 — ecs: a world that threads can share**
+  - Note (2026-12-19): the user's request (ADR-0128).
+  - Depends: —
+  - Decide first: accept ADR-0128's storage design: storages,
+    resources, the entity allocator and the command queue behind
+    `std::sync` locks in place of `RefCell`, taken without waiting, so
+    that a conflict still panics naming the system and the type;
+    `Component` and resources become `Send + Sync`, which breaks a game
+    whose component holds an `Rc` or a `Cell`; and whether a resource
+    that can't be `Send + Sync` goes in a store of the main thread's,
+    read only by systems that run there (recommended), or isn't
+    allowed.
+  - Do: the change, with no `unsafe`; the facade's components and
+    resources made `Send + Sync`; `ecs_join2_5k`, `ecs_join3_5k`,
+    `ecs_spawn_despawn` and `facade_tick_5k` measured before and after
+    (`ecs.md`, "A world threads can share"). If more than three crates
+    need changes, split the task.
+  - Accept: every test passes as it is; the borrow-conflict test panics
+    with the same message; `World` is `Send + Sync`, checked when the
+    tests compile; the benchmarks within the 10% that `cargo xtask
+    bench` flags, or the cost recorded in ADR-0128 for the user.
+  - Verify: `cargo test -p nadir-ecs`; `cargo test -p nadir_engine
+    --all-features`; `cargo xtask bench ecs`; `cargo xtask bench
+    facade`; `cargo xtask ci`
+
+- [ ] **M22.5 — ecs: declared access and the parallel schedule**
+  - Note (2026-12-19): the user's request (ADR-0128).
+  - Depends: M22.1, M22.4
+  - Decide first: how the world reaches the workers with no `unsafe`
+    and no allocation a tick: kept in an `Arc` the schedule lends the
+    workers for a stage and takes back after (recommended to try
+    first); `std::thread::scope` spawns threads and allocates on every
+    call, so it misses the budget. If no safe way meets it, stop and
+    ask before writing any `unsafe`.
+  - Do: `Access` lists the component, resource and event types a
+    system reads and writes, and whether it spawns; `add_fixed_with`
+    and `add_frame_with` add a system with its access; in parallel
+    mode a stage runs the systems whose accesses don't conflict at
+    once, on the workers, keeps insertion order between those that do,
+    and runs a system with no declared access alone; each system's
+    commands go in a buffer of its own, applied in insertion order; a
+    borrow outside a system's access panics, naming the system and the
+    type; `describe()` shows each system's access (`ecs.md`, "The
+    parallel schedule").
+  - Accept: a seeded property test over random systems, accesses and
+    worlds: the parallel run's world equals the serial run's, with 1, 2
+    and 4 workers; an undeclared borrow panics with both names; the
+    serial schedule runs as before.
+  - Verify: `cargo test -p nadir-ecs`; `cargo xtask ci`
+
+- [ ] **M22.6 — facade, core and debug: choosing the parallel schedule**
+  - Note (2026-12-19): the user's request (ADR-0128).
+  - Depends: M22.2, M22.5
+  - Do: `Config::threads` chooses `ScheduleMode::Serial` (the default)
+    or `ScheduleMode::Parallel`; the engine's `nadir::*` systems declare
+    their access; `add_fixed_system_with` and `add_frame_system_with`
+    add a game's with theirs, and `add_fixed_system` keeps adding one
+    that runs alone; `profile::take_frame` gathers the workers' records
+    too, and the trace export shows a track per thread (`ecs.md`, "The
+    parallel schedule").
+  - Accept: the facade's determinism test (ADR-0025) gives the same
+    hashes under both schedules, with 1 and 4 workers; a warm parallel
+    tick allocates nothing; `facade_tick_5k` measured under both, the
+    numbers in a note; the profiler shows the workers' scopes.
+  - Verify: `cargo test -p nadir-core --features profile`;
+    `cargo test -p nadir_engine --all-features`; `cargo test -p
+    nadir-debug`; `cargo xtask bench facade`; `cargo xtask ci`
+
+- [ ] **M22.7 — sandbox and fleet: both schedules, the same replays**
+  - Note (2026-12-19): the user's request (ADR-0128).
+  - Depends: M22.3, M22.6
+  - Do: the sandbox's and the fleet's systems declare their access;
+    both games take `--schedule serial|parallel`; their replay tests
+    run under both.
+  - Accept: each game's recorded replays give the same hashes under
+    both schedules, in CI on Linux, Windows and macOS; a fleet battle's
+    tick measured under both, the numbers in a note; the fleet played
+    under the parallel schedule looks and plays the same.
+  - Verify: `cargo test -p sandbox`; `cargo test -p fleet`;
+    `cargo run -p fleet -- --schedule parallel`, played (manual);
+    `cargo xtask ci`
+
+**Exit criteria (M22):** the fleet game's battle runs under the
+parallel schedule, its systems spread over the workers, and its replays
+give the single-threaded run's hashes on every OS; a game that changes
+nothing runs as before.
 
 ---
 

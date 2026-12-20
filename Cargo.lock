@@ -146,6 +146,15 @@ name = "nadir-sys"
 version = "0.5.0"
 
 [[package]]
+name = "nadir-ui"
+version = "0.5.0"
+dependencies = [
+ "nadir-core",
+ "nadir-platform",
+ "nadir-render",
+]
+
+[[package]]
 name = "nadir_engine"
 version = "0.5.0"
 dependencies = [
@@ -161,6 +170,7 @@ dependencies = [
  "nadir-platform",
  "nadir-render",
  "nadir-scene",
+ "nadir-ui",
 ]
 
 [[package]]

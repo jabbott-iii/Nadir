@@ -131,6 +131,8 @@
 mod capture;
 mod controls;
 mod enemies;
+#[cfg(test)]
+mod golden;
 mod level;
 mod map;
 mod menus;

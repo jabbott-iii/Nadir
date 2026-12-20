@@ -61,7 +61,8 @@ These facts hold at `e743602`, and stay true unless a decision record changes th
   drone, fighter, missile, and projectile on screen counts.
 - **One simulation thread.** ADR-0006 (Nadir's own entity component system, or ECS, run on one
   thread in a fixed order) rules out a thread per galaxy or per map. Anything the player isn't
-  looking at must cost little.
+  looking at must cost little. ADR-0128 plans a job pool, background jobs and a parallel schedule
+  a game may choose (M22), which spread one tick's work over the cores, still in one world.
 - **A fixed 60 Hz tick and determinism.** The clock never reads the time, and `Pcg32` random
   number streams come from one world seed and match on every OS. Replays play recorded input
   and check a hash of the world (ADR-0025). Any input from the real clock, such as the hours

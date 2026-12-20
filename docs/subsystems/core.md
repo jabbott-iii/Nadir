@@ -20,6 +20,49 @@ OS calls, no dependencies.
 | `cli` | Minimal argument parser for `xtask`, `cook` and the game binary (`--flag`, `--key value`, positional) |
 | `civil` | UTC date/time from `SystemTime` (days-to-civil conversion) for log lines and crash-file names |
 | `error` | `CoreError` and the `ErrorContext` helper for adding "while doing X" context to errors (`ErrorContext` is not built yet) |
+| `jobs` | Not built yet: `JobPool`, worker threads that a system splits a heavy loop across (M22.1, ADR-0128); see "Jobs" |
+
+## Jobs (planned, M22.1)
+
+Not built yet. M22.1 adds `jobs`, a pool of worker threads that a system
+splits a heavy loop across, for both of the schedules a game may choose
+(ADR-0128: a job pool, background jobs and a parallel schedule, with the
+single-threaded schedule kept). It lives here because nadir-ecs and
+nadir-collision may depend on nadir-core alone, and because it needs no
+OS call of its own: `std::thread` starts its workers.
+
+A sketch, whose names and bounds M22.1 settles:
+
+```rust
+pub struct JobPool { /* its workers, each with buffers of its own */ }
+
+impl JobPool {
+    pub fn new(workers: usize) -> Self;   // 0: every chunk runs on the caller's thread
+    pub fn workers(&self) -> usize;
+    /// Runs `f` over `input` in chunks, writing `output` in chunk order.
+    pub fn map_chunks<T, U>(&self, name: &'static str, input: &[T], output: &mut [U], f: fn(&T) -> U);
+}
+```
+
+- **The same bits with any number of workers.** A chunk's size depends
+  on the input's length alone, never on the number of workers, and the
+  results land in chunk order. So 0 workers or 16 give the same output,
+  floating-point results included, and a replay matches on every
+  machine.
+- **No `unsafe`.** A chunk's input is copied into a buffer its worker
+  owns, and its output is copied back, through bounded channels
+  (`std::sync::mpsc::sync_channel`), which M22.1 checks allocate nothing
+  once warm. Lending the caller's slices to threads that outlive the call
+  would need `unsafe` (ADR-0128).
+- **The caller works too.** The calling thread runs chunks while it
+  waits, so a pool of 0 workers runs every chunk there and starts no
+  thread: the single-threaded case.
+- **Panics and shutdown.** A job's panic is caught on its worker and
+  raised again on the caller, naming the job. Dropping the pool joins its
+  workers.
+- **Profiling.** `profile_scope!` on a worker records into that thread's
+  buffer; M22.6 makes `profile::take_frame` gather the workers' records
+  too.
 
 ## Invariants
 

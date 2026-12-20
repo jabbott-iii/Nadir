@@ -86,6 +86,18 @@ const MATRIX: &[(&str, Allowed)] = &[
             "nadir-input",
         ]),
     ),
+    // The game UI toolkit, beside nadir-debug at layer 4 (ADR-0127);
+    // nadir-platform for its tests' allocation counter, as a
+    // dev-dependency only.
+    (
+        "nadir-ui",
+        Allowed::Only(&[
+            "nadir-core",
+            "nadir-platform",
+            "nadir-input",
+            "nadir-render",
+        ]),
+    ),
     // The facade: every crate above it. Code calls it `nadir`; its package
     // is nadir_engine, as crates.io has another `nadir` (ADR-0036,
     // ADR-0039).
@@ -105,6 +117,7 @@ const MATRIX: &[(&str, Allowed)] = &[
             "nadir-collision",
             "nadir-scene",
             "nadir-debug",
+            "nadir-ui",
         ]),
     ),
     (
@@ -426,7 +439,7 @@ mod tests {
             })
             .collect();
         let documented = documented_matrix();
-        assert_eq!(documented.len(), 20, "{documented:?}");
+        assert_eq!(documented.len(), 21, "{documented:?}");
         assert_eq!(in_code, documented);
     }
 

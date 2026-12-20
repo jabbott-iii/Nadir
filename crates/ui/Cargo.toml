@@ -1,0 +1,26 @@
+[package]
+name = "nadir-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The game UI toolkit of the Nadir engine: ids, rows, columns, grids and overlays laid out in one pass, anchors, and focus by direction."
+authors.workspace = true
+readme = "README.md"
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+nadir-core.workspace = true
+# `Anchor::world`: a world position on the UI, through `WorldToScreen` and
+# `UiSpace`.
+nadir-render.workspace = true
+
+[dev-dependencies]
+# The allocation counter, for the test that a warm pass allocates nothing,
+# as nadir-audio's tests use it (ADR-0127).
+nadir-platform = { workspace = true, features = ["dev"] }
+
+[lints]
+workspace = true

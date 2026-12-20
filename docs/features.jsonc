@@ -369,8 +369,9 @@
     {
       "name": "Game UI toolkit and world views",
       "area": "Graphics",
-      "summary": "The menu kit will grow into a toolkit for game screens: rows, columns, grids, and anchors; panels, rich text, lists, scroll areas, tabs, text fields, tooltips, modal dialogs, and context menus; drag and drop by mouse and by gamepad; and styles from cooked data that reload while the game runs. Panels will be able to show a live view of the world, such as a minimap.",
-      "tasks": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5"]
+      "summary": "The menus are laid out by the start of a toolkit for game screens: rows, columns, grids, and overlays placed in one pass, held to the screen's edges or to a point in the world, with a focus that the keys or a gamepad move to the nearest widget in the pressed direction, each window keeping its own. It will grow panels, rich text, lists, scroll areas, tabs, text fields, tooltips, modal dialogs, and context menus; drag and drop by mouse and by gamepad; and styles from cooked data that reload while the game runs. Panels will be able to show a live view of the world, such as a minimap.",
+      "tasks": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5"],
+      "ticked": ["M16.1"]
     },
     {
       "name": "Data tables and authored shapes",
@@ -401,6 +402,12 @@
       "area": "Content",
       "summary": "A save will load after the game removes a kind of component, keeping its data aside or dropping it as the game chooses, instead of failing. Entities will carry custom data by key for state a game, its scripts, or its mods add.",
       "tasks": ["M19.5"]
+    },
+    {
+      "name": "Threads",
+      "area": "Simulation",
+      "summary": "Games will be able to use more than one CPU core. A system will split a heavy loop across a pool of worker threads, and start slow work, such as a long path search, whose result lands on a fixed later tick. A game will choose between the single-threaded schedule, the default, and a parallel one that runs systems at the same time when the data they declare doesn't overlap. Both will give the same world, so replays match on any machine.",
+      "tasks": ["M22.1", "M22.2", "M22.3", "M22.4", "M22.5", "M22.6", "M22.7"]
     },
     {
       "name": "A space fleet game",

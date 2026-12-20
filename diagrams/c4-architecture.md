@@ -187,6 +187,7 @@ flowchart TB
     end
     subgraph L4["Layer 4: tooling inside the engine"]
         n_debug["nadir-debug<br/>the debug UI: windows, widgets, capture, places; the stats overlay, the profiler and its trace, the inspector, the console"]
+        n_ui["nadir-ui<br/>the game UI toolkit: ids, rows, columns, grids and overlays laid out in one pass, anchors, focus by direction"]
     end
     subgraph L3["Layer 3: composed subsystems"]
         n_render["nadir-render<br/>sprite batching, y-sort, tilemap chunks, camera, bitmap text, the UI pass, particle pools, texture, atlas and font assets"]
@@ -220,6 +221,7 @@ flowchart TB
     n_engine --> n_platform
     n_engine --> n_render
     n_engine --> n_scene
+    n_engine --> n_ui
     n_render --> n_assets
     n_render --> n_codec
     n_render --> n_core
@@ -250,20 +252,24 @@ flowchart TB
     n_debug --> n_ecs
     n_debug --> n_render
     n_debug --> n_scene
+    n_ui --> n_core
+    n_ui --> n_render
 
     classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
     classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
     classDef planned fill:#ffffff,stroke:#888888,stroke-dasharray: 5 5,color:#555555
     class n_sandbox container
-    class n_engine,n_render,n_scene,n_audio,n_gfx,n_ecs,n_assets,n_input,n_collision,n_platform,n_codec,n_core,n_sys,n_debug component
+    class n_engine,n_render,n_scene,n_audio,n_gfx,n_ecs,n_assets,n_input,n_collision,n_platform,n_codec,n_core,n_sys,n_debug,n_ui component
 ```
 
 - The game reaches the subsystems through the facade, which re-exports
-  assets, audio, collision, ecs, input, render and scene as modules of
+  assets, audio, collision, ecs, input, render, scene and ui as modules of
   `nadir`.
 - `nadir_engine`'s tests use `nadir-codec` too, as a dev-dependency, and
-  `nadir-audio`'s tests use `nadir-platform`'s allocation counter the
-  same way; the diagram leaves dev-dependencies out.
+  `nadir-audio`'s and `nadir-ui`'s tests use `nadir-platform`'s
+  allocation counter the same way; the diagram leaves dev-dependencies
+  out. The matrix allows nadir-ui nadir-input too, which it does not use
+  yet (ADR-0127), so that edge is not drawn.
 - Features along these edges: the sandbox's `dev` turns on `nadir/dev`,
   which turns on `nadir-platform/dev` (the allocation counter),
   `nadir-core/profile` (the profiler's scopes), and the facade's two
@@ -381,7 +387,8 @@ that no other crate allows it.
 | `nadir-scene` | `crates/scene` | 3, composed subsystems | deny | assets, codec, core, ecs |
 | `nadir-audio` | `crates/audio` | 3, composed subsystems | deny | assets, codec, core |
 | `nadir-debug` | `crates/debug` | 4, tooling inside the engine | deny | codec, core, ecs, render, scene (the debug UI, M7.2, shown in the game by M7.10; the stats overlay and the profiler, M7.3, whose trace codec's JSON writes, ADR-0059; the inspector, M7.4, which reads the world through ecs and edits it through scene's reflection; the console, M7.5) |
-| `nadir_engine` (`nadir` in code) | `crates/engine` | 5, facade | deny | assets, audio, collision, core, ecs, gfx, input, platform, render, scene; with `dev`, codec and debug (ADR-0058) |
+| `nadir-ui` | `crates/ui` | 4, tooling inside the engine | deny | core, render (the game UI toolkit, M16.1, ADR-0127: its layout, anchors and focus, which the facade's menu kit uses) |
+| `nadir_engine` (`nadir` in code) | `crates/engine` | 5, facade | deny | assets, audio, collision, core, ecs, gfx, input, platform, render, scene, ui; with `dev`, codec and debug (ADR-0058) |
 | `nadir-cook` | `tools/cook` | 6, applications | deny | assets, codec with `png`, core |
 | `xtask` | `xtask` | 6, applications | deny | codec with `png`, core |
 | `sandbox` | `games/sandbox` | 6, applications | deny | `nadir_engine` |

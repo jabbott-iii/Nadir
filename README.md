@@ -52,6 +52,11 @@ game: a ship flown by hand against waves of raiders (`cargo run -p fleet`).
   - game states: a loading screen while a level loads, a main menu, play,
     and a pause, with menus that work with keys, a mouse, or a gamepad,
     and settings for the display, the volumes, and the controls;
+  - the start of a toolkit for game screens (`nadir::ui`), which lays the
+    menus out: rows, columns, grids and overlays placed in one pass, held
+    to the screen's edges or to a point in the world, and a focus that
+    the keys or a pad move to the nearest widget that way; its widgets,
+    windows and styles are still to come (roadmap M16.2 to M16.4);
   - saves: slots in the game's data folder, which the engine writes
     between ticks, atomically with a backup, and reads back strictly,
     through the save's level, finding the level's entities again by the

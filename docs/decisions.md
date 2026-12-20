@@ -148,7 +148,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0006 — Own sparse-set ECS with a single-threaded, explicitly ordered schedule
 
-- **Status:** Accepted
+- **Status:** Accepted; its "no parallel systems" is replaced by
+  ADR-0128, in which the user chose on 2026-12-19 a parallel schedule a
+  game may choose beside the single-threaded one (M22)
 - **Date:** 2026-10-12
 - **Context:**
   - Rust ownership punishes object graphs.
@@ -13065,3 +13067,277 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** a game's agents need to slow or wait for each other;
   a crowd of a game jams or overlaps where agents should flow; or a game
   needs steering in prefabs or saves.
+
+## ADR-0127 — The game UI toolkit is a crate of its own, `nadir-ui`, at layer 4 over nadir-render; nadir-debug's UI keeps its own code; layout is one pass over the sizes of the pass before; focus moves to the nearest widget in the pressed direction
+
+- **Status:** Accepted: the user chose on 2026-12-19 that the toolkit is a
+  crate of its own, `nadir-ui`, and that nadir-debug's UI keeps its own
+  code, and accepted the rest, M16.1's own design, which the decision
+  lists as proposed, later that day.
+- **Date:** 2026-12-19
+- **Context:**
+  - M16.1 starts G16 of the space fleet study, the game UI toolkit
+    (`docs/space-fleet-games.md`; ADR-0104, the space fleet milestones):
+    rows, columns, grids and overlays, ids from a hash of the label path,
+    focus that moves to the nearest widget in the pressed direction, and
+    the menu kit's screens on the new layout. Its "Decide first" asked
+    whether the toolkit stays in the facade's `menu` module or becomes a
+    crate, `nadir-ui`, at layer 3 over nadir-render and nadir-input, and
+    whether the debug UI shares its code.
+  - The menu kit (M9.2, ADR-0076: immediate mode, read from the game's
+    actions in ticks) is 878 lines in `crates/engine/src/menu.rs`. Only
+    `MenuInput::read` needs the ECS. The facade is the largest crate, at
+    about 38,500 lines, and the study sizes the toolkit L.
+  - nadir-debug's UI, about 12,500 lines, runs each frame on the live
+    pointer and is not replayed; the studio draws it in its release
+    builds (ADR-0108). The facade depends on nadir-debug, behind `dev`, so
+    nadir-debug can use nothing of the facade's.
+  - A crate depends only on crates in lower layers
+    (`docs/01-architecture.md`, "Layers"), and nadir-render is at layer 3,
+    so a crate over nadir-render cannot be at layer 3 itself.
+  - No golden scene drew the sandbox's menus, which M16.1's acceptance
+    names.
+  - The user was asked on 2026-12-19, with each option's cost: a crate,
+    with a README, copies of `LICENSE` and `NOTICE`, a row in the
+    dependency matrix and the diagrams, or the facade, which grows and
+    which nadir-debug could never share; and nadir-debug kept apart, or
+    sharing ids and layout at the cost of reworking it and the studio
+    within M16.1.
+- **Decision** (the user chose the first two on 2026-12-19):
+  - **A crate of its own, `nadir-ui`,** published to crates.io with the
+    others, which makes 16, and re-exported by the facade as `nadir::ui`.
+    Its row in the dependency matrix allows nadir-core, nadir-input and
+    nadir-render, and nadir-platform for its tests' allocation counter,
+    as a dev-dependency only, as nadir-audio's tests use it. It sits at
+    layer 4, beside nadir-debug, not at layer 3 as the question said,
+    because it depends on nadir-render. In M16.1 it uses nadir-core and
+    nadir-render; nadir-input joins when its widgets read input (M16.2,
+    M16.3).
+  - **nadir-debug's UI keeps its own code.** nadir-debug does not depend
+    on nadir-ui, and its row in the matrix is unchanged.
+  - Proposed, M16.1's own:
+    - **Ids.** A `UiId` is a 64-bit hash, by nadir-core's `FxLikeHasher`,
+      of its parent's id and a key: a label, or an explicit key, such as
+      a list row's index or its item's id, that stays the same while the
+      text shown changes. `Layout::id` hashes a key under the innermost
+      open container.
+    - **Layout, one pass each time it runs.** `Layout::begin` takes the
+      UI's size; the code opens and closes containers, places widgets of
+      a given size in them, and `Layout::finish` ends the pass. A
+      container arranges its children in a row, a column, a grid of fixed
+      cells, or an overlay, all at its origin. It has padding on each
+      side, spacing between children, an alignment of its children across
+      (start, center, end or stretch; in a grid's cells and an overlay,
+      both ways), and a width and a height that each fit its children,
+      are fixed, or fill the space its parent offers, clamped between a
+      minimum and a maximum. With an anchor, a container leaves its
+      parent's flow and goes to a point of the UI given as a fraction of
+      its size, plus an offset, with the same fraction of the container on
+      it (the screen's edges), or to a UI point with a pivot.
+      `Anchor::world` finds that point from a world position, through
+      nadir-render's `WorldToScreen` and `UiSpace`. With nothing open, a
+      container without an anchor, or a widget, goes at the UI's top-left
+      corner.
+    - **The sizes of the pass before.** Each container and widget keeps
+      its rect by its id for the next pass. Where this pass needs a size
+      it does not know yet, it uses that one: to place a container by its
+      right, bottom or middle, to align a child in a parent that fits its
+      children, or to fill a parent that does, across its flow. Along a
+      row's or a column's flow, a fill takes the rest only of a size set
+      as the parent opened, and fits in a parent that fits, as the rest of
+      a size from the pass before would grow each pass by the children
+      after the fill. The first pass uses the
+      container's minimum size, 0 unless it sets one, and a layout whose
+      sizes change settles in the next pass. A fill whose space is not
+      known yet fits instead.
+    - **What a container fits.** Its children, from its content's origin
+      to the far edge of the farthest one: space before the first child
+      counts, and space after the last does not.
+    - **Focus.** A focusable widget belongs to the innermost open
+      container that is a focus scope (`Scope::Own`), or else to the
+      root's: a window keeps its own focus. `Layout::nearest` and
+      `Layout::move_focus` choose by the rects of the pass before: among
+      the scope's focusable widgets whose center lies past the focused
+      one's in the pressed direction, the one with the least gap along
+      the direction plus twice the gap across it; a tie goes to the one
+      whose center is nearer across, then nearer along, then listed
+      first. With nothing that way, `Wrap::Around` goes to the one, among
+      those whose center lies behind the focused one's, that lines up
+      best across and lies farthest back, and stays where nothing lies
+      behind either, such as Right in a column; `Wrap::Stop` stays.
+    - **The menu kit stays in the facade,** as `nadir::menu`, its API
+      unchanged. Each `Menu` keeps a `Layout`: its column is a container
+      anchored to the UI's top edge, at its left, middle or right
+      (`MenuStyle::align`), `MenuStyle::top` down, of a fixed width (the
+      rows' and the padding on both sides), with `MenuStyle::gap` between
+      the rows and `MenuStyle::padding` round them; its panel is that
+      container's rect; and its rows' ids are their indexes, explicit.
+      Up and down move the focus with `Layout::nearest` and
+      `Wrap::Around`. The sandbox's screens show what they showed: four
+      golden scenes of its menus (main, display, audio and controls),
+      drawn before the change, match after it.
+    - **No allocation once warm.** A pass that places what the one
+      before did allocates nothing.
+- **Consequences:**
+  - Good: the toolkit needs no ECS, builds and tests alone, and leaves
+    the facade its glue; nadir-debug or the studio could take it up later
+    without the facade.
+  - Good: one pass a tick or frame, with no tree of widgets kept: the
+    immediate mode ADR-0076 chose.
+  - Bad: a 16th published crate, with its README, license copies and
+    row in the matrix and the diagrams to keep true; the release that
+    first publishes it needs a crates.io token that may make new crates
+    (`docs/05-release.md`).
+  - Bad: two immediate-mode UIs with ids and simple layout of their own,
+    a few hundred lines that do the same work differently.
+  - Bad: a size that changes shows one pass in the old place before it
+    settles.
+  - Bad: a menu page that starts with `MenuPage::space` now has its panel
+    include that space; no page of the sandbox's does.
+  - Follow-up: M16.2 to M16.4 build their widgets, drag and drop and
+    styles in nadir-ui, with the facade's glue (their titles say
+    "facade").
+- **Alternatives considered:**
+  - The facade's `menu` module: the smallest change, but the largest
+    crate grows by the toolkit, and nadir-debug could never share it (the
+    user chose the crate).
+  - The crate at layer 3: it would depend on another crate of its own
+    layer, which the layers forbid.
+  - nadir-debug sharing ids and layout: two models (live frames for
+    developers, replayed ticks for players), and the studio's UI at risk
+    for nothing M16 needs (the user chose to keep them apart).
+  - A retained tree of widgets: ADR-0076 chose immediate mode, which
+    keeps a screen's items beside what they do.
+  - Containers given as closures, as nadir-debug's `horizontal` is: the
+    menu kit's page keeps its column open across calls, which a closure
+    cannot.
+  - A container fitting the union of its children: its rect would not
+    start where it was placed when it starts with space.
+  - Focus by order alone, as the menu kit's was: it cannot move across a
+    grid or between columns.
+- **Revisit when:** nadir-debug and nadir-ui grow the same part a second
+  time beyond ids and simple layout, such as text measurement or scroll
+  areas (M16.2); the studio needs a widget styled for players; or a
+  layout's one-pass settling shows on screen in a game.
+
+## ADR-0128 — Threads: a job pool in nadir-core, background jobs that land on a fixed tick, and a parallel schedule a game may choose; the single-threaded schedule stays; no `unsafe` unless absolutely necessary
+
+- **Status:** Accepted in part: on 2026-12-19 the user chose to add a job
+  pool and background jobs for the single-threaded schedule, and a
+  parallel schedule a game may choose instead, with `unsafe` only if
+  absolutely necessary. The rest, the design that the decision lists as
+  proposed, is proposed until M22.1, M22.4 and M22.5 ask the user to
+  accept it.
+- **Date:** 2026-12-19
+- **Context:**
+  - ADR-0006 runs the simulation on one thread: a sparse-set entity
+    component system (ECS) behind `RefCell`, systems in stage and
+    insertion order, and no parallel systems, because determinism
+    (replays and tests, ADR-0025) mattered more than parallel speed.
+  - ADR-0006's trigger to revisit, ECS overhead above 25% of a tick at
+    budget load, is not met. In `bench/baseline.json`, recorded on a
+    machine this record cannot name, a join of two or three components
+    over 5,000 entities takes 8 to 14 µs, and a facade tick of 5,000
+    entities 2.39 ms of its 4 ms budget. The heavy parts are collision
+    (1.49 ms for the spatial hash and 1.05 ms for move-and-slide, of
+    5,000 entities) and A* (5.3 ms across a 256 × 256 grid).
+  - Threads already run beside the simulation: the audio thread, the
+    asset server's workers, the `dev` watchers and the diagnostics
+    channel's input and output. Only the main thread touches the ECS and
+    the GPU (`docs/01-architecture.md`, "Threading model").
+  - On 2026-12-19 the user asked for the engine to handle more complex
+    CPU work, with a single-threaded choice kept for developers. Four
+    ways were weighed: a job pool inside a system, background jobs
+    across ticks, parallel systems and a render thread.
+  - The constraints:
+    - No third-party crates (`AGENTS.md`, rule 1), so no rayon.
+    - `unsafe` only in nadir-sys, nadir-platform and nadir-gfx (rule 3),
+      and by the user's choice not even there unless it is necessary.
+    - No heap allocation in a steady frame's ECS iteration or collision
+      (`docs/00-overview.md`).
+    - The same world hash on every OS (ADR-0025).
+    - nadir-ecs and nadir-collision may depend on nadir-core alone.
+    - The overview assumes a dual-core CPU at least.
+- **Decision** (the user chose the first three on 2026-12-19):
+  - **A job pool and background jobs, for the single-threaded
+    schedule.** A system may split a heavy loop across worker threads,
+    and start work whose result lands on a later tick.
+  - **A parallel schedule a game may choose.** Systems whose data does
+    not overlap run at the same time. A game that doesn't choose it runs
+    as before.
+  - **`unsafe` only if absolutely necessary.** A task that finds no safe
+    way stops and asks, with its measurements, and that decision gets a
+    record of its own. Rule 3 still holds.
+  - Proposed, the design:
+    - **The pool is `nadir_core::jobs::JobPool`** (M22.1), in the one
+      crate every other can reach. Its workers start once, 0 for none,
+      and the calling thread works too. `map_chunks` splits a slice into
+      chunks whose size depends on its length alone, never on the number
+      of workers, and writes the results in chunk order, so 0 workers or
+      16 give the same bits. A chunk's data is copied into buffers the
+      workers own, swapped through bounded channels, which M22.1 checks
+      allocate nothing once warm. Lending the caller's slices to threads
+      that outlive the call would need `unsafe`.
+    - **The facade's `Config::threads`** sets the workers
+      (`Workers::Auto`, one fewer than the cores, or
+      `Workers::Count(n)`), and from M22.6 the schedule:
+      `ScheduleMode::Serial`, the default, or `ScheduleMode::Parallel`.
+    - **Background jobs land on a fixed tick** (M22.3). A job's result
+      comes back the number of ticks after its start that its system
+      gave. That tick waits for it if no worker has finished it, so a
+      slow machine gives the same world as a fast one.
+    - **A world threads can share** (M22.4). Storages, resources, the
+      entity allocator and the command queue move from `RefCell` to
+      `std::sync` locks taken without waiting, so a conflicting borrow
+      still panics, naming the system and the type. `Component` and
+      resources become `Send + Sync`. One world serves both schedules.
+    - **Declared access** (M22.5). A system lists the component,
+      resource and event types it reads and writes, and whether it
+      spawns entities. In the parallel mode, a stage runs at once the
+      systems whose accesses don't conflict, keeps insertion order
+      between those that do, and runs a system with no declared access
+      alone. Each system's commands go in a buffer of its own, applied
+      in insertion order, and spawning counts as access, so entities get
+      the ids the serial schedule gives them. A borrow outside a
+      system's access panics. So the parallel schedule gives the world
+      the serial one gives.
+    - **The world reaches the workers without `unsafe`**, and without an
+      allocation a tick (M22.5). Keeping it in an `Arc` that the
+      schedule lends the workers for a stage is the first way to try.
+- **Consequences:**
+  - Good: games use more than one core for heavy loops, slow searches
+    and, once they declare their systems' access, whole systems, while a
+    replay gives the same hashes under either schedule and any number of
+    workers.
+  - Good: a game that changes nothing runs as before, on one thread.
+  - Bad: `Send + Sync` on `Component` and resources breaks a game whose
+    component or resource holds an `Rc` or a `Cell`, a break of
+    nadir-ecs's public API that is allowed before 1.0 with this record.
+    A resource that can't be thread-safe needs a store of the main
+    thread's, as M22.4 decides.
+  - Bad: every borrow of a storage takes a lock in place of a `RefCell`
+    count, under the serial schedule too; M22.4 measures it.
+  - Bad: copying chunks into the workers' buffers costs time that
+    borrowing would not; M22.1 measures it.
+  - Bad: the parallel schedule helps only a game whose systems declare
+    their access, and a dual-core machine gets one worker.
+  - Follow-up: M22.1 to M22.7 build it; M22.6 makes the profiler and the
+    trace export show the workers' scopes.
+- **Alternatives considered:**
+  - rayon: third party (`AGENTS.md`, rule 1).
+  - `std::thread::scope` for each loop or stage: safe, but it spawns
+    threads and allocates on every call, against the allocation budget.
+  - A pool that lends the caller's slices to its workers, as rayon's
+    does: it needs `unsafe`, which nadir-core may not hold, and
+    nadir-ecs and nadir-collision can reach no crate that may.
+  - A second, thread-safe world type beside the `RefCell` one: two
+    copies of the ECS to keep alike.
+  - A parallel schedule whose results depend on timing: replays and the
+    determinism test would fail.
+  - A render thread, drawing a frame behind the simulation: not asked
+    for; it breaks "only main touches the GPU" and adds a frame of lag.
+  - Staying single-threaded (ADR-0006): the user chose to add threads.
+- **Revisit when:** copying into the workers' buffers takes more than a
+  quarter of a pooled loop's time in its benchmark; the locks make a
+  serial tick more than 10% slower (M22.4); or the parallel schedule
+  gives a different world hash from the serial one on any OS.

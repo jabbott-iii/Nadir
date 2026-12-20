@@ -28,7 +28,7 @@ crates its row in the dependency matrix allows.
 | :- | :- |
 | 6 — applications | `games/sandbox`, `tools/cook`, `tools/studio`, `xtask`, `bench` |
 | 5 — facade | `nadir` (App, main loop, components, ECS glue systems) |
-| 4 — tooling inside the engine | `debug` |
+| 4 — tooling inside the engine | `debug`, `ui` (the game UI toolkit, ADR-0127) |
 | 3 — composed subsystems | `render`, `audio`, `scene` |
 | 2 — base subsystems | `gfx`, `ecs`, `assets`, `input`, `collision` |
 | 1 — OS behavior and formats | `platform`, `codec` |
@@ -63,6 +63,7 @@ approves it.
 | `nadir-collision` | `core` |
 | `nadir-scene` | `core`, `ecs`, `assets`, `codec` |
 | `nadir-debug` | `core`, `codec`, `ecs`, `scene`, `render`, `input` |
+| `nadir-ui` (ADR-0127: the game UI toolkit; platform for its tests alone) | `core`, `platform`, `input`, `render` |
 | `nadir_engine` (facade, `nadir` in code; ADR-0036, ADR-0039) | all crates above |
 | `nadir-cook` | `core`, `codec`, `assets`, `scene` |
 | `nadir-studio` (ADR-0108: it draws nadir-debug's UI without `dev`) | `nadir_engine`, `debug`, `codec`, `core` |
@@ -79,7 +80,7 @@ approves it.
 ├── rust-toolchain.toml       # pinned stable toolchain + rustfmt, clippy
 ├── clippy.toml               # allow-unwrap-in-tests = true, allow-expect-in-tests = true
 ├── .cargo/config.toml        # aliases: xtask, dev; static C runtime on Windows MSVC (ADR-0036)
-├── crates/{core,sys,platform,gfx,codec,ecs,input,render,audio,assets,collision,scene,debug,engine}/
+├── crates/{core,sys,platform,gfx,codec,ecs,input,render,audio,assets,collision,scene,debug,ui,engine}/
 ├── tools/cook/
 ├── tools/studio/             # the studio (M12), its fonts and their cooked sources
 ├── xtask/
@@ -460,11 +461,16 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
 | Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
 | Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
+| Job workers (planned: M22.1 to M22.6, ADR-0128), the facade's `JobPool`, as many as `Config::threads` sets | Chunks of a system's loop, background jobs, and, under the parallel schedule, whole systems | Bounded channels of jobs in and results out; main waits for a loop's chunks, and for a background job when its tick comes |
 
 - No thread touches the GPU except main.
 - No thread touches the ECS except main.
 - The simulation is single-threaded by design until profiling proves
   otherwise (ADR-0006).
+- M22 plans a job pool and background jobs for the single-threaded
+  schedule, and a parallel schedule a game may choose, under which the
+  workers run systems on the shared world, each within the types it
+  declares; both schedules are to give the same world hash (ADR-0128).
 
 ## Feature flags
 

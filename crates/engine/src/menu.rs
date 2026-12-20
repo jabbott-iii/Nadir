@@ -72,8 +72,14 @@
 //!
 //! The items are rows of [`MenuStyle::row`] UI units, [`MenuStyle::width`]
 //! wide, one under the next from [`MenuStyle::top`], in a column at the
-//! left, middle or right of the UI ([`MenuStyle::align`]). The menu draws
-//! over the world: a backdrop over the whole UI if its color is not clear,
+//! left, middle or right of the UI ([`MenuStyle::align`]). Each [`Menu`]
+//! lays its column out with a [`Layout`] of the game UI toolkit
+//! (ADR-0127): a column container anchored to the UI's top edge, as wide
+//! as the rows and the padding on each side, with [`MenuStyle::gap`]
+//! between its rows and [`MenuStyle::padding`] round them, each row's id
+//! its index. Up and down move the focus to the nearest focusable row that
+//! way, as the toolkit's [`Layout::nearest`] finds it, wrapping round at
+//! the ends. The menu draws over the world: a backdrop over the whole UI if its color is not clear,
 //! a panel behind the rows, each row's box (the focused one in the focus
 //! color, with a bar of the accent color at its left), and its text, in
 //! [`MenuStyle::font`]. Every box is a sprite of [`MenuStyle::white`], a
@@ -90,6 +96,7 @@ use nadir_core::{Color, Rect, Vec2};
 use nadir_ecs::World;
 use nadir_input::{ActionSet, ActionState, Input};
 use nadir_render::{Align, Font, SpriteDraw, TextDraw, Texture, UiList, UiScale, UiSpace, UiView};
+use nadir_ui::{Anchor, Container, Direction, Edge, Insets, Layout, Length, UiId, Wrap};
 
 use crate::{VirtualResolution, WindowSize};
 
@@ -399,6 +406,15 @@ const DOWN: usize = 1;
 const LEFT: usize = 2;
 const RIGHT: usize = 3;
 
+/// The column's key under the layout's root: its rows' parent.
+const COLUMN: &str = "menu";
+
+/// The id of the row at `index`, counting titles and text: explicit, so
+/// that a row keeps its id while its label or value changes.
+fn row_id(index: usize) -> UiId {
+    UiId::ROOT.with(COLUMN).with(index)
+}
+
 /// The room a slider leaves at its right for its value.
 const VALUE_WIDTH: f32 = 24.0;
 /// A slider's track's height, and the focused row's bar's width.
@@ -429,6 +445,9 @@ pub struct Menu {
     /// The UI's size, and the panel around the rows, in the last tick.
     size: Vec2,
     panel: Rect,
+    /// The rows' layout: this tick's while it lists them, and the last
+    /// tick's, which the keys move the focus by.
+    layout: Layout,
 }
 
 impl Menu {
@@ -470,25 +489,36 @@ impl Menu {
         self.text.clear();
         self.size = input.size;
         self.keys = input.keys;
-        let left = match style.align {
-            Align::Left => style.padding,
-            Align::Center => (input.size.x - style.width) * 0.5,
-            Align::Right => input.size.x - style.width - style.padding,
+        // The column: at the left edge, the middle or the right edge, its
+        // panel's top the padding above the first row.
+        let edge = match style.align {
+            Align::Left => Edge::TopLeft,
+            Align::Center => Edge::Top,
+            Align::Right => Edge::TopRight,
         };
+        let column = Container::column()
+            .anchored(Anchor::edge(
+                edge,
+                Vec2::new(0.0, style.top - style.padding),
+            ))
+            .width(Length::Fixed(style.width + 2.0 * style.padding))
+            .padding(Insets::all(style.padding))
+            .spacing(style.gap);
+        self.layout.begin(input.size);
+        self.layout.open(UiId::ROOT.with(COLUMN), column);
         MenuPage {
             menu: self,
             input: *input,
             style,
-            left,
-            top: style.top,
             fired,
             moved,
         }
     }
 
-    /// The focusable item after (`down`) or before the focused one, wrapping
-    /// around, among the items listed; from the first focusable one if none
-    /// has the focus, as it would once a tick has run.
+    /// The focusable item below (`down`) or above the focused one, wrapping
+    /// around, among the items the layout's last pass placed; from the
+    /// first focusable one if none has the focus, as it would once a tick
+    /// has run.
     fn step(&self, down: bool) -> Option<usize> {
         let focusable = |index: &usize| self.items[*index].kind.focusable();
         let count = self.items.len();
@@ -496,15 +526,11 @@ impl Menu {
             .focus
             .filter(|index| *index < count && focusable(index))
             .or_else(|| (0..count).find(focusable))?;
-        (1..=count)
-            .map(|offset| {
-                if down {
-                    (from + offset) % count
-                } else {
-                    (from + count - offset) % count
-                }
-            })
-            .find(focusable)
+        let direction = if down { Direction::Down } else { Direction::Up };
+        let to = self
+            .layout
+            .nearest(UiId::ROOT, row_id(from), direction, Wrap::Around)?;
+        (0..count).find(|&index| row_id(index) == to)
     }
 
     /// The item that has the focus: its place among the last tick's items,
@@ -669,9 +695,6 @@ pub struct MenuPage<'a> {
     menu: &'a mut Menu,
     input: MenuInput,
     style: &'a MenuStyle,
-    /// The column's left edge, and the next row's top.
-    left: f32,
-    top: f32,
     /// Whether each direction acts in this tick, repeats included.
     fired: [bool; 4],
     /// Whether the pointer moved since the last tick.
@@ -691,7 +714,7 @@ impl MenuPage<'_> {
 
     /// An empty row's height, between two groups of items.
     pub fn space(&mut self) {
-        self.top += self.style.row + self.style.gap;
+        self.menu.layout.space(self.style.row + self.style.gap);
     }
 
     /// A button, its label centered: `true` in the tick it is activated,
@@ -777,12 +800,14 @@ impl MenuPage<'_> {
 
     /// Adds an item of `kind` with `label`, in the next row: its index.
     fn push(&mut self, kind: Kind, label: &str) -> usize {
-        let style = self.style;
-        let rect = Rect::from_min_size(
-            Vec2::new(self.left, self.top),
-            Vec2::new(style.width, style.row),
-        );
-        self.top += style.row + style.gap;
+        let size = Vec2::new(self.style.width, self.style.row);
+        let id = row_id(self.menu.items.len());
+        let layout = &mut self.menu.layout;
+        let rect = if kind.focusable() {
+            layout.focusable(id, size)
+        } else {
+            layout.widget(id, size)
+        };
         let start = self.menu.text.len();
         self.menu.text.push_str(label);
         let end = self.menu.text.len();
@@ -839,12 +864,14 @@ impl MenuPage<'_> {
 }
 
 impl Drop for MenuPage<'_> {
-    /// Ends the tick: lets go of what the click held once it is up, keeps
-    /// the focus on an item that can have it, and puts the panel around the
-    /// rows.
+    /// Ends the tick: finishes the layout, its column the panel around the
+    /// rows; lets go of what the click held once it is up; and keeps the
+    /// focus on an item that can have it.
     fn drop(&mut self) {
         let input = self.input;
         let menu = &mut *self.menu;
+        let column = menu.layout.close();
+        menu.layout.finish();
         if !input.click.held || input.click.just_released {
             menu.pressed = None;
             menu.dragging = None;
@@ -866,11 +893,7 @@ impl Drop for MenuPage<'_> {
             }
         }
         menu.pointer = input.pointer;
-        let rows = menu.items.iter().map(|item| item.rect).reduce(Rect::union);
-        let padding = Vec2::splat(self.style.padding);
-        menu.panel = rows.map_or(Rect::new(Vec2::ZERO, Vec2::ZERO), |rows| {
-            Rect::new(rows.min - padding, rows.max + padding)
-        });
+        menu.panel = column.unwrap_or(Rect::new(Vec2::ZERO, Vec2::ZERO));
     }
 }
 

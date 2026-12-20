@@ -378,6 +378,12 @@
 //! menus, on the game states, are a whole example
 //! (`games/sandbox/src/menus.rs`).
 //!
+//! [`ui`] is the game UI toolkit the menu kit grows into (roadmap M16,
+//! ADR-0127): a [`Layout`](ui::Layout) of rows, columns, grids and
+//! overlays, done in one pass, with anchors to the screen's edges or to
+//! world points, and a focus that moves to the nearest widget in the
+//! pressed direction. The menu kit lays its column out with it.
+//!
 //! # Hot reload
 //!
 //! With the `dev` feature, [`App::run`] reloads the files that change while
@@ -475,6 +481,7 @@
 //! | [`menu`] | this crate | The menu kit: pages of buttons, sliders, toggles and bindings |
 //! | [`render`] | `nadir-render` | The frame to draw, sprites, tiles, the camera, textures, atlases |
 //! | [`scene`] | `nadir-scene` | Reflection: the macros that define reflected types, and the type registry; prefabs, levels and game states |
+//! | [`ui`] | `nadir-ui` | The game UI toolkit: ids, containers laid out in one pass, anchors, focus by direction |
 //! | [`log`] | `nadir-core` | The log macros, `error!` to `trace!` |
 //! | [`cli`] | `nadir-core` | A small parser of command lines |
 //!
@@ -714,7 +721,7 @@ pub use nadir_platform::{AllocCounts, process_alloc_counts, thread_alloc_counts}
 pub use nadir_platform::{Event, GamepadFamily, GamepadId, PlatformError, UserDirs, user_dirs};
 pub use {
     nadir_assets as assets, nadir_audio as audio, nadir_collision as collision, nadir_ecs as ecs,
-    nadir_input as input, nadir_render as render, nadir_scene as scene,
+    nadir_input as input, nadir_render as render, nadir_scene as scene, nadir_ui as ui,
 };
 
 pub use animation::{

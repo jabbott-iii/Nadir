@@ -48,6 +48,7 @@ roadmap task is ticked: check before assuming.
 | `crates/codec`, `crates/assets`, `tools/cook` | `docs/subsystems/assets-and-codecs.md` |
 | `crates/collision` | `docs/subsystems/collision.md` |
 | `crates/debug` | `docs/subsystems/debug-tools.md` |
+| `crates/ui`, `crates/engine/src/menu.rs` | `docs/subsystems/ui.md`, then ADR-0127 (the game UI toolkit is a crate of its own; nadir-debug's UI keeps its own code) |
 | `tools/studio` | `docs/subsystems/studio.md`, then the roadmap's M12 and ADR-0108 (the studio draws nadir-debug's UI itself, outside `dev`) |
 | Tests, CI, `xtask` | `docs/04-quality.md` |
 | The site (the demo page): `site/`, `xtask/src/site/`, `docs/features.jsonc`, `diagrams/`, `.github/workflows/pages.yml`, `crates/engine/examples/guide_*.rs` | `docs/04-quality.md` ("Demo page"), ADR-0029, ADR-0072, ADR-0088 |
@@ -118,6 +119,7 @@ roadmap task is ticked: check before assuming.
 | `crates/collision` | `nadir-collision` | Shapes, spatial hash, move-and-slide, queries, A*, flow fields | deny |
 | `crates/scene` | `nadir-scene` | Reflection macros, prefabs, levels, saves, game states | deny |
 | `crates/debug` | `nadir-debug` | Immediate-mode debug UI, inspector, console, profiler, trace export (feature `dev`) | deny |
+| `crates/ui` | `nadir-ui` | The game UI toolkit: ids, rows, columns, grids and overlays laid out in one pass, anchors, focus by direction; the menu kit lays its column out with it | deny |
 | `crates/engine` | `nadir_engine` (`nadir` in code; ADR-0036, ADR-0039) | Facade: `App`, main loop, components, re-exports | deny |
 | `tools/cook` | `nadir-cook` | Offline asset pipeline (library + CLI) | deny |
 | `tools/studio` | `nadir-studio` | The studio, a desktop tool for making a game (M12): its shell, theme and fonts, and a project's cook, assets, imports, broken references and previews so far | deny |

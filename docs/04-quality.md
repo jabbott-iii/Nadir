@@ -12,7 +12,7 @@ below is our own code (dependency policy items 26–28).
 | Layout tests | `nadir-sys` tests | `cargo test` on each OS | FFI struct size/alignment/offset mismatches |
 | Property tests | `nadir-core::testing::check` | `cargo test` | Edge cases: collision never leaves overlap, codecs round-trip, sort keys monotonic |
 | Integration tests | `crates/*/tests/` | `cargo test` | Cross-module behavior (asset load → GPU upload with the headless device) |
-| Golden-image tests | `xtask golden`; scenes in the GL test binaries and the facade's unit tests, references in `tests/golden/` | Linux CI (llvmpipe); Windows and macOS locally before release | Rendering regressions, backend divergence |
+| Golden-image tests | `xtask golden`; scenes in the GL test binaries and the facade's, the studio's and the sandbox's unit tests, references in `tests/golden/` | Linux CI (llvmpipe); Windows and macOS locally before release | Rendering regressions, backend divergence |
 | Determinism tests | `crates/engine/tests/determinism.rs` | `cargo test` | Replays producing different world state |
 | Fuzz smoke | `xtask fuzz-smoke` | CI (30 s a target); the nightly workflow (30 minutes a target, ADR-0099) | Panics, hangs, huge allocations in parsers |
 | Soak tests | `xtask soak --audio` (M6.7; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
@@ -150,9 +150,19 @@ pub fn check_sized<T: std::fmt::Debug>(
     palette open by Ctrl+Shift+P on the query `tog`, the first of its two
     matches picked (ADR-0108). They draw nadir-debug's theme, which the
     facade's `debug_window` draws at its defaults. `cargo xtask golden`
-    runs `cargo test -p nadir-studio --lib -- golden::` for them, last;
-    they need the studio's cooked fonts, which `cargo xtask cook` makes
-    and CI's `cargo xtask ci` makes before `cargo xtask golden`.
+    runs `cargo test -p nadir-studio --lib -- golden::` for them, after
+    the facade's; they need the studio's cooked fonts, which
+    `cargo xtask cook` makes and CI's `cargo xtask ci` makes before
+    `cargo xtask golden`.
+  - The sandbox's scenes, from M16.1, draw its menus through
+    `App::offscreen` in its unit tests, in `games/sandbox/src/golden.rs`,
+    at 480×270 in its cooked font, three ticks after each page opens on
+    the main menu: `menu_main`, `menu_display`, `menu_audio` and
+    `menu_controls`. They were drawn by the menu kit before it moved
+    onto nadir-ui's layout, and show that the move changed no pixel
+    (ADR-0127). `cargo xtask golden` runs
+    `cargo test -p sandbox --bin sandbox -- golden::` for them, last;
+    they need the sandbox's cooked assets, from `cargo xtask cook`.
   - A scene is defined with the `scene!` macro, which names it after its
     test, and saves its pixels before its own checks can fail it.
 - Readback uses `glReadPixels` or Metal `getBytes`, flipped to a top-left

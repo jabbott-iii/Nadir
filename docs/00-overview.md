@@ -92,6 +92,7 @@ S ≈ <1k lines, M ≈ 1–3k, L ≈ 3–6k, XL ≈ 6k+.
 | `gfx` Metal backend | M | Same RHI over objc messaging |
 | `codec` | M | inflate, PNG, QOI, QOA, WAV, LZ, JSON, Adler-32 |
 | `ecs` | M | Sparse sets, queries/joins, resources, events, commands, schedule |
+| Threads | L | A job pool in `core`, background jobs that land on a fixed tick, a world threads can share and a parallel schedule in `ecs`, and the facade's choice of schedule (M22, ADR-0128) |
 | `render` | L | Batcher, sort keys, tilemaps, camera, text, debug draw; from M14 to M19, blend modes, particles, strips, views in the UI, the native-resolution camera, post-processing and lighting (ADR-0104) |
 | `audio` | M | Mixer, voices, buses, resampler, streaming |
 | `assets` | M | Handles, storage, VFS, pack format, hot reload, worker pool |
@@ -126,3 +127,4 @@ binding gets layout tests.
 | The game UI toolkit (M16) is the largest of the space fleet milestones' pieces, and the fleet game's screens wait on it | Grown from the menu kit's immediate-mode model (ADR-0076), not a new retained design; split into four tasks that each leave the menus working; a 500-widget screen timed in M16.2, with a budget set in M16.4 |
 | Every new shader program (strips, post-processing, lights) needs a twin in MSL, Metal's shading language, so effects cost more than their GLSL | Fixed programs the engine owns, with no shaders written by games; M10.3 writes the twins of programs that come before it, and each later program's task writes its own, checked by the parity test (ADR-0104) |
 | Mods freeze data tables, prefabs and the script API as a public interface | Mods wait until scripting and the space fleet milestones have settled those formats (M20, ADR-0105); a mod states the game versions it supports; saves record their mods and keep a missing mod's data aside (M20.6) |
+| The parallel schedule (M22) gives a world that differs from the single-threaded one's, or hides a race the tests miss | Systems declare the types they read and write, and a borrow outside them panics; commands apply in insertion order, and spawning counts as access; chunk sizes depend on the data, never on the number of cores; a seeded property test, the facade's determinism test and both games' replays run under both schedules on every OS (M22.5 to M22.7, ADR-0128) |

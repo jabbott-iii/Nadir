@@ -42,6 +42,9 @@ nadir-input.workspace = true
 nadir-platform.workspace = true
 nadir-render.workspace = true
 nadir-scene.workspace = true
+# The game UI toolkit, `nadir::ui`, whose layout the menu kit uses
+# (ADR-0127).
+nadir-ui.workspace = true
 
 [features]
 # Development builds: a failed asset shows its placeholder rather than

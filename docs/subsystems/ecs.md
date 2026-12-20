@@ -418,6 +418,89 @@ Not built: M18.4 will build them (ADR-0104), from
   grid do per group, as a world has one of each today.
 - Groups will be saved, so a save made in a battle loads into the battle.
 
+## Threads (planned, M22)
+
+Not built yet. ADR-0128 plans threads for the simulation, in two forms a
+game chooses between: the single-threaded schedule described above, the
+default, whose systems may use a job pool and background jobs; or a
+parallel schedule, which runs systems at the same time when their data
+does not overlap. Both give the same world hash with any number of
+workers. The `Decide first` lines of the M22 tasks settle what this
+section leaves open.
+
+### The pool in the facade (M22.2)
+
+- `Config::threads` sets the workers of the `JobPool` (`core.md`,
+  "Jobs"): `Workers::Auto`, one fewer than the cores, or
+  `Workers::Count(n)`, where 0 starts no thread. The facade puts the pool
+  in the world as a resource.
+- The loops of `nadir::movement`, `nadir::triggers` and `nadir::steering`
+  whose entities don't read each other's results within the tick split
+  their entities across the pool. A loop in which one entity reads what
+  another wrote that tick stays on one thread, because splitting it
+  would change its result.
+
+### Background jobs (M22.3)
+
+- A `Jobs` resource starts work that takes longer than a tick, such as a
+  long path search: `spawn` takes a name, an owned input, a function and
+  a number of ticks, and returns a `JobId`.
+- The result comes back at the start of the tick that many ticks after
+  the job's start, never sooner and never later. If no worker has
+  finished it, that tick waits for it, so a slow machine gives the same
+  world as a fast one, and a replay matches.
+- With no workers, the job runs on the main thread when its tick comes.
+- `Navigation` may search its paths as a background job, in place of
+  its budget of cells a tick.
+- Whether frame systems may also take a result as soon as it is ready,
+  which no replay can repeat, is M22.3's question.
+
+### A world threads can share (M22.4)
+
+- Storages, resources, the entity allocator and the command queue move
+  from `RefCell` to `std::sync` locks, taken without waiting
+  (`try_read`, `try_write`), so that a conflicting borrow still panics,
+  naming the system and the type, as it does today.
+- `Component` and resources must be `Send + Sync`. Whether a resource
+  that can't be, such as one holding an OS handle or an `Rc`, goes in a
+  store of the main thread's, read only by systems that run there, is
+  M22.4's question.
+- One world serves both schedules, so the serial schedule takes a lock
+  where it now counts a `RefCell` borrow; M22.4 measures the cost.
+
+### The parallel schedule (M22.5, M22.6)
+
+- A system's `Access` lists the component, resource and event types it
+  reads and writes, and whether it spawns entities. `add_fixed_with` and
+  `add_frame_with` add a system with its access; `add_fixed` and the
+  others add one with none.
+- Stages stay in order, and each ends before the next begins. Within a
+  stage, the parallel schedule runs at once the systems whose accesses
+  don't conflict (two conflict when one writes a type the other reads or
+  writes), keeps insertion order between those that do, and runs a
+  system with no declared access alone.
+- Each system's commands go in a buffer of its own, applied in insertion
+  order when the tick or the frame ends, as the serial schedule applies
+  its queue.
+  Spawning counts as access, so no two spawning systems run at once, and
+  entities get the ids the serial schedule gives them.
+- A borrow outside a system's access panics, naming the system and the
+  type.
+- So, with every access declared, the parallel schedule gives the world
+  the serial one gives. A seeded property test checks it (M22.5), and the
+  facade's determinism test and both games' replays run under both
+  schedules (M22.6, M22.7).
+- The world reaches the workers without `unsafe`, and without an
+  allocation a tick. Keeping it in an `Arc` that the schedule lends the
+  workers for a stage is the first way to try; `std::thread::scope`
+  spawns threads and allocates on every call. If no safe way meets the
+  budget, M22.5 stops and asks (ADR-0128).
+- `Config::threads` chooses the schedule (M22.6): `ScheduleMode::Serial`,
+  the default, or `ScheduleMode::Parallel`. The engine's `nadir::*`
+  systems declare their access, and `App::add_fixed_system_with` and
+  `add_frame_system_with` add a game's with theirs. The profiler gathers
+  the workers' scopes, and the trace export shows a track per thread.
+
 ## Invariants
 
 - `dense.len() == data.len()`, and `sparse[dense[i].index] == i` for all `i`

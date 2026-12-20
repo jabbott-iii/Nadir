@@ -71,15 +71,16 @@ so they can fill them in.
   the window, the GPU context, the ECS world, and the renderer; the audio thread, the asset
   server's workers, and the `dev` file watchers talk to it through channels, a command queue, and
   atomics ("Threading model" in `docs/01-architecture.md`). The simulation is single-threaded
-  (ADR-0006).
+  (ADR-0006); M22 plans a job pool, background jobs and a parallel schedule a game may choose
+  (ADR-0128).
 - **Public API:** the **Published crates**, above all `nadir_engine`, the facade games use. No
   tool catches a break (`cargo semver-checks` is third party), so review catches it, and a
   decision record records it (`AGENTS.md`, rule 6).
-- **Published crates:** the 15 that `cargo xtask crates` lists: `nadir-core`, `nadir-sys`,
+- **Published crates:** the 16 that `cargo xtask crates` lists: `nadir-core`, `nadir-sys`,
   `nadir-platform`, `nadir-gfx`, `nadir-codec`, `nadir-ecs`, `nadir-input`, `nadir-render`,
-  `nadir-audio`, `nadir-assets`, `nadir-collision`, `nadir-scene`, `nadir-debug`, `nadir_engine`,
-  and `nadir-cook`, each with its own `README.md`, `LICENSE`, and `NOTICE` (ADR-0036, ADR-0039).
-  The release workflow publishes them.
+  `nadir-audio`, `nadir-assets`, `nadir-collision`, `nadir-scene`, `nadir-debug`, `nadir-ui`,
+  `nadir_engine`, and `nadir-cook`, each with its own `README.md`, `LICENSE`, and `NOTICE`
+  (ADR-0036, ADR-0039). The release workflow publishes them.
 - **Design docs:** `docs/subsystems/<name>.md`; "Read before working" in `AGENTS.md` maps each
   crate to its spec.
 - **Test layout:** unit tests in `#[cfg(test)] mod tests` beside the code; integration tests in
