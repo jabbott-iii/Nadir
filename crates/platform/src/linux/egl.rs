@@ -188,6 +188,14 @@ mod owned {
         handle: EGLConfig,
     }
 
+    // `EglDisplay::choose_config` has EGL fill `Option<NonNull<c_void>>`
+    // slots as `EGLConfig`s: std guarantees the two share a layout, with
+    // `None` for null. This checks their size and alignment as it compiles.
+    const _: () = assert!(
+        size_of::<Option<NonNull<c_void>>>() == size_of::<EGLConfig>()
+            && align_of::<Option<NonNull<c_void>>>() == align_of::<EGLConfig>()
+    );
+
     /// A surface of a display. [`EglDisplay::destroy_surface`] destroys it;
     /// dropped, it leaks.
     pub(super) struct Surface {
@@ -393,16 +401,21 @@ mod owned {
             if chosen == EGL_FALSE {
                 return Err(self.client.failure("eglChooseConfig"));
             }
-            let mut handles: Vec<EGLConfig> =
-                vec![ptr::null_mut(); usize::try_from(count).unwrap_or(0)];
+            // Each slot is a config, or `None` where EGL leaves it empty.
+            let mut handles: Vec<Option<NonNull<c_void>>> =
+                vec![None; usize::try_from(count).unwrap_or(0)];
             // The length came from an `EGLint`.
             let room = EGLint::try_from(handles.len()).unwrap_or(0);
-            // SAFETY: as above, and the array has room for `room` configs.
+            // SAFETY: as above, and the array has room for `room` configs:
+            // `Option<NonNull<c_void>>` has the layout of `EGLConfig`, a
+            // `*mut c_void`, with `None` for null (std's guarantee, checked
+            // where `Config` is declared), so every handle EGL writes is a
+            // valid slot.
             let chosen = unsafe {
                 (self.client.egl.eglChooseConfig)(
                     self.handle,
                     attributes.as_ptr(),
-                    handles.as_mut_ptr(),
+                    handles.as_mut_ptr().cast::<EGLConfig>(),
                     room,
                     &raw mut count,
                 )
@@ -411,12 +424,14 @@ mod owned {
                 return Err(self.client.failure("eglChooseConfig"));
             }
             handles.truncate(usize::try_from(count).unwrap_or(0));
-            // Each is a config of this display, which just gave it.
+            // Each is a config of this display, which just gave it; a slot
+            // left empty is none.
             let configs: Vec<Config> = handles
                 .into_iter()
+                .flatten()
                 .map(|handle| Config {
                     display: self.handle,
-                    handle,
+                    handle: handle.as_ptr(),
                 })
                 .collect();
             let mut records = Vec::with_capacity(configs.len());
