@@ -636,7 +636,9 @@ impl EngineCore {
 ///   [`VirtualResolution`](crate::VirtualResolution), the virtual image's,
 ///   from [`Config::virtual_resolution`]
 /// - [`UiEvents`](nadir_input::UiEvents), the frame's window events, for a
-///   UI a frame system draws ([`App::update`])
+///   UI a frame system draws ([`App::update`]), and
+///   [`TickUiEvents`](crate::TickUiEvents), those since the last tick, for
+///   a UI a tick system runs, such as the game UI toolkit's
 /// - [`DisplaySettings`](crate::DisplaySettings), fullscreen and vsync, as
 ///   [`Config`] opens the window, which [`App::run`] applies as they change
 /// - [`Volumes`], from [`Config::volumes`], which the buses follow
@@ -743,7 +745,8 @@ impl App {
     /// gives out save ids from 1, [`Saves`](crate::Saves), in no folder
     /// until [`App::run`], [`Timers`](crate::Timers), at tick 0 and of no
     /// key type until [`App::add_timers`] adds one, and
-    /// [`UiEvents`](nadir_input::UiEvents), which [`App::update`] fills.
+    /// [`UiEvents`](nadir_input::UiEvents) and
+    /// [`TickUiEvents`](crate::TickUiEvents), which [`App::update`] fills.
     ///
     /// It makes the mixer, of [`AudioConfig::default`], and sets each bus
     /// to [`Config::volumes`], which it puts in the [`Volumes`] resource.
@@ -768,6 +771,7 @@ impl App {
         let mut world = World::new();
         world.insert_resource(Input::new());
         world.insert_resource(UiEvents::new());
+        world.insert_resource(crate::TickUiEvents::new());
         world.insert_resource(Gamepads::default());
         #[cfg_attr(not(feature = "dev"), expect(unused_mut))]
         let mut server =
@@ -1554,8 +1558,10 @@ impl App {
     /// [`UiEvents`](nadir_input::UiEvents) resource, cleared first, so that
     /// a frame system can drive a UI of its own with them, as the studio
     /// drives its debug UI (`nadir-debug`). They stay there until the next
-    /// call, in every build. A scale factor among them sets
-    /// [`ScaleFactor`](crate::ScaleFactor).
+    /// call, in every build. They also go to the
+    /// [`TickUiEvents`](crate::TickUiEvents) resource, which each tick
+    /// empties once it has run, for a UI that runs in ticks. A scale factor
+    /// among them sets [`ScaleFactor`](crate::ScaleFactor).
     ///
     /// After the frame stages, each bus whose volume the [`Volumes`]
     /// resource changed moves to it over 50 ms.
@@ -1588,6 +1594,7 @@ impl App {
         {
             let mut input = self.world.resource_mut::<Input>();
             let mut ui = self.world.resource_mut::<UiEvents>();
+            let mut tick_ui = self.world.resource_mut::<crate::TickUiEvents>();
             let mut scale = self.world.resource_mut::<crate::ScaleFactor>();
             ui.clear();
             #[cfg(feature = "dev")]
@@ -1597,6 +1604,7 @@ impl App {
                 self.debug.handle(&mut input, event);
                 input.handle(event);
                 ui.handle(event);
+                tick_ui.handle(event);
                 if let Event::ScaleFactorChanged(factor) = *event
                     && factor.is_finite()
                     && factor > 0.0
@@ -1652,6 +1660,8 @@ impl App {
                 self.world.resource_mut::<crate::Timers>().advance();
             }
             self.schedule.run_fixed(&mut self.world, &tick);
+            // A UI that runs in ticks has read what was typed.
+            self.world.resource_mut::<crate::TickUiEvents>().clear();
             if replayed {
                 self.end_replay_tick();
             }

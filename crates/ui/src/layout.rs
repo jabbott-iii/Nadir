@@ -190,6 +190,11 @@ pub struct Container {
     pub align: Alignment,
     /// Whether it keeps a focus of its own.
     pub scope: Scope,
+    /// How far its children are moved up and left from where they would
+    /// go: a scroll area's offset ([`Container::scrolled`]). It moves
+    /// neither the container nor what it fits: its children's extent is
+    /// counted from where they would go unmoved.
+    pub scroll: Vec2,
 }
 
 impl Container {
@@ -208,6 +213,7 @@ impl Container {
             spacing: 0.0,
             align: Alignment::Start,
             scope: Scope::Inherit,
+            scroll: Vec2::ZERO,
         }
     }
 
@@ -288,6 +294,16 @@ impl Container {
         Self { scope, ..self }
     }
 
+    /// This container with its children moved up and left by `offset`:
+    /// a scroll area scrolled that far down and right.
+    #[must_use]
+    pub fn scrolled(self, offset: Vec2) -> Self {
+        Self {
+            scroll: offset,
+            ..self
+        }
+    }
+
     /// `size` held between its minimum and its maximum, the minimum
     /// winning.
     fn clamp(&self, size: Vec2) -> Vec2 {
@@ -303,6 +319,8 @@ struct Frame {
     container: Container,
     /// Its top-left corner.
     origin: Vec2,
+    /// Its size as it opened: set, from the pass before, or its minimum.
+    opened: Vec2,
     /// Its size where a fixed length or a fill set it as it opened, per
     /// axis.
     set: [Option<f32>; 2],
@@ -330,6 +348,7 @@ impl Frame {
             id: UiId::ROOT,
             container: Container::overlay(),
             origin: Vec2::ZERO,
+            opened: size,
             set: [Some(size.x), Some(size.y)],
             inner: [Some(size.x), Some(size.y)],
             cursor: 0.0,
@@ -340,9 +359,9 @@ impl Frame {
         }
     }
 
-    /// Where its content starts.
+    /// Where its content starts, moved by its scroll offset.
     fn content(&self) -> Vec2 {
-        self.origin + self.container.padding.start()
+        self.origin + self.container.padding.start() - self.container.scroll
     }
 
     /// A grid's cell size and its columns, at least one; `None` for
@@ -629,6 +648,7 @@ impl Layout {
             id,
             container,
             origin,
+            opened: held,
             set,
             inner,
             cursor: 0.0,
@@ -698,6 +718,32 @@ impl Layout {
     /// `id`: the first, if it placed two.
     pub fn rect(&self, id: UiId) -> Option<Rect> {
         self.last_rect(id)
+    }
+
+    /// The innermost open container's rect as it opened: where it was
+    /// placed, and its size as known then, which a fixed length or a fill
+    /// set, or its size in the pass before, or its minimum, as
+    /// [`Layout::open`] says. A scroll area clips its children to it. With
+    /// no container open, the UI.
+    pub fn current(&self) -> Rect {
+        self.stack.last().map_or_else(
+            || Rect::from_min_size(Vec2::ZERO, self.size),
+            |frame| Rect::from_min_size(frame.origin, frame.opened),
+        )
+    }
+
+    /// How far the innermost open container's children reach so far in
+    /// this pass, from where its content starts unscrolled: what it fits,
+    /// less its padding. A scroll area's content is this large. Zero with
+    /// no container open.
+    pub fn extent(&self) -> Vec2 {
+        self.stack.last().map_or(Vec2::ZERO, |frame| frame.extent)
+    }
+
+    /// The focus scope of a widget placed now: the innermost open
+    /// container that keeps a focus of its own, or [`UiId::ROOT`].
+    pub fn scope(&self) -> UiId {
+        self.stack.last().map_or(UiId::ROOT, |frame| frame.scope)
     }
 
     /// The focused widget of `scope`: [`UiId::ROOT`] for the root's, or a

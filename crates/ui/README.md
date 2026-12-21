@@ -1,6 +1,7 @@
 # nadir-ui
 
-The game UI toolkit of a 2D engine: an immediate-mode layout of rows,
+The game UI toolkit of a 2D engine: widgets, from buttons and sliders to
+scroll areas and text fields, on an immediate-mode layout of rows,
 columns, grids and overlays, done in one pass each tick or frame, with
 widget ids, anchors to the screen's edges or to points in the world, and
 focus that the keys or a gamepad move to the nearest widget in the pressed
@@ -31,17 +32,22 @@ Built:
   the middle of the screen, to a point, or to where a world position is
   drawn;
 - focus scopes, such as windows, each with its own focus, which moves to
-  the nearest focusable widget in the pressed direction, or wraps round.
+  the nearest focusable widget in the pressed direction, or wraps round;
+- widgets, each laid out, used and drawn in one call: panels framed by
+  nine-slice sprites, labels that wrap, text with colors and inline
+  icons, images, progress bars, buttons, toggles, sliders, selectable
+  rows, lists, tabs, scroll areas moved by the wheel, their bar or the
+  focus, and text fields edited from the keys and text typed;
+- a style in code: the font, the frames, the sizes and the colors.
+
+The widgets record their drawing, which a game replays into
+nadir-render's `UiList` in each frame. They measure text through a trait,
+which `FontMeasure` implements with a loaded font.
 
 Not yet (Nadir's roadmap, M16):
 
-- widgets: framed panels, labels that wrap, buttons, toggles, sliders,
-  lists, scroll areas, tabs and text fields (M16.2);
 - drag and drop, tooltips, modal windows and menus (M16.3);
 - styles cooked from data (M16.4).
-
-It draws nothing yet: a game draws each widget into nadir-render's
-`UiList` at the rect the layout gives.
 
 ## Usage
 
@@ -49,6 +55,7 @@ It draws nothing yet: a game draws each widget into nadir-render's
 [dependencies]
 nadir-ui = "0.5"
 nadir-core = "0.5"
+nadir-render = "0.5"
 ```
 
 Sizes and points are nadir-core's `Vec2` and `Rect`, in UI units, with +Y
@@ -94,6 +101,63 @@ layout.move_focus(UiId::ROOT, Direction::Down, Wrap::Around);
 assert_eq!(layout.focused(UiId::ROOT), Some(menu.with("Settings")));
 ```
 
+Widgets run on a `Ui`, one pass at a time. Three passes of a button and a
+slider: the first lays them out, down then focuses the button, and confirm
+activates it. After each, the UI is drawn into a frame's UI list:
+
+```rust
+use std::num::NonZeroU32;
+
+use nadir_core::{GenIndex, Handle, Rect, Vec2};
+use nadir_render::{TextLayout, UiList};
+use nadir_ui::{GlyphAt, Press, TextMeasure, Ui, UiInput, UiStyle};
+
+/// Each character 6 units wide, on lines 10 high. A game measures with
+/// `FontMeasure` and its loaded font instead.
+struct Fixed;
+
+impl TextMeasure for Fixed {
+    fn line_height(&self) -> f32 {
+        10.0
+    }
+
+    fn measure(&self, text: &str, _: &TextLayout) -> Vec2 {
+        Vec2::new(text.chars().count() as f32 * 6.0, 10.0)
+    }
+
+    fn layout(&mut self, text: &str, layout: &TextLayout, out: &mut Vec<GlyphAt>) -> Vec2 {
+        for (index, (byte, _)) in text.char_indices().enumerate() {
+            let x = index as f32 * 6.0;
+            out.push(GlyphAt { byte, x, advance: 6.0, line: 0 });
+        }
+        self.measure(text, layout)
+    }
+}
+
+// A game's loaded font and white texel, here handles made up.
+let font = Handle::new(GenIndex::new(1, NonZeroU32::MIN));
+let white = Handle::new(GenIndex::new(2, NonZeroU32::MIN));
+let style = UiStyle::new(font, white, Rect::new(Vec2::ZERO, Vec2::ONE));
+let (mut ui, mut measure, mut list) = (Ui::new(), Fixed, UiList::new());
+let (mut launched, mut volume) = (false, 0.5);
+
+let idle = UiInput { size: Vec2::new(320.0, 180.0), ..UiInput::NONE };
+let down = UiInput { down: Press::PRESSED, ..idle };
+let confirm = UiInput { confirm: Press::PRESSED, ..idle };
+for input in [idle, down, confirm] {
+    let mut pass = ui.begin(&input, &style, &mut measure);
+    if pass.button("Launch") {
+        launched = true;
+    }
+    pass.slider("Volume", &mut volume, 0.0, 1.0, 0.1);
+    drop(pass);
+    list.clear();
+    ui.draw(&mut list);
+}
+assert!(launched);
+assert!(!list.is_empty());
+```
+
 What to know:
 
 - Give every container and widget the same id in every pass. A label
@@ -106,7 +170,15 @@ What to know:
 - The focus moves by the rects of the pass before, which is the one the
   player sees.
 - Nothing panics on any input, and a pass that places what the one before
-  did allocates nothing.
+  did allocates nothing, widgets included.
+- Run a `Ui`'s pass in a tick, from the tick's actions, and draw it in
+  each frame: a frame may run no tick or several. Through nadir_engine,
+  `nadir::read_ui_input` reads the tick's input, and the
+  `nadir::TickUiEvents` resource holds what was typed since the last tick.
+- While `Ui::editing` names a text field, turn the input's text mode on
+  (nadir-input's `Input::set_text_mode`), so typing moves nothing in the
+  game.
+- What the wheel and a scroll bar do shows in the next pass.
 
 ## Documentation
 

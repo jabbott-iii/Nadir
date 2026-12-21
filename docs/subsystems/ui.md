@@ -7,11 +7,15 @@ and overlays placed in one pass a tick or a frame, anchors to the
 screen's edges or to points in the world, and a focus that the keys or a
 pad move to the nearest widget in the pressed direction. The menu kit
 (`nadir::menu`, ADR-0076: menus read from the game's actions in ticks)
-lays its column out with it. It is the crate `nadir-ui`, at layer 4
-over nadir-core and nadir-render, and the facade re-exports it as
-`nadir::ui` (ADR-0127: the toolkit is a crate of its own, and the debug
-UI keeps its own code). Its widgets, drag and drop, and styles come in
-M16.2 to M16.4.
+lays its column out with it. M16.2 built its widgets on that layout:
+nine-slice panels, text that wraps or holds colors and icons, images,
+buttons, toggles, sliders, progress bars, lists, scroll areas, tabs and
+text fields, run in a pass that records its draws (ADR-0129). It is the
+crate `nadir-ui`, at layer 4 over nadir-core, nadir-input and
+nadir-render, and the facade re-exports it as `nadir::ui` (ADR-0127:
+the toolkit is a crate of its own, and the debug UI keeps its own code).
+Drag and drop, tooltips and modal windows come in M16.3, and styles
+read from data in M16.4.
 
 ## Why this design
 
@@ -80,10 +84,11 @@ pub struct Container {
     pub spacing: f32,
     pub align: Alignment,
     pub scope: Scope,
+    pub scroll: Vec2,           // ZERO by default (M16.2)
 }
 // Container::row(), column(), grid(columns, cell), overlay(), then
 // .anchored(a), .width(l), .height(l), .min(v), .max(v), .padding(i),
-// .spacing(s), .align(a), .scope(s).
+// .spacing(s), .align(a), .scope(s), .scrolled(v).
 ```
 
 - **Arrangements.** A row places its children left to right and a
@@ -119,6 +124,10 @@ pub struct Container {
   extent counts each child's own size, not where it was aligned or how
   far it was stretched, so a container that fits shrinks at once when
   its children do.
+- **Scrolled.** A container's `scroll` moves its children up and left
+  by that much, and not the container itself or what it fits: its
+  content origin is its top-left corner, plus its padding, less the
+  offset. A scroll area (below) sets it.
 
 ## Anchors
 
@@ -164,6 +173,10 @@ impl Layout {
     pub fn finish(&mut self);
     pub fn size(&self) -> Vec2;
     pub fn rect(&self, id: UiId) -> Option<Rect>;   // from the last finished pass
+    // Added in M16.2, for the widgets:
+    pub fn current(&self) -> Rect;    // the open container's rect, at its size as it opened
+    pub fn extent(&self) -> Vec2;     // its children's extent so far, unscrolled
+    pub fn scope(&self) -> UiId;      // the scope its focusable widgets join
 }
 ```
 
@@ -256,19 +269,183 @@ unchanged (`crates/engine/src/menu.rs`):
 - A page that starts with `MenuPage::space` now has its panel include
   that space; no page of the sandbox's does (ADR-0127).
 
-## Planned (M16.2 to M16.4)
+## Widgets
+
+Built in M16.2 as described here (ADR-0129). A game keeps a `Ui`, and
+runs one pass of it a tick: `Ui::begin` gives a `UiPass`, whose methods
+are the widgets. Each widget measures itself, is placed at once by
+`Layout::widget` or `Layout::focusable`, reads what the player did to it,
+and records how it is drawn. A frame system then replays the last pass's
+recording into the frame's UI list.
+
+### Why a pass that records its draws
+
+- **Read in ticks, drawn in frames,** as the menu kit is (ADR-0076): the
+  game's actions are latched a tick at a time, so each press is seen
+  once and a replay replays what the keys and a pad did. A frame runs no
+  tick or several, so the tick's pass cannot draw into the frame's list
+  itself: a frame with no tick would draw nothing. It records into the
+  `Ui`, and `Ui::draw` replays the last recording in each frame.
+- **Text measured through a trait,** `TextMeasure`, because a widget
+  needs its text's size as it is placed. `FontMeasure` measures with a
+  loaded `nadir_render::Font`. nadir-ui's tests cannot make a `Font`,
+  which is decoded through nadir-assets and nadir-codec, so they use a
+  fake of fixed widths, as nadir-debug's do (M7.9).
+- **Nothing allocates once warm.** The recording, the glyphs and the
+  rich text keep their buffers from pass to pass.
+
+### The UI and its pass
+
+```rust
+impl Ui {
+    pub fn new() -> Ui;
+    pub fn begin<'a>(&'a mut self, input: &UiInput<'a>, style: &'a UiStyle,
+                     measure: &'a mut dyn TextMeasure) -> UiPass<'a>;
+    pub fn draw(&self, out: &mut UiList);          // the last pass's widgets
+    pub fn layout(&self) -> &Layout;
+    pub fn scope(&self) -> UiId;
+    pub fn set_scope(&mut self, scope: UiId);
+    pub fn focused(&self) -> Option<UiId>;
+    pub fn set_focus(&mut self, id: Option<UiId>);
+    pub fn editing(&self) -> Option<UiId>;         // the text field being edited
+    pub fn scroll_offset(&self, id: UiId) -> Option<f32>;
+    pub fn set_scroll_offset(&mut self, id: UiId, offset: f32);
+}
+
+pub struct UiInput<'a> {
+    pub up: Press, pub down: Press, pub left: Press, pub right: Press,
+    pub confirm: Press, pub back: Press, pub click: Press,
+    pub pointer: Option<Vec2>,   // in UI units
+    pub wheel: Vec2,             // lines turned, +Y away from the player
+    pub size: Vec2,              // the UI's size, in UI units
+    pub typed: &'a [UiEvent],    // keys and text typed, for text fields
+}
+pub struct Press { pub held: bool, pub just_pressed: bool, pub just_released: bool }
+```
+
+- `Ui::begin` moves the active scope's focus to the nearest widget in
+  each direction pressed, wrapping round, by the last pass's widgets.
+  A direction held repeats after `REPEAT_DELAY` passes (24, 0.4 s at
+  60 Hz), then every `REPEAT_EVERY` (6). Left and right step a focused
+  slider instead, and while a text field is being edited no direction
+  moves the focus. The pass ends when the `UiPass` drops, which closes
+  what is left open.
+- Confirm activates the focused widget, and a click activates the widget
+  it was pressed and released on. The pointer focuses the widget it
+  moves onto in the active scope; a click on a widget focuses it and
+  makes its scope the active one. Inside a scroll area, the pointer
+  counts only within the area's clip.
+- `UiPass::back` says whether back was pressed, for the game to act on.
+- Ids: a button, toggle or slider takes its id from its label under the
+  open container; a selectable row and a text field from a key the game
+  gives; a tab from its index under its row; a widget that cannot be
+  focused, from a count in the pass.
+
+### The widgets
+
+| Widget | What it is | Returns |
+| :- | :- | :- |
+| `panel(id, container)` | A container with a frame behind its children, nine-sliced from `UiStyle::panel` or a box | (closed by `close`) |
+| `label(text)`, `wrapped(text, width)` | Text, with the font's color markup, on one line or wrapped at `width` | its rect |
+| `rich(text, width, icons)` | Text with `{i:N}` drawing `icons[N]` inline | its rect |
+| `image(sprite)` | A sprite, at its size | its rect |
+| `progress(fraction, size)` | A bar filled from its left | its rect |
+| `button(label)` | A box, nine-sliced from `UiStyle::button` or plain, its label in the middle | activated |
+| `toggle(label, &mut bool)` | A box filled while on, then its label | flipped |
+| `slider(label, &mut f32, min, max, step)` | Its label, then a track filled to the value | changed |
+| `selectable(key, label, selected)` | A row, in the selected color while selected | activated |
+| `list(id, size, labels, &mut Option<usize>)` | A scroll area of selectable rows | selection changed |
+| `tabs(id, labels, &mut usize)` | A row of selectable tabs | selection changed |
+| `scroll(id, width, height)` | A scroll area (below) | (closed by `close`) |
+| `text_field(key, &mut String, width, max_chars)` | A box of editable text (below) | text changed |
+
+- A focused widget's box is drawn in `UiColors::focus` with an accent
+  bar at its left; a pressed one in `UiColors::pressed`.
+- **Nine-slice frames** (`NineSlice`: a texture region, its size and its
+  border in texels): the four corners are drawn at their size, the edges
+  stretched along, and the middle both ways. Corners wider or taller
+  than the rect shrink by one shared ratio, and a negative border counts
+  as 0.
+- **Sliders** step by `step` with left and right, within `min` and
+  `max`; a click on one, then a drag, sets the value where the pointer
+  is along the track, to the nearest step from `min`. A step that is
+  not above 0 is a hundredth of the range, and a value outside the ends,
+  or NaN, is brought inside.
+
+### Rich text and icons
+
+nadir-render lays out one text at a time, breaking lines only at a
+space. So an icon becomes text: `{i:N}` turns into the fewest no-break
+spaces (U+00A0, which the font draws as its space and never breaks at)
+as wide as `icons[N]`, at most 256. The font lays out the icon's room
+with the words round it, and wraps round it as round a word. The icon
+is drawn in the middle of its room and of its line, at its size. A tag
+of an icon past the list draws nothing, `{{` is a `{`, and a malformed
+tag is text. The font needs a space glyph.
+
+### Scroll areas
+
+- A scroll area is a column of a fixed or filling size, its children
+  stretched across it, scrolled by its offset (`Container::scroll`) and
+  clipped to its rect as it opened (`Layout::current`,
+  `UiView::clipped`). Its right side keeps `UiStyle::scroll_bar` units
+  for its bar.
+- The offset is held between 0 and how far the content reaches past
+  the area, and moves:
+  - by the wheel, `UiStyle::wheel` units a line, in the innermost area
+    under the pointer that can scroll; an area that cannot leaves the
+    wheel to the one round it;
+  - by the scroll bar, drawn while the area can scroll: the click drags
+    its thumb, and pressed on its track puts the thumb's middle there
+    first;
+  - by the keys and a pad: a widget they focus is scrolled into view.
+- What the wheel and the bar do shows in the next pass, since an area's
+  content is measured only as it closes.
+- Dragging the content itself, as on a touch screen, is not built
+  (ADR-0129).
+
+### Text fields
+
+- Activating a field starts editing it, with the caret at the end.
+  `Ui::editing` then names it, and the game turns its input's text mode
+  on (`Input::set_text_mode`), so that typing moves nothing in the game.
+- `UiInput::typed` edits it: text inserts its characters, up to
+  `max_chars`, but no control characters; Backspace and Delete remove
+  one; Left, Right, Home and End move the caret. Repeats count.
+- Enter, Escape, a click elsewhere, the window losing the focus, or a
+  pass that does not show the field ends editing.
+- Its text is drawn as typed, with no markup, clipped to its box, and
+  moved left as far as the caret needs.
+
+### Styles
+
+`UiStyle` holds the font, a white region of a texture that boxes are
+drawn with, the UI's scale, the panels' and buttons' frames (none by
+default), the sizes (padding 3, gap 2, row 14, slider 80, track 4,
+scroll bar 4, wheel 14) and `UiColors`. It is made in code; M16.4 reads
+it from data.
+
+### The facade's glue
+
+- `nadir::TickUiEvents`, a resource of every `App`: the window's keys,
+  text and mouse events since the last tick. `App::update` adds each
+  frame's events and empties it after each tick, so a tick sees each
+  character once, however frames and ticks fall. While no tick runs,
+  the events wait, and past 4,096 the oldest half is dropped, as
+  `UiEvents` drops them.
+- `nadir::read_ui_input(world, actions, scale, typed)` reads a tick's
+  `UiInput`: the menu's actions, the pointer and the size as
+  `MenuInput::read` reads them, and the wheel from `Input::wheel`.
+
+## Planned (M16.3 and M16.4)
 
 Not built yet:
 
-- M16.2: widgets on this layout: panels framed by nine-slice sprites,
-  labels that wrap, rich text, images, buttons, toggles, sliders,
-  progress bars, lists, scroll areas clipped by `UiView::clipped`, tabs,
-  and text fields on nadir-input's text input mode.
 - M16.3: drag and drop by pointer and by pad, tooltips, modal windows,
   and context menus, a click that changes the game reaching it as an
   action or an event that a replay records.
-- M16.4: a `UiStyle` cooked from data, with the menu kit's look as the
-  default style.
+- M16.4: the `UiStyle` cooked from data, with the menu kit's look as the
+  default style, and a UI budget set from `ui_500`.
 
 ## Invariants
 
@@ -287,8 +464,15 @@ Not built yet:
 - Of two rects of one id in a pass, `Layout::rect` finds the first.
 - The focus moves only among one scope's focusable widgets, and only to
   one the last pass placed, or stays.
-- A pass that places what the one before did allocates nothing.
+- A pass that places what the one before did allocates nothing, widgets
+  and their recording included.
 - Ids are the same in every run.
+- A scroll area's offset stays between 0 and how far its content reaches
+  past it.
+- While a text field is being edited, no direction moves the focus, and
+  a text never holds more than its field's `max_chars` characters.
+- A panel's frame is drawn behind its children, and a scroll area's
+  children only inside it.
 
 ## Tests
 
@@ -313,6 +497,27 @@ Not built yet:
   a grid, a list, a bar and labels over 50 points, in two scopes, and
   checks with nadir-platform's `dev` allocation counter that 20 warm
   passes allocate nothing.
+- `crates/ui/src/widgets/tests.rs` tests each widget with a fake
+  measure of fixed widths, by the boxes, texts and sprites it records:
+  sizes, colors, focus, clicks and confirm, the slider's steps, drag and
+  ends, lists and tabs, rich text's icons on one line and wrapped, a
+  panel's frame in nine pieces behind its children, scopes, repeats,
+  the pointer's focus, and scroll areas (the wheel's limits, content
+  that fits, the thumb's drag, the keys scrolling into view, the wheel
+  in nested areas). `crates/ui/src/style.rs` tests the nine pieces,
+  `rich.rs` the icons' tags, and `field.rs` the edits.
+- `crates/ui/tests/allocations.rs` also runs a screen of every kind of
+  widget, typing into a field, turning the wheel over a list and drawing
+  each pass, and checks that 20 warm passes allocate nothing.
+- The facade's `ui_input` tests check that a tick sees the events of
+  every frame since the last tick once, and that `read_ui_input` reads
+  the actions, the pointer and the wheel.
+- The golden scene `ui_widgets` (`crates/engine/src/debug_ui/golden.rs`,
+  `cargo xtask golden`) draws a reference screen of every widget in the
+  engine's font, its frames nine-sliced from textures of 12 texels, and
+  checks the frame's corners, edges and middle by their pixels.
+- `ui_500` (`bench/src/benches/ui.rs`, `cargo xtask bench ui`) times a
+  pass and replay of 500 widgets in a scroll area.
 - The menu kit's tests (`crates/engine/src/menu/tests.rs`), the sandbox's
   menu tests and their `dev` allocation test, and the four golden scenes
   of its menus (`games/sandbox/src/golden.rs`, `cargo xtask golden`)

@@ -481,7 +481,7 @@
 //! | [`menu`] | this crate | The menu kit: pages of buttons, sliders, toggles and bindings |
 //! | [`render`] | `nadir-render` | The frame to draw, sprites, tiles, the camera, textures, atlases |
 //! | [`scene`] | `nadir-scene` | Reflection: the macros that define reflected types, and the type registry; prefabs, levels and game states |
-//! | [`ui`] | `nadir-ui` | The game UI toolkit: ids, containers laid out in one pass, anchors, focus by direction |
+//! | [`ui`] | `nadir-ui` | The game UI toolkit: ids, containers laid out in one pass, anchors, focus by direction, and widgets |
 //! | [`log`] | `nadir-core` | The log macros, `error!` to `trace!` |
 //! | [`cli`] | `nadir-core` | A small parser of command lines |
 //!
@@ -710,6 +710,7 @@ mod steering;
 mod tick_stats;
 mod timers;
 mod trails;
+mod ui_input;
 mod window_size;
 
 pub use nadir_core::{cli, log};
@@ -755,6 +756,7 @@ pub use steering::{Dangers, Steering};
 pub use tick_stats::TickStats;
 pub use timers::{TimerFired, TimerKey, Timers};
 pub use trails::{MAX_TRAIL_TICKS, Trail};
+pub use ui_input::{TickUiEvents, read_ui_input};
 pub use window_size::{ScaleFactor, VirtualResolution, WindowSize};
 
 /// What most games use, for one `use nadir::prelude::*`.

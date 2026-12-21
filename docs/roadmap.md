@@ -9273,13 +9273,33 @@ views of the world inside a panel.
   - Verify: `cargo test -p nadir_engine` (and the toolkit's crate, if it
     has one); `cargo xtask golden`
 
-- [ ] **M16.2 — facade: the UI toolkit's widgets**
+- [x] **M16.2 — facade: the UI toolkit's widgets**
   - Note (2026-12-11): the study's G16, second part (ADR-0104).
   - Note (from M16.1, 2026-12-19): the toolkit is the crate nadir-ui
     (ADR-0127): build the widgets there, each measuring itself and
     placed by `Layout::widget` or `Layout::focusable`, and the facade's
     glue in the facade. nadir-ui gets nadir-input as a dependency when a
     widget reads input; the matrix allows it already.
+  - Note (2026-12-19, as built; ADR-0129): nadir-ui's `Ui`
+    and `UiPass`, whose methods are the widgets; `UiInput` and `Press`;
+    `TextMeasure`, `FontMeasure` and `GlyphAt`; `UiStyle`, `UiColors`
+    and `NineSlice`; and `Container::scrolled` with `Layout::current`,
+    `extent` and `scope`. The facade's `TickUiEvents` and
+    `read_ui_input` (`ui.md`, "Widgets"). "A drag" in the Do line is the
+    scroll bar's thumb; dragging the content is not built. A pass's
+    recording is replayed by `Ui::draw` in a frame system.
+  - Note (2026-12-19, measured on an i7-11800H, one thread): `ui_500`,
+    a pass of 500 widgets in a scroll area and its replay into the UI
+    list, has a median of 103 to 109 µs over three runs (p95 106 to
+    112 µs). It leaves out the renderer's glyphs and batches, and has no
+    entry in `bench/baseline.json`, like the other benchmarks of M14 to
+    M16. The golden scene is `ui_widgets`; the allocation test runs a
+    screen of every kind of widget for 20 warm passes. Of 19 bugs planted
+    by hand, the tests first caught 16; three tests were made stricter
+    (a held direction among seven buttons, a slider drag that rounds up,
+    a press on the track below the thumb), and then caught all 19.
+  - Note (2026-12-21): the user accepted ADR-0129, M16.2's design, as
+    written.
   - Depends: M16.1, M7.9
   - Do: panels framed by nine-slice sprites (corners kept, edges and
     middle stretched), labels that wrap, rich text
@@ -9308,6 +9328,11 @@ views of the world inside a panel.
 
 - [ ] **M16.4 — facade and cook: UI styles**
   - Note (2026-12-11): the study's G16, fourth part (ADR-0104).
+  - Note (from M16.2, 2026-12-19): `ui_500`, 500 widgets laid out and
+    replayed, takes 103 to 109 µs at the median on an i7-11800H, without
+    the renderer's glyphs and batches, for the budget to set here.
+    `UiStyle` is in code now, with sizes and colors of its own, not the
+    menu kit's (ADR-0129).
   - Depends: M16.2, M5.8
   - Decide first: a UI budget for `docs/00-overview.md`, from M16.2's
     measurement (the study proposes about 0.5 ms for 500 widgets; the

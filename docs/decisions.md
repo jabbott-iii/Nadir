@@ -13341,3 +13341,125 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   quarter of a pooled loop's time in its benchmark; the locks make a
   serial tick more than 10% slower (M22.4); or the parallel schedule
   gives a different world hash from the serial one on any OS.
+
+## ADR-0129 — The UI toolkit's widgets: a pass over the layout that records its draws, text measured through a trait, icons in no-break spaces, and typed text from the events since the last tick
+
+- **Status:** Accepted: the user accepted the design as written on
+  2026-12-21.
+- **Date:** 2026-12-19
+- **Context:**
+  - M16.2 builds the game UI toolkit's widgets on M16.1's layout
+    (ADR-0127: the toolkit is the crate `nadir-ui`, at layer 4 over
+    nadir-render, in immediate mode, laid out in one pass over the sizes
+    of the pass before): nine-slice panels, labels that wrap, rich text
+    with colors and inline icons, images, buttons, toggles, sliders,
+    progress bars, lists, scroll areas, tabs and text fields. It asks for
+    a test of each, a golden scene, 500 widgets timed, and no allocation
+    once warm.
+  - nadir-ui may depend on nadir-core, nadir-input and nadir-render
+    (`docs/01-architecture.md`, "Dependency matrix"). A
+    `nadir_render::Font` is decoded from its file through nadir-assets
+    and nadir-codec, which nadir-ui may not use, so its tests cannot make
+    one. nadir-debug met the same problem with a trait of text metrics
+    (M7.9).
+  - The menu kit (ADR-0076) reads the game's actions in ticks, so that a
+    replay replays what the keys and a pad did, and draws in frames.
+  - The facade's `UiEvents` resource holds one frame's typed text and
+    keys, and `App::update` empties it each frame. A frame runs no tick
+    or several, so a UI that runs in ticks would miss a frame's typing or
+    read it twice.
+  - nadir-render's text layout breaks lines only at a space, and draws a
+    no-break space (U+00A0) as its space glyph, which it never breaks at.
+  - The roadmap's "scroll areas moved by the wheel, a drag or a pad"
+    leaves open what a drag moves.
+- **Decision:**
+  - **A `Ui` kept, and a `UiPass` for each pass.** `Ui::begin` takes a
+    `UiInput`, a `UiStyle` and a `TextMeasure`, moves the focus by the
+    directions pressed (repeating after 24 passes held, then every 6),
+    and gives a `UiPass`, whose methods are the widgets. Each widget
+    measures itself, is placed at once by `Layout::widget` or
+    `Layout::focusable`, reads what the player did to it, and records its
+    drawing. Focusable widgets take their ids from their labels, from a
+    key the game gives (rows and text fields), or from their index (tabs);
+    others from a count in the pass.
+  - **Draws recorded, then replayed.** The pass records its draws in the
+    `Ui`, and `Ui::draw`, from a frame system, replays them into the
+    frame's `UiList`. A panel's frame is recorded as a slot when the
+    panel opens and given its rect when it closes, so it lies behind its
+    children. The recording keeps its buffers, so a warm pass allocates
+    nothing.
+  - **Text measured through a trait,** `TextMeasure`: a line's height, a
+    text's size, and each glyph's place. `FontMeasure` measures with a
+    loaded `Font`; nadir-ui's tests use a fake of fixed widths.
+  - **Nine-slice frames** (`NineSlice`): a texture region and its border
+    in texels; the corners are drawn at their size, the edges and middle
+    stretched, and corners larger than the rect shrink by one shared
+    ratio.
+  - **Inline icons as no-break spaces.** Rich text keeps nadir-render's
+    color markup, and `{i:N}` becomes the fewest no-break spaces as wide
+    as icon `N`, so the font lays out the icon's room and wraps round it
+    as round a word. The icon is drawn in the middle of its room and of
+    its line.
+  - **Scroll areas** are columns scrolled by an offset (a new
+    `Container::scroll` field, which `Container::scrolled` sets), clipped
+    with `UiView::clipped` to `Layout::current`, the open container's
+    rect. The wheel moves the innermost area under the pointer that can
+    scroll; the click drags the scroll bar's thumb, and a press on the
+    track puts the thumb's middle there first; a widget the keys or a
+    pad focus is scrolled into view. The offset is held between 0 and how
+    far the content reaches past the area, and a change shows in the
+    next pass. "A drag" is the thumb's: dragging the content itself, as
+    on a touch screen, is not built.
+  - **Text fields** are edited once activated. `Ui::editing` names the
+    field, for the game to turn on `Input::set_text_mode`; the typed
+    text and the keys Backspace, Delete, Left, Right, Home and End,
+    repeats included, edit it, up to a number of characters; and Enter,
+    Escape, a click elsewhere, the window losing the focus, or a pass
+    that does not show the field ends editing. While a field is being
+    edited, the keys move no focus.
+  - **The facade's glue:** `TickUiEvents`, a resource of the window's UI
+    events since the last tick, which `App::update` fills and empties
+    after each tick, so a tick system sees each key and character once;
+    and `nadir::read_ui_input`, which reads a `UiInput` from the world as
+    `MenuInput::read` does, with the wheel and the typed events added.
+    `MenuInput` is left as it is.
+  - **`UiStyle` in code,** with default sizes and colors; M16.4 cooks it
+    from data.
+- **Consequences:**
+  - Good: every widget is tested without a GPU or a font file; a warm
+    pass of a screen of every kind of widget allocates nothing
+    (`crates/ui/tests/allocations.rs`); `ui_500`, a screen of 500
+    widgets laid out and replayed, takes 0.10 to 0.11 ms on an
+    i7-11800H, for M16.4's budget.
+  - Good: the layout grows without a break: `Container` is
+    `#[non_exhaustive]`, and `Layout` gains `current`, `extent` and
+    `scope`.
+  - Bad: what the wheel and the scroll bar do shows a pass later, as the
+    area's content is measured only as it closes.
+  - Bad: the pointer, the wheel and typed text are not in replays; M16.3
+    makes a click that changes the game an action or an event that a
+    replay records.
+  - Bad: `TickUiEvents` keeps the events while no tick runs, and drops
+    the oldest half past 4,096, as `UiEvents` does.
+  - Bad: an icon needs the font to have a space.
+  - Follow-up: M16.3 builds drag and drop, tooltips, modal windows and
+    context menus on these widgets; M16.4 cooks `UiStyle` from data,
+    makes the menu kit's look the default, and sets the UI budget from
+    `ui_500`.
+- **Alternatives considered:**
+  - Measuring text with `&Font` alone: nadir-ui's tests could not make
+    one.
+  - Drawing straight into the frame's `UiList` from the tick system: a
+    frame with no tick would draw nothing, and two ticks would draw
+    twice.
+  - Icons as draws between runs of text: nadir-render lays out one text
+    at a time, so the toolkit would have to break lines itself.
+  - Reading typed text from `UiEvents` in a tick: lost in a frame with no
+    tick, doubled in a frame with two.
+  - Adding the wheel and typed text to `MenuInput`: new public fields on
+    an exhaustive struct break the games that build one.
+  - Scrolling by dragging the content: no supported OS has a touch
+    screen as its main input (`AGENTS.md`, "Targets").
+- **Revisit when:** `ui_500` takes more than the UI budget M16.4 sets; a
+  game needs icons in a font with no space; or a player's report asks to
+  drag a list's content.

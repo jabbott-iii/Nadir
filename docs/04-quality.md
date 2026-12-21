@@ -140,6 +140,12 @@ pub fn check_sized<T: std::fmt::Debug>(
       behind an entity that turns a right-angled corner, drawn half way
       between two ticks, with a square in front where the entity is
       drawn: it narrows and fades to nothing, mitered at the corner.
+    - `ui_widgets` (M16.2, ADR-0129): a reference screen of the game UI
+      toolkit's widgets at 1 pixel a unit in the engine's font, in a
+      panel nine-sliced from a frame of 12 texels: tabs, colored text,
+      text that wraps, text with icons, an image, progress bars, buttons
+      framed by a second nine-slice, a toggle, a slider, a list scrolled
+      part way, its rows clipped, and a text field being edited.
 
     `cargo xtask golden` runs `cargo test -p nadir_engine --features dev
     --lib -- golden::` for them, after the gfx and render scenes.
@@ -481,6 +487,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     each agent's neighbors found by a `circle` query in a square of 2,048
     px, and its velocity chosen among 16 or more against them and 4
     danger zones)
+  - a pass of the game UI toolkit over 500 widgets (`ui_500`, M16.2,
+    ADR-0129: 50 rows of ten kinds of widget in a scroll area, laid out,
+    hit-tested and recorded, then replayed into the frame's UI list; the
+    renderer's glyphs and batches are left out)
   - mixer with 32 voices (`mixer_32_voices`, M6.2: a callback of 512
     frames at 48 kHz with 32 looping voices, most resampled and half at a
     position, and a QOA track streaming)

@@ -629,6 +629,96 @@ fn a_widget_with_nothing_open_goes_at_the_top_left() {
     );
 }
 
+#[test]
+fn a_scrolled_container_moves_its_children_but_not_itself_or_what_it_fits() {
+    let mut layout = Layout::new();
+    layout.begin(UI);
+    layout.open(
+        id("view"),
+        Container::column()
+            .height(Length::Fixed(20.0))
+            .padding(Insets::all(2.0))
+            .spacing(1.0)
+            .scrolled(Vec2::new(3.0, 15.0)),
+    );
+    let a = layout.widget(id("a"), Vec2::new(30.0, 10.0));
+    let b = layout.widget(id("b"), Vec2::new(30.0, 10.0));
+    let extent = layout.extent();
+    let view = layout.close();
+    layout.finish();
+    // Each child 15 up and 3 left of where it would go.
+    assert_eq!(a, rect(-1.0, -13.0, 30.0, 10.0));
+    assert_eq!(b, rect(-1.0, -2.0, 30.0, 10.0));
+    // The extent is counted unscrolled: 30 by 10, 1 and 10.
+    assert_eq!(extent, Vec2::new(30.0, 21.0));
+    // The container is where it goes, as wide as it fits, its height fixed.
+    assert_eq!(view, Some(rect(0.0, 0.0, 34.0, 20.0)));
+}
+
+#[test]
+fn current_is_the_open_container_s_rect_as_it_opened() {
+    let mut layout = Layout::new();
+    let pass = |layout: &mut Layout| {
+        layout.begin(UI);
+        let ui = layout.current();
+        layout.open(
+            id("fixed"),
+            Container::column()
+                .anchored(Anchor::point(Vec2::new(10.0, 20.0), Vec2::ZERO))
+                .width(Length::Fixed(40.0))
+                .height(Length::Fixed(30.0)),
+        );
+        let fixed = layout.current();
+        layout.close();
+        layout.open(id("fits"), Container::column().min(Vec2::new(5.0, 6.0)));
+        let fits = layout.current();
+        layout.widget(id("a"), Vec2::new(50.0, 8.0));
+        let after = layout.current();
+        layout.close();
+        layout.finish();
+        (ui, fixed, fits, after)
+    };
+    let (ui, fixed, fits, after) = pass(&mut layout);
+    assert_eq!(ui, rect(0.0, 0.0, 480.0, 270.0));
+    assert_eq!(fixed, rect(10.0, 20.0, 40.0, 30.0));
+    // Unknown in its first pass: its minimum, which a child does not move.
+    assert_eq!(fits, rect(0.0, 0.0, 5.0, 6.0));
+    assert_eq!(after, fits);
+    // Its size from the pass before, in the next.
+    let (_, _, fits, _) = pass(&mut layout);
+    assert_eq!(fits, rect(0.0, 0.0, 50.0, 8.0));
+    // Outside a pass, the UI of the last.
+    assert_eq!(layout.current(), rect(0.0, 0.0, 480.0, 270.0));
+}
+
+#[test]
+fn extent_grows_with_each_child_and_is_zero_with_none() {
+    let mut layout = Layout::new();
+    assert_eq!(layout.extent(), Vec2::ZERO);
+    layout.begin(UI);
+    layout.open(id("row"), Container::row().spacing(2.0));
+    assert_eq!(layout.extent(), Vec2::ZERO);
+    layout.widget(id("a"), Vec2::new(10.0, 4.0));
+    assert_eq!(layout.extent(), Vec2::new(10.0, 4.0));
+    layout.space(3.0);
+    layout.widget(id("b"), Vec2::new(5.0, 7.0));
+    assert_eq!(layout.extent(), Vec2::new(20.0, 7.0));
+}
+
+#[test]
+fn scope_is_the_innermost_container_with_a_focus_of_its_own() {
+    let mut layout = Layout::new();
+    assert_eq!(layout.scope(), UiId::ROOT);
+    layout.begin(UI);
+    assert_eq!(layout.scope(), UiId::ROOT);
+    layout.open(id("window"), Container::column().scope(Scope::Own));
+    layout.open(layout.id("inner"), Container::row());
+    assert_eq!(layout.scope(), id("window"));
+    layout.close();
+    layout.close();
+    assert_eq!(layout.scope(), UiId::ROOT);
+}
+
 /// A column of three focusable rows in `scope`'s container.
 fn rows(layout: &mut Layout, column: &str, scope: Scope, x: f32) {
     layout.open(

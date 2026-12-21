@@ -119,7 +119,7 @@ roadmap task is ticked: check before assuming.
 | `crates/collision` | `nadir-collision` | Shapes, spatial hash, move-and-slide, queries, A*, flow fields | deny |
 | `crates/scene` | `nadir-scene` | Reflection macros, prefabs, levels, saves, game states | deny |
 | `crates/debug` | `nadir-debug` | Immediate-mode debug UI, inspector, console, profiler, trace export (feature `dev`) | deny |
-| `crates/ui` | `nadir-ui` | The game UI toolkit: ids, rows, columns, grids and overlays laid out in one pass, anchors, focus by direction; the menu kit lays its column out with it | deny |
+| `crates/ui` | `nadir-ui` | The game UI toolkit: ids, rows, columns, grids and overlays laid out in one pass, anchors, focus by direction, and widgets from nine-slice panels and buttons to lists, scroll areas and text fields; the menu kit lays its column out with it | deny |
 | `crates/engine` | `nadir_engine` (`nadir` in code; ADR-0036, ADR-0039) | Facade: `App`, main loop, components, re-exports | deny |
 | `tools/cook` | `nadir-cook` | Offline asset pipeline (library + CLI) | deny |
 | `tools/studio` | `nadir-studio` | The studio, a desktop tool for making a game (M12): its shell, theme and fonts, and a project's cook, assets, imports, broken references and previews so far | deny |

@@ -73,12 +73,14 @@ Built:
   rows that rebind an action to the next press, which the keys, a gamepad
   or the mouse each work alone; and resources a game's settings change
   while it runs, `DisplaySettings` (fullscreen, vsync) and `Quit`;
-- the start of a toolkit for game screens, `nadir::ui` (the crate
-  nadir-ui), which lays the menus out: rows, columns, grids and overlays
-  placed in one pass, anchors to the screen's edges or to a point in the
-  world, and a focus that moves to the nearest widget in the pressed
-  direction; its widgets, windows and styles are still to come (roadmap
-  M16.2 to M16.4);
+- a toolkit for game screens, `nadir::ui` (the crate nadir-ui), which
+  lays the menus out: rows, columns, grids and overlays placed in one
+  pass, anchors to the screen's edges or to a point in the world, and a
+  focus that moves to the nearest widget in the pressed direction; and
+  widgets on it, from nine-slice panels and buttons to lists, scroll
+  areas and text fields, with `read_ui_input` and `TickUiEvents` to run
+  them in ticks; drag and drop, windows and styles from data are still to
+  come (roadmap M16.3 and M16.4);
 - assets loaded on worker threads, and an offline cook that packs images,
   Aseprite exports and bitmap fonts into atlases, makes level files of
   LDtk projects, turns WAVs into the game's sounds and music, and puts
@@ -565,9 +567,12 @@ a slider. The sandbox's main menu, pause menu and settings show it whole.
 Each `Menu` lays its column out with the game UI toolkit, `nadir::ui`: a
 `Layout` that places containers and widgets in one pass each tick, keeps
 each one's rect by its id, and moves a focus to the nearest focusable
-widget in the pressed direction. A game can use it for screens of its own;
+widget in the pressed direction. A game can build screens of its own with
+the toolkit's widgets: a `nadir::ui::Ui` run in a tick system, from the
+input `nadir::read_ui_input` reads and the text the `TickUiEvents`
+resource holds, and drawn in a frame system with `Ui::draw`.
 [nadir-ui's README](https://github.com/jabbott-iii/Nadir/blob/main/crates/ui/README.md)
-has an example.
+has examples.
 
 ### Sprites and the camera
 

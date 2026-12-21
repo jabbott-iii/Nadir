@@ -16,12 +16,18 @@
 //! by the platform's `dev` allocation counter (a dev-dependency installs
 //! it): containers of every arrangement, nested and anchored, a few
 //! hundred widgets, many of them focusable in two scopes, the rects looked
-//! up, and the focus moved.
+//! up, and the focus moved; and a screen of every kind of widget, laid
+//! out, used and drawn.
 
-use nadir_core::Vec2;
+use std::num::NonZeroU32;
+
+use nadir_core::{GenIndex, Handle, Key, Rect, Vec2};
+use nadir_input::UiEvent;
 use nadir_platform::thread_alloc_counts;
+use nadir_render::{SpriteDraw, TextLayout, UiList};
 use nadir_ui::{
-    Alignment, Anchor, Container, Direction, Edge, Insets, Layout, Length, Scope, UiId, Wrap,
+    Alignment, Anchor, Container, Direction, Edge, GlyphAt, Insets, Layout, Length, NineSlice,
+    Press, Scope, TextMeasure, Ui, UiId, UiInput, UiStyle, Wrap,
 };
 
 /// One pass of a screen: a window with a grid of 60 cells and a list of
@@ -100,4 +106,178 @@ fn a_warm_pass_allocates_nothing() {
     let counted = thread_alloc_counts().since(before);
     assert_eq!(counted.allocations, 0, "{counted:?}");
     assert_eq!(counted.deallocations, 0, "{counted:?}");
+}
+
+/// A measure of every character 4 units wide on lines 8 high, which
+/// neither wraps nor reads markup, and allocates nothing.
+struct Mono;
+
+impl TextMeasure for Mono {
+    fn line_height(&self) -> f32 {
+        8.0
+    }
+
+    fn measure(&self, text: &str, layout: &TextLayout) -> Vec2 {
+        let width = text.chars().count() as f32 * 4.0;
+        Vec2::new(width.max(layout.max_width.unwrap_or(0) as f32), 8.0)
+    }
+
+    fn layout(&mut self, text: &str, layout: &TextLayout, out: &mut Vec<GlyphAt>) -> Vec2 {
+        for (index, (byte, _)) in text.char_indices().enumerate() {
+            out.push(GlyphAt {
+                byte,
+                x: index as f32 * 4.0,
+                advance: 4.0,
+                line: 0,
+            });
+        }
+        self.measure(text, layout)
+    }
+}
+
+fn handle<T>(index: u32) -> Handle<T> {
+    Handle::new(GenIndex::new(index, NonZeroU32::MIN))
+}
+
+/// The state a screen of widgets changes.
+struct Screen {
+    on: bool,
+    volume: f32,
+    selected: Option<usize>,
+    tab: usize,
+    name: String,
+}
+
+/// One pass of a screen of every kind of widget, in a framed panel: tabs,
+/// labels, rich text with icons, an image, progress bars, buttons, toggles,
+/// sliders, a list of 40 rows that scrolls, and a text field being edited;
+/// then drawn.
+fn widgets(
+    ui: &mut Ui,
+    style: &UiStyle,
+    input: &UiInput<'_>,
+    screen: &mut Screen,
+    list: &mut UiList,
+) {
+    let mut measure = Mono;
+    let icon = SpriteDraw::new(handle(4), Vec2::ZERO, Vec2::new(6.0, 6.0));
+    {
+        let mut pass = ui.begin(input, style, &mut measure);
+        let panel = pass.id("panel");
+        pass.panel(
+            panel,
+            Container::column()
+                .anchored(Anchor::edge(Edge::Center, Vec2::ZERO))
+                .padding(Insets::all(4.0))
+                .spacing(2.0)
+                .scope(Scope::Own),
+        );
+        pass.tabs(pass.id("tabs"), ["Ship", "Cargo", "Crew"], &mut screen.tab);
+        pass.label("{c:#ff0}Hull{/c} 82%");
+        pass.wrapped("A long line of text that wraps at its width.", 120.0);
+        pass.rich("Fuel {i:0} 40 and ammo {i:0} 12", Some(120.0), &[icon]);
+        pass.image(icon);
+        for share in 0..5_u8 {
+            pass.progress(f32::from(share) / 4.0, Vec2::new(60.0, 4.0));
+        }
+        pass.open(pass.id("buttons"), Container::row().spacing(2.0));
+        for label in ["Repair", "Refit", "Sell", "Leave"] {
+            pass.button(label);
+        }
+        pass.close();
+        pass.toggle("Autopilot", &mut screen.on);
+        pass.slider("Volume", &mut screen.volume, 0.0, 1.0, 0.05);
+        let labels = (0..40_u32).map(|row| match row % 4 {
+            0 => "Ore",
+            1 => "Ice",
+            2 => "Alloys",
+            _ => "Fuel cells",
+        });
+        pass.list(
+            pass.id("list"),
+            Vec2::new(120.0, 60.0),
+            labels,
+            &mut screen.selected,
+        );
+        pass.text_field("name", &mut screen.name, 120.0, 24);
+        pass.close();
+    }
+    list.clear();
+    ui.draw(list);
+}
+
+#[test]
+fn a_warm_pass_of_widgets_allocates_nothing() {
+    let frame = NineSlice {
+        texture: handle(3),
+        uv: Rect::new(Vec2::ZERO, Vec2::ONE),
+        size: Vec2::splat(12.0),
+        border: Insets::all(4.0),
+    };
+    let mut style = UiStyle::new(handle(1), handle(2), Rect::new(Vec2::ZERO, Vec2::ONE));
+    style.panel = Some(frame);
+    style.button = Some(frame);
+    let mut screen = Screen {
+        on: false,
+        volume: 0.5,
+        selected: Some(3),
+        tab: 1,
+        name: String::from("Pathfinder"),
+    };
+    let mut ui = Ui::new();
+    let mut list = UiList::new();
+    let size = Vec2::new(480.0, 270.0);
+    let rest = UiInput {
+        size,
+        ..UiInput::NONE
+    };
+    widgets(&mut ui, &style, &rest, &mut screen, &mut list);
+    // Start editing the field: the panel is its scope, and its last widget.
+    let panel = UiId::ROOT.with("panel");
+    ui.set_scope(panel);
+    ui.set_focus(Some(panel.with("name")));
+    let confirm = UiInput {
+        confirm: Press::PRESSED,
+        ..rest
+    };
+    widgets(&mut ui, &style, &confirm, &mut screen, &mut list);
+    assert_eq!(ui.editing(), Some(panel.with("name")));
+    // Each pass types a letter and takes it away, turns the wheel over the
+    // list and drags the slider, so that what it holds stays as large.
+    let typed = [
+        UiEvent::Text('x'),
+        UiEvent::Key {
+            key: Key::Backspace,
+            pressed: true,
+            repeat: false,
+        },
+    ];
+    let list_at = ui
+        .layout()
+        .rect(panel.with("list"))
+        .expect("the list")
+        .center();
+    let busy = UiInput {
+        pointer: Some(list_at),
+        wheel: Vec2::new(0.0, -1.0),
+        typed: &typed,
+        ..rest
+    };
+    for _ in 0..2 {
+        widgets(&mut ui, &style, &busy, &mut screen, &mut list);
+    }
+    let before = thread_alloc_counts();
+    for _ in 0..20 {
+        widgets(&mut ui, &style, &busy, &mut screen, &mut list);
+    }
+    let counted = thread_alloc_counts().since(before);
+    assert_eq!(counted.allocations, 0, "{counted:?}");
+    assert_eq!(counted.deallocations, 0, "{counted:?}");
+    assert_eq!(ui.editing(), Some(panel.with("name")), "still editing");
+    assert_eq!(screen.name, "Pathfinder");
+    assert!(
+        ui.scroll_offset(panel.with("list"))
+            .is_some_and(|offset| offset > 0.0)
+    );
+    assert!(!list.is_empty());
 }

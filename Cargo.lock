@@ -150,6 +150,7 @@ name = "nadir-ui"
 version = "0.5.0"
 dependencies = [
  "nadir-core",
+ "nadir-input",
  "nadir-platform",
  "nadir-render",
 ]

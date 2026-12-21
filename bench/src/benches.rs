@@ -29,6 +29,7 @@ mod sprite;
 mod steering;
 mod tiles;
 mod timers;
+mod ui;
 
 use crate::harness::Bencher;
 
@@ -84,6 +85,7 @@ pub(crate) const ALL: &[Benchmark] = &[
     Benchmark::plain("timers_cancel_100k", timers::cancel),
     Benchmark::plain("particles_20k", particles::update_pack),
     Benchmark::plain("mixer_32_voices", mixer::voices),
+    Benchmark::plain("ui_500", ui::screen),
     Benchmark {
         name: "diagnostics_tick_5k",
         #[cfg(feature = "diagnostics")]
@@ -152,6 +154,7 @@ mod tests {
                 ("timers_cancel_100k", !with),
                 ("particles_20k", !with),
                 ("mixer_32_voices", !with),
+                ("ui_500", !with),
                 ("diagnostics_tick_5k", with),
                 ("diagnostics_frame_10k", with),
             ]

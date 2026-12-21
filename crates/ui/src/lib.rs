@@ -14,10 +14,12 @@
 
 //! The game UI toolkit of the Nadir engine: an immediate-mode layout of
 //! containers and widgets, done in one pass each tick or frame, with ids,
-//! anchors and focus that moves by direction (roadmap M16, ADR-0127).
+//! anchors and focus that moves by direction (roadmap M16, ADR-0127), and
+//! the widgets laid out on it, from buttons to scroll areas and text
+//! fields (ADR-0129).
 //!
-//! It depends on nadir-core and nadir-render, and knows nothing of
-//! entities. Games reach it through the facade, which re-exports it as
+//! It depends on nadir-core, nadir-input, for the keys and text typed, and
+//! nadir-render, which it draws with, and knows nothing of entities. Games reach it through the facade, which re-exports it as
 //! `nadir::ui`, and whose menu kit (`nadir::menu`) lays its column out
 //! with it. Its design is `docs/subsystems/ui.md` in the
 //! [repository](https://github.com/jabbott-iii/Nadir). The developers'
@@ -42,11 +44,21 @@
 //! - **Focus:** [`Layout::nearest`] and [`Layout::move_focus`], which move
 //!   a [`Scope`]'s focus to the nearest focusable widget in a
 //!   [`Direction`], or [`Wrap`] round.
+//! - **Widgets:** [`Ui`], kept from pass to pass, and the [`UiPass`] that
+//!   [`Ui::begin`] gives, whose methods are the widgets: panels, labels,
+//!   rich text, images, progress bars, buttons, toggles, sliders, rows,
+//!   lists, tabs, scroll areas and text fields. A pass reads a
+//!   [`UiInput`] of [`Press`]es, and a held direction repeats after
+//!   [`REPEAT_DELAY`] passes, then every [`REPEAT_EVERY`].
+//! - **Text:** [`TextMeasure`], which measures text for the widgets, as
+//!   [`FontMeasure`] does with a loaded font, each glyph a [`GlyphAt`].
+//! - **Styles:** [`UiStyle`], its [`UiColors`], and the [`NineSlice`]
+//!   frames of panels and buttons.
 //!
-//! # Example
+//! # Examples
 //!
 //! A panel against the UI's right edge, with a column of two buttons, and
-//! the focus moved down from the first:
+//! the focus moved down from the first, by the layout alone:
 //!
 //! ```
 //! use nadir_core::{Rect, Vec2};
@@ -82,6 +94,64 @@
 //! assert_eq!(next, Some(panel.with("Refit")));
 //! ```
 //!
+//! A button and a slider, in three passes, as in three ticks: the first
+//! lays them out, down then focuses the button, and confirm activates it.
+//! After each, the UI is drawn into a frame's UI list:
+//!
+//! ```
+//! use std::num::NonZeroU32;
+//!
+//! use nadir_core::{GenIndex, Handle, Rect, Vec2};
+//! use nadir_render::{TextLayout, UiList};
+//! use nadir_ui::{GlyphAt, Press, TextMeasure, Ui, UiId, UiInput, UiStyle};
+//!
+//! /// Each character 6 units wide, on lines 10 high: a game measures with
+//! /// `FontMeasure` and its loaded font.
+//! struct Fixed;
+//!
+//! impl TextMeasure for Fixed {
+//!     fn line_height(&self) -> f32 {
+//!         10.0
+//!     }
+//!
+//!     fn measure(&self, text: &str, _: &TextLayout) -> Vec2 {
+//!         Vec2::new(text.chars().count() as f32 * 6.0, 10.0)
+//!     }
+//!
+//!     fn layout(&mut self, text: &str, layout: &TextLayout, out: &mut Vec<GlyphAt>) -> Vec2 {
+//!         for (index, (byte, _)) in text.char_indices().enumerate() {
+//!             let x = index as f32 * 6.0;
+//!             out.push(GlyphAt { byte, x, advance: 6.0, line: 0 });
+//!         }
+//!         self.measure(text, layout)
+//!     }
+//! }
+//!
+//! // A game's loaded font and white texel, here handles made up.
+//! let font = Handle::new(GenIndex::new(1, NonZeroU32::MIN));
+//! let white = Handle::new(GenIndex::new(2, NonZeroU32::MIN));
+//! let style = UiStyle::new(font, white, Rect::new(Vec2::ZERO, Vec2::ONE));
+//! let (mut ui, mut measure, mut list) = (Ui::new(), Fixed, UiList::new());
+//! let (mut launched, mut volume) = (false, 0.5);
+//!
+//! let idle = UiInput { size: Vec2::new(320.0, 180.0), ..UiInput::NONE };
+//! let down = UiInput { down: Press::PRESSED, ..idle };
+//! let confirm = UiInput { confirm: Press::PRESSED, ..idle };
+//! for input in [idle, down, confirm] {
+//!     let mut pass = ui.begin(&input, &style, &mut measure);
+//!     if pass.button("Launch") {
+//!         launched = true;
+//!     }
+//!     pass.slider("Volume", &mut volume, 0.0, 1.0, 0.1);
+//!     drop(pass);
+//!     list.clear();
+//!     ui.draw(&mut list);
+//! }
+//! assert!(launched);
+//! assert_eq!(ui.focused(), Some(UiId::ROOT.with("Launch")));
+//! assert!(!list.is_empty());
+//! ```
+//!
 //! # Using it well
 //!
 //! - Give a container and a widget the same id in every pass: from a
@@ -93,19 +163,36 @@
 //!   it a fixed size where it must not move for a pass.
 //! - Nothing here panics or allocates once a pass has placed as much
 //!   before: a [`Layout::close`] with nothing open gives `None`.
+//! - Run a [`Ui`]'s pass in a tick, from the tick's actions, and draw it
+//!   in each frame with [`Ui::draw`]: a frame may run no tick or several.
+//! - While [`Ui::editing`] names a text field, turn the input's text mode
+//!   on (`nadir_input::Input::set_text_mode`), so typing moves nothing in
+//!   the game.
+//! - What the wheel and a scroll bar do shows in the next pass.
 //! - Sizes are in the UI units of the view the game draws in
 //!   (`nadir_render::UiView`), and nothing here rounds them: the renderer
 //!   snaps corners as it draws.
 
 mod anchor;
+mod draw;
+mod field;
 mod focus;
 mod id;
+mod input;
 mod layout;
+mod measure;
+mod rich;
+mod style;
+mod widgets;
 
 pub use anchor::{Anchor, Edge};
 pub use focus::{Direction, Wrap};
 pub use id::UiId;
+pub use input::{Press, UiInput};
 pub use layout::{Alignment, Arrange, Container, Insets, Layout, Length, Scope};
+pub use measure::{FontMeasure, GlyphAt, TextMeasure};
+pub use style::{NineSlice, UiColors, UiStyle};
+pub use widgets::{REPEAT_DELAY, REPEAT_EVERY, Ui, UiPass};
 
 // The README's examples are compiled as doc tests too.
 #[cfg(doctest)]

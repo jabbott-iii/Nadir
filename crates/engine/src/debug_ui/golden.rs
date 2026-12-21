@@ -15,8 +15,9 @@
 //! The facade's golden scenes, which `cargo xtask golden` compares with
 //! `tests/golden/<scene>.qoi` (`docs/04-quality.md`, ADR-0017), drawn
 //! offscreen as render's scenes are drawn: a fixed layout of debug windows
-//! over the game's UI, in the engine's font; and a trail behind an entity
-//! that turns a corner (roadmap M15.5).
+//! over the game's UI, in the engine's font; a trail behind an entity
+//! that turns a corner (roadmap M15.5); and a reference screen of the game
+//! UI toolkit's widgets, in the engine's font too (roadmap M16.2).
 //!
 //! When `NADIR_GOLDEN_DIR` names a directory, each scene writes its pixels
 //! there as `<scene>.pam`; without it, it still draws and checks them.
@@ -25,15 +26,22 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::process;
 use std::time::Duration;
 
-use nadir_core::time::Tick;
-use nadir_core::{Color, Key, MouseButton, Rect, UVec2, Vec2};
+use nadir_assets::{AssetServer, FinalizeCtx};
+use nadir_codec::qoi::{self, Channels, ColorSpace, Header};
+use nadir_core::time::{Frame, Tick};
+use nadir_core::{Color, Handle, Key, MouseButton, Rect, UVec2, Vec2};
 use nadir_debug::Ui;
 use nadir_ecs::{FixedStage, FrameStage, World};
 use nadir_gfx::GfxError;
 use nadir_platform::Event;
-use nadir_render::{RenderError, RenderFrame, SpriteDraw, StripDraw, Texture};
+use nadir_render::{Font, RenderError, RenderFrame, SpriteDraw, StripDraw, Texture};
+use nadir_ui::{
+    Alignment, Anchor, Container, Edge, FontMeasure, Insets, NineSlice, Press, Scope, UiId,
+    UiInput, UiStyle,
+};
 
 use super::font;
 use crate::{App, Config, Error, Offscreen, Sprite, Trail, Transform};
@@ -322,6 +330,300 @@ fn trail() {
     let past = places[30] - Vec2::new(10.0, 0.0);
     check(past, "the world past the trail's end", &near(CLEAR));
     check(Vec2::ZERO, "the world off the trail", &near(CLEAR));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The panel's frame, 12 texels square: a light rim, gold corners, blue
+/// edges and a dark middle, 4 texels in from each side.
+const RIM: [u8; 4] = [180, 190, 220, 255];
+const CORNER: [u8; 4] = [240, 200, 80, 255];
+const EDGE: [u8; 4] = [60, 80, 130, 255];
+const MIDDLE: [u8; 4] = [20, 24, 40, 255];
+/// The button's frame, 12 texels square, tinted by the button's state: a
+/// white rim, light gray in from it, and a lighter middle.
+const BUTTON_RIM: [u8; 4] = [255, 255, 255, 255];
+const BUTTON_BAND: [u8; 4] = [170, 170, 170, 255];
+const BUTTON_MIDDLE: [u8; 4] = [210, 210, 210, 255];
+const FRAME_TEXELS: u32 = 12;
+const FRAME_BORDER: u32 = 4;
+
+/// A frame's QOI file: a texel on the outer ring is `rim`, one in a corner
+/// `corner`, one on an edge `edge`, and one in the middle `middle`.
+fn frame_file(rim: [u8; 4], corner: [u8; 4], edge: [u8; 4], middle: [u8; 4]) -> Vec<u8> {
+    let side = FRAME_TEXELS;
+    let band = |at: u32| at < FRAME_BORDER || at >= side - FRAME_BORDER;
+    let mut pixels = Vec::new();
+    for y in 0..side {
+        for x in 0..side {
+            let texel = if x == 0 || y == 0 || x == side - 1 || y == side - 1 {
+                rim
+            } else {
+                match (band(x), band(y)) {
+                    (true, true) => corner,
+                    (true, false) | (false, true) => edge,
+                    (false, false) => middle,
+                }
+            };
+            pixels.extend_from_slice(&texel);
+        }
+    }
+    let header = Header {
+        width: side,
+        height: side,
+        channels: Channels::Rgba,
+        color_space: ColorSpace::Srgb,
+    };
+    qoi::encode(&header, &pixels).expect("a valid image")
+}
+
+/// What the reference screen's widgets show, and the UI that draws them.
+struct Screen {
+    ui: nadir_ui::Ui,
+    style: UiStyle,
+    /// The engine's font.
+    measure: FontMeasure,
+    /// The passes run.
+    passes: u32,
+    tab: usize,
+    on: bool,
+    volume: f32,
+    selected: Option<usize>,
+    name: String,
+}
+
+const PANEL: &str = "panel";
+const RIGHT: &str = "right";
+const LIST: &str = "cargo";
+const FIELD: &str = "name";
+
+/// The reference screen's pass, in each frame: a
+/// framed panel of two columns, 16 units in and 12 down. On the left, tabs, colored text,
+/// text that wraps, text with an icon, an image of the panel's frame,
+/// progress bars and a row of buttons; on the right, a toggle, a slider, a
+/// list of twelve rows scrolled down, and a text field being edited. The
+/// second pass focuses the field and the third presses confirm on it.
+fn screen_pass(world: &World, _: &Frame) {
+    let mut screen = world.resource_mut::<Screen>();
+    let screen = &mut *screen;
+    let right = UiId::ROOT.with(PANEL).with(RIGHT);
+    if screen.passes == 1 {
+        screen.ui.set_scope(UiId::ROOT.with(PANEL));
+        screen.ui.set_focus(Some(right.with(FIELD)));
+        screen.ui.set_scroll_offset(right.with(LIST), 30.0);
+    }
+    let input = UiInput {
+        confirm: if screen.passes == 2 {
+            Press::PRESSED
+        } else {
+            Press::NONE
+        },
+        size: SIZE.as_vec2(),
+        ..UiInput::NONE
+    };
+    let style = &screen.style;
+    let frame_texture = style
+        .panel
+        .map(|slice| slice.texture)
+        .expect("a panel frame");
+    let icon = {
+        let white = style.white;
+        let mut icon = SpriteDraw::new(white, Vec2::ZERO, Vec2::new(8.0, 8.0));
+        icon.uv = style.white_uv;
+        icon.color = Color::rgb(96, 220, 120);
+        icon
+    };
+    {
+        let mut pass = screen.ui.begin(&input, style, &mut screen.measure);
+        pass.panel(
+            pass.id(PANEL),
+            Container::row()
+                .anchored(Anchor::edge(Edge::TopLeft, Vec2::new(16.0, 12.0)))
+                .padding(Insets::all(6.0))
+                .spacing(8.0)
+                .scope(Scope::Own),
+        );
+        pass.open(pass.id("left"), Container::column().spacing(3.0));
+        pass.tabs(pass.id("tabs"), ["Ship", "Crew", "Log"], &mut screen.tab);
+        pass.label("{c:#f0c850}Hull{/c} 82%  Fuel 40%");
+        pass.wrapped("Shields hold while the reactor runs hot.", 120.0);
+        pass.rich("Ore {i:0} 12 and ice {i:0} 3", None, &[icon]);
+        pass.open(pass.id("gauges"), Container::row().spacing(4.0));
+        pass.image(SpriteDraw::new(
+            frame_texture,
+            Vec2::ZERO,
+            Vec2::splat(24.0),
+        ));
+        pass.open(pass.id("bars"), Container::column().spacing(3.0));
+        for fraction in [0.0, 0.5, 1.0] {
+            pass.progress(fraction, Vec2::new(60.0, 5.0));
+        }
+        pass.close();
+        pass.close();
+        pass.open(pass.id("buttons"), Container::row().spacing(3.0));
+        for label in ["Launch", "Dock", "Hail"] {
+            pass.button(label);
+        }
+        pass.close();
+        pass.close();
+        pass.open(
+            pass.id(RIGHT),
+            Container::column().spacing(3.0).align(Alignment::Stretch),
+        );
+        pass.toggle("Autopilot", &mut screen.on);
+        pass.slider("Volume", &mut screen.volume, 0.0, 1.0, 0.1);
+        let rows = [
+            "Ore",
+            "Ice",
+            "Alloys",
+            "Fuel cells",
+            "Seeds",
+            "Water",
+            "Medicine",
+            "Parts",
+            "Gold",
+            "Salt",
+            "Spice",
+            "Glass",
+        ];
+        pass.list(
+            pass.id(LIST),
+            Vec2::new(100.0, 44.0),
+            rows,
+            &mut screen.selected,
+        );
+        pass.text_field(FIELD, &mut screen.name, 110.0, 16);
+        pass.close();
+        pass.close();
+    }
+    screen.passes += 1;
+    let mut frame = world.resource_mut::<RenderFrame>();
+    frame.clear = Color::rgb(CLEAR[0], CLEAR[1], CLEAR[2]);
+    screen.ui.draw(&mut frame.ui);
+}
+
+/// The game UI toolkit's reference screen ([`screen_pass`]), one output
+/// pixel a unit, its frames nine-sliced from textures of 12 texels.
+#[test]
+fn ui_widgets() {
+    let assets = env::temp_dir().join(format!("nadir-engine-ui-golden-{}", process::id()));
+    fs::create_dir_all(&assets).expect("the scene's assets folder");
+    fs::write(
+        assets.join("frame.qoi"),
+        frame_file(RIM, CORNER, EDGE, MIDDLE),
+    )
+    .expect("the panel's frame written");
+    fs::write(
+        assets.join("button.qoi"),
+        frame_file(BUTTON_RIM, BUTTON_BAND, BUTTON_BAND, BUTTON_MIDDLE),
+    )
+    .expect("the button's frame written");
+    let app = App::new(Config {
+        virtual_resolution: SIZE,
+        assets: assets.clone(),
+        ..Config::default()
+    })
+    .add_frame_system(FrameStage::Ui, "screen", screen_pass);
+    let (font, measure, white, frame, button) = {
+        let mut server = app.world().resource_mut::<AssetServer>();
+        let font = Font::load_now_in(
+            &mut server,
+            font::FONT,
+            nadir_assets::Scope::Global,
+            &mut FinalizeCtx::new(),
+        )
+        .expect("the engine's font");
+        let measure = FontMeasure::new(server.get(font).cloned().expect("the font loaded"));
+        (
+            font,
+            measure,
+            server.load::<Texture>(font::WHITE),
+            server.load::<Texture>("frame.qoi"),
+            server.load::<Texture>("button.qoi"),
+        )
+    };
+    let slice = |texture: Handle<Texture>| NineSlice {
+        texture,
+        uv: Rect::new(Vec2::ZERO, Vec2::ONE),
+        size: Vec2::splat(FRAME_TEXELS as f32),
+        border: Insets::all(FRAME_BORDER as f32),
+    };
+    let mut style = UiStyle::new(font, white, Rect::new(Vec2::ZERO, Vec2::ONE));
+    style.panel = Some(slice(frame));
+    style.button = Some(slice(button));
+    // The panel's frame shows as it is drawn.
+    style.colors.panel = Color::WHITE;
+    let app = app.insert_resource(Screen {
+        ui: nadir_ui::Ui::new(),
+        style,
+        measure,
+        passes: 0,
+        tab: 1,
+        on: true,
+        volume: 0.7,
+        selected: Some(4),
+        name: String::from("Pathfinder"),
+    });
+    let Some(mut offscreen) = offscreen(app) else {
+        let _ = fs::remove_dir_all(&assets);
+        return;
+    };
+    let mut bytes = Vec::new();
+    for _ in 0..8 {
+        bytes = offscreen.frame(Duration::ZERO, &[]).expect("a frame");
+    }
+    // A scratch folder: what is left of it is no matter.
+    let _ = fs::remove_dir_all(&assets);
+    let pixels: Vec<[u8; 4]> = bytes.as_chunks::<4>().0.to_vec();
+    save("ui_widgets", offscreen.renderer(), &pixels);
+
+    let screen = offscreen.app().world().resource::<Screen>();
+    let panel = UiId::ROOT.with(PANEL);
+    let right = panel.with(RIGHT);
+    assert!(screen.passes >= 4, "{} passes in the font", screen.passes);
+    assert_eq!(screen.ui.editing(), Some(right.with(FIELD)));
+    assert_eq!(screen.ui.scroll_offset(right.with(LIST)), Some(30.0));
+    let layout = screen.ui.layout();
+    let rect = |id: UiId| layout.rect(id).unwrap_or_else(|| panic!("{id:?} placed"));
+    let outer = rect(panel);
+    assert_eq!(outer.min, Vec2::new(16.0, 12.0));
+    let list = rect(right.with(LIST));
+    let mut failed = Vec::new();
+    let mut check = |at: Vec2, expected: [u8; 4], what: &str| {
+        let (x, y) = (at.x as u32, at.y as u32);
+        let found = pixels[(y * SIZE.x + x) as usize];
+        if !found.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 2) {
+            failed.push(format!(
+                "{what} at ({x}, {y}) is {found:?}, not {expected:?}"
+            ));
+        }
+    };
+    check(Vec2::new(2.0, 2.0), CLEAR, "the world");
+    check(
+        outer.min + Vec2::splat(2.5),
+        CORNER,
+        "the panel's top left corner",
+    );
+    check(
+        outer.max - Vec2::splat(2.5),
+        CORNER,
+        "the panel's bottom right corner",
+    );
+    check(
+        Vec2::new(outer.center().x, outer.min.y + 2.5),
+        EDGE,
+        "the panel's top edge, stretched",
+    );
+    check(outer.min + Vec2::splat(0.5), RIM, "the panel's rim");
+    check(
+        Vec2::new(outer.min.x + 5.5, outer.max.y - 6.5),
+        MIDDLE,
+        "the panel's middle, stretched",
+    );
+    check(
+        list.min - Vec2::splat(1.5),
+        MIDDLE,
+        "the panel beside the list",
+    );
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
