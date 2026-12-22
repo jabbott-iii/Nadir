@@ -38,6 +38,12 @@ Built:
   icons, images, progress bars, buttons, toggles, sliders, selectable
   rows, lists, tabs, scroll areas moved by the wheel, their bar or the
   focus, and text fields edited from the keys and text typed;
+- drag and drop between slots, by the pointer or by the keys and a pad
+  (confirm picks an item up, the focus moves, confirm drops it), with a
+  payload of the game's own type that each slot accepts or refuses, and
+  a refused payload going back to its slot;
+- tooltips, modal windows that hold the focus and the pointer while they
+  show, and context menus opened by a menu press;
 - a style in code: the font, the frames, the sizes and the colors.
 
 The widgets record their drawing, which a game replays into
@@ -46,7 +52,6 @@ which `FontMeasure` implements with a loaded font.
 
 Not yet (Nadir's roadmap, M16):
 
-- drag and drop, tooltips, modal windows and menus (M16.3);
 - styles cooked from data (M16.4).
 
 ## Usage

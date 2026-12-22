@@ -506,3 +506,189 @@ fn damaged_replays_are_played_or_refused_without_a_panic() {
         },
     );
 }
+
+/// A run, and the bytes of each step's commands: none, or up to 40 random
+/// bytes. A tick takes the commands of its index.
+#[derive(Debug)]
+struct CommandRun {
+    run: Run,
+    commands: Vec<Vec<u8>>,
+}
+
+fn random_command_run(rng: &mut Pcg32, size: u32) -> CommandRun {
+    let run = random_run(rng, size);
+    let commands = (0..run.steps.len())
+        .map(|_| {
+            let len = if rng.range(0..3u32) == 0 {
+                0
+            } else {
+                rng.range(1..41u32)
+            };
+            (0..len).map(|_| rng.range(0..256u32) as u8).collect()
+        })
+        .collect();
+    CommandRun { run, commands }
+}
+
+/// A replay of version 2 of `ticks`, each with the commands of its index.
+fn record_with_commands(ticks: &[ActionState<Act>], commands: &[Vec<u8>]) -> Vec<u8> {
+    let mut recorder = InputRecorder::<Act>::with_commands().expect("a valid set");
+    for (state, commands) in ticks.iter().zip(commands) {
+        recorder.record_with(state, commands);
+    }
+    recorder.into_bytes()
+}
+
+/// Where each tick of a replay of version 2 ends, from its commands.
+fn tick_ends(ticks: usize, commands: &[Vec<u8>]) -> Vec<usize> {
+    let mut end = HEADER;
+    commands[..ticks]
+        .iter()
+        .map(|commands| {
+            end += RECORD + 4 + commands.len();
+            end
+        })
+        .collect()
+}
+
+#[test]
+fn replays_with_commands_play_back_bit_identically() {
+    check_sized(
+        "replay round trip with commands",
+        300,
+        random_command_run,
+        |CommandRun { run, commands }| {
+            let ticks = live(&build(&run.bindings), &run.steps);
+            let bytes = record_with_commands(&ticks, commands);
+            let ends = tick_ends(ticks.len(), commands);
+            if bytes.len() != ends.last().copied().unwrap_or(HEADER) {
+                return Err(format!("{} bytes for {} ticks", bytes.len(), ticks.len()));
+            }
+            let mut player = InputPlayer::<Act>::new(&bytes).map_err(|error| error.to_string())?;
+            let mut state = ActionState::new();
+            let mut played = Vec::new();
+            for (tick, live) in ticks.iter().enumerate() {
+                match player.next_tick_with_commands(&mut state) {
+                    Ok(Some(got)) if state == *live && got == commands[tick].as_slice() => {
+                        played.push(state.clone());
+                    }
+                    other => {
+                        return Err(format!(
+                            "tick {tick}: {other:?}, played {state:?}, live {live:?}"
+                        ));
+                    }
+                }
+                if player.position() != ends[tick] {
+                    return Err(format!("tick {tick} ends at {}", player.position()));
+                }
+            }
+            if player.next_tick_with_commands(&mut state) != Ok(None) {
+                return Err("more ticks than were recorded".to_string());
+            }
+            if record_with_commands(&played, commands) != bytes {
+                return Err("recording the played ticks again gives other bytes".to_string());
+            }
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn a_cut_short_replay_with_commands_fails_where_it_ends_or_plays_its_whole_ticks() {
+    check_sized(
+        "replay prefixes with commands",
+        100,
+        |rng, size| {
+            let CommandRun { run, commands } = random_command_run(rng, size);
+            let ticks = live(&build(&run.bindings), &run.steps);
+            let ends = tick_ends(ticks.len(), &commands);
+            (record_with_commands(&ticks, &commands), ends)
+        },
+        |(bytes, ends)| {
+            for len in 0..=bytes.len() {
+                let prefix = &bytes[..len];
+                let mut player = match InputPlayer::<Act>::new(prefix) {
+                    Ok(player) if len >= HEADER => player,
+                    Err(InputError::Replay {
+                        offset,
+                        kind: ReplayErrorKind::UnexpectedEnd { .. },
+                    }) if len < HEADER && offset == len => continue,
+                    other => return Err(format!("{len} bytes: the header gives {other:?}")),
+                };
+                let mut state = ActionState::new();
+                let whole = ends.iter().filter(|&&end| end <= len).count();
+                for tick in 0..whole {
+                    if !matches!(player.next_tick_with_commands(&mut state), Ok(Some(_))) {
+                        return Err(format!("{len} bytes: tick {tick} does not play"));
+                    }
+                }
+                let end = player.next_tick_with_commands(&mut state);
+                let cut = len != HEADER && !ends.contains(&len);
+                let fine = match end {
+                    Ok(None) => !cut,
+                    Err(InputError::Replay {
+                        offset,
+                        kind: ReplayErrorKind::UnexpectedEnd { .. },
+                    }) => cut && offset == len,
+                    _ => false,
+                };
+                if !fine {
+                    return Err(format!("{len} bytes: after {whole} ticks, {end:?}"));
+                }
+            }
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn damaged_replays_with_commands_are_played_or_refused_without_a_panic() {
+    check(
+        "damaged replays with commands",
+        2000,
+        |rng| {
+            let CommandRun { run, commands } = random_command_run(rng, 12);
+            let ticks = live(&build(&run.bindings), &run.steps);
+            let mut bytes = record_with_commands(&ticks, &commands);
+            for _ in 0..1 + rng.range(0..4u32) {
+                // Mostly in the records, past a header left whole.
+                let from = if rng.range(0..4u32) == 0 { 0 } else { HEADER };
+                if bytes.len() > from {
+                    let at = rng.range(from as u32..bytes.len() as u32) as usize;
+                    bytes[at] = rng.range(0..256u32) as u8;
+                }
+            }
+            if rng.range(0..4u32) == 0 {
+                let len = rng.range(0..bytes.len() as u32 + 1) as usize;
+                bytes.truncate(len);
+            }
+            bytes
+        },
+        |bytes| {
+            let inside = |error: &InputError| match error {
+                InputError::Replay { offset, .. } if *offset <= bytes.len() => Ok(()),
+                other => Err(format!("{other} points outside the replay")),
+            };
+            let mut player = match InputPlayer::<Act>::new(bytes) {
+                Ok(player) => player,
+                Err(error) => return inside(&error),
+            };
+            let mut state = ActionState::new();
+            loop {
+                let before = player.position();
+                match player.next_tick_with_commands(&mut state) {
+                    Ok(Some(commands)) => {
+                        if player.position() <= before
+                            || player.position() > bytes.len()
+                            || commands.len() > player.position() - before
+                        {
+                            return Err(format!("a tick from {before} to {}", player.position()));
+                        }
+                    }
+                    Ok(None) => return Ok(()),
+                    Err(error) => return inside(&error),
+                }
+            }
+        },
+    );
+}

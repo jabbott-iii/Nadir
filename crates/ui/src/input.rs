@@ -85,6 +85,11 @@ pub struct UiInput<'a> {
     /// The click: the main mouse button, which presses and releases the
     /// widget under the pointer.
     pub click: Press,
+    /// Opens the context menu of the focused widget
+    /// ([`UiPass::context_menu`](crate::UiPass::context_menu)): the second
+    /// mouse button, or a pad's button, as the game binds it. Pressed with
+    /// the pointer over a widget, it focuses that widget first.
+    pub menu: Press,
     /// Where the pointer is, in UI units, or `None` where that is not
     /// known.
     pub pointer: Option<Vec2>,
@@ -109,6 +114,7 @@ impl UiInput<'_> {
         confirm: Press::NONE,
         back: Press::NONE,
         click: Press::NONE,
+        menu: Press::NONE,
         pointer: None,
         wheel: Vec2::ZERO,
         size: Vec2::ZERO,

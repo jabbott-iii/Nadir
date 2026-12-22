@@ -79,8 +79,10 @@ Built:
   focus that moves to the nearest widget in the pressed direction; and
   widgets on it, from nine-slice panels and buttons to lists, scroll
   areas and text fields, with `read_ui_input` and `TickUiEvents` to run
-  them in ticks; drag and drop, windows and styles from data are still to
-  come (roadmap M16.3 and M16.4);
+  them in ticks; drag and drop by the mouse and by the keys or a gamepad,
+  tooltips, modal windows and context menus; and player commands, which
+  carry what a click or a drop changes into replays; styles from data are
+  still to come (roadmap M16.4);
 - assets loaded on worker threads, and an offline cook that packs images,
   Aseprite exports and bitmap fonts into atlases, makes level files of
   LDtk projects, turns WAVs into the game's sounds and music, and puts
@@ -874,6 +876,14 @@ however the frames fell, as long as frame systems change no reflected
 component and spawn or despawn nothing, and tick systems decide nothing by
 what frames set, by whether an asset has loaded, or by the pointer or the
 wheel.
+
+What a game's UI changes by the pointer or typed text, such as an item
+dropped into a slot, replays as a player command: a value of the game's
+own type, implementing `nadir::PlayerCommand`, sent through the
+`PlayerCommands` resource that `App::add_player_commands` adds. A
+recorder made by `InputRecorder::with_commands` writes each tick's
+commands with its actions, and while a replay plays, its commands take
+the place of those sent live.
 
 ## Cooking assets
 

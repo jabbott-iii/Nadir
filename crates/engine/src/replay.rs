@@ -17,10 +17,11 @@
 //! far one got.
 
 use nadir_ecs::World;
-use nadir_input::{ActionSet, ActionState, Input, InputError, InputPlayer};
+use nadir_input::{ActionSet, ActionState, Input, InputError, InputPlayer, ReplayErrorKind};
 use nadir_scene::TypeRegistry;
 
 use crate::app::LatchFn;
+use crate::player_commands::CommandHooks;
 
 /// A hash of every reflected component of `world`, as
 /// [`TypeRegistry::hash_world`] takes it, with the context the engine gives
@@ -103,22 +104,57 @@ pub(crate) struct ReplayInput<A: ActionSet> {
     ticks: u64,
     /// The live input's latch, into a set of its own.
     live: LatchFn,
+    /// The game's player commands, which the next tick's are read into.
+    commands: Option<CommandHooks>,
 }
 
 impl<A: ActionSet> ReplayInput<A> {
-    /// Reads `player`'s first tick ahead. `live` latches the live input
-    /// into a set of its own.
-    pub(crate) fn new(mut player: InputPlayer<'static, A>, live: LatchFn) -> Self {
+    /// Reads `player`'s first tick ahead, its commands into `world`'s
+    /// player commands. `live` latches the live input into a set of its
+    /// own.
+    pub(crate) fn new(
+        mut player: InputPlayer<'static, A>,
+        live: LatchFn,
+        commands: Option<CommandHooks>,
+        world: &World,
+    ) -> Self {
         let mut next = ActionState::new();
-        let ahead = player.next_tick(&mut next);
+        let ahead = read_ahead(&mut player, &mut next, commands, world);
         Self {
             player,
             next,
             ahead,
             ticks: 0,
             live,
+            commands,
         }
     }
+}
+
+/// Reads `player`'s next tick: its actions into `next`, and its commands
+/// into the game's player commands, read ahead. `Ok(false)` at the end.
+fn read_ahead<A: ActionSet>(
+    player: &mut InputPlayer<'static, A>,
+    next: &mut ActionState<A>,
+    commands: Option<CommandHooks>,
+    world: &World,
+) -> Result<bool, InputError> {
+    let Some(bytes) = player.next_tick_with_commands(next)? else {
+        return Ok(false);
+    };
+    let read = match commands {
+        Some(commands) => (commands.read_next)(world, bytes),
+        // A game with no commands reads a tick of none.
+        None if bytes.is_empty() => Ok(()),
+        None => Err(0),
+    };
+    // The tick's commands end where the next tick starts.
+    let start = player.position() - bytes.len();
+    read.map_err(|at| InputError::Replay {
+        offset: start + at,
+        kind: ReplayErrorKind::UnreadableCommands,
+    })?;
+    Ok(true)
 }
 
 impl<A: ActionSet> PlayReplay for ReplayInput<A> {
@@ -127,8 +163,11 @@ impl<A: ActionSet> PlayReplay for ReplayInput<A> {
         // `next_tick` fills every action, so the state swapped out is
         // overwritten whole.
         std::mem::swap(&mut *world.resource_mut::<ActionState<A>>(), &mut self.next);
+        if let Some(commands) = self.commands {
+            (commands.take_next)(world);
+        }
         self.ticks += 1;
-        self.ahead = self.player.next_tick(&mut self.next);
+        self.ahead = read_ahead(&mut self.player, &mut self.next, self.commands, world);
         self.ticks
     }
 

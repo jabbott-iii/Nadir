@@ -13,7 +13,7 @@ below is our own code (dependency policy items 26–28).
 | Property tests | `nadir-core::testing::check` | `cargo test` | Edge cases: collision never leaves overlap, codecs round-trip, sort keys monotonic |
 | Integration tests | `crates/*/tests/` | `cargo test` | Cross-module behavior (asset load → GPU upload with the headless device) |
 | Golden-image tests | `xtask golden`; scenes in the GL test binaries and the facade's, the studio's and the sandbox's unit tests, references in `tests/golden/` | Linux CI (llvmpipe); Windows and macOS locally before release | Rendering regressions, backend divergence |
-| Determinism tests | `crates/engine/tests/determinism.rs` | `cargo test` | Replays producing different world state |
+| Determinism tests | `crates/engine/tests/determinism.rs`, and `drags.rs` for a UI's drags replayed as player commands | `cargo test` | Replays producing different world state |
 | Fuzz smoke | `xtask fuzz-smoke` | CI (30 s a target); the nightly workflow (30 minutes a target, ADR-0099) | Panics, hangs, huge allocations in parsers |
 | Soak tests | `xtask soak --audio` (M6.7; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
 | Benchmarks | `nadir-bench` | Manual; not yet in the nightly workflow, which only fuzzes (ADR-0099) | Performance regressions versus the stored baseline |
@@ -265,6 +265,13 @@ pub fn check_sized<T: std::fmt::Debug>(
   Games that break them are deterministic on one system only, as the
   sandbox's stress scenes are. Cross-system float determinism is not a
   goal for games (single-player).
+- A game's UI replays only through the actions and player commands: what
+  the pointer, the wheel or typed text change in the game is sent as a
+  `PlayerCommand`, which a recorder made by `InputRecorder::with_commands`
+  (replay format version 2) records (M16.3, ADR-0130).
+  `crates/engine/tests/drags.rs` records a session of drags in a UI by
+  the pointer and the keys, and checks that its replay, over other live
+  input, holds each tick's state.
 - A game replays alike at any frame rate only if its frame systems write
   no reflected state and spawn or despawn nothing, and its tick systems
   read nothing that frames set (an `Animator`'s time, the `Sprite` fields

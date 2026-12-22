@@ -16,18 +16,19 @@
 //! by the platform's `dev` allocation counter (a dev-dependency installs
 //! it): containers of every arrangement, nested and anchored, a few
 //! hundred widgets, many of them focusable in two scopes, the rects looked
-//! up, and the focus moved; and a screen of every kind of widget, laid
-//! out, used and drawn.
+//! up, and the focus moved; a screen of every kind of widget, laid out,
+//! used and drawn; and a modal window of slots, each with a tooltip, while
+//! an item is dragged, a tooltip shows, or a context menu is open.
 
 use std::num::NonZeroU32;
 
 use nadir_core::{GenIndex, Handle, Key, Rect, Vec2};
 use nadir_input::UiEvent;
 use nadir_platform::thread_alloc_counts;
-use nadir_render::{SpriteDraw, TextLayout, UiList};
+use nadir_render::{SpriteDraw, TextLayout, UiDraw, UiList};
 use nadir_ui::{
-    Alignment, Anchor, Container, Direction, Edge, GlyphAt, Insets, Layout, Length, NineSlice,
-    Press, Scope, TextMeasure, Ui, UiId, UiInput, UiStyle, Wrap,
+    Alignment, Anchor, Container, Direction, Dropped, Edge, GlyphAt, Insets, Item, Layout, Length,
+    NineSlice, Press, Scope, TOOLTIP_DELAY, TextMeasure, Ui, UiId, UiInput, UiStyle, Wrap,
 };
 
 /// One pass of a screen: a window with a grid of 60 cells and a list of
@@ -280,4 +281,161 @@ fn a_warm_pass_of_widgets_allocates_nothing() {
             .is_some_and(|offset| offset > 0.0)
     );
     assert!(!list.is_empty());
+}
+
+/// One pass of a trade screen: a button, and over it a modal window of a
+/// grid of 12 slots, the first six holding an item, each slot with a
+/// tooltip, and a button with a context menu of three rows; then drawn.
+/// Returns what was dropped.
+fn trade(
+    ui: &mut Ui,
+    style: &UiStyle,
+    input: &UiInput<'_>,
+    held: &[Option<u8>; 12],
+    list: &mut UiList,
+) -> Option<Dropped<u8>> {
+    let mut measure = Mono;
+    let sprite = SpriteDraw::new(handle(5), Vec2::ZERO, Vec2::splat(8.0));
+    let mut dropped = None;
+    {
+        let mut pass = ui.begin(input, style, &mut measure);
+        pass.button("Leave");
+        pass.modal(
+            pass.id("trade"),
+            Container::column().padding(Insets::all(4.0)).spacing(2.0),
+        );
+        pass.open(pass.id("grid"), Container::grid(4, Vec2::splat(16.0)));
+        for (slot, item) in held.iter().enumerate() {
+            let item = item.map(|payload| Item { payload, sprite });
+            if let Some(drop) = pass.slot(slot, Vec2::splat(16.0), item, |payload| *payload < 200) {
+                dropped = Some(drop);
+            }
+            pass.tooltip("A crate of {c:#ff0}ore{/c}");
+        }
+        pass.close();
+        pass.button("Hull");
+        pass.context_menu(["Repair", "Refit", "Scrap"]);
+        pass.close();
+    }
+    list.clear();
+    ui.draw(list);
+    dropped
+}
+
+fn trade_style() -> UiStyle {
+    let mut style = UiStyle::new(handle(1), handle(2), Rect::new(Vec2::ZERO, Vec2::ONE));
+    style.panel = Some(NineSlice {
+        texture: handle(3),
+        uv: Rect::new(Vec2::ZERO, Vec2::ONE),
+        size: Vec2::splat(12.0),
+        border: Insets::all(4.0),
+    });
+    style
+}
+
+const HELD: [Option<u8>; 12] = [
+    Some(1),
+    Some(2),
+    Some(3),
+    Some(4),
+    Some(5),
+    Some(6),
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+];
+
+/// Runs `passes` passes of `trade` with `input`.
+fn trade_passes(ui: &mut Ui, input: &UiInput<'_>, passes: usize, list: &mut UiList) {
+    let style = trade_style();
+    for _ in 0..passes {
+        trade(ui, &style, input, &HELD, list);
+    }
+}
+
+/// Runs two passes of `trade` with each of `inputs` in turn to warm, then
+/// counts what 20 more allocate and free, which must be nothing.
+fn count_trade(ui: &mut Ui, inputs: &[UiInput<'_>], list: &mut UiList) {
+    let style = trade_style();
+    let mut inputs = inputs.iter().cycle();
+    for _ in 0..4 {
+        let input = inputs.next().expect("inputs cycle");
+        trade(ui, &style, input, &HELD, list);
+    }
+    let before = thread_alloc_counts();
+    for _ in 0..20 {
+        let input = inputs.next().expect("inputs cycle");
+        trade(ui, &style, input, &HELD, list);
+    }
+    let counted = thread_alloc_counts().since(before);
+    assert_eq!(counted.allocations, 0, "{counted:?}");
+    assert_eq!(counted.deallocations, 0, "{counted:?}");
+}
+
+fn trade_rect(ui: &Ui, id: UiId) -> Rect {
+    ui.layout().rect(id).expect("laid out")
+}
+
+#[test]
+fn a_warm_pass_of_drags_tooltips_and_popups_allocates_nothing() {
+    let size = Vec2::new(480.0, 270.0);
+    let rest = UiInput {
+        size,
+        ..UiInput::NONE
+    };
+    let window = UiId::ROOT.with("trade");
+    let slot = |index: usize| window.with("grid").with(index);
+    let mut list = UiList::new();
+
+    // An item carried by the pointer between two slots.
+    let mut ui = Ui::new();
+    trade_passes(&mut ui, &rest, 2, &mut list);
+    let from = trade_rect(&ui, slot(0)).center();
+    let press = UiInput {
+        pointer: Some(from),
+        click: Press::PRESSED,
+        ..rest
+    };
+    trade_passes(&mut ui, &press, 1, &mut list);
+    let held_at = |index: usize| UiInput {
+        pointer: Some(trade_rect(&ui, slot(index)).center()),
+        click: Press::HELD,
+        ..rest
+    };
+    let carrying = [held_at(7), held_at(8)];
+    count_trade(&mut ui, &carrying, &mut list);
+    assert_eq!(ui.carried::<u8>(), Some(1));
+
+    // A tooltip shown on a slot the pointer rests on.
+    let mut ui = Ui::new();
+    trade_passes(&mut ui, &rest, 2, &mut list);
+    let resting = UiInput {
+        pointer: Some(trade_rect(&ui, slot(3)).center()),
+        ..rest
+    };
+    trade_passes(&mut ui, &resting, TOOLTIP_DELAY as usize, &mut list);
+    count_trade(&mut ui, &[resting], &mut list);
+    assert!(
+        list.iter()
+            .any(|(draw, _)| matches!(draw, UiDraw::Text(_, "A crate of {c:#ff0}ore{/c}")))
+    );
+
+    // A context menu open, its focus moved down a row each pass.
+    let mut ui = Ui::new();
+    trade_passes(&mut ui, &rest, 2, &mut list);
+    let open = UiInput {
+        pointer: Some(trade_rect(&ui, window.with("Hull")).center()),
+        menu: Press::PRESSED,
+        ..rest
+    };
+    trade_passes(&mut ui, &open, 1, &mut list);
+    let down = UiInput {
+        down: Press::PRESSED,
+        ..rest
+    };
+    count_trade(&mut ui, &[down], &mut list);
+    assert_eq!(ui.scope(), window.with("Hull").with("#menu"));
 }

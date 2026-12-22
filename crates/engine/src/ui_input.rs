@@ -13,11 +13,12 @@
 // limitations under the License.
 
 //! The facade's glue for the game UI toolkit ([`nadir_ui`], `nadir::ui`):
-//! the window's UI events since the last tick, and a tick's
-//! [`UiInput`] read from the world (roadmap M16.2).
+//! the window's UI events since the last tick, a tick's [`UiInput`] read
+//! from the world (roadmap M16.2), and a press of the game's own action
+//! for one (M16.3).
 
 use nadir_ecs::World;
-use nadir_input::{ActionSet, Input, UiEvent, UiEvents};
+use nadir_input::{ActionSet, ActionState, Input, UiEvent, UiEvents};
 use nadir_platform::Event;
 use nadir_render::UiScale;
 use nadir_ui::{Press, UiInput};
@@ -68,16 +69,19 @@ impl TickUiEvents {
 /// drawn at `scale`, with `typed` the keys and text typed: each action as
 /// the tick latched it, the pointer in the UI units of `scale`, and the
 /// UI's size, as [`MenuInput::read`] reads them; and the wheel's turns in
-/// the tick ([`Input::wheel`]). Give it the [`TickUiEvents`]' events:
+/// the tick ([`Input::wheel`]). The menu press, which opens a context menu
+/// ([`UiInput::menu`]), is none of the menu kit's actions: it is left
+/// unpressed, for the game to read from an action of its own with
+/// [`ui_press`]. Give it the [`TickUiEvents`]' events:
 ///
 /// ```no_run
 /// use nadir::prelude::*;
 /// use nadir::menu::MenuActions;
 /// use nadir::ui::{FontMeasure, Ui, UiStyle};
-/// use nadir::{TickUiEvents, read_ui_input};
+/// use nadir::{TickUiEvents, read_ui_input, ui_press};
 ///
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// # enum Nav { Up, Down, Left, Right, Confirm, Back, Click }
+/// # enum Nav { Up, Down, Left, Right, Confirm, Back, Click, Menu }
 /// # impl ActionSet for Nav {
 /// #     const ALL: &'static [Self] = &[];
 /// #     fn index(self) -> usize { self as usize }
@@ -100,7 +104,9 @@ impl TickUiEvents {
 ///     let mut screen = world.resource_mut::<Screen>();
 ///     let screen = &mut *screen;
 ///     let typed = world.resource::<TickUiEvents>();
-///     let input = read_ui_input(world, &NAV, screen.style.scale, typed.events());
+///     let mut input = read_ui_input(world, &NAV, screen.style.scale, typed.events());
+///     // The right mouse button, say, opens context menus.
+///     input.menu = ui_press(world, Nav::Menu);
 ///     {
 ///         let mut pass = screen.ui.begin(&input, &screen.style, &mut screen.measure);
 ///         if pass.button("Launch") {
@@ -141,10 +147,28 @@ pub fn read_ui_input<'a, A: ActionSet>(
         confirm: press(input.confirm),
         back: press(input.back),
         click: press(input.click),
+        menu: Press::NONE,
         pointer: input.pointer,
         wheel: world.resource::<Input>().wheel(),
         size: input.size,
         typed,
+    }
+}
+
+/// How the tick latched the game's `action`, as a UI's [`Press`]: for a
+/// press of a [`UiInput`] that [`read_ui_input`] does not read, such as
+/// [`UiInput::menu`].
+///
+/// # Panics
+///
+/// If the world lacks `ActionState<A>`: the game did not add `A`'s actions
+/// ([`App::add_actions`](crate::App::add_actions)).
+pub fn ui_press<A: ActionSet>(world: &World, action: A) -> Press {
+    let press = menu::Press::of(&world.resource::<ActionState<A>>(), action);
+    Press {
+        held: press.held,
+        just_pressed: press.just_pressed,
+        just_released: press.just_released,
     }
 }
 

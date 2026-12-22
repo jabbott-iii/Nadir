@@ -33,7 +33,9 @@ Built today:
   while a UI has it;
 - a UI's events (`UiEvents`): the keys with their repeats, typed text and the
   mouse, in order, a frame at a time;
-- replays of the actions' state, tick by tick, read strictly.
+- replays of the actions' state, tick by tick, read strictly, which may
+  also hold the bytes of each tick's commands: the changes the player made
+  through a UI, which the facade's `PlayerCommands` frames and reads.
 
 Button prompts for each family of pad are the facade's (`nadir_engine`'s
 `Gamepads` and `ButtonPrompts`, roadmap task M8.5), which read the active

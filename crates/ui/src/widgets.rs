@@ -16,7 +16,9 @@
 //! [`UiPass`] of one pass, whose calls lay each widget out, read what the
 //! player did to it, and record its drawing.
 
+use std::any::Any;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use nadir_core::{Color, Handle, Rect, Vec2};
 use nadir_render::{SpriteDraw, TextDraw, TextLayout, Texture, UiList, UiView};
@@ -30,6 +32,15 @@ use crate::layout::{Alignment, Container, Insets, Layout, Length};
 use crate::measure::{GlyphAt, TextMeasure};
 use crate::rich::{self, IconAt};
 use crate::style::UiStyle;
+
+mod drag;
+mod popup;
+
+pub use drag::{DRAG_START, Dropped, Item};
+pub use popup::TOOLTIP_DELAY;
+
+use drag::Carry;
+use popup::{Context, Modal, TipWant};
 
 /// How many passes a direction is held before it repeats: 0.4 s at the
 /// 60 Hz tick.
@@ -57,10 +68,18 @@ const NO_BREAK: &str = "\u{a0}";
 /// A container opened in this pass, and what closing it does.
 #[derive(Clone, Copy, Debug)]
 enum Opened {
-    Plain,
+    Plain(UiId),
     /// A panel, whose frame it sets.
-    Panel(FrameSlot),
+    Panel(UiId, FrameSlot),
     Scroll(ScrollOpen),
+    /// A modal window or a context menu: a panel drawn over the rest, in a
+    /// view of its own, that alone takes the pointer while it holds it.
+    Popup {
+        id: UiId,
+        slot: FrameSlot,
+        /// The view round it.
+        outer: UiView,
+    },
 }
 
 /// A scroll area open in this pass.
@@ -184,6 +203,21 @@ pub struct Ui {
     glyphs: Vec<GlyphAt>,
     rich: String,
     icons: Vec<IconAt>,
+    /// What the player carries, picked up from a slot.
+    carry: Option<Carry>,
+    /// The payload carried, or the last one, kept for the next of its
+    /// type.
+    payload: Option<Arc<dyn Any + Send + Sync>>,
+    /// The slot the click went down on, and where, until it moves far
+    /// enough to pick up the slot's item.
+    grab: Option<(UiId, Vec2)>,
+    /// The widget a tooltip is wanted for, and for how many passes.
+    tip: Option<(UiId, u32)>,
+    tip_text: String,
+    /// The modal window shown.
+    modal: Option<Modal>,
+    /// The open context menu.
+    context: Option<Context>,
 }
 
 impl Default for Ui {
@@ -215,6 +249,13 @@ impl Ui {
             glyphs: Vec::new(),
             rich: String::new(),
             icons: Vec::new(),
+            carry: None,
+            payload: None,
+            grab: None,
+            tip: None,
+            tip_text: String::new(),
+            modal: None,
+            context: None,
         }
     }
 
@@ -260,6 +301,20 @@ impl Ui {
         if input.click.just_pressed {
             self.pressed = None;
             self.drag = None;
+            self.grab = None;
+        }
+        let mut back_taken = false;
+        if let Some(context) = &mut self.context {
+            context.seen = false;
+            // The menu press, or back, closes an open menu: the press opens
+            // no other.
+            if input.menu.just_pressed || input.back.just_pressed {
+                context.closing = true;
+                back_taken = input.back.just_pressed;
+            }
+        } else if input.back.just_pressed && self.carry.is_some() {
+            self.return_carry();
+            back_taken = true;
         }
         let moved = input.pointer.is_some() && input.pointer != self.pointer;
         self.draws.clear();
@@ -282,6 +337,10 @@ impl Ui {
             moved,
             keyed,
             wheel_taken: false,
+            last: None,
+            back_taken,
+            tip: None,
+            modal_seen: None,
         }
     }
 
@@ -400,6 +459,16 @@ pub struct UiPass<'a> {
     keyed: bool,
     /// Whether a scroll area took the wheel.
     wheel_taken: bool,
+    /// The widget or container placed last, for a tooltip or a context
+    /// menu.
+    last: Option<(UiId, Rect)>,
+    /// Whether back closed a context menu or returned what was carried.
+    back_taken: bool,
+    /// The widget whose tooltip this pass shows, if it is wanted long
+    /// enough.
+    tip: Option<TipWant>,
+    /// The last modal window this pass showed.
+    modal_seen: Option<UiId>,
 }
 
 impl UiPass<'_> {
@@ -412,7 +481,7 @@ impl UiPass<'_> {
     /// [`UiPass::close`].
     pub fn open(&mut self, id: UiId, container: Container) {
         self.ui.layout.open(id, container);
-        self.ui.opened.push(Opened::Plain);
+        self.ui.opened.push(Opened::Plain(id));
     }
 
     /// Opens a panel: a container of `id`, as [`Layout::open`] does, behind
@@ -425,7 +494,7 @@ impl UiPass<'_> {
             self.style.colors.panel,
         );
         self.ui.layout.open(id, container);
-        self.ui.opened.push(Opened::Panel(slot));
+        self.ui.opened.push(Opened::Panel(id, slot));
     }
 
     /// Opens a scroll area of `id`, `width` wide and `height` high: a
@@ -471,20 +540,35 @@ impl UiPass<'_> {
         }));
     }
 
-    /// Closes the innermost open container, panel or scroll area: its rect,
-    /// as [`Layout::close`] gives it. `None` when the pass has none open.
+    /// Closes the innermost open container, panel, scroll area, modal
+    /// window or context menu: its rect, as [`Layout::close`] gives it.
+    /// `None` when the pass has none open. A tooltip after it is the
+    /// container's.
     pub fn close(&mut self) -> Option<Rect> {
-        match self.ui.opened.pop()? {
-            Opened::Plain => self.ui.layout.close(),
-            Opened::Panel(slot) => {
+        let (id, rect) = match self.ui.opened.pop()? {
+            Opened::Plain(id) => (id, self.ui.layout.close()),
+            Opened::Panel(id, slot) => {
                 let rect = self.ui.layout.close();
                 if let Some(rect) = rect {
                     self.ui.draws.set_frame(slot, rect);
                 }
-                rect
+                (id, rect)
             }
-            Opened::Scroll(open) => self.close_scroll(open),
+            Opened::Scroll(open) => (open.id, self.close_scroll(open)),
+            Opened::Popup { id, slot, outer } => {
+                let rect = self.ui.layout.close();
+                if let Some(rect) = rect {
+                    self.ui.draws.set_frame(slot, rect);
+                }
+                self.ui.draws.fall();
+                self.set_view(outer);
+                (id, rect)
+            }
+        };
+        if let Some(rect) = rect {
+            self.last = Some((id, rect));
         }
+        rect
     }
 
     /// Leaves `amount` units of space before the next child, as
@@ -493,9 +577,10 @@ impl UiPass<'_> {
         self.ui.layout.space(amount);
     }
 
-    /// Whether back was pressed in this pass, for the game to act on.
+    /// Whether back was pressed in this pass, for the game to act on: not
+    /// when it closed a context menu or returned what was carried.
     pub fn back(&self) -> bool {
-        self.input.back.just_pressed
+        self.input.back.just_pressed && !self.back_taken
     }
 
     /// A line of text: its rect.
@@ -525,7 +610,7 @@ impl UiPass<'_> {
     /// it is given, laid out as a widget of its size: its rect.
     pub fn image(&mut self, sprite: SpriteDraw) -> Rect {
         let id = self.auto_id();
-        let rect = self.ui.layout.widget(id, sprite.size);
+        let rect = self.place(id, sprite.size);
         let mut drawn = sprite;
         drawn.position = rect.min;
         drawn.size = rect.size();
@@ -538,7 +623,7 @@ impl UiPass<'_> {
     /// between 0 and 1 (NaN is 0): its rect.
     pub fn progress(&mut self, fraction: f32, size: Vec2) -> Rect {
         let id = self.auto_id();
-        let rect = self.ui.layout.widget(id, size);
+        let rect = self.place(id, size);
         let fraction = if fraction.is_nan() {
             0.0
         } else {
@@ -561,7 +646,7 @@ impl UiPass<'_> {
             self.style.row.max(text.y),
         );
         let id = self.ui.layout.id(label);
-        let rect = self.ui.layout.focusable(id, size);
+        let rect = self.place_focusable(id, size);
         let acts = self.interact(id, rect);
         let color = self.box_color(&acts, false);
         self.ui.draws.frame(self.style.button, rect, color);
@@ -579,7 +664,7 @@ impl UiPass<'_> {
         let text = self.text_size(label);
         let size = Vec2::new(3.0 * padding + side + text.x, row.max(text.y));
         let id = self.ui.layout.id(label);
-        let rect = self.ui.layout.focusable(id, size);
+        let rect = self.place_focusable(id, size);
         let acts = self.interact(id, rect);
         if acts.activated {
             *on = !*on;
@@ -636,7 +721,7 @@ impl UiPass<'_> {
             self.style.row.max(text.y),
         );
         let id = self.ui.layout.id(label);
-        let rect = self.ui.layout.focusable(id, size);
+        let rect = self.place_focusable(id, size);
         let acts = self.interact(id, rect);
         if acts.focused {
             self.ui.horizontal_next = Some(id);
@@ -710,7 +795,7 @@ impl UiPass<'_> {
         let padding = self.style.padding;
         let size = Vec2::new(text.x + 2.0 * padding, self.style.row.max(text.y));
         let id = self.ui.layout.id(key);
-        let rect = self.ui.layout.focusable(id, size);
+        let rect = self.place_focusable(id, size);
         let acts = self.interact(id, rect);
         let color = self.box_color(&acts, selected);
         self.quad(rect, color);
@@ -768,7 +853,7 @@ impl UiPass<'_> {
                 self.style.row.max(text.y),
             );
             let tab = self.ui.layout.id(index);
-            let rect = self.ui.layout.focusable(tab, size);
+            let rect = self.place_focusable(tab, size);
             let acts = self.interact(tab, rect);
             if acts.activated && *selected != index {
                 *selected = index;
@@ -804,7 +889,7 @@ impl UiPass<'_> {
         let line = self.measure.line_height();
         let size = Vec2::new(width, self.style.row.max(line));
         let id = self.ui.layout.id(key);
-        let rect = self.ui.layout.focusable(id, size);
+        let rect = self.place_focusable(id, size);
         let acts = self.interact(id, rect);
         let input = self.input;
         let mut changed = false;
@@ -878,7 +963,7 @@ impl UiPass<'_> {
         let color = self.style.colors.text;
         if icons.is_empty() {
             let size = self.measure.measure(text, &layout);
-            let rect = self.ui.layout.widget(id, size);
+            let rect = self.place(id, size);
             self.draw_text(rect.min, text, layout, color);
             return rect;
         }
@@ -897,6 +982,8 @@ impl UiPass<'_> {
         ui.glyphs.clear();
         let size = self.measure.layout(&ui.rich, &layout, &mut ui.glyphs);
         let rect = ui.layout.widget(id, size);
+        self.last = Some((id, rect));
+        let ui = &mut *self.ui;
         let mut draw = TextDraw::new(self.style.font, rect.min);
         draw.layout = layout;
         draw.color = color;
@@ -950,9 +1037,10 @@ impl UiPass<'_> {
             Vec2::new(bar, thumb_length),
         );
         let input = self.input;
+        let blocked = self.blocked();
         let pointer = input
             .pointer
-            .filter(|at| open.outer.clip().is_none_or(|clip| clip.contains(*at)));
+            .filter(|at| !blocked && open.outer.clip().is_none_or(|clip| clip.contains(*at)));
         let mut offset = open.offset;
         if !self.wheel_taken
             && input.wheel.y != 0.0
@@ -1010,15 +1098,17 @@ impl UiPass<'_> {
     fn interact(&mut self, id: UiId, rect: Rect) -> Acts {
         let input = self.input;
         let scope = self.ui.layout.scope();
-        let inside = input.pointer.is_some_and(|at| {
-            rect.contains(at) && self.ui.view.clip().is_none_or(|clip| clip.contains(at))
-        });
+        let inside = self.pointer_on(rect);
         let editing = self.ui.edit.is_some();
         if inside && self.moved && !editing && scope == self.ui.scope {
             self.ui.layout.set_focus(scope, Some(id));
         }
         if inside && input.click.just_pressed {
             self.ui.pressed = Some(id);
+            self.ui.scope = scope;
+            self.ui.layout.set_focus(scope, Some(id));
+        }
+        if inside && input.menu.just_pressed && !editing {
             self.ui.scope = scope;
             self.ui.layout.set_focus(scope, Some(id));
         }
@@ -1044,6 +1134,47 @@ impl UiPass<'_> {
             held: held && input.click.held,
             inside,
         }
+    }
+
+    /// Places a widget of `id` that cannot be focused, as the last.
+    fn place(&mut self, id: UiId, size: Vec2) -> Rect {
+        let rect = self.ui.layout.widget(id, size);
+        self.last = Some((id, rect));
+        rect
+    }
+
+    /// Places a focusable widget of `id`, as the last.
+    fn place_focusable(&mut self, id: UiId, size: Vec2) -> Rect {
+        let rect = self.ui.layout.focusable(id, size);
+        self.last = Some((id, rect));
+        rect
+    }
+
+    /// Whether the pointer is over `rect`, inside the clip, and not held by
+    /// a modal window or a context menu the widget is outside.
+    fn pointer_on(&self, rect: Rect) -> bool {
+        !self.blocked()
+            && self.input.pointer.is_some_and(|at| {
+                rect.contains(at) && self.ui.view.clip().is_none_or(|clip| clip.contains(at))
+            })
+    }
+
+    /// Whether a modal window or a context menu holds the pointer, since the
+    /// last pass, and the pass is outside it now: the open context menu,
+    /// else the modal window.
+    fn blocked(&self) -> bool {
+        let holder = self
+            .ui
+            .context
+            .map(|context| context.id)
+            .or(self.ui.modal.map(|modal| modal.id));
+        holder.is_some_and(|holder| {
+            !self
+                .ui
+                .opened
+                .iter()
+                .any(|opened| matches!(opened, Opened::Popup { id, .. } if *id == holder))
+        })
     }
 
     /// A widget's box color: pressed while the click holds it over it, then
@@ -1124,17 +1255,26 @@ impl UiPass<'_> {
 }
 
 impl Drop for UiPass<'_> {
-    /// Ends the pass: closes what is left open, finishes the layout, lets
-    /// go of what the click held once it is up, and stops editing a field
-    /// the pass did not show.
+    /// Ends the pass: closes what is left open, finishes the layout,
+    /// returns what the pointer carried if the click came up on no slot,
+    /// draws what is carried and the tooltip, closes a context menu or a
+    /// modal window the pass did not show, focuses the first widget of one
+    /// it showed for the first time, lets go of what the click held once it
+    /// is up, and stops editing a field the pass did not show.
     fn drop(&mut self) {
         while self.close().is_some() {}
         self.ui.opened.clear();
+        self.ui.draws.clear_depth();
         self.ui.layout.finish();
         let click = self.input.click;
+        self.end_carry();
+        self.end_tooltip();
+        self.end_context();
+        self.end_modal();
         if !click.held || click.just_released {
             self.ui.pressed = None;
             self.ui.drag = None;
+            self.ui.grab = None;
         }
         if self.ui.edit.is_some_and(|edit| !edit.seen) {
             self.ui.edit = None;

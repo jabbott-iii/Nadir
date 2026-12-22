@@ -14,7 +14,9 @@
 
 //! What a pass draws, kept until the next pass, so that each frame draws
 //! the last tick's widgets: views, sprites, texts, and frames whose rect a
-//! panel sets when it closes, after its children are drawn over it.
+//! panel sets when it closes, after its children are drawn over it. What a
+//! modal window, a context menu, a tooltip or a carried item draws goes in
+//! a layer over the rest, wherever the pass draws it.
 
 use nadir_core::{Color, Handle, Rect, Vec2};
 use nadir_render::{SpriteDraw, TextDraw, Texture, UiList, UiView};
@@ -42,16 +44,21 @@ struct Frame {
 }
 
 /// A frame's place among the commands, to set its rect once its panel
-/// closes.
+/// closes: in the layer over the rest or not, and its index there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FrameSlot(usize);
+pub(crate) struct FrameSlot(bool, usize);
 
-/// The commands of one pass, in order, and their texts' characters. It
-/// keeps its memory when cleared, so a pass that draws what the last did
-/// allocates nothing.
+/// The commands of one pass, in order, in two layers, the second drawn over
+/// the first, and their texts' characters. It keeps its memory when
+/// cleared, so a pass that draws what the last did allocates nothing.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DrawList {
     commands: Vec<Command>,
+    /// The layer over the rest.
+    over: Vec<Command>,
+    /// How many times [`DrawList::rise`] was called without a
+    /// [`DrawList::fall`]: what is drawn goes over the rest while above 0.
+    depth: u32,
     text: String,
 }
 
@@ -59,16 +66,44 @@ impl DrawList {
     /// Forgets the commands, keeping their memory.
     pub(crate) fn clear(&mut self) {
         self.commands.clear();
+        self.over.clear();
+        self.depth = 0;
         self.text.clear();
+    }
+
+    /// Draws what follows over the rest, until [`DrawList::fall`]. Set the
+    /// view after.
+    pub(crate) fn rise(&mut self) {
+        self.depth += 1;
+    }
+
+    /// Ends what the last [`DrawList::rise`] began.
+    pub(crate) fn fall(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Draws what follows under the layer over the rest again, whatever
+    /// rose.
+    pub(crate) fn clear_depth(&mut self) {
+        self.depth = 0;
+    }
+
+    /// The layer drawn into now.
+    fn layer(&mut self) -> &mut Vec<Command> {
+        if self.depth > 0 {
+            &mut self.over
+        } else {
+            &mut self.commands
+        }
     }
 
     /// Draws what follows in `view`.
     pub(crate) fn view(&mut self, view: UiView) {
-        self.commands.push(Command::View(view));
+        self.layer().push(Command::View(view));
     }
 
     pub(crate) fn sprite(&mut self, sprite: SpriteDraw) {
-        self.commands.push(Command::Sprite(sprite));
+        self.layer().push(Command::Sprite(sprite));
     }
 
     /// A box of `rect`, of `white`'s region `uv` tinted `color`: none for a
@@ -87,8 +122,8 @@ impl DrawList {
         }
         let start = self.text.len();
         self.text.push_str(text);
-        self.commands
-            .push(Command::Text(draw, start, self.text.len()));
+        let end = self.text.len();
+        self.layer().push(Command::Text(draw, start, end));
     }
 
     /// A frame, or a box where `slice` is `None`, over `rect`, which
@@ -99,24 +134,30 @@ impl DrawList {
         rect: Rect,
         color: Color,
     ) -> FrameSlot {
-        self.commands
-            .push(Command::Frame(Frame { slice, rect, color }));
-        FrameSlot(self.commands.len() - 1)
+        let over = self.depth > 0;
+        let layer = self.layer();
+        layer.push(Command::Frame(Frame { slice, rect, color }));
+        FrameSlot(over, layer.len() - 1)
     }
 
     /// Sets the rect of the frame at `slot`.
     pub(crate) fn set_frame(&mut self, slot: FrameSlot, rect: Rect) {
-        if let Some(Command::Frame(frame)) = self.commands.get_mut(slot.0) {
+        let layer = if slot.0 {
+            &mut self.over
+        } else {
+            &mut self.commands
+        };
+        if let Some(Command::Frame(frame)) = layer.get_mut(slot.1) {
             frame.rect = rect;
         }
     }
 
-    /// Pushes the commands into `out`, in order: a frame as its nine
-    /// pieces, or as a box of `white`'s region `uv`; and puts back the view
-    /// `out` had.
+    /// Pushes the commands into `out`, in order, the layer over the rest
+    /// last: a frame as its nine pieces, or as a box of `white`'s region
+    /// `uv`; and puts back the view `out` had.
     pub(crate) fn replay(&self, out: &mut UiList, white: Handle<Texture>, uv: Rect) {
         let before = out.view();
-        for command in &self.commands {
+        for command in self.commands.iter().chain(&self.over) {
             match *command {
                 Command::View(view) => out.set_view(view),
                 Command::Sprite(sprite) => out.sprite(sprite),

@@ -14,8 +14,9 @@ text fields, run in a pass that records its draws (ADR-0129). It is the
 crate `nadir-ui`, at layer 4 over nadir-core, nadir-input and
 nadir-render, and the facade re-exports it as `nadir::ui` (ADR-0127:
 the toolkit is a crate of its own, and the debug UI keeps its own code).
-Drag and drop, tooltips and modal windows come in M16.3, and styles
-read from data in M16.4.
+M16.3 added drag and drop, tooltips, modal windows and context menus,
+and player commands, through which what a click or a drop changes in the
+game reaches replays (ADR-0130). Styles read from data come in M16.4.
 
 ## Why this design
 
@@ -310,11 +311,15 @@ impl Ui {
     pub fn editing(&self) -> Option<UiId>;         // the text field being edited
     pub fn scroll_offset(&self, id: UiId) -> Option<f32>;
     pub fn set_scroll_offset(&mut self, id: UiId, offset: f32);
+    pub fn carried<T: Copy + 'static>(&self) -> Option<T>; // M16.3
+    pub fn carried_from(&self) -> Option<UiId>;
+    pub fn let_go(&mut self);
 }
 
 pub struct UiInput<'a> {
     pub up: Press, pub down: Press, pub left: Press, pub right: Press,
     pub confirm: Press, pub back: Press, pub click: Press,
+    pub menu: Press,             // opens a context menu (M16.3)
     pub pointer: Option<Vec2>,   // in UI units
     pub wheel: Vec2,             // lines turned, +Y away from the player
     pub size: Vec2,              // the UI's size, in UI units
@@ -335,7 +340,8 @@ pub struct Press { pub held: bool, pub just_pressed: bool, pub just_released: bo
   moves onto in the active scope; a click on a widget focuses it and
   makes its scope the active one. Inside a scroll area, the pointer
   counts only within the area's clip.
-- `UiPass::back` says whether back was pressed, for the game to act on.
+- `UiPass::back` says whether back was pressed, for the game to act on,
+  unless back closed a context menu or returned a carried item.
 - Ids: a button, toggle or slider takes its id from its label under the
   open container; a selectable row and a text field from a key the game
   gives; a tab from its index under its row; a widget that cannot be
@@ -417,12 +423,138 @@ tag is text. The font needs a space glyph.
 - Its text is drawn as typed, with no markup, clipped to its box, and
   moved left as far as the caret needs.
 
+### Drag and drop, tooltips and popups
+
+Built in M16.3 as described here (ADR-0130).
+
+#### Why
+
+- **The payload is the game's own type,** such as an item's id and the
+  slot it is in, so a slot can say whether it takes it, and the game
+  gets it back as it gave it. The `Ui` carries one at a time, as an
+  `Arc<dyn Any + Send + Sync>`, so that `Ui` needs no type parameter and
+  stays `Clone` and `Send`. A carry of the type carried before writes
+  into the same `Arc`, so a warm drag allocates nothing.
+- **A drop changes nothing itself.** The slot returns what was dropped,
+  and the game moves the item. A game that moves it from a tick system
+  sends the move as a player command (below), so that a replay moves it
+  again, as the pointer is not in replays.
+- **Over the rest by a second layer.** The recording has a layer drawn
+  after the first, which a carried item, a tooltip, a modal window and
+  a context menu draw into, in an unclipped view. So each is drawn over
+  every widget of the pass, wherever in the pass it was called.
+
+#### Slots
+
+```rust
+pub const DRAG_START: f32 = 3.0;            // UI units moved, the click held
+pub struct Item<T> { pub payload: T, pub sprite: SpriteDraw }
+pub struct Dropped<T> { pub payload: T, pub from: UiId }
+
+impl UiPass<'_> {
+    pub fn slot<T: Copy + Send + Sync + 'static>(&mut self, key: impl Hash,
+        size: Vec2, item: Option<Item<T>>, accepts: impl FnOnce(&T) -> bool)
+        -> Option<Dropped<T>>;
+}
+```
+
+- **Picking up.** A slot is a focusable box, its item's sprite drawn in
+  its middle at the sprite's size. Activating a slot that holds an item,
+  by confirm while it has the focus or by a click on it, picks the item
+  up. So does the click pressed on it and moved `DRAG_START` units while
+  held.
+- **Carrying.** The item is drawn over everything: at the pointer while
+  the click carries it, or else on the focused widget, which the keys
+  and a pad move as ever. Its slot draws it at half its alpha. A slot
+  the pointer carries over, or one focused while the keys carry, is
+  drawn in `UiColors::accepts` or `UiColors::refuses`, as its `accepts`
+  says. While the source slot shows, it gives the payload; a source that
+  holds no item any more ends the carry.
+- **Dropping.** Activating a slot, or the carrying click coming up on
+  one, drops there. A slot that accepts the payload returns it as
+  `Dropped`. One that refuses it, the source slot, a click coming up on
+  no slot, back, or `Ui::let_go` returns the payload to its slot, which
+  takes the focus back if the keys carried it. A payload of another type
+  than the slot's is refused, without asking `accepts`.
+
+#### Tooltips
+
+`UiPass::tooltip(text)` gives the widget or container placed last a
+tooltip. It shows once the pointer has rested on it, or the active
+scope's focus has been on it, for `TOOLTIP_DELAY` passes in a row (30,
+0.5 s at 60 Hz), and while it stays there; the pointer's widget wins
+over the focused one. It is a box of `UiColors::panel` with the text, in
+the style's padding, below the widget, or above it where the UI has no
+room below, held inside the UI. None shows while the click is held or an
+item is carried.
+
+#### Modal windows
+
+`UiPass::modal(id, container)` opens a panel in the middle of the UI
+unless it is anchored, with a focus of its own, over a shade
+(`UiColors::shade`) of the whole UI; `close` closes it. From the pass
+after it first shows, it holds the focus: its first focusable widget has
+the focus at first, the keys and a pad move it among its widgets alone,
+and the pointer and the wheel reach only widgets inside it. It lets go at
+the end of the first pass that does not show it, in which the pointer
+still reaches no widget, and the scope active before it is active again.
+Back stays the game's, to close it. Both ends lag a pass because the
+window is usually called after the widgets behind it, so a pass knows
+only whether the last pass showed it.
+
+#### Context menus
+
+`UiPass::context_menu(items)` gives the widget placed last a menu of
+rows, and returns the index of the row chosen, in the pass it is
+chosen. The menu press (`UiInput::menu`) opens it while that widget has
+the active scope's focus; a menu press on a widget focuses it first. It
+opens at the pointer if the pointer is over the widget, else below the
+widget, and is moved to stay inside the UI. While it is open it holds
+the focus as a modal window does, from its first row. Choosing a row, or
+a pass that does not call it for its widget, closes it as the pass ends;
+back, the menu press, or a click outside it closes it at once, and it is
+not drawn in that pass. One menu is open at a time.
+
+#### Player commands
+
+The pointer, the wheel and typed text are not actions, so a replay does
+not hold them (ADR-0025). A game therefore makes each change that a
+click, a drop or a text field asks for a command of its own type, and
+replays record the commands (the user's choice, 2026-12-21):
+
+```rust
+pub trait PlayerCommand: Sized + 'static {
+    fn encode(&self, out: &mut Vec<u8>);
+    fn decode(bytes: &[u8]) -> Option<Self>;
+}
+impl App { pub fn add_player_commands<C: PlayerCommand>(self) -> Self; }
+impl<C: PlayerCommand> PlayerCommands<C> {     // a resource
+    pub fn send(&mut self, command: C);        // dropped while a replay plays
+    pub fn iter(&self) -> std::slice::Iter<'_, C>;
+    pub fn encode(&self, out: &mut Vec<u8>);   // for InputRecorder::record_with
+    pub fn replaying(&self) -> bool;
+}
+```
+
+- A tick system, such as the UI's, sends each command, and a later one
+  makes the change. The tick's commands are cleared after it; those a
+  frame system sends wait for the next tick.
+- To record, a system in `FixedStage::Cleanup` writes the tick's
+  commands with the actions, into a recorder made by
+  `InputRecorder::with_commands` (format version 2, ADR-0130).
+- While `App::play_replay` plays a replay of version 2, each tick's
+  commands are the replay's, and those sent are dropped. A tick whose
+  commands the game's type cannot read fails the replay, as a damaged
+  tick does. A replay of version 1 plays with no commands.
+- An app has one type of commands, usually an enum of every change.
+
 ### Styles
 
 `UiStyle` holds the font, a white region of a texture that boxes are
 drawn with, the UI's scale, the panels' and buttons' frames (none by
 default), the sizes (padding 3, gap 2, row 14, slider 80, track 4,
-scroll bar 4, wheel 14) and `UiColors`. It is made in code; M16.4 reads
+scroll bar 4, wheel 14) and `UiColors`, which M16.3 gave `shade`,
+`accepts` and `refuses`. It is made in code; M16.4 reads
 it from data.
 
 ### The facade's glue
@@ -435,15 +567,15 @@ it from data.
   `UiEvents` drops them.
 - `nadir::read_ui_input(world, actions, scale, typed)` reads a tick's
   `UiInput`: the menu's actions, the pointer and the size as
-  `MenuInput::read` reads them, and the wheel from `Input::wheel`.
+  `MenuInput::read` reads them, and the wheel from `Input::wheel`. It
+  leaves `menu` unpressed, as the menu kit has no such action:
+  `nadir::ui_press(world, action)` reads it from one of the game's.
+- `nadir::PlayerCommands` and `App::add_player_commands` (above).
 
-## Planned (M16.3 and M16.4)
+## Planned (M16.4)
 
 Not built yet:
 
-- M16.3: drag and drop by pointer and by pad, tooltips, modal windows,
-  and context menus, a click that changes the game reaching it as an
-  action or an event that a replay records.
 - M16.4: the `UiStyle` cooked from data, with the menu kit's look as the
   default style, and a UI budget set from `ui_500`.
 
@@ -473,6 +605,18 @@ Not built yet:
   a text never holds more than its field's `max_chars` characters.
 - A panel's frame is drawn behind its children, and a scroll area's
   children only inside it.
+- One item at most is carried, and a pass drops it on one slot at most.
+  A drop that no slot accepts returns the payload to its slot, and no
+  slot returns it.
+- From the pass after a modal window or a context menu first shows, to
+  the end of the first pass that does not show it, the keys move the
+  focus among its widgets alone, and the pointer reaches no widget
+  outside it. The open context
+  menu holds them over a modal window.
+- A carried item, a tooltip, a modal window and a context menu are drawn
+  after every other widget of the pass.
+- While a replay of version 2 plays, each tick's player commands are the
+  ones its recorded tick had, in order, and none sent live.
 
 ## Tests
 
@@ -508,10 +652,36 @@ Not built yet:
   `rich.rs` the icons' tags, and `field.rs` the edits.
 - `crates/ui/tests/allocations.rs` also runs a screen of every kind of
   widget, typing into a field, turning the wheel over a list and drawing
-  each pass, and checks that 20 warm passes allocate nothing.
+  each pass, and checks that 20 warm passes allocate nothing. A third
+  test does the same for a modal window of 12 slots with tooltips and a
+  context menu: while an item is dragged between slots, while a tooltip
+  shows, and while the menu is open, its focus moving.
+- `crates/ui/src/widgets/tests/drag.rs` tests drag and drop: by the
+  pointer past `DRAG_START` and not before, by confirm and the focus, and
+  by two clicks; the accepts and refuses colors, the dimmed source, and
+  the item drawn last at the pointer or the focus; drops refused, on no
+  slot or on the source, of another type, by back and by `let_go`; and a
+  source emptied while carried. `widgets/tests/popups.rs` tests tooltips
+  (the delay, the pointer winning over the focus, above where there is
+  no room below), modal windows (the focus and pointer held, keys
+  wrapping inside, letting go, the shade and the draw order, back), and
+  context menus (opened at the pointer or below the focused widget, held
+  inside the UI, rows chosen by keys and by click, closed by back, the
+  menu press, a click outside or a pass without them, and the pointer
+  held).
 - The facade's `ui_input` tests check that a tick sees the events of
-  every frame since the last tick once, and that `read_ui_input` reads
-  the actions, the pointer and the wheel.
+  every frame since the last tick once, that `read_ui_input` reads
+  the actions, the pointer and the wheel, and that `ui_press` reads the
+  menu press from the game's action.
+- The facade's `player_commands` and `app` tests check the commands'
+  framing and errors, that a tick reads the commands its systems sent
+  and they end with it, that those a frame sends wait for the next tick,
+  that a replay plays its commands in place of the live ones, and that a tick
+  whose commands cannot be read fails the replay at their offset.
+- `crates/engine/tests/drags.rs` records a session of drags in a hold of
+  slots, by the pointer and the keys, one refused, with its commands,
+  and replays it over live input that drags other items: each tick
+  holds what the session's did (M16.3's acceptance).
 - The golden scene `ui_widgets` (`crates/engine/src/debug_ui/golden.rs`,
   `cargo xtask golden`) draws a reference screen of every widget in the
   engine's font, its frames nine-sliced from textures of 12 texels, and

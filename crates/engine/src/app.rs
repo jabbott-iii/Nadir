@@ -42,6 +42,7 @@ use nadir_scene::{
 
 use crate::animation::AnimationClock;
 use crate::limiter::FrameLimiter;
+use crate::player_commands::{CommandHooks, PlayerCommand, PlayerCommands};
 use crate::replay::{PlayReplay, ReplayInput};
 use crate::settings::{Kept, KeptBindings, SettingsFile, UiSettings};
 use crate::sound::{AudioState, MixerOutput, Tracked};
@@ -687,6 +688,8 @@ pub struct App {
     world: World,
     schedule: Schedule,
     actions: Actions,
+    /// The game's player commands, once it adds their type.
+    commands: Option<CommandHooks>,
     clock: FixedClock,
     /// The last frame's profile scopes (the `profile` feature of
     /// `nadir-core`, which `dev` turns on), collected as each frame starts
@@ -953,6 +956,7 @@ impl App {
             world,
             schedule,
             actions: Actions::none(),
+            commands: None,
             clock: FixedClock::new(TICK_HZ, MAX_FRAME),
             profile: Vec::new(),
             #[cfg(feature = "dev")]
@@ -1138,13 +1142,19 @@ impl App {
     ///
     /// While it plays, the live input still reaches [`Input`], but not the
     /// actions. The pointer and the wheel stay live: replays do not hold
-    /// them, so a fixed system that reads them does not replay. When the
-    /// replay ends, the first live tick's edges are those of the live keys
-    /// alone: an action held in the replay's last tick is not just
-    /// released, and a key held all along is held but not just pressed.
+    /// them, so a fixed system that reads them does not replay. A replay of
+    /// version 2 also holds each tick's player commands
+    /// ([`App::add_player_commands`]), which take the place of those the
+    /// tick sends: a click or a drag of the pointer that the game made a
+    /// command replays. When the replay ends, the first live tick's edges
+    /// are those of the live keys alone: an action held in the replay's
+    /// last tick is not just released, and a key held all along is held but
+    /// not just pressed.
     ///
     /// A damaged tick ends the replay as [`Replay::Failed`], after an error
-    /// in the log; the ticks before it play. A replay with no ticks is
+    /// in the log; the ticks before it play. So does a tick whose commands
+    /// the game's [`PlayerCommand`] type cannot read, or that has commands
+    /// when the game added no type. A replay with no ticks is
     /// [`Replay::Ended`] at once. Playing another replay replaces this one.
     ///
     /// # Panics
@@ -1158,15 +1168,49 @@ impl App {
             self.actions.set == Some(set),
             "a replay of `{set}` plays into those actions: add them with add_actions first"
         );
-        let replay = ReplayInput::new(replay, latch_into_nothing());
+        let replay = ReplayInput::new(replay, latch_into_nothing(), self.commands, &self.world);
         let status = match replay.ahead() {
             Ok(true) => Replay::Playing { ticks: 0 },
             Ok(false) => Replay::Ended { ticks: 0 },
             Err(error) => failed(0, error),
         };
-        self.actions.replay = matches!(status, Replay::Playing { .. })
-            .then(|| Box::new(replay) as Box<dyn PlayReplay>);
+        let playing = matches!(status, Replay::Playing { .. });
+        self.actions.replay = playing.then(|| Box::new(replay) as Box<dyn PlayReplay>);
+        if let Some(commands) = self.commands {
+            (commands.set_replaying)(&self.world, playing);
+        }
         self.world.insert_resource(status);
+        self
+    }
+
+    /// Adds the game's player commands, of the type `C`: the resource
+    /// [`PlayerCommands<C>`], through which its tick systems send and read
+    /// the changes the player asks for through a UI or the pointer, which
+    /// the actions do not hold. A replay holds each tick's, so that those
+    /// changes replay too (ADR-0130).
+    ///
+    /// # Panics
+    ///
+    /// An app has one type of commands: adding another panics, and adding
+    /// `C` again changes nothing. Adding them while a replay plays panics:
+    /// [`App::play_replay`] comes after `add_player_commands`.
+    #[must_use]
+    pub fn add_player_commands<C: PlayerCommand>(mut self) -> Self {
+        let set = type_name::<C>();
+        if let Some(existing) = self.commands {
+            assert!(
+                existing.set == set,
+                "an App has one type of player commands: it has `{}`, so it cannot add `{set}`",
+                existing.set
+            );
+            return self;
+        }
+        assert!(
+            self.actions.replay.is_none(),
+            "a replay is playing: play_replay must come after add_player_commands"
+        );
+        self.world.insert_resource(PlayerCommands::<C>::new());
+        self.commands = Some(CommandHooks::of::<C>());
         self
     }
 
@@ -1660,8 +1704,12 @@ impl App {
                 self.world.resource_mut::<crate::Timers>().advance();
             }
             self.schedule.run_fixed(&mut self.world, &tick);
-            // A UI that runs in ticks has read what was typed.
+            // A UI that runs in ticks has read what was typed, and the
+            // tick's systems have made the player's commands.
             self.world.resource_mut::<crate::TickUiEvents>().clear();
+            if let Some(commands) = self.commands {
+                (commands.end_tick)(&self.world);
+            }
             if replayed {
                 self.end_replay_tick();
             }
@@ -2177,6 +2225,9 @@ impl App {
         };
         *self.world.resource_mut::<Replay>() = status;
         self.actions.replay = None;
+        if let Some(commands) = self.commands {
+            (commands.set_replaying)(&self.world, false);
+        }
     }
 }
 
@@ -3595,6 +3646,245 @@ mod tests {
     fn the_actions_cannot_be_added_while_a_replay_plays() {
         let map = ActionMap::<Act>::new().expect("a valid set");
         let _ = replaying(recording(&[&[]])).add_actions(map);
+    }
+
+    // -- player commands --------------------------------------------------------
+
+    /// A player command: the number of a slot picked.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Pick(u8);
+
+    impl PlayerCommand for Pick {
+        fn encode(&self, out: &mut Vec<u8>) {
+            out.push(self.0);
+        }
+
+        fn decode(bytes: &[u8]) -> Option<Self> {
+            match *bytes {
+                [slot] => Some(Pick(slot)),
+                _ => None,
+            }
+        }
+    }
+
+    /// The slot the live "UI" picks in each tick, which the test sets: it
+    /// stands for a click of the pointer, which replays do not hold.
+    struct Picking(Cell<Option<u8>>);
+
+    /// A recording of commands, a resource.
+    struct CommandRecorder(InputRecorder<Act>, Vec<u8>);
+
+    /// `moving_app` with commands: a "UI" that sends the slot of
+    /// [`Picking`], and a system that notes each tick's commands in the
+    /// log's `seen`, as `t<tick>:<slot>`.
+    fn picking_app(log: &Shared) -> App {
+        moving_app(log)
+            .add_player_commands::<Pick>()
+            .insert_resource(Picking(Cell::new(None)))
+            .add_fixed_system(FixedStage::Input, "ui", |world, _| {
+                if let Some(slot) = world.resource::<Picking>().0.get() {
+                    world
+                        .resource_mut::<PlayerCommands<Pick>>()
+                        .send(Pick(slot));
+                }
+            })
+            .add_fixed_system(FixedStage::Gameplay, "apply", |world, tick| {
+                let commands = world.resource::<PlayerCommands<Pick>>();
+                let log = world.resource::<Shared>();
+                for Pick(slot) in commands.iter() {
+                    log.seen
+                        .borrow_mut()
+                        .push(format!("t{}:{slot}", tick.index));
+                }
+            })
+    }
+
+    /// The replay, with commands, of a run of `picking_app` that picks the
+    /// slots of `picks`, a frame of one tick each, D held in the first.
+    fn recording_picks(picks: &[Option<u8>]) -> &'static [u8] {
+        let log = shared();
+        let mut app = picking_app(&log)
+            .insert_resource(CommandRecorder(
+                InputRecorder::<Act>::with_commands().expect("a valid set"),
+                Vec::new(),
+            ))
+            .add_fixed_system(FixedStage::Cleanup, "record", |world, _| {
+                let state = world.resource::<ActionState<Act>>();
+                let commands = world.resource::<PlayerCommands<Pick>>();
+                let mut recorder = world.resource_mut::<CommandRecorder>();
+                let CommandRecorder(recorder, bytes) = &mut *recorder;
+                bytes.clear();
+                commands.encode(bytes);
+                recorder.record_with(&state, bytes);
+            });
+        for (tick, pick) in picks.iter().enumerate() {
+            app.world().resource::<Picking>().0.set(*pick);
+            let events = if tick == 0 {
+                vec![key(Key::D, true)]
+            } else {
+                Vec::new()
+            };
+            app.update(TICK, &events);
+        }
+        let bytes = app.world().resource::<CommandRecorder>().0.bytes().to_vec();
+        Box::leak(bytes.into_boxed_slice())
+    }
+
+    #[test]
+    fn a_tick_reads_the_commands_its_systems_sent_and_they_end_with_it() {
+        let log = shared();
+        let mut app = picking_app(&log).add_frame_system(FrameStage::Ui, "after", |world, _| {
+            let left = world.resource::<PlayerCommands<Pick>>().len();
+            world
+                .resource::<Shared>()
+                .seen
+                .borrow_mut()
+                .push(format!("left {left}"));
+        });
+        app.world().resource::<Picking>().0.set(Some(4));
+        app.update(TICK, &[]);
+        app.world().resource::<Picking>().0.set(None);
+        app.update(TICK, &[]);
+        assert_eq!(*log.seen.borrow(), ["t0:4", "left 0", "left 0"]);
+    }
+
+    #[test]
+    fn a_command_sent_in_a_frame_waits_for_the_next_tick() {
+        let log = shared();
+        let mut app = picking_app(&log).add_frame_system(FrameStage::Ui, "send", |world, _| {
+            world.resource_mut::<PlayerCommands<Pick>>().send(Pick(9));
+        });
+        // A frame with no tick, then one with a tick.
+        app.update(Duration::ZERO, &[]);
+        assert!(log.seen.borrow().is_empty());
+        app.update(TICK, &[]);
+        assert_eq!(*log.seen.borrow(), ["t0:9"]);
+    }
+
+    #[test]
+    fn a_replay_plays_its_commands_in_place_of_the_live_ones() {
+        let bytes = recording_picks(&[Some(1), None, Some(3)]);
+        let log = shared();
+        let player = InputPlayer::<Act>::new(bytes).expect("a replay of Act");
+        let mut app = picking_app(&log).play_replay(player);
+        assert!(app.world().resource::<PlayerCommands<Pick>>().replaying());
+        // The live "UI" picks slot 7 all along.
+        app.world().resource::<Picking>().0.set(Some(7));
+        for _ in 0..3 {
+            app.update(TICK, &[]);
+        }
+        assert_eq!(replay(&app), Replay::Ended { ticks: 3 });
+        assert_eq!(x(&app), 3.0 * STEP, "the replay's actions played too");
+        assert!(!app.world().resource::<PlayerCommands<Pick>>().replaying());
+        // Live again after the replay's end.
+        app.update(TICK, &[]);
+        assert_eq!(*log.seen.borrow(), ["t0:1", "t2:3", "t3:7"]);
+    }
+
+    #[test]
+    fn a_tick_whose_commands_cannot_be_read_fails_the_replay() {
+        let mut bytes = recording_picks(&[Some(1), Some(2)]).to_vec();
+        // The header is 16 bytes and a kind; each tick a flag byte, an x
+        // and a y, then 4 bytes of length, and a command of 4 and 1. The
+        // second tick's command says 2 bytes, which `Pick` does not read.
+        let second = 17 + 5 + 9;
+        bytes[second + 5] = 2;
+        bytes.push(0);
+        let bytes: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let log = shared();
+        let player = InputPlayer::<Act>::new(bytes).expect("a replay of Act");
+        let mut app = picking_app(&log).play_replay(player);
+        app.world().resource::<Picking>().0.set(Some(7));
+        app.update(TICK, &[]);
+        let Replay::Failed { ticks: 1, error } = replay(&app) else {
+            panic!("{:?}", replay(&app));
+        };
+        assert_eq!(
+            error,
+            nadir_input::InputError::Replay {
+                offset: second + 9,
+                kind: nadir_input::ReplayErrorKind::UnreadableCommands,
+            }
+        );
+        // The first tick played; live from the next.
+        app.update(TICK, &[]);
+        assert_eq!(*log.seen.borrow(), ["t0:1", "t1:7"]);
+    }
+
+    #[test]
+    fn a_replay_with_commands_fails_in_a_game_with_none() {
+        let bytes = recording_picks(&[None, Some(5)]);
+        let player = InputPlayer::<Act>::new(bytes).expect("a replay of Act");
+        let mut app = moving_app(&shared()).play_replay(player);
+        app.update(TICK, &[]);
+        let Replay::Failed { ticks: 1, error } = replay(&app) else {
+            panic!("{:?}", replay(&app));
+        };
+        // The second tick's commands start after its record and length.
+        let commands = 17 + 9 + 5 + 4;
+        assert_eq!(
+            error,
+            nadir_input::InputError::Replay {
+                offset: commands,
+                kind: nadir_input::ReplayErrorKind::UnreadableCommands,
+            }
+        );
+    }
+
+    #[test]
+    fn a_replay_of_version_1_plays_in_a_game_with_commands() {
+        let bytes = recording(&[&[key(Key::D, true)], &[]]);
+        let log = shared();
+        let player = InputPlayer::<Act>::new(bytes).expect("a replay of Act");
+        let mut app = picking_app(&log).play_replay(player);
+        app.world().resource::<Picking>().0.set(Some(7));
+        app.update(TICK, &[]);
+        app.update(TICK, &[]);
+        assert_eq!(replay(&app), Replay::Ended { ticks: 2 });
+        assert!(
+            log.seen.borrow().is_empty(),
+            "no commands, and no live ones"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "an App has one type of player commands")]
+    fn a_second_type_of_commands_is_refused() {
+        let _ = picking_app(&shared()).add_player_commands::<u8Command>();
+    }
+
+    #[test]
+    fn the_same_type_of_commands_again_changes_nothing() {
+        let log = shared();
+        let mut app = picking_app(&log);
+        app.world().resource::<Picking>().0.set(Some(2));
+        app.update(Duration::ZERO, &[]);
+        let mut app = app
+            .add_frame_system(FrameStage::Ui, "send", |world, _| {
+                world.resource_mut::<PlayerCommands<Pick>>().send(Pick(1));
+            })
+            .add_player_commands::<Pick>();
+        app.update(Duration::ZERO, &[]);
+        app.update(TICK, &[]);
+        assert_eq!(*log.seen.borrow(), ["t0:1", "t0:2"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "play_replay must come after add_player_commands")]
+    fn commands_cannot_be_added_while_a_replay_plays() {
+        let _ = replaying(recording(&[&[]])).add_player_commands::<Pick>();
+    }
+
+    /// Another type of commands.
+    #[expect(non_camel_case_types, reason = "named for what it holds")]
+    struct u8Command;
+
+    impl PlayerCommand for u8Command {
+        fn encode(&self, _: &mut Vec<u8>) {}
+
+        fn decode(_: &[u8]) -> Option<Self> {
+            Some(u8Command)
+        }
     }
 
     #[test]

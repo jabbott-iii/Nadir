@@ -58,8 +58,9 @@ game: a ship flown by hand against waves of raiders (`cargo run -p fleet`).
     or a pad move to the nearest widget that way; and widgets on it:
     nine-slice panels, text with colors and icons, images, buttons,
     toggles, sliders, progress bars, lists, tabs, scroll areas and text
-    fields; drag and drop, windows and styles from data are still to come
-    (roadmap M16.3 and M16.4);
+    fields; drag and drop by mouse or pad, tooltips, modal windows and
+    context menus, whose changes to the game replay; styles from data are
+    still to come (roadmap M16.4);
   - saves: slots in the game's data folder, which the engine writes
     between ticks, atomically with a backup, and reads back strictly,
     through the save's level, finding the level's entities again by the

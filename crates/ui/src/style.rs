@@ -141,11 +141,21 @@ pub struct UiColors {
     /// A slider's and a bar's track, a toggle's box, a text field's inside,
     /// and a scroll bar's track.
     pub track: Color,
+    /// The shade over the rest of the UI behind a modal window.
+    pub shade: Color,
+    /// The box of a slot that would take what is carried, under the pointer
+    /// or the focus.
+    pub accepts: Color,
+    /// The box of a slot that would refuse what is carried, under the
+    /// pointer or the focus.
+    pub refuses: Color,
 }
 
 impl Default for UiColors {
     /// The menu kit's look: light text on dark blue boxes, the focus
-    /// brighter, and a gold accent.
+    /// brighter, and a gold accent; a slot that would take what is carried
+    /// green, and one that would refuse it red, behind a modal window a
+    /// shade of half black.
     fn default() -> Self {
         Self {
             panel: Color::rgba(14, 18, 30, 232),
@@ -156,6 +166,9 @@ impl Default for UiColors {
             accent: Color::rgb(240, 200, 80),
             text: Color::rgb(240, 240, 240),
             track: Color::rgb(14, 18, 30),
+            shade: Color::rgba(0, 0, 0, 128),
+            accepts: Color::rgb(48, 112, 64),
+            refuses: Color::rgb(120, 40, 40),
         }
     }
 }

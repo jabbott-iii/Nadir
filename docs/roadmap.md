@@ -9313,8 +9313,27 @@ views of the world inside a panel.
   - Verify: `cargo test -p nadir_engine`; `cargo xtask golden`;
     `cargo xtask bench ui`
 
-- [ ] **M16.3 — facade: drag and drop, tooltips, modal windows and menus**
+- [x] **M16.3 — facade: drag and drop, tooltips, modal windows and menus**
   - Note (2026-12-11): the study's G16, third part (ADR-0104).
+  - Note (2026-12-21): built as ADR-0130 describes, in nadir-ui
+    (`widgets/drag.rs`, `widgets/popup.rs`), nadir-input (replay format
+    version 2) and the facade (`player_commands.rs`, `ui_press`). Asked
+    how a drop by the pointer should reach replays, the user chose player
+    commands: the game sends each change a click or a drop makes as a
+    command of its own type, which replays record with the actions. The
+    user accepted the rest of ADR-0130 as written the same day.
+  - Note (2026-12-21): `DRAG_START` is 3 UI units and `TOOLTIP_DELAY` 30
+    passes (0.5 s). The pad carries only within the active focus scope;
+    a modal window and a context menu hold the pointer from the pass after
+    they first show to the end of the first pass that does not show them.
+    `UiInput` gained `menu`, and `ReplayErrorKind` `UnreadableCommands`:
+    breaks recorded in ADR-0130.
+  - Note (2026-12-21): of 14 bugs planted by hand (slots, tooltips, modal
+    windows, context menus, player commands and the replay format), the
+    tests caught 13; the 14th, a pointer carry judging a slot by the
+    focus, is caught by a test added for it. The review also found that a
+    context menu closed by back was still drawn for a pass: fixed, with a
+    regression test.
   - Depends: M16.2
   - Do: drag and drop with a payload of a game type that each target
     accepts or refuses, by pointer and by pad (confirm picks up, focus
@@ -9327,6 +9346,8 @@ views of the world inside a panel.
   - Verify: `cargo test -p nadir_engine`
 
 - [ ] **M16.4 — facade and cook: UI styles**
+  - Note (from M16.3, 2026-12-21): `UiColors` gained `shade`, `accepts`
+    and `refuses` (ADR-0130); cook them with the rest of `UiStyle`.
   - Note (2026-12-11): the study's G16, fourth part (ADR-0104).
   - Note (from M16.2, 2026-12-19): `ui_500`, 500 widgets laid out and
     replayed, takes 103 to 109 µs at the median on an i7-11800H, without
@@ -9361,6 +9382,11 @@ views of the world inside a panel.
     `cargo xtask golden`
 
 - [ ] **M16.6 — fleet: a refit screen, a cargo grid and a minimap**
+  - Note (from M16.3): send each move of the refit screen and the cargo
+    grid as a player command (`nadir::PlayerCommands`, ADR-0130), and
+    record the fleet's replays with `InputRecorder::with_commands`, so
+    that a drop by the mouse replays; bind a menu press with
+    `nadir::ui_press` for context menus.
   - Note (2026-12-11): the fleet game pulls in M16 (ADR-0104).
   - Depends: M15.7, M16.3, M16.4, M16.5
   - Do: a refit screen where weapons are dragged into slots, by mouse and

@@ -13463,3 +13463,141 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** `ui_500` takes more than the UI budget M16.4 sets; a
   game needs icons in a font with no space; or a player's report asks to
   drag a list's content.
+
+## ADR-0130 — Drag and drop with a payload of the game's type, tooltips, modal windows and context menus over the rest; what a click or a drop changes reaches replays as player commands, in replay format version 2
+
+- **Status:** Accepted: the user chose player commands for replays on
+  2026-12-21, and accepted the rest of the design as written the same
+  day.
+- **Date:** 2026-12-21
+- **Context:**
+  - M16.3 adds to the game UI toolkit's widgets (ADR-0129) drag and drop,
+    with a payload of a game type that each target accepts or refuses, by
+    the pointer and by a pad (confirm picks up, the focus moves, confirm
+    drops); tooltips; modal dialogs; and context menus. It asks that a
+    click that changes the game reach it as an action or an event that a
+    replay records, and that a replay of a session with drags match.
+  - A replay holds each tick's actions alone (ADR-0025). The pointer, the
+    wheel and typed text are not actions, so a drop made with the mouse
+    would not replay. A drop made with the keys or a pad would, as the
+    UI runs in ticks on the actions (ADR-0076, ADR-0129).
+  - The replay format, NRPL, is at version 1, and the facade's
+    determinism test compares a recording byte for byte with its fixture,
+    `crates/engine/tests/determinism/replay.nrpl`.
+  - `Ui` is `Clone` and `Send`, and a warm pass allocates nothing
+    (ADR-0129). The ECS already has a `Commands` type, in the prelude.
+  - Asked on 2026-12-21 how a drop by the pointer should reach replays,
+    the user chose commands: the game makes each such change a command of
+    its own type, which replays record.
+- **Decision** (the user chose player commands on 2026-12-21; the rest is
+  proposed):
+  - **Slots.** `UiPass::slot(key, size, item, accepts)` is a focusable box
+    holding an `Item<T>` (a payload of the game's `Copy` type and the
+    sprite drawn for it), and returns a `Dropped<T>` (the payload and the
+    slot it came from) in the pass a payload it accepts is dropped onto
+    it. Confirm or a click on an item picks it up, and so does the click
+    held and moved `DRAG_START` (3) units. While carried, it is drawn at
+    the pointer if the click carries it, else on the focused widget, and
+    a slot under it or focused is drawn in `UiColors::accepts` or
+    `refuses`. Confirm, a click, or the carrying click coming up on a slot
+    drops there. A refused payload, a drop on the source or on no slot,
+    back, or `Ui::let_go` returns it to its slot, which takes the focus
+    back if the keys carried it. A payload of another type is refused.
+    The drop changes nothing itself: the game moves the item.
+  - **One carry, type-erased.** The `Ui` holds the carried payload as an
+    `Arc<dyn Any + Send + Sync>`, written in place for the same type, so
+    `Ui` keeps no type parameter, stays `Clone` and `Send`, and a warm
+    drag allocates nothing.
+  - **A layer over the rest.** The recording gains a second layer, drawn
+    after the first, in an unclipped view, into which the carried item, a
+    tooltip, a modal window and a context menu draw.
+  - **Tooltips.** `UiPass::tooltip(text)` gives the widget or container
+    placed last a tooltip, shown once the pointer or the active scope's
+    focus has rested on it for `TOOLTIP_DELAY` (30) passes, the pointer's
+    winning, below the widget or above it, inside the UI; none while the
+    click is held or an item is carried.
+  - **Modal windows.** `UiPass::modal(id, container)` opens a panel, in
+    the middle of the UI unless anchored, with a focus scope of its own,
+    over a shade of the whole UI (`UiColors::shade`). From the pass after
+    it first shows to the end of the first pass that does not show it, it
+    holds the focus, from its first widget, and the pointer and the wheel
+    reach only its widgets; then the scope active before is active again.
+    Both ends lag a pass, as the window is usually called after the
+    widgets behind it. Back stays the game's.
+  - **Context menus.** `UiPass::context_menu(items)` gives the widget
+    placed last a menu of rows and returns the row chosen. A new press,
+    `UiInput::menu`, opens it while the widget has the focus, at the
+    pointer if it is on the widget, else below it, kept inside the UI. It
+    holds the focus and the pointer as a modal window does, over one, and
+    closes on a choice, back, the menu press, a click outside, or a pass
+    that does not call it; back, the menu press and a click outside close
+    it before it is drawn. The facade's `read_ui_input` leaves `menu`
+    unpressed, since the menu kit's `MenuActions` has no such action, and
+    `nadir::ui_press(world, action)` reads it from one of the game's.
+  - **Player commands.** A game whose UI changes the game sends each
+    change as a value of its own type, which implements `PlayerCommand`
+    (`encode` and `decode` to bytes), through the resource
+    `PlayerCommands<C>`, which `App::add_player_commands::<C>()` adds; an
+    app has one type. A tick system sends, a later one makes the changes,
+    and the commands are cleared after the tick. A system at the end of
+    the tick records them with the actions. While `App::play_replay`
+    plays a replay with commands, each tick's commands are the replay's,
+    read a tick ahead with the actions, and those sent live are dropped.
+    A tick whose commands the game's type cannot read, or that has
+    commands when the game added no type, fails the replay at their
+    offset, as a damaged tick does.
+  - **Replay format version 2.** Each tick's record is followed by a
+    `u32` count of bytes and the tick's commands, each a `u32` length and
+    the game's bytes. `InputRecorder::new` still writes version 1, so
+    existing recordings and the determinism fixture keep their bytes;
+    `InputRecorder::with_commands` writes version 2, with `record_with`
+    for a tick's commands. `InputPlayer` reads both, and
+    `next_tick_with_commands` gives each tick's command bytes.
+- **Consequences:**
+  - Good: a drop, a menu's choice or a typed name replays, by whatever
+    input made it; `crates/engine/tests/drags.rs` replays a session of
+    drags by the pointer and the keys over other live input and holds
+    each tick's state.
+  - Good: replays of version 1, and recorders that make them, are
+    unchanged.
+  - Good: a warm pass that drags, shows a tooltip, or holds a context menu
+    open in a modal window allocates nothing
+    (`crates/ui/tests/allocations.rs`).
+  - Bad, breaking (allowed before 1.0, `AGENTS.md` rule 6): `UiInput`
+    gains the public field `menu`, so a struct expression that lists
+    every field no longer compiles (one written with `..UiInput::NONE`
+    does); and `nadir_input::ReplayErrorKind` gains the variant
+    `UnreadableCommands`, so an exhaustive `match` on it no longer
+    compiles. `UiColors` is `#[non_exhaustive]`, so its new fields break
+    nothing.
+  - Bad: in a replay, the UI's own state (the focus, what is carried)
+    follows the replayed actions and the live pointer, so it can differ
+    from the session's. Only commands change the game in step: a game
+    must make no change from a UI's result directly.
+  - Bad: the keys and a pad move the focus within the active scope
+    alone, so they cannot carry an item from one window to another; the
+    pointer can.
+  - Bad: a modal window and a context menu hold the pointer from the
+    pass after they first show to the end of the first pass that does
+    not, so a click in the pass one first shows still reaches the widgets
+    behind, and one in the first pass that does not show it reaches
+    nothing.
+  - Bad: one type of player commands for each app.
+  - Follow-up: M16.4 cooks the new colors with the rest of `UiStyle`; the
+    fleet's refit and cargo screens (M16.6) send their moves as player
+    commands.
+- **Alternatives considered:**
+  - Recording the pointer, the wheel and typed text in replays: the UI
+    would replay itself, but a replay would then depend on the window's
+    size, the UI's scale and every rect of the layout, so a change of a
+    widget's size between builds would change what a replay does.
+  - Replaying drags by the keys and a pad alone: a mouse player's drops
+    would not replay.
+  - A `Ui<T>` for one payload type: a screen of two kinds of slots would
+    need two `Ui`s, with two focuses.
+  - A new boxed payload each pass: a drag would allocate in every pass.
+  - Naming the types `Commands`: the ECS's `Commands` is in the prelude.
+- **Revisit when:** a game needs two types of commands, as from a mod
+  (M21); a replay's commands grow past the size of its actions in a
+  recorded session; or a player's report says a pad cannot carry an
+  item between two windows.

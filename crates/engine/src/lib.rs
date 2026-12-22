@@ -382,7 +382,12 @@
 //! ADR-0127): a [`Layout`](ui::Layout) of rows, columns, grids and
 //! overlays, done in one pass, with anchors to the screen's edges or to
 //! world points, and a focus that moves to the nearest widget in the
-//! pressed direction. The menu kit lays its column out with it.
+//! pressed direction. The menu kit lays its column out with it. Its
+//! widgets, a [`Ui`](ui::Ui) of the game's, run in a tick system on
+//! [`read_ui_input`]'s input. The pointer is not in replays, so what a
+//! click or a drop changes in the game, such as an item moved from one
+//! slot to another, reaches it as a [`PlayerCommand`] sent through
+//! [`PlayerCommands`], which a replay records (ADR-0130).
 //!
 //! # Hot reload
 //!
@@ -465,7 +470,10 @@
 //!
 //! [`App::play_replay`] plays a recording of the game's actions, made with
 //! an [`InputRecorder`](input::InputRecorder), in place of the live input,
-//! and the resource [`Replay`] says how far it got. [`world_hash`] and
+//! and the resource [`Replay`] says how far it got. A game whose UI sends
+//! [`PlayerCommands`] records each tick's after its actions, with
+//! [`InputRecorder::with_commands`](input::InputRecorder::with_commands),
+//! and the replay sends them in place of the live ones. [`world_hash`] and
 //! [`App::world_hash`] hash the reflected components, so that a test can
 //! check that a replay reaches the same world, tick after tick.
 //!
@@ -698,6 +706,7 @@ pub mod menu;
 mod navigation;
 mod pack;
 mod particles;
+mod player_commands;
 mod quote;
 mod reflected;
 mod regular_file;
@@ -747,6 +756,7 @@ pub use level::{CurrentLevel, LevelError, load_level, unload_level};
 pub use nadir_scene::{SaveId, SaveIds};
 pub use navigation::Navigation;
 pub use particles::{Emitter, ParticleEmitter, Particles};
+pub use player_commands::{PlayerCommand, PlayerCommands};
 pub use reflected::{CollisionLayers, loading_context, reflect_context};
 pub use replay::{Replay, world_hash};
 pub use saves::{SaveEvent, SavedLevel, Saves};
@@ -756,7 +766,7 @@ pub use steering::{Dangers, Steering};
 pub use tick_stats::TickStats;
 pub use timers::{TimerFired, TimerKey, Timers};
 pub use trails::{MAX_TRAIL_TICKS, Trail};
-pub use ui_input::{TickUiEvents, read_ui_input};
+pub use ui_input::{TickUiEvents, read_ui_input, ui_press};
 pub use window_size::{ScaleFactor, VirtualResolution, WindowSize};
 
 /// What most games use, for one `use nadir::prelude::*`.

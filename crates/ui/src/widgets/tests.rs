@@ -1229,3 +1229,6 @@ fn back_is_read_as_pressed() {
     assert!(run(&mut ui, &back, |pass| pass.back()));
     assert!(!run(&mut ui, &input(), |pass| pass.back()));
 }
+
+mod drag;
+mod popups;

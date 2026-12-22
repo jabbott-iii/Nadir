@@ -12,7 +12,10 @@ family of pad are the facade's: its `Gamepads` resource keeps each pad's
 family, and its `ButtonPrompts` asset each family's labels (M8.5,
 ADR-0074). Rebinding, where the next press becomes a binding, is
 `Input::begin_rebind` (M9.2, ADR-0076), which the facade's menu kit and the
-sandbox's controls menu use.
+sandbox's controls menu use. Replays of format version 2 also hold each
+tick's player commands: the changes the player asks for through a game's
+UI, which the pointer and typed text, not being actions, would not replay
+(M16.3, ADR-0130).
 
 ## Layers
 
@@ -335,7 +338,8 @@ impl UiEvents {
   - While it plays, the live input is latched into a set of its own:
     `Input` keeps its ticks, and nothing reaches the actions. The pointer
     and the wheel stay live: fixed systems read input only through the
-    `ActionState` if they are to replay.
+    `ActionState` if they are to replay. What a click, a drag or typed
+    text changes in the game replays as a player command (below).
   - At the handover the live ticks' edges are the live keys' alone: an
     action held in the replay's last tick is not just released, and a key
     held through it is held but not just pressed. `ActionState` has no
@@ -355,19 +359,33 @@ impl UiEvents {
       least significant bit of the first byte
     - an `i16` per `Axis1` and two per `Axis2`, in index order
     - a button's value is 1 while it is held, so it is not stored
+- Format version 2 (M16.3, ADR-0130) is version 1 with each tick's record
+  followed by the tick's player commands: a `u32` count of bytes, then
+  those bytes, which nadir-input does not read. The facade's
+  `PlayerCommands` writes them, each command as a `u32` length and the
+  bytes of the game's own `PlayerCommand::encode`, and reads them back.
+  - `InputRecorder::new` writes version 1, so a recording with no
+    commands keeps its bytes, as the determinism fixture's does.
+    `InputRecorder::with_commands` writes version 2: `record_with` takes a
+    tick's commands, `record` writes none, and a version 1 recorder
+    panics on `record_with`.
+  - `InputPlayer` reads both. `next_tick_with_commands` gives each tick's
+    command bytes, `None` for version 1, and `next_tick` skips them.
 - There is no tick count: a replay cut short at the end of a tick plays the
   ticks before the cut.
 - The player reads strictly. Each error has a byte offset:
-  - a cut-short header or tick
+  - a cut-short header or tick, or a tick's commands, or their count
   - another magic, version, action count, kind, or names
   - flag bits no action uses
   - just pressed without held, or held and just released without just
     pressed, which latching never gives
   - an `Axis1` below 0, an `i16::MIN`, or a direction longer than 1
+  - from the facade, a tick's commands that the game's `PlayerCommand`
+    type does not read (`UnreadableCommands`), at the command's offset
 - `xtask` may depend only on `core` and `codec`, so the player has no fuzz
   target. Property tests stand in: a replay cut inside its header or a tick
   fails where it ends, one cut at the end of a tick plays the ticks before
-  the cut, and damaged ones never panic.
+  the cut, and damaged ones never panic, each of version 1 and 2.
 
 ## Tests
 
@@ -382,4 +400,5 @@ impl UiEvents {
   pads are held back in the background and in text mode; the active device
   switches as above.
 - Rebind conflicts are detected.
-- Replay round-trip is bit-identical.
+- Replay round-trip is bit-identical, with commands and without, and a
+  replay of version 2 gives each tick's commands back.

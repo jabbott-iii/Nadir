@@ -16,7 +16,8 @@
 //! containers and widgets, done in one pass each tick or frame, with ids,
 //! anchors and focus that moves by direction (roadmap M16, ADR-0127), and
 //! the widgets laid out on it, from buttons to scroll areas and text
-//! fields (ADR-0129).
+//! fields (ADR-0129), with drag and drop, tooltips, modal windows and
+//! context menus (ADR-0130).
 //!
 //! It depends on nadir-core, nadir-input, for the keys and text typed, and
 //! nadir-render, which it draws with, and knows nothing of entities. Games reach it through the facade, which re-exports it as
@@ -50,6 +51,15 @@
 //!   lists, tabs, scroll areas and text fields. A pass reads a
 //!   [`UiInput`] of [`Press`]es, and a held direction repeats after
 //!   [`REPEAT_DELAY`] passes, then every [`REPEAT_EVERY`].
+//! - **Drag and drop:** [`UiPass::slot`], a slot that holds an [`Item`] of
+//!   a payload of the game's type, which the pointer drags, past
+//!   [`DRAG_START`] units, or confirm carries, to another slot that
+//!   accepts it and returns it as [`Dropped`], or refuses it, and the
+//!   payload goes back.
+//! - **Over the rest:** [`UiPass::tooltip`], shown after
+//!   [`TOOLTIP_DELAY`] passes; [`UiPass::modal`], a window that holds the
+//!   focus and the pointer while it shows; and [`UiPass::context_menu`],
+//!   opened by the menu press.
 //! - **Text:** [`TextMeasure`], which measures text for the widgets, as
 //!   [`FontMeasure`] does with a loaded font, each glyph a [`GlyphAt`].
 //! - **Styles:** [`UiStyle`], its [`UiColors`], and the [`NineSlice`]
@@ -192,7 +202,9 @@ pub use input::{Press, UiInput};
 pub use layout::{Alignment, Arrange, Container, Insets, Layout, Length, Scope};
 pub use measure::{FontMeasure, GlyphAt, TextMeasure};
 pub use style::{NineSlice, UiColors, UiStyle};
-pub use widgets::{REPEAT_DELAY, REPEAT_EVERY, Ui, UiPass};
+pub use widgets::{
+    DRAG_START, Dropped, Item, REPEAT_DELAY, REPEAT_EVERY, TOOLTIP_DELAY, Ui, UiPass,
+};
 
 // The README's examples are compiled as doc tests too.
 #[cfg(doctest)]

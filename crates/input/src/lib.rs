@@ -130,6 +130,10 @@
 //!   [`InputRecorder::bytes`] or [`InputRecorder::into_bytes`] give the
 //!   replay. [`InputPlayer::new`] checks its header against the action set,
 //!   and [`InputPlayer::next_tick`] fills a state from each tick in turn.
+//!   A recorder made by [`InputRecorder::with_commands`] also keeps each
+//!   tick's commands, the bytes of the changes the player made through a
+//!   UI, which [`InputRecorder::record_with`] adds and
+//!   [`InputPlayer::next_tick_with_commands`] gives back as they are.
 //! - **Errors.** [`InputError`], with a [`SetProblem`], a
 //!   [`BindErrorKind`] or a [`ReplayErrorKind`].
 //!
@@ -228,8 +232,10 @@
 //!   equals the live one. A replay holds a hash of every action's name and
 //!   kind: renaming an action, changing its kind, or adding one makes old
 //!   replays unreadable. Replays do not hold the pointer or the wheel, so a
-//!   fixed system that reads those does not replay. The format, version 1,
-//!   is described in `docs/subsystems/input.md`.
+//!   fixed system that reads those does not replay: what the player does
+//!   with them reaches the game as a command, which a replay of version 2
+//!   holds (the facade's `PlayerCommands`, ADR-0130). The format, versions
+//!   1 and 2, is described in `docs/subsystems/input.md`.
 //! - **Limits.** Each action has [`SLOTS`] bindings. Between two latches,
 //!   [`Input`] keeps up to 1,024 changes; past that, the oldest half is
 //!   folded into the state they started from, and their edges are lost.

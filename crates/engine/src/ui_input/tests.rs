@@ -78,6 +78,7 @@ enum Nav {
     Confirm,
     Back,
     Click,
+    Menu,
 }
 
 impl ActionSet for Nav {
@@ -89,6 +90,7 @@ impl ActionSet for Nav {
         Nav::Confirm,
         Nav::Back,
         Nav::Click,
+        Nav::Menu,
     ];
 
     fn index(self) -> usize {
@@ -96,7 +98,9 @@ impl ActionSet for Nav {
     }
 
     fn name(self) -> &'static str {
-        ["up", "down", "left", "right", "confirm", "back", "click"][self as usize]
+        [
+            "up", "down", "left", "right", "confirm", "back", "click", "menu",
+        ][self as usize]
     }
 
     fn kind(self) -> ActionKind {
@@ -166,4 +170,29 @@ fn the_input_is_read_from_the_actions_the_pointer_and_the_wheel() {
     assert_eq!(input.size, Vec2::new(480.0, 270.0));
     assert_eq!(input.wheel, Vec2::new(0.0, -2.0));
     assert_eq!(input.typed, typed);
+}
+
+#[test]
+fn the_menu_press_is_the_game_s_own_action() {
+    let mut map = ActionMap::<Nav>::new().expect("a valid set");
+    map.bind(Nav::Menu, 0, Binding::MouseButton(MouseButton::Right))
+        .expect("fits");
+    let mut app = App::new(Config::default()).add_actions(map);
+    let right = |pressed| Event::MouseButton {
+        button: MouseButton::Right,
+        pressed,
+    };
+    app.update(TICK, &[right(true)]);
+    let input = read_ui_input(app.world(), &NAV, UiScale::Pixel(1), &[]);
+    assert_eq!(
+        input.menu,
+        Press::NONE,
+        "read_ui_input leaves it to the game"
+    );
+    assert_eq!(ui_press(app.world(), Nav::Menu), Press::PRESSED);
+    assert_eq!(ui_press(app.world(), Nav::Click), Press::NONE);
+    app.update(TICK, &[]);
+    assert_eq!(ui_press(app.world(), Nav::Menu), Press::HELD);
+    app.update(TICK, &[right(false)]);
+    assert_eq!(ui_press(app.world(), Nav::Menu), Press::RELEASED);
 }

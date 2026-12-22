@@ -229,6 +229,11 @@ pub enum ReplayErrorKind {
         /// The action's name.
         action: &'static str,
     },
+    /// A tick's commands are not ones the game's command type reads. This
+    /// crate gives a tick's commands as they are
+    /// ([`InputPlayer::next_tick_with_commands`](crate::InputPlayer::next_tick_with_commands));
+    /// the facade reads them, and reports this (ADR-0130).
+    UnreadableCommands,
 }
 
 impl fmt::Display for ReplayErrorKind {
@@ -270,6 +275,9 @@ impl fmt::Display for ReplayErrorKind {
             }
             Self::DirectionTooLong { action } => {
                 write!(f, "`{action}` has a direction longer than 1")
+            }
+            Self::UnreadableCommands => {
+                f.write_str("the tick's commands are not ones this build reads")
             }
         }
     }
@@ -319,6 +327,13 @@ mod tests {
                     },
                 },
                 "replay error at byte 6: recorded with 4 actions, but this build has 3",
+            ),
+            (
+                InputError::Replay {
+                    offset: 31,
+                    kind: ReplayErrorKind::UnreadableCommands,
+                },
+                "replay error at byte 31: the tick's commands are not ones this build reads",
             ),
         ];
         for (error, text) in cases {

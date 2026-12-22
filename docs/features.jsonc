@@ -369,9 +369,9 @@
     {
       "name": "Game UI toolkit and world views",
       "area": "Graphics",
-      "summary": "A toolkit for game screens lays out the menus and a game's own screens: rows, columns, grids, and overlays placed in one pass, held to the screen's edges or to a point in the world, with a focus that the keys or a gamepad move to the nearest widget in the pressed direction, each window keeping its own. Its widgets are panels framed by nine-slice sprites, text with colors and inline icons, images, buttons, toggles, sliders, progress bars, lists, tabs, scroll areas moved by the wheel, their bar, or the focus, and text fields; 500 of them take about 0.1 ms a pass. It will grow tooltips, modal dialogs, and context menus; drag and drop by mouse and by gamepad; and styles from cooked data that reload while the game runs. Panels will be able to show a live view of the world, such as a minimap.",
+      "summary": "A toolkit for game screens lays out the menus and a game's own screens: rows, columns, grids, and overlays placed in one pass, held to the screen's edges or to a point in the world, with a focus that the keys or a gamepad move to the nearest widget in the pressed direction, each window keeping its own. Its widgets are panels framed by nine-slice sprites, text with colors and inline icons, images, buttons, toggles, sliders, progress bars, lists, tabs, scroll areas moved by the wheel, their bar, or the focus, and text fields; 500 of them take about 0.1 ms a pass. Items drag and drop between slots by mouse or by gamepad, each slot accepting or refusing them, and a refused item goes back; tooltips, modal dialogs and context menus show over the rest; and what the player changes this way replays exactly. It will grow styles from cooked data that reload while the game runs, and panels will be able to show a live view of the world, such as a minimap.",
       "tasks": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5"],
-      "ticked": ["M16.1", "M16.2"]
+      "ticked": ["M16.1", "M16.2", "M16.3"]
     },
     {
       "name": "Data tables and authored shapes",
