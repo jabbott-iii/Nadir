@@ -39,6 +39,10 @@
 //! them in its settings file from one run to the next (roadmap M9.3,
 //! ADR-0077): the menus save nothing themselves.
 //!
+//! Their look, the font, colors, row height and gap, is a UI style file,
+//! `assets/data/ui/menu.jsonc` (roadmap M16.4, ADR-0131), which they ask
+//! for each frame: under `cargo dev`, an edit of it shows at once.
+//!
 //! The menus read their actions in ticks, so a recording replays a menu
 //! used with the keys or a pad; the pointer is not recorded, so a click
 //! does not replay.
@@ -52,7 +56,8 @@ use nadir::log::warn;
 use nadir::menu::{Menu, MenuActions, MenuInput, MenuPage, MenuStyle};
 use nadir::prelude::*;
 use nadir::render::{Align, Font, TextDraw, UiScale, UiView};
-use nadir::{DisplaySettings, Quit};
+use nadir::ui::UiStyle;
+use nadir::{DisplaySettings, Quit, UiTheme};
 
 use crate::controls::{self, Placed, ROWS};
 use crate::{Act, FIELD_LEVEL, level};
@@ -68,11 +73,10 @@ pub(crate) const MENU_ACTIONS: MenuActions<Act> = MenuActions {
     click: Act::Click,
 };
 
-/// The menus' font, `assets/fonts/menu.fnt` cooked (`make_font.py`), and
-/// its atlas, where the white image the boxes are drawn of is too.
-const FONT: &str = "atlas/fonts/menu.font.kbj";
-const FONTS: &str = "atlas/fonts.kbj";
-const WHITE: &str = "fonts/white";
+/// The menus' look, `assets/data/ui/menu.jsonc` cooked. It names their font,
+/// `assets/fonts/menu.fnt` cooked (`make_font.py`), and its atlas, where the
+/// white image the boxes are drawn of is too.
+const THEME: &str = "data/ui/menu.kbj";
 
 /// How long the pointer rests before the Pause button over the game hides:
 /// 3 s of ticks.
@@ -119,15 +123,44 @@ enum Go {
     Defaults,
 }
 
+/// The styles the menus are drawn in, made of the one the theme gives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Styles {
+    /// The main menu's, whose backdrop hides what is behind.
+    main: MenuStyle,
+    /// The pause menu's, which lets the paused world show through.
+    pause: MenuStyle,
+    /// The Pause button's, at the top-right.
+    button: MenuStyle,
+}
+
+impl Styles {
+    fn of(style: &UiStyle) -> Self {
+        let mut pause = MenuStyle::of(style);
+        pause.top = TOP;
+        let mut main = pause;
+        main.colors.backdrop = Color::rgb(12, 16, 26);
+        let mut button = pause;
+        button.align = Align::Right;
+        button.top = 4.0;
+        button.width = 44.0;
+        button.padding = 4.0;
+        button.colors.backdrop = Color::TRANSPARENT;
+        button.colors.panel = Color::TRANSPARENT;
+        Self {
+            main,
+            pause,
+            button,
+        }
+    }
+}
+
 /// The menus: their styles, each page's state, and the controls page's
 /// rebinding.
 pub(crate) struct Menus {
-    /// The main menu's style, whose backdrop hides what is behind; the
-    /// pause menu's, which lets the paused world show through; and the
-    /// Pause button's, at the top-right.
-    main_style: MenuStyle,
-    pause_style: MenuStyle,
-    button_style: MenuStyle,
+    /// The file their look is read from, and the styles it gave last.
+    theme: Handle<UiTheme>,
+    styles: Styles,
     /// The page shown, and the page Settings goes back to.
     pub(crate) page: Page,
     settings_from: Page,
@@ -153,12 +186,13 @@ pub(crate) struct Menus {
     value: String,
 }
 
-/// Adds the menus to the field: their font and white image, now, the
-/// pads' labels, and their systems.
+/// Adds the menus to the field: their look, with its font and white image,
+/// now, the pads' labels, and their systems.
 ///
 /// # Errors
 ///
-/// If the font or its atlas cannot be loaded: it says to cook the assets.
+/// If the look, its font or its atlas cannot be loaded: it says to cook the
+/// assets.
 pub(crate) fn add(app: App) -> Result<App, Box<dyn Error>> {
     let menus = Menus::load(&app)?;
     Ok(app
@@ -179,6 +213,7 @@ pub(crate) fn add(app: App) -> Result<App, Box<dyn Error>> {
             run_menus,
         )
         .add_fixed_system_in(StateKind::InGame, FixedStage::Gameplay, "pause", pause)
+        .add_frame_system(FrameStage::Ui, "menu_look", follow_theme)
         .add_frame_system_in(
             StateKind::MainMenu,
             FrameStage::Ui,
@@ -206,33 +241,21 @@ pub(crate) fn add(app: App) -> Result<App, Box<dyn Error>> {
 }
 
 impl Menus {
-    /// Loads the font, its atlas and its page, and the pads' labels, which
-    /// may fail with a warning.
+    /// Loads the look, with its font, atlas and page, and the pads' labels,
+    /// which may fail with a warning.
     fn load(app: &App) -> Result<Self, Box<dyn Error>> {
         let cook = "run `cargo xtask cook` to cook `assets/` into `target/cooked`";
         let mut server = app.world().resource_mut::<AssetServer>();
         let mut ctx = FinalizeCtx::new();
-        let font =
-            Font::load_now_in(&mut server, FONT, Scope::Global, &mut ctx).map_err(|error| {
-                format!("the menus' font, `{FONT}`, cannot be loaded: {error}; {cook}")
+        let theme =
+            UiTheme::load_now_in(&mut server, THEME, Scope::Global, &mut ctx).map_err(|error| {
+                format!("the menus' look, `{THEME}`, cannot be loaded: {error}; {cook}")
             })?;
-        let atlas = server
-            .load_now::<Atlas>(FONTS, &mut ctx)
-            .map_err(|error| format!("`{FONTS}` cannot be loaded: {error}; {cook}"))?;
-        let atlas = server
-            .get(atlas)
-            .cloned()
-            .ok_or("the fonts' atlas did not load")?;
-        let pages = atlas.load_pages(&mut server, Scope::Global);
-        let missing = || format!("`{FONTS}` has no `{WHITE}`; {cook}");
-        let white = atlas
-            .sprite(WHITE)
-            .and_then(|sprite| sprite.frame(0))
-            .ok_or_else(missing)?;
-        let texture = *pages.get(white.page()).ok_or_else(missing)?;
-        // The middle of the white texels, off their edges.
-        let uv = white.uv();
-        let uv = Rect::from_center_size(uv.center(), uv.size() * 0.5);
+        let styles = server
+            .get(theme)
+            .and_then(|theme| theme.style(&server))
+            .map(|style| Styles::of(&style))
+            .ok_or("the menus' look did not load")?;
         let prompts = match server.load_now::<ButtonPrompts>(ButtonPrompts::PATH, &mut ctx) {
             Ok(prompts) => Some(prompts),
             Err(error) => {
@@ -244,22 +267,9 @@ impl Menus {
                 None
             }
         };
-        let mut main_style = MenuStyle::new(font, texture, uv);
-        main_style.top = TOP;
-        main_style.colors.backdrop = Color::rgb(12, 16, 26);
-        let mut pause_style = main_style;
-        pause_style.colors.backdrop = MenuStyle::new(font, texture, uv).colors.backdrop;
-        let mut button_style = main_style;
-        button_style.align = Align::Right;
-        button_style.top = 4.0;
-        button_style.width = 44.0;
-        button_style.padding = 4.0;
-        button_style.colors.backdrop = Color::TRANSPARENT;
-        button_style.colors.panel = Color::TRANSPARENT;
         Ok(Self {
-            main_style,
-            pause_style,
-            button_style,
+            theme,
+            styles,
             page: Page::Main,
             settings_from: Page::Main,
             pages: Default::default(),
@@ -278,20 +288,31 @@ impl Menus {
 
     /// The menus' font, which the field's HUD writes in too.
     pub(crate) fn font(&self) -> Handle<Font> {
-        self.main_style.font
+        self.styles.main.font
     }
 
     /// The style a state's page is drawn in, its rows' top that of `page`.
     fn style(&self, main: bool, page: Page) -> MenuStyle {
         let mut style = if main {
-            self.main_style
+            self.styles.main
         } else {
-            self.pause_style
+            self.styles.pause
         };
         if page == Page::Controls {
             style.top = CONTROLS_TOP;
         }
         style
+    }
+}
+
+/// The menus' look, as its file has it now: under `dev` it may have
+/// changed, and while it cannot be drawn, the last one stays.
+fn follow_theme(world: &World, _frame: &Frame) {
+    let mut menus = world.resource_mut::<Menus>();
+    let server = world.resource::<AssetServer>();
+    let theme = server.get(menus.theme);
+    if let Some(style) = theme.and_then(|theme| theme.style(&server)) {
+        menus.styles = Styles::of(&style);
     }
 }
 
@@ -347,7 +368,7 @@ fn pause(world: &World, _tick: &Tick) {
         menus.pointer = pointer;
         menus.rest = 0;
     }
-    let style = menus.button_style;
+    let style = menus.styles.button;
     let input = MenuInput::read(world, &MENU_ACTIONS, style.scale).pointer_only();
     menus.button_shown = input.pointer.is_some() && menus.rest < POINTER_REST_TICKS;
     let clicked = menus.button_shown && menus.button.begin(&input, &style).button("Pause");
@@ -710,14 +731,14 @@ fn draw_pause_button(world: &World, _frame: &Frame) {
     let menus = world.resource::<Menus>();
     if menus.button_shown {
         let mut out = world.resource_mut::<RenderFrame>();
-        menus.button.draw(&mut out.ui, &menus.button_style);
+        menus.button.draw(&mut out.ui, &menus.styles.button);
     }
 }
 
 /// The loading screen: a line in the middle of a dark screen.
 fn loading_screen(world: &World, _frame: &Frame) {
     let menus = world.resource::<Menus>();
-    let style = menus.main_style;
+    let style = menus.styles.main;
     let mut out = world.resource_mut::<RenderFrame>();
     out.clear = style.colors.backdrop;
     out.ui.set_view(UiView::new(UiScale::Pixel(1)));

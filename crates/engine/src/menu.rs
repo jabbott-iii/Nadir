@@ -96,7 +96,7 @@ use nadir_core::{Color, Rect, Vec2};
 use nadir_ecs::World;
 use nadir_input::{ActionSet, ActionState, Input};
 use nadir_render::{Align, Font, SpriteDraw, TextDraw, Texture, UiList, UiScale, UiSpace, UiView};
-use nadir_ui::{Anchor, Container, Direction, Edge, Insets, Layout, Length, UiId, Wrap};
+use nadir_ui::{Anchor, Container, Direction, Edge, Insets, Layout, Length, UiId, UiStyle, Wrap};
 
 use crate::{VirtualResolution, WindowSize};
 
@@ -363,6 +363,40 @@ impl MenuStyle {
             gap: 2.0,
             padding: 6.0,
             colors: MenuColors::default(),
+        }
+    }
+
+    /// The look of the game UI toolkit's `style`, so that one style, such as
+    /// a [`UiTheme`](crate::UiTheme)'s, gives the menus and the toolkit's
+    /// widgets theirs (ADR-0131): its font, white region, scale, row height
+    /// and gap, and its colors, with [`UiColors::widget`] for a row's box and
+    /// [`UiColors::shade`] for the backdrop.
+    ///
+    /// Where the column is and how wide, and the padding, are as
+    /// [`MenuStyle::new`] has them. The menu kit draws no frames, and has no
+    /// use for the style's other sizes and colors. For
+    /// [`UiStyle::new`]'s style, this is [`MenuStyle::new`]'s.
+    ///
+    /// [`UiColors::widget`]: nadir_ui::UiColors::widget
+    /// [`UiColors::shade`]: nadir_ui::UiColors::shade
+    pub fn of(style: &UiStyle) -> Self {
+        let colors = &style.colors;
+        Self {
+            scale: style.scale,
+            row: style.row,
+            gap: style.gap,
+            colors: MenuColors {
+                backdrop: colors.shade,
+                panel: colors.panel,
+                row: colors.widget,
+                focus: colors.focus,
+                accent: colors.accent,
+                text: colors.text,
+                dim: colors.dim,
+                title: colors.title,
+                track: colors.track,
+            },
+            ..Self::new(style.font, style.white, style.white_uv)
         }
     }
 }

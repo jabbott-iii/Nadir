@@ -41,8 +41,9 @@
 //!   unless the sidecar gives another rate, with a windowed sinc that
 //!   keeps a loop's seam;
 //! - each data file below `data/`, JSONC, as KBJ, `data/<path>.kbj`, the
-//!   prefabs of `data/prefabs/` checked as prefab files, and the files
-//!   below `data/particles/` as particle emitter files;
+//!   prefabs of `data/prefabs/` checked as prefab files, the files below
+//!   `data/particles/` as particle emitter files, and those below
+//!   `data/ui/` as UI style files;
 //! - each level of each LDtk 1.5.3 project, `.ldtk`, and of its level files,
 //!   `.ldtkl`, as a level file, `levels/<name>.klvl`: its tile layers, its
 //!   `Collision` grid, its tall tiles and its entities, which spawn the
@@ -177,7 +178,7 @@ use std::path::{Path, PathBuf};
 use nadir_assets::AssetPath;
 use nadir_codec::cook_report::{Input, Kind, Role};
 use nadir_codec::ldtk::{self, ImageExport};
-use nadir_codec::{Limits, aseprite, bmfont, emitter, json, kbj, png, prefab};
+use nadir_codec::{Limits, aseprite, bmfont, emitter, json, kbj, png, prefab, ui_style};
 use nadir_core::hash::fnv1a64;
 
 use crate::cache::{Cache, Hashes, Job};
@@ -223,6 +224,11 @@ const PREFABS: &str = "data/prefabs/";
 /// `.jsonc` below it, in it or in a folder of it, is checked as an emitter
 /// file (ADR-0122).
 const PARTICLES: &str = "data/particles/";
+
+/// The folder of the UI styles, below the source folder: each `.jsonc`
+/// below it, in it or in a folder of it, is checked as a UI style file
+/// (ADR-0131).
+const UI_STYLES: &str = "data/ui/";
 
 /// What the options that change output say, in the cache. None does yet.
 const OPTIONS: &str = "";
@@ -1161,6 +1167,12 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
         }
         if file.path.starts_with(PARTICLES) {
             emitter::read(&value).map_err(|error| CookError::Decode {
+                path: file.path.clone(),
+                error,
+            })?;
+        }
+        if file.path.starts_with(UI_STYLES) {
+            ui_style::read(&value).map_err(|error| CookError::Decode {
                 path: file.path.clone(),
                 error,
             })?;

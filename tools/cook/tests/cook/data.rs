@@ -18,7 +18,7 @@
 use std::fs;
 
 use nadir_codec::emitter::{self, ErrorKind};
-use nadir_codec::{CodecError, Limits, json, kbj};
+use nadir_codec::{CodecError, Limits, json, kbj, ui_style};
 use nadir_cook::{CookError, Counts};
 
 use crate::common::{cook, dir, files, jobs, names, plain, write};
@@ -254,5 +254,98 @@ fn a_malformed_emitter_fails_the_cook_with_its_file_and_field() {
         r#"{ "lifetime": [0.4, -1] }"#,
     );
     write(&source, "data/particles.jsonc", r#"{ "rate": -1 }"#);
+    cook(&source, &root.join("out")).expect("plain data");
+}
+
+/// A UI style, as `data/ui/menu.jsonc` might give it.
+const STYLE: &str = r##"// The menus' look.
+{ "font": "atlas/fonts/menu.font.kbj", "atlas": "atlas/fonts.kbj", "white": "fonts/white",
+  "panel": { "sprite": "fonts/panel", "border": [4, 4, 4, 4] },
+  "row": 14, "colors": { "panel": "#0e121ee8", "accent": "#f0c850" } }
+"##;
+
+#[test]
+fn ui_styles_are_checked_and_cook_to_kbj() {
+    let root = dir("data_ui");
+    let (source, out) = (root.join("source"), root.join("out"));
+    write(&source, "data/ui/menu.jsonc", STYLE);
+    write(&source, "data/ui/ships/Refit.jsonc", STYLE);
+    let report = cook(&source, &out).expect("a cook");
+    assert_eq!(
+        jobs(&report),
+        [
+            ("data/ui/menu".to_string(), true),
+            ("data/ui/ships/refit".to_string(), true),
+        ]
+    );
+    let source_def =
+        ui_style::read(&json::parse(STYLE, Limits::default()).expect("JSONC")).expect("a style");
+    for path in ["data/ui/menu.kbj", "data/ui/ships/refit.kbj"] {
+        let bytes = fs::read(out.join(path)).expect("the cooked file");
+        let def = ui_style::parse(&bytes, Limits::default()).expect("a style the game reads");
+        assert_eq!(def, source_def, "{path}");
+    }
+}
+
+#[test]
+fn a_malformed_ui_style_fails_the_cook_with_its_file_and_field() {
+    let root = dir("data_ui_bad");
+    let source = root.join("source");
+    let cases = [
+        (
+            STYLE.replace("#f0c850", "gold"),
+            "colors.accent",
+            ui_style::ErrorKind::BadColor,
+        ),
+        (
+            STYLE.replace("[4, 4, 4, 4]", "[4, 4, -4, 4]"),
+            "panel.border[2]",
+            ui_style::ErrorKind::OutOfRange {
+                expected: "0 to 4,096",
+            },
+        ),
+        (
+            STYLE.replace(r#""row": 14"#, r#""rows": 14"#),
+            "",
+            ui_style::ErrorKind::UnknownMember {
+                name: "rows".to_string(),
+            },
+        ),
+        (
+            STYLE.replace(r#""white": "fonts/white","#, ""),
+            "",
+            ui_style::ErrorKind::MissingMember { name: "white" },
+        ),
+    ];
+    for (text, at, kind) in cases {
+        write(&source, "data/ui/ships/refit.jsonc", &text);
+        let error = cook(&source, &root.join("out")).expect_err("a malformed style");
+        assert_eq!(
+            error.to_string(),
+            match at {
+                "" => format!("`data/ui/ships/refit.jsonc`: UI style error in the file: {kind}"),
+                _ => format!("`data/ui/ships/refit.jsonc`: UI style error at `{at}`: {kind}"),
+            }
+        );
+        match error {
+            CookError::Decode {
+                path,
+                error:
+                    CodecError::UiStyle {
+                        at: found,
+                        kind: why,
+                    },
+            } => assert_eq!(
+                (path.as_str(), found.as_str(), why),
+                ("data/ui/ships/refit.jsonc", at, kind)
+            ),
+            other => panic!("expected the style's error, got {other:?}"),
+        }
+    }
+    // The same JSONC elsewhere below `data/` is data, not checked.
+    let root = dir("data_ui_elsewhere");
+    let source = root.join("source");
+    write(&source, "data/notes/menu.jsonc", r#"{ "row": -1 }"#);
+    write(&source, "data/ui.jsonc", r#"{ "row": -1 }"#);
     cook(&source, &root.join("out")).expect("plain data");
 }

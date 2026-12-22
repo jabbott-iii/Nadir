@@ -342,8 +342,8 @@ pub fn check_sized<T: std::fmt::Debug>(
     them (`png`, `kpak`, `ksav`). One that can check its own answers asserts them, so that
     a wrong answer is a finding too (`inflate`, `klz`, `kbj`, `kpcm`, `ksav`), and so does
     one whose reader makes promises its users rely on (`atlas`, `font`,
-    `aseprite`, `ldtk`, `level`, `prefab`, `emitter`, `kpak`, `ksav`, `settings`,
-    `cook_report`, `diagnostics`). See
+    `aseprite`, `ldtk`, `level`, `prefab`, `emitter`, `ui_style`, `kpak`,
+    `ksav`, `settings`, `cook_report`, `diagnostics`). See
     `docs/subsystems/assets-and-codecs.md`. The save loader's is `ksav`
     (M9.4), nadir-codec's reader of the save file.
 - Coverage-guided fuzzing with `cargo fuzz` (policy item 29) was rejected
@@ -497,7 +497,8 @@ pub fn check_sized<T: std::fmt::Debug>(
   - a pass of the game UI toolkit over 500 widgets (`ui_500`, M16.2,
     ADR-0129: 50 rows of ten kinds of widget in a scroll area, laid out,
     hit-tested and recorded, then replayed into the frame's UI list; the
-    renderer's glyphs and batches are left out)
+    renderer's glyphs and batches are left out), against the budget of
+    0.5 ms on min-spec (ADR-0131)
   - mixer with 32 voices (`mixer_32_voices`, M6.2: a callback of 512
     frames at 48 kHz with 32 looping voices, most resampled and half at a
     position, and a QOA track streaming)

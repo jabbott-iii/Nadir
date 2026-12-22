@@ -13601,3 +13601,107 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   (M21); a replay's commands grow past the size of its actions in a
   recorded session; or a player's report says a pad cannot carry an
   item between two windows.
+
+## ADR-0131 — UI styles from data: one cooked file gives the look of the UI toolkit and of the menu kit, through the facade's `UiTheme`, which a game asks for its style each frame; the UI's budget is 0.5 ms for 500 widgets
+
+- **Status:** Accepted: the user chose the budget and one file for both
+  looks on 2026-12-21, and accepted the rest of the design as written the
+  same day.
+- **Date:** 2026-12-21
+- **Context:**
+  - M16.4 builds the last part of the space fleet study's G16 (ADR-0104):
+    a `UiStyle` cooked from data, checked by the cook, reloaded while
+    `cargo dev` runs, with the menu kit's look as the default style and
+    every golden scene unchanged under it.
+  - The toolkit's `UiStyle` (ADR-0129) and the menu kit's `MenuStyle`
+    (ADR-0076) were two styles made in code. They shared their panel, row,
+    focus, accent, text and track colors, but `UiColors` had no title or
+    dim text color, and its shade behind a modal window had an alpha of
+    128 where the menus' backdrop has 144.
+  - nadir-ui, at layer 4, may use nadir-core, nadir-input and
+    nadir-render alone (ADR-0127), so it can read no asset itself.
+  - A `UiStyle` holds handles and a region of an atlas page. The cook
+    decides where a sprite lies in its atlas, so a file must name
+    sprites, and what the names give changes when the atlas is packed
+    anew.
+  - Each kind of file the engine reads has a strict reader in nadir-codec,
+    which the cook shares, and a fuzz target; the particle emitter
+    (ADR-0122, ADR-0123) is the pattern followed here.
+  - `ui_500`, 500 widgets laid out and replayed without the renderer's
+    glyphs and batches, took 104 to 109 µs at the median and 111 µs at
+    the 95th percentile on an i7-11800H (2026-12-21, one thread, other
+    programs running).
+- **Decision** (the user chose the first two on 2026-12-21):
+  - **The budget:** 500 widgets of the toolkit laid out and replayed in
+    0.5 ms a pass or less on the min-spec machine, without the renderer's
+    glyphs and batches.
+  - **One file for both looks.** `MenuStyle::of(&UiStyle)` makes the menu
+    kit's style of the toolkit's. `UiColors` gains `title` and `dim`,
+    which no widget of the toolkit draws, and its default `shade` takes
+    the menus' alpha of 144. The sandbox's menus read
+    `assets/data/ui/menu.jsonc`.
+  - **The file,** `data/ui/<name>.jsonc`, cooked to KBJ: it names a cooked
+    font, one cooked atlas and the white sprite in it, and may give a
+    panel's and a button's frame, each a sprite of that atlas with its
+    border, seven sizes and thirteen colors. What it leaves out is the
+    toolkit's own default. Any other member is refused. The scale is not
+    in it, as it goes with the window and the player's choice.
+  - **The cook checks what the file says,** and names the file and the
+    field of a mistake. It does not check that the font, the atlas and the
+    sprites exist, as those are outputs of other jobs; the game checks
+    that as it loads the style, and says which is missing.
+  - **`nadir::UiTheme`,** an asset of the facade: `UiTheme::load_now_in`
+    loads the file, its font, its atlas and the atlas's pages, and refuses
+    a style that cannot be drawn with them. `UiTheme::style(&server)`
+    gives the `UiStyle`, looking the font, the atlas and the page up by
+    their paths each time, or `None` while one is missing.
+  - **Hot reload.** `style` keeps nothing between calls, so a game that
+    asks each frame follows a reload of the file, the font or the atlas.
+    When the file changes, the engine loads what it names now, once no
+    load or reload is pending, and logs a style that cannot be drawn.
+  - **A frame's sprite must not be trimmed.** Its border counts texels
+    from the image's edges, so a sprite whose clear edges the cook cut off
+    is refused, with what to do about it.
+- **Consequences:**
+  - Good: a game's menus and screens match, from one file that an artist
+    can edit while the game runs. On the sandbox, with the cook watching,
+    ten edits of the file reached the menus 204 to 444 ms after they were
+    saved (median 324 ms).
+  - Good: nothing breaks. `UiColors` is `#[non_exhaustive]`, both styles
+    can still be made in code, and `MenuStyle::of(&UiStyle::new(…))`
+    equals `MenuStyle::new(…)`, which a test holds.
+  - Good: `style` allocates nothing, so asking each frame costs a few
+    lookups by path.
+  - Bad: the shade behind a modal window is darker than M16.3 drew it, by
+    default.
+  - Bad: a game that asks for its style once, at its start, does not
+    follow a reload.
+  - Bad: the frames and the white sprite share one atlas, so that a pass
+    draws from as few textures as it can. A frame in another folder's
+    group must be moved to this one's.
+  - Bad: a missing font, atlas or sprite is found when the game loads the
+    style, not by the cook, and the studio's broken references do not
+    list it, as they do not list a particle emitter's.
+  - Bad: an atlas packed anew without a sprite the style names is not
+    logged as the style's fault: `style` gives `None`, and the last look
+    stays with the regions of the old page.
+  - Follow-up: M16.6's screens read a style of their own; M11.5 measures
+    the budget on the min-spec machine.
+- **Alternatives considered:**
+  - Two files, or one for the toolkit alone: the menus and the screens
+    would drift apart, or a game would write each color twice.
+  - Replacing `MenuStyle` with `UiStyle`: one type, but it breaks each
+    game that has menus, for no change on screen.
+  - A `UiStyle` kept by the engine, as a resource it updates: a game with
+    two styles, such as its menus' and its map's, would need a way to name
+    them, which the asset's handle already is.
+  - Checking the names in the cook: the cook would have to run the style's
+    job after the atlases it names, and cook it again when they change, as
+    a level's job does. It would find a wrong name sooner, for more work
+    than two or three files a game are worth today.
+  - Raw texture regions in the file, rather than sprite names: they would
+    be wrong as soon as an image is added to the atlas.
+- **Revisit when:** `ui_500` takes more than 0.5 ms on the min-spec
+  machine; a game needs frames from more than one atlas, or a frame for
+  another widget than a panel and a button; or a wrong name in a style
+  reaches a release, which a check in the cook would have stopped.

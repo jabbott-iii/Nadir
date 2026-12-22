@@ -1,0 +1,38 @@
+// The look of the field's menus, and of any widget of the game UI toolkit
+// (`docs/subsystems/assets-and-codecs.md`, "UI styles"). While `cargo dev`
+// runs beside `cargo xtask cook --watch`, an edit here shows at once.
+//
+// The font, the atlas and the white sprite are needed. The rest are the
+// engine's own values, written out to be changed: a member left out keeps
+// its value.
+{
+  "font": "atlas/fonts/menu.font.kbj",
+  "atlas": "atlas/fonts.kbj",
+  "white": "fonts/white",
+
+  // Sizes, in the UI's pixels. The menus use `gap` and `row` alone.
+  "padding": 3,
+  "gap": 2,
+  "row": 14,
+  "slider": 80,
+  "track": 4,
+  "scroll_bar": 4,
+  "wheel": 14,
+
+  // "#rrggbb", or "#rrggbbaa" with an alpha.
+  "colors": {
+    "panel": "#0e121ee8",
+    "widget": "#242c44",
+    "focus": "#405894",
+    "pressed": "#181e30",
+    "selected": "#605028",
+    "accent": "#f0c850",
+    "text": "#f0f0f0",
+    "title": "#ffde7c",
+    "dim": "#9ca4b6",
+    "track": "#0e121e",
+    "shade": "#00000090",
+    "accepts": "#307040",
+    "refuses": "#782828"
+  }
+}

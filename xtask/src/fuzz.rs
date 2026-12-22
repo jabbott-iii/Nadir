@@ -34,7 +34,8 @@ use std::time::Duration;
 use nadir_codec::inflate::ErrorKind as InflateError;
 use nadir_codec::{
     CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, diagnostics, emitter, font,
-    inflate, json, kbj, klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings, wav,
+    inflate, json, kbj, klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings,
+    ui_style, wav,
 };
 use nadir_core::cli::Args;
 use nadir_core::hash::{crc32, fnv1a64};
@@ -112,6 +113,10 @@ const TARGETS: &[Target] = &[
     Target {
         name: "emitter",
         run: parse_emitter,
+    },
+    Target {
+        name: "ui_style",
+        run: parse_ui_style,
     },
     Target {
         name: "kpak",
@@ -1051,6 +1056,53 @@ fn parse_emitter(input: &[u8]) {
         "a scale below 0"
     );
     assert!(!def.clip.is_empty(), "a clip of no name");
+}
+
+/// The `ui_style` target: `nadir_codec::ui_style::parse`, with the default
+/// limits. What it accepts must keep the promises the facade's `UiTheme`
+/// and the UI's layout rely on: a cooked font's path and a cooked atlas's;
+/// sprites with names; and sizes and borders that are finite, from 0 to the
+/// largest, a row's and a slider's above 0.
+fn parse_ui_style(input: &[u8]) {
+    let Ok(def) = ui_style::parse(input, Limits::default()) else {
+        return;
+    };
+    assert!(
+        def.font.ends_with(".font.kbj")
+            && def.atlas.ends_with(".kbj")
+            && !def.atlas.ends_with(".font.kbj"),
+        "a path that is not a cooked font's or atlas's"
+    );
+    assert!(!def.white.is_empty(), "a white sprite of no name");
+    let within = |size: f32| (0.0..=ui_style::MAX_SIZE).contains(&size);
+    for frame in def.panel.iter().chain(&def.button) {
+        assert!(!frame.sprite.is_empty(), "a frame's sprite of no name");
+        assert!(
+            frame.border.iter().all(|&edge| within(edge)),
+            "a border out of range"
+        );
+    }
+    let sizes = def.sizes;
+    let given = [
+        sizes.padding,
+        sizes.gap,
+        sizes.row,
+        sizes.slider,
+        sizes.track,
+        sizes.scroll_bar,
+        sizes.wheel,
+    ];
+    assert!(
+        given.into_iter().flatten().all(within),
+        "a size out of range"
+    );
+    assert!(
+        [sizes.row, sizes.slider]
+            .into_iter()
+            .flatten()
+            .all(|size| size > 0.0),
+        "a row or a slider of no size"
+    );
 }
 
 /// The defaults the `settings` target reads files over: a game's, with
@@ -3237,6 +3289,29 @@ mod tests {
             defs.iter()
                 .any(|def| def.capacity == emitter::MAX_PARTICLES)
         );
+    }
+
+    #[test]
+    fn the_ui_style_seeds_are_files_the_codec_accepts() {
+        let defs: Vec<ui_style::UiStyleDef> = seeds_of("ui_style")
+            .iter()
+            .map(|seed| ui_style::parse(seed, Limits::default()))
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // The least a file can be, one with some members, and one with all.
+        assert_eq!(defs.len(), 3);
+        assert!(defs.iter().any(|def| {
+            def.panel.is_none()
+                && def.button.is_none()
+                && def.sizes == ui_style::Sizes::default()
+                && def.colors == ui_style::Colors::default()
+        }));
+        assert!(defs.iter().any(|def| {
+            def.panel.is_some()
+                && def.button.is_some()
+                && def.sizes.wheel.is_some()
+                && def.colors.refuses.is_some()
+        }));
     }
 
     #[test]

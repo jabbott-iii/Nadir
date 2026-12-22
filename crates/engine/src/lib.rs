@@ -389,6 +389,11 @@
 //! slot to another, reaches it as a [`PlayerCommand`] sent through
 //! [`PlayerCommands`], which a replay records (ADR-0130).
 //!
+//! A [`UiTheme`] is a UI style file, which the cook makes from a `.jsonc`
+//! below `data/ui/`: the font, frames, sizes and colors of the toolkit's
+//! [`UiStyle`](ui::UiStyle), and of the menu kit's
+//! [`MenuStyle`](menu::MenuStyle::of) (ADR-0131).
+//!
 //! # Hot reload
 //!
 //! With the `dev` feature, [`App::run`] reloads the files that change while
@@ -409,7 +414,9 @@
 //!   changed; its entities are spawned anew;
 //! - a program is rebuilt from its shader files;
 //! - a particle emitter's pools start anew from its new file, and its
-//!   particles show the clips of their atlas's new frames.
+//!   particles show the clips of their atlas's new frames;
+//! - a [`UiTheme`] gives the style its new file describes, with the font
+//!   and the atlas it names loaded.
 //!
 //! A file that fails to load, a level that cannot be made again, or shaders
 //! that do not compile or fit their program are logged, and what they
@@ -720,6 +727,7 @@ mod tick_stats;
 mod timers;
 mod trails;
 mod ui_input;
+mod ui_theme;
 mod window_size;
 
 pub use nadir_core::{cli, log};
@@ -767,6 +775,7 @@ pub use tick_stats::TickStats;
 pub use timers::{TimerFired, TimerKey, Timers};
 pub use trails::{MAX_TRAIL_TICKS, Trail};
 pub use ui_input::{TickUiEvents, read_ui_input, ui_press};
+pub use ui_theme::UiTheme;
 pub use window_size::{ScaleFactor, VirtualResolution, WindowSize};
 
 /// What most games use, for one `use nadir::prelude::*`.

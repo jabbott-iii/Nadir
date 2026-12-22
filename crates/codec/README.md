@@ -35,6 +35,9 @@ Formats made for the game, which reads them at run time:
   emitter makes its particles and how they move and look over their
   lives. The cook checks each one, and nadir-render's particle pools run
   on it.
+- **The UI style file**, `data/ui/<name>.kbj`: the font, frames, sizes and
+  colors of a game's UI. The cook checks each one, and the engine's
+  `UiTheme` asset makes the game UI toolkit's style of it.
 - **The pack file**, `game.kpak`: its header and table of contents read
   and checked, an entry found by its path, and its bytes checked against
   their CRC-32 and decompressed. The cook writes it, and nadir-assets'

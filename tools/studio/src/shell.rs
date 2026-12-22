@@ -2739,7 +2739,10 @@ mod tests {
                     "data/prefabs/tree.jsonc",
                 ][..],
             ),
-            (AssetKind::Data, &["data/input/prompts.jsonc"][..]),
+            (
+                AssetKind::Data,
+                &["data/input/prompts.jsonc", "data/ui/menu.jsonc"][..],
+            ),
             (AssetKind::Project, &["levels/field.ldtk"][..]),
         ]
         .map(|(kind, paths)| (kind, paths.iter().map(|path| path.to_string()).collect()))

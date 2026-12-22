@@ -16,7 +16,8 @@ nadir-render, and the facade re-exports it as `nadir::ui` (ADR-0127:
 the toolkit is a crate of its own, and the debug UI keeps its own code).
 M16.3 added drag and drop, tooltips, modal windows and context menus,
 and player commands, through which what a click or a drop changes in the
-game reaches replays (ADR-0130). Styles read from data come in M16.4.
+game reaches replays (ADR-0130). M16.4 added styles read from data, which
+the menu kit's look comes from too (ADR-0131).
 
 ## Why this design
 
@@ -553,9 +554,49 @@ impl<C: PlayerCommand> PlayerCommands<C> {     // a resource
 `UiStyle` holds the font, a white region of a texture that boxes are
 drawn with, the UI's scale, the panels' and buttons' frames (none by
 default), the sizes (padding 3, gap 2, row 14, slider 80, track 4,
-scroll bar 4, wheel 14) and `UiColors`, which M16.3 gave `shade`,
-`accepts` and `refuses`. It is made in code; M16.4 reads
-it from data.
+scroll bar 4, wheel 14) and `UiColors`. `UiStyle::new` makes one in code,
+in the menu kit's look: `UiColors` holds all of that kit's colors, its
+`title` and `dim` among them, which no widget here draws.
+
+A game can keep its style in a file instead (M16.4, ADR-0131),
+`data/ui/<name>.jsonc`, which the cook checks (`assets-and-codecs.md`, "UI
+styles"):
+
+```rust
+impl nadir::UiTheme {                  // an asset, loaded as any other
+    /// Loads the file, its font, its atlas and the atlas's pages, and
+    /// checks that the style can be drawn with them.
+    pub fn load_now_in(
+        server: &mut AssetServer, path: &str, scope: Scope, ctx: &mut FinalizeCtx<'_>,
+    ) -> Result<Handle<UiTheme>, AssetError>;
+    /// The style, drawn with what is loaded now, or `None`.
+    pub fn style(&self, server: &AssetServer) -> Option<UiStyle>;
+}
+impl nadir::menu::MenuStyle {
+    /// The menu kit's style of the toolkit's.
+    pub fn of(style: &UiStyle) -> MenuStyle;
+}
+```
+
+- **One file for both.** `MenuStyle::of` takes the font, the white region,
+  the scale, `row`, `gap` and the colors: `widget` is the menu's row and
+  `shade` its backdrop. The column's place and width, and its padding of
+  6, stay the menu kit's. Of `UiStyle::new`'s style it is exactly
+  `MenuStyle::new`'s, which a test holds, so a file that sets no size and
+  no color changes nothing.
+- **Asked for each frame.** `style` looks the font, the atlas and the page
+  up by their paths each time, and allocates nothing. So a game that asks
+  each frame, as the sandbox's menus do, follows a reload of the file, the
+  font or the atlas with no more code. It gives `None` while the style
+  cannot be drawn: the game keeps its last one.
+- **Frames** are nine-sliced from the first frame of a sprite. A sprite
+  whose clear edges the cook trimmed is refused, since its border would
+  count from the wrong texels: crop the image, or give it a sidecar with
+  `"trim": false`. So is a border wider than its sprite.
+- **The scale** is not in the file: it goes with the window and the
+  player's choice, so the game sets `UiStyle::scale`.
+- A `FontMeasure` holds a copy of its font, so a game makes it again when
+  `UiStyle::font` changes, or the font's file does.
 
 ### The facade's glue
 
@@ -571,13 +612,6 @@ it from data.
   leaves `menu` unpressed, as the menu kit has no such action:
   `nadir::ui_press(world, action)` reads it from one of the game's.
 - `nadir::PlayerCommands` and `App::add_player_commands` (above).
-
-## Planned (M16.4)
-
-Not built yet:
-
-- M16.4: the `UiStyle` cooked from data, with the menu kit's look as the
-  default style, and a UI budget set from `ui_500`.
 
 ## Invariants
 
@@ -617,6 +651,10 @@ Not built yet:
   after every other widget of the pass.
 - While a replay of version 2 plays, each tick's player commands are the
   ones its recorded tick had, in order, and none sent live.
+- The menu kit's look and the toolkit's are one: `MenuStyle::of` of
+  `UiStyle::new`'s style is `MenuStyle::new`'s.
+- `UiTheme::style` gives a whole style or none, never one with some of its
+  parts missing, and allocates nothing.
 
 ## Tests
 
@@ -687,7 +725,16 @@ Not built yet:
   engine's font, its frames nine-sliced from textures of 12 texels, and
   checks the frame's corners, edges and middle by their pixels.
 - `ui_500` (`bench/src/benches/ui.rs`, `cargo xtask bench ui`) times a
-  pass and replay of 500 widgets in a scroll area.
+  pass and replay of 500 widgets in a scroll area, for the budget of
+  0.5 ms on min-spec (ADR-0131).
+- The facade's `ui_theme` tests check what a style file sets and leaves
+  out, the frames, each refusal and its reason, that `style` is `None`
+  until the font, the atlas and its page are asked for, and allocates
+  nothing, and `MenuStyle::of`; and under `dev`, a changed file, a
+  malformed one, another font loaded once nothing is pending, a sprite
+  the atlas lacks and then gains, and an atlas packed anew. The sandbox's
+  menu tests check that its style file is the engine's own look, and that
+  its menus follow the file and keep the last look without it.
 - The menu kit's tests (`crates/engine/src/menu/tests.rs`), the sandbox's
   menu tests and their `dev` allocation test, and the four golden scenes
   of its menus (`games/sandbox/src/golden.rs`, `cargo xtask golden`)

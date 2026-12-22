@@ -138,10 +138,16 @@ pub struct UiColors {
     pub accent: Color,
     /// Text.
     pub text: Color,
+    /// A title: the menu kit's. No widget here draws one.
+    pub title: Color,
+    /// Text that matters less: the menu kit's lines of text, and a toggle
+    /// of its that is off. No widget here draws any.
+    pub dim: Color,
     /// A slider's and a bar's track, a toggle's box, a text field's inside,
     /// and a scroll bar's track.
     pub track: Color,
-    /// The shade over the rest of the UI behind a modal window.
+    /// The shade over the rest of the UI behind a modal window, and the menu
+    /// kit's backdrop.
     pub shade: Color,
     /// The box of a slot that would take what is carried, under the pointer
     /// or the focus.
@@ -154,8 +160,8 @@ pub struct UiColors {
 impl Default for UiColors {
     /// The menu kit's look: light text on dark blue boxes, the focus
     /// brighter, and a gold accent; a slot that would take what is carried
-    /// green, and one that would refuse it red, behind a modal window a
-    /// shade of half black.
+    /// green, and one that would refuse it red, and behind a modal window
+    /// the menu kit's backdrop, which darkens what is there.
     fn default() -> Self {
         Self {
             panel: Color::rgba(14, 18, 30, 232),
@@ -165,8 +171,10 @@ impl Default for UiColors {
             selected: Color::rgb(96, 80, 40),
             accent: Color::rgb(240, 200, 80),
             text: Color::rgb(240, 240, 240),
+            title: Color::rgb(255, 222, 124),
+            dim: Color::rgb(156, 164, 182),
             track: Color::rgb(14, 18, 30),
-            shade: Color::rgba(0, 0, 0, 128),
+            shade: Color::rgba(0, 0, 0, 144),
             accepts: Color::rgb(48, 112, 64),
             refuses: Color::rgb(120, 40, 40),
         }

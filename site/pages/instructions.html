@@ -158,7 +158,7 @@ nadir-cook assets cooked</code></pre>
     <tr><td>An Aseprite export: the JSON of <code>aseprite -b hero.aseprite --sheet hero.png --data hero.json --format json-array --list-tags</code></td><td>A sprite of its frames, each of its tags a clip, such as <code>sprites/hero/walk</code></td></tr>
     <tr><td>A BMFont font in the text format, <code>.fnt</code>, and its pages</td><td>The font's glyphs in its folder's atlas, and its font file, <code>atlas/&lt;folder&gt;/&lt;name&gt;.font.kbj</code></td></tr>
     <tr><td>A WAV file below <code>audio/</code></td><td>A sound, <code>audio/&lt;path&gt;.kpcm</code>; below <code>audio/music/</code>, a music track, <code>audio/music/&lt;name&gt;.qoa</code>, compressed. A sidecar <code>&lt;name&gt;.sound.jsonc</code> can set its format, its rate, and whether it loops.</td></tr>
-    <tr><td>A JSONC file below <code>data/</code> (JSON with comments)</td><td>The same data in the engine's binary JSON, <code>data/&lt;path&gt;.kbj</code>; one below <code>data/prefabs/</code> is checked as a prefab</td></tr>
+    <tr><td>A JSONC file below <code>data/</code> (JSON with comments)</td><td>The same data in the engine's binary JSON, <code>data/&lt;path&gt;.kbj</code>; one below <code>data/prefabs/</code> is checked as a prefab, and one below <code>data/ui/</code> as a UI style</td></tr>
     <tr><td>An LDtk 1.5.3 project, <code>.ldtk</code>, and its level files</td><td>A level file of each level, <code>levels/&lt;name&gt;.klvl</code> (see <a href="#levels">Levels and prefabs</a>)</td></tr>
   </tbody>
 </table>

@@ -55,6 +55,7 @@ before M11.5 measures every budget on it.
 | Sprites on screen | 10,000 at 60 fps on min-spec, ≤ 30 draw calls |
 | Particles | 20,000 alive at once at 60 fps on min-spec, on top of the 10,000 sprites; moved and packed in ≤ 2 ms per frame; one draw call per emitter and atlas page (ADR-0122) |
 | Simulated entities | 5,000 active entities with collision at 60 Hz, ≤ 4 ms per tick on min-spec |
+| Game UI | 500 widgets of the UI toolkit laid out and replayed in ≤ 0.5 ms a pass on min-spec, without the renderer's glyphs and batches (ADR-0131) |
 | Frame-time spikes | 99th percentile frame ≤ 20 ms during gameplay |
 | Cold start to menu | ≤ 2 s from SSD |
 | Level load | ≤ 500 ms for a 256×256-tile level |

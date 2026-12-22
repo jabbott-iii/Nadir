@@ -20,7 +20,7 @@ use std::fmt;
 use crate::png;
 use crate::{
     aseprite, atlas, bmfont, cook_report, diagnostics, emitter, font, inflate, json, kbj, klz,
-    kpak, kpcm, ksav, ldtk, level, pcm, prefab, qoa, qoi, settings, wav,
+    kpak, kpcm, ksav, ldtk, level, pcm, prefab, qoa, qoi, settings, ui_style, wav,
 };
 
 /// Errors produced by `nadir-codec`.
@@ -210,6 +210,15 @@ pub enum CodecError {
         /// What is wrong.
         kind: emitter::ErrorKind,
     },
+    /// A value is not a UI style file
+    /// ([`ui_style::parse`](crate::ui_style::parse)).
+    UiStyle {
+        /// Where the problem is, such as `panel.border[2]`; empty for the
+        /// file as a whole.
+        at: String,
+        /// What is wrong.
+        kind: ui_style::ErrorKind,
+    },
     /// A settings file is too large, is not an object, or is of a version
     /// that is not read ([`settings::read`](crate::settings::read)). A file
     /// that is not JSONC is a [`CodecError::Json`].
@@ -311,6 +320,10 @@ impl fmt::Display for CodecError {
                 write!(f, "emitter error in the file: {kind}")
             }
             Self::Emitter { at, kind } => write!(f, "emitter error at `{at}`: {kind}"),
+            Self::UiStyle { at, kind } if at.is_empty() => {
+                write!(f, "UI style error in the file: {kind}")
+            }
+            Self::UiStyle { at, kind } => write!(f, "UI style error at `{at}`: {kind}"),
             Self::Settings { kind } => write!(f, "settings file error: {kind}"),
             Self::CookReport { at, kind } if at.is_empty() => {
                 write!(f, "cook report error in the line: {kind}")

@@ -47,6 +47,7 @@ Every decoder:
 | `level` | The cook's level file, version 2, below | — | ✓ | yes | KBJ, then checked strictly (ADR-0038). See below |
 | `prefab` | The prefab file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (ADR-0038). See below |
 | `emitter` | The particle emitter file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (M15.2, ADR-0122). See "Emitter file reader" |
+| `ui_style` | The UI style file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (M16.4, ADR-0131). See "UI style file reader" |
 | `kpak` | The pack file, version 1, below | — | ✓ | yes | Header, TOC and string table checked strictly; each entry's CRC before its KLZ (ADR-0041). See below |
 | `ksav` | The save file, version 1, below | ✓ | ✓ | yes | A 24-byte header with a CRC-32 over the whole file, then a KBJ payload, checked strictly (M9.4, ADR-0068). See "Save file reader and writer" |
 | `settings` | The settings file, version 1, below | ✓ | ✓ | yes | JSONC, read leniently: each setting falls back to the game's default alone, and members it does not know are kept when it is written (M9.3, ADR-0077). See "Settings file reader and writer" |
@@ -1211,6 +1212,54 @@ largest `capacity`):
   needed ones, and a smoke at the limits (20,000 particles, bursts alone,
   eight keys a curve).
 
+### UI style file reader (documented, tested)
+
+`ui_style::parse(bytes, limits)` reads a cooked UI style file,
+`data/ui/<name>.kbj` (below, "UI styles"), and `ui_style::read(&Value)`
+the same from a value, so that the cook can check a style's JSONC before
+it writes it, into a `UiStyleDef`. As built in M16.4 (ADR-0131: one file
+gives the look of the game UI toolkit and of the menu kit):
+
+```
+{ "font": "atlas/fonts/menu.font.kbj",          // the cooked font of every text
+  "atlas": "atlas/fonts.kbj",                   // the cooked atlas of the sprites below
+  "white": "fonts/white",                       // the white sprite every box is drawn of
+  "panel": { "sprite": "fonts/panel",           // optional: a panel's frame; the texels
+             "border": [4, 4, 4, 4] },          //   its left, top, right and bottom keep
+  "button": { "sprite": "fonts/button",         // optional: a button's
+              "border": [3, 3, 3, 3] },
+  "padding": 3, "gap": 2, "row": 14,            // optional sizes, in UI units
+  "slider": 80, "track": 4, "scroll_bar": 4, "wheel": 14,
+  "colors": { "panel": "#0e121ee8",             // optional, and so is each: sRGB
+              "widget": "#242c44", "focus": "#405894", "pressed": "#181e30",
+              "selected": "#605028", "accent": "#f0c850", "text": "#f0f0f0",
+              "title": "#ffde7c", "dim": "#9ca4b6", "track": "#0e121e",
+              "shade": "#00000090", "accepts": "#307040", "refuses": "#782828" } }
+```
+
+- **Strict:** the 13 members above and no others; `font`, `atlas` and
+  `white` are needed, and so are both members of a frame.
+- **Left out:** a frame, a size or a color that a file leaves out is
+  `None` in the `UiStyleDef`, and the toolkit's own is used
+  (`UiStyle::new`; the values above are those, but for the frames, which
+  it has none of).
+- **Paths:** `font` ends in `.font.kbj`, and `atlas` in `.kbj` but not in
+  `.font.kbj`. A sprite's name is not empty. The reader cannot know the
+  game's files, so the facade checks that they are there, and that the
+  atlas has the sprites, as it loads them.
+- **Numbers:** finite, from 0 to `MAX_SIZE` (4,096), and `row` and
+  `slider` above 0. A border is four of them, in texels.
+- **Colors:** `#rrggbb` or `#rrggbbaa`, sRGB, as a `Color` is written in a
+  prefab.
+- **Errors** name where: `CodecError::UiStyle { at, kind }`, such as
+  `panel.border[2]` or `colors.focus`, with a `ui_style::ErrorKind` for
+  what is wrong.
+- **Tests:** beside the reader, in `crates/codec/src/ui_style.rs`: each
+  rule broken with its exact place and kind, what a file leaves out, and
+  KBJ and JSONC read alike. **Fuzz target:** `ui_style`, with seeds in
+  `fuzz/corpus/ui_style/`: a file with only the needed members, one with
+  some, and one with all.
+
 ### Pack file reader (documented, tested)
 
 `kpak::header(start, file_size, limits)` reads a pack's first 32 bytes,
@@ -2061,6 +2110,12 @@ facade (ADR-0043).
     file replaces it in the `PrefabLibrary`, under its name, and the bases
     it now extends are loaded and checked; one naming another prefab is
     refused, and the prefab stays as it was;
+  - it takes the UI styles a reload swapped in (`UiTheme`, M16.4), and
+    once no load or reload is pending, so that the rest of the same cook
+    is in, loads the font, the atlas and the pages each names now, in
+    `Scope::Global`. A style that cannot be drawn with them, as one whose
+    atlas lacks a sprite, is logged as an error with the reason, and
+    `UiTheme::style` gives `None`, on which a game keeps its last style;
   - once an atlas, a prefab (one the library has not read too, as one a
     level could not load before it was cooked) or the current level's
     file was swapped, and no load or reload is pending, it makes the
@@ -2117,7 +2172,7 @@ cache; and the CLI.
 | `*.ldtk` (LDtk 1.5.3 project, and its `.ldtkl` level files) | Read (above, "LDtk subset") → by ADR-0038's conventions (below, "LDtk levels"): tile layers → a level's layers of cells; the IntGrid `Collision` → its grid; tall tiles → its tall sprites; entities → prefab names and field overrides | `levels/<name>.klvl` (below, "Level file"), one a level |
 | `audio/**/*.wav` (+ optional `*.sound.jsonc` sidecar: format, rate, loop) | Decode → resample to 48 kHz, or the sidecar's rate → 16 bits → the sound file, or QOA below `audio/music/` or by the sidecar (below, "Sounds") | `audio/<path>.kpcm` (below, "Sound file") or `audio/<path>.qoa` |
 | `*.fnt` + pages (BMFont text) | Parse, check the pages, pack each glyph into the atlas group (below, "Font file") | `atlas/<font>.font.kbj` + the sprite's frames in `atlas/<group>.kbj` |
-| `data/**/*.jsonc` data (prefabs, particle emitters, items, input defaults) | Validate syntax → KBJ; each `data/prefabs/<name>.jsonc` read as a prefab file too (below, "Prefab file"), and each below `data/particles/` as an emitter file (below, "Particle emitters"); what other values mean is checked at game load, by reflection | `data/<path>.kbj` |
+| `data/**/*.jsonc` data (prefabs, particle emitters, UI styles, items, input defaults) | Validate syntax → KBJ; each `data/prefabs/<name>.jsonc` read as a prefab file too (below, "Prefab file"), each below `data/particles/` as an emitter file (below, "Particle emitters"), and each below `data/ui/` as a UI style file (below, "UI styles"); what other values mean is checked at game load, by reflection | `data/<path>.kbj` |
 
 A file no pipeline cooks yet is listed once a run, with why, and left
 alone. So are, rather than failing the cook, such files' names that are
@@ -2452,10 +2507,22 @@ while `cargo dev` runs, its pools starting anew (`render.md`,
 
 ### UI styles
 
-Not built: M16.4 will build them (ADR-0104; `docs/space-fleet-games.md`,
-G16). A `UiStyle` cooked from data will give the game UI toolkit's fonts,
-colors, frames and spacing, checked by the cook and reloaded while
-`cargo dev` runs. The menu kit's look will be the default style.
+As built in M16.4 (ADR-0131; `ui.md`, "Styles"). Each `.jsonc` below
+`assets/data/ui/`, at any depth, is a UI style file (above, "UI style file
+reader"): the font, the frames, the sizes and the colors that a game's
+screens and menus are drawn in. Its job is a data job (above, "Data"): the
+cook reads it with `nadir_codec::ui_style::read` before it writes it to
+`data/ui/<path>.kbj`, and fails on a malformed style with
+`CookError::Decode`, naming its file and, through `CodecError::UiStyle`,
+its field. The cook does not check that the font, the atlas and the
+sprites it names exist, as those are outputs of other jobs: the game does,
+as it loads the style.
+
+The game loads it as the facade's `UiTheme` asset, with the font and the
+atlas it names (`UiTheme::load_now_in`), and `UiTheme::style` gives the
+toolkit's `UiStyle`. Under `dev` the file reloads as the game runs (below,
+"Hot reload (dev)"). The sandbox's menus are drawn in
+`assets/data/ui/menu.jsonc`, which writes every default out.
 
 ### LDtk levels
 
@@ -2789,7 +2856,8 @@ before the file is encoded.
   (`prefab`, all three M5.10), the pack file reader (`kpak`, M5.13), the
   sound file reader (`kpcm`, M6.8), the font file reader (`font`, M7.7),
   the save file reader (`ksav`, M9.4), the settings file reader
-  (`settings`, M9.3) and the emitter file reader (`emitter`, M15.2).
+  (`settings`, M9.3), the emitter file reader (`emitter`, M15.2) and the
+  UI style file reader (`ui_style`, M16.4).
 - **Integration:** cook the sandbox assets twice and compare the hashes;
   read every cooked file through `PackSource` and `LooseSource`, and find
   the same bytes (`tools/cook/tests/cook/workspace.rs`, M5.14).
@@ -2808,12 +2876,12 @@ before the file is encoded.
   their sidecars and their mistakes; fonts' frames and files, their
   fallbacks and their mistakes; sounds, by their folders and sidecars,
   resampled, as loops, their warnings and their mistakes
-  (`tests/cook/sounds.rs`); data files, prefabs and particle emitters,
-  a malformed emitter failing the cook with its file and field; and edits to an
-  export, a font or a page, each cooking its group again to what a clean
-  cook writes. LDtk projects made by hand (`tests/cook/ldtk.rs`): each
-  layer type, tall and animated tiles, entities and their fields, a level
-  saved apart, two cooks byte for byte, an edit to a level file, a tile
+  (`tests/cook/sounds.rs`); data files, prefabs, particle emitters
+  and UI styles, a malformed emitter or style failing the cook with its
+  file and field; and edits to an export, a font or a page, each cooking
+  its group again to what a clean cook writes. LDtk projects made by hand
+  (`tests/cook/ldtk.rs`): each layer type, tall and animated tiles,
+  entities and their fields, a level saved apart, two cooks byte for byte, an edit to a level file, a tile
   set's image, sidecar or group cooking the level again to what a clean
   cook writes, and each mistake ADR-0038 names refused with its file and
   member. The pack (`tests/cook/pack.rs`): every file the cook wrote, and

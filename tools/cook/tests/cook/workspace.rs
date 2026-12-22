@@ -84,6 +84,7 @@ fn the_sandbox_s_sprites_cook_to_their_sources_pixels() {
             "data/prefabs/rock",
             "data/prefabs/save_point",
             "data/prefabs/tree",
+            "data/ui/menu",
             "ldtk/levels/field"
         ]
     );
@@ -359,8 +360,8 @@ fn the_sandbox_s_pack_reads_as_its_loose_files_do() {
     cook(assets(), &out).expect("a cook");
     // The sprites' atlas file and its two pages, the menus' atlas file, its
     // page and their font's file, the nine sounds, the button prompts'
-    // table, the six prefabs and the field.
-    assert_eq!(round_trip(&out), 23);
+    // table, the six prefabs, the menus' look and the field.
+    assert_eq!(round_trip(&out), 24);
 }
 
 #[test]

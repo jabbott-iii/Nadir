@@ -81,7 +81,8 @@
 //!   of; Linux and macOS keep such a crash themselves
 //!
 //! The menus' pixel font and the white image their boxes are drawn of are
-//! `assets/fonts/`, which `make_font.py`, beside `src/`, made.
+//! `assets/fonts/`, which `make_font.py`, beside `src/`, made; their colors
+//! and sizes are `assets/data/ui/menu.jsonc`.
 //!
 //! The sprites are cooked (`assets/sprites/`, cooked by `cargo xtask cook`
 //! into one atlas): they are read from `assets` beside the executable, as
@@ -1723,6 +1724,7 @@ mod tests {
                 "frame Camera: follow_camera",
                 "frame Ui: report",
                 "frame Ui: draw_hud (conditional)",
+                "frame Ui: menu_look",
                 "frame Ui: draw_main_menu (conditional)",
                 "frame Ui: draw_pause_menu (conditional)",
                 "frame Ui: draw_pause_button (conditional)",

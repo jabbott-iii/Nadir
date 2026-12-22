@@ -19,10 +19,11 @@
 //! 1. finds again what the last finish swapped in: an atlas's clips by
 //!    name ([`Clips::reload_atlas`]), which the particles' clips are then
 //!    made from again; a prefab, in the [`PrefabLibrary`]; a particle
-//!    emitter, whose pools start anew ([`Particles`]); and whether the
-//!    current level's file, or what it reads, changed;
-//! 2. makes the current level again ([`reload_level`]) once no reload is
-//!    pending, so that it reads every file of a cook at once;
+//!    emitter, whose pools start anew ([`Particles`]); a UI style; and
+//!    whether the current level's file, or what it reads, changed;
+//! 2. makes the current level again ([`reload_level`]), and loads the font
+//!    and the atlas of each UI style found ([`UiTheme`]), once no reload is
+//!    pending, so that they read every file of a cook at once;
 //! 3. rebuilds the programs whose shader files changed;
 //! 4. hands the files the asset watcher saw change to the asset server,
 //!    which reads them on its workers for the next frames' finishes.
@@ -37,7 +38,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use nadir_assets::{AssetServer, Handle, Scope};
+use nadir_assets::{AssetServer, FinalizeCtx, Handle, Scope};
 use nadir_core::log::{error, info, warn};
 use nadir_ecs::World;
 use nadir_gfx::{Device, ShaderSource};
@@ -45,7 +46,7 @@ use nadir_render::{Atlas, Program, Renderer, Texture};
 use nadir_scene::{Level, PrefabAsset, PrefabLibrary, TypeRegistry};
 
 use crate::level::reload_level;
-use crate::{Clips, CurrentLevel, Emitter, Particles};
+use crate::{Clips, CurrentLevel, Emitter, Particles, UiTheme};
 
 /// How often the shader watcher looks at the files' times of change: as
 /// often as the asset watcher looks at the assets'.
@@ -66,6 +67,10 @@ pub(crate) struct Reloads {
     pub(crate) prefabs: u32,
     /// Particle emitters whose pools were dropped, to start anew.
     pub(crate) emitters: u32,
+    /// UI styles whose files changed, and can be drawn.
+    pub(crate) themes: u32,
+    /// Times a UI style's file changed, and it cannot be drawn.
+    pub(crate) themes_refused: u32,
     /// Times the current level was made again.
     pub(crate) levels: u32,
     /// Times it could not be, and stayed as it was.
@@ -86,6 +91,9 @@ pub(crate) struct HotReload {
     since: Option<(Instant, usize)>,
     /// The current level must be made again, once no reload is pending.
     level_due: bool,
+    /// The UI styles whose files changed, whose fonts and atlases must be
+    /// loaded, once no reload is pending.
+    themes_due: Vec<Handle<UiTheme>>,
 }
 
 impl HotReload {
@@ -126,6 +134,7 @@ impl HotReload {
             shaders,
             since: None,
             level_due: false,
+            themes_due: Vec::new(),
         }
     }
 
@@ -143,11 +152,16 @@ impl HotReload {
     }
 
     /// Finds again what the last finish swapped in, and makes the current
-    /// level again once it is due and no load or reload is pending, which
-    /// it returns.
+    /// level again, and loads what the UI styles need, once they are due and
+    /// no load or reload is pending, which it returns.
     pub(crate) fn assets(&mut self, world: &mut World) -> bool {
         self.find_swapped(world);
         let pending = world.resource::<AssetServer>().has_pending();
+        if !pending {
+            for theme in self.themes_due.drain(..) {
+                found_theme(world, theme);
+            }
+        }
         if self.level_due && !pending {
             self.level_due = false;
             let name = world
@@ -202,6 +216,7 @@ impl HotReload {
             && !pending
             && !server.has_pending()
             && !self.level_due
+            && self.themes_due.is_empty()
         {
             let ms = since.elapsed().as_secs_f64() * 1000.0;
             if count == 1 {
@@ -214,8 +229,8 @@ impl HotReload {
     }
 
     /// Finds again what the last finish swapped in: each atlas's clips,
-    /// each prefab, each particle emitter, and whether the current level
-    /// must be made again.
+    /// each prefab, each particle emitter, each UI style, and whether the
+    /// current level must be made again.
     fn find_swapped(&mut self, world: &mut World) {
         let (atlases, prefabs, levels, emitters) = {
             let mut server = world.resource_mut::<AssetServer>();
@@ -224,6 +239,12 @@ impl HotReload {
             let prefabs: Vec<Handle<PrefabAsset>> = server.drain_swapped().collect();
             let levels: Vec<Handle<Level>> = server.drain_swapped().collect();
             let emitters: Vec<Handle<Emitter>> = server.drain_swapped().collect();
+            for theme in server.drain_swapped::<UiTheme>() {
+                // Once, though it is swapped again before it is handled.
+                if !self.themes_due.contains(&theme) {
+                    self.themes_due.push(theme);
+                }
+            }
             (atlases, prefabs, levels, emitters)
         };
         for emitter in emitters {
@@ -342,6 +363,30 @@ fn found_prefab(world: &mut World, handle: Handle<PrefabAsset>) {
         Err(cause) => error!("reloaded the prefab `{name}`, which spawns nothing now: {cause}"),
     }
     world.resource_mut::<Reloads>().prefabs += 1;
+}
+
+/// Loads the font and the atlas that the UI style of `handle`, just
+/// reloaded, names now, in [`Scope::Global`], as a style outlives a level.
+/// A style that cannot be drawn with them is logged, and
+/// [`UiTheme::style`] gives none, so that the game keeps the one it has.
+fn found_theme(world: &World, handle: Handle<UiTheme>) {
+    let mut server = world.resource_mut::<AssetServer>();
+    let (Some(theme), Some(path)) = (server.get(handle).cloned(), server.path(handle)) else {
+        return;
+    };
+    let path = path.to_string();
+    let loaded = theme.load_parts(&mut server, Scope::Global, &mut FinalizeCtx::new());
+    let mut reloads = world.resource_mut::<Reloads>();
+    match loaded {
+        Ok(()) => {
+            info!("reloaded the UI style `{path}`");
+            reloads.themes += 1;
+        }
+        Err(cause) => {
+            error!("the UI style `{path}` cannot be drawn now, and the last one stays: {cause}");
+            reloads.themes_refused += 1;
+        }
+    }
 }
 
 /// Rebuilds `program` from its files in `dir`, and returns whether it did.

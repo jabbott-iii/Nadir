@@ -67,6 +67,7 @@ jobs:
           - level
           - prefab
           - emitter
+          - ui_style
           - kpak
           - qoa
           - kpcm

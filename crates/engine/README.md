@@ -81,15 +81,16 @@ Built:
   areas and text fields, with `read_ui_input` and `TickUiEvents` to run
   them in ticks; drag and drop by the mouse and by the keys or a gamepad,
   tooltips, modal windows and context menus; and player commands, which
-  carry what a click or a drop changes into replays; styles from data are
-  still to come (roadmap M16.4);
+  carry what a click or a drop changes into replays; and `UiTheme`, a
+  style file the cook checks, whose font, frames, sizes and colors dress
+  the toolkit's widgets and, through `MenuStyle::of`, the menus;
 - assets loaded on worker threads, and an offline cook that packs images,
   Aseprite exports and bitmap fonts into atlases, makes level files of
   LDtk projects, turns WAVs into the game's sounds and music, and puts
   all it cooks in one pack file, which release builds read;
 - hot reload in development builds: textures, atlases and their clips,
-  prefabs, the current level, particle emitters and shaders, reloaded
-  while the game runs, behind the handles it holds;
+  prefabs, the current level, particle emitters, UI styles and shaders,
+  reloaded while the game runs, behind the handles it holds;
 - a debug UI in development builds: windows the game adds, each shown by a
   key of its own, with widgets from `nadir::debug`, drawn over the game in
   the engine's own pixel font, and keeping their places across runs; and
@@ -561,10 +562,11 @@ items on its `Menu`, each call returning what the player did:
 `page.button("Play")` is `true` in the tick it is chosen, and
 `page.slider("Music", &mut percent, 0, 100, 10)` changes `percent`. A
 frame system draws the last tick's items with `Menu::draw`, into
-`RenderFrame::ui`, in a `MenuStyle` of a font and a white texture. Up and
-down move the focus, held they repeat, left and right step a slider or
-flip a toggle, and the mouse focuses what it moves onto, clicks, and drags
-a slider. The sandbox's main menu, pause menu and settings show it whole.
+`RenderFrame::ui`, in a `MenuStyle` of a font and a white texture, or of
+the style file a `UiTheme` was loaded from (`MenuStyle::of`). Up and down
+move the focus, held they repeat, left and right step a slider or flip a
+toggle, and the mouse focuses what it moves onto, clicks, and drags a
+slider. The sandbox's main menu, pause menu and settings show it whole.
 
 Each `Menu` lays its column out with the game UI toolkit, `nadir::ui`: a
 `Layout` that places containers and widgets in one pass each tick, keeps

@@ -44,15 +44,12 @@ Built:
   a refused payload going back to its slot;
 - tooltips, modal windows that hold the focus and the pointer while they
   show, and context menus opened by a menu press;
-- a style in code: the font, the frames, the sizes and the colors.
+- a style: the font, the frames, the sizes and the colors, made in code,
+  or read from a file the cook checks, by nadir_engine's `UiTheme`.
 
 The widgets record their drawing, which a game replays into
 nadir-render's `UiList` in each frame. They measure text through a trait,
 which `FontMeasure` implements with a loaded font.
-
-Not yet (Nadir's roadmap, M16):
-
-- styles cooked from data (M16.4).
 
 ## Usage
 

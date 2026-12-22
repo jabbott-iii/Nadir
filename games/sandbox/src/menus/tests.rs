@@ -136,6 +136,44 @@ fn players(app: &App) -> usize {
 }
 
 #[test]
+fn the_menus_look_file_is_the_engine_s_own_look() {
+    let app = menu_app();
+    let menus = app.world().resource::<Menus>();
+    let main = menus.styles.main;
+    let engine = UiStyle::new(main.font, main.white, main.white_uv);
+    assert_eq!(menus.styles, Styles::of(&engine));
+    // The main menu hides what is behind it; the pause menu lets it show.
+    assert_eq!(main.colors.backdrop, Color::rgb(12, 16, 26));
+    assert_eq!(menus.styles.pause.colors.backdrop, engine.colors.shade);
+    // `menu.jsonc` writes every size and color out, so that each can be
+    // found and changed there.
+    let server = app.world().resource::<AssetServer>();
+    let theme = server.get(menus.theme).expect("loaded");
+    assert_eq!(theme.style(&server), Some(engine));
+    let written = format!("{:?}", (&theme.def().sizes, &theme.def().colors));
+    assert!(!written.contains("None"), "{written}");
+}
+
+#[test]
+fn the_menus_follow_their_look_file_and_keep_the_last_look_without_it() {
+    let mut app = menu_app();
+    let look = app.world().resource::<Menus>().styles;
+    let mut other = look;
+    other.main.row = 99.0;
+    // What the file does not say goes with the next frame.
+    app.world().resource_mut::<Menus>().styles = other;
+    frame(&mut app, &[]);
+    assert_eq!(app.world().resource::<Menus>().styles, look);
+    // With no style to draw, its assets gone, the last one stays.
+    app.world().resource_mut::<Menus>().styles = other;
+    app.world()
+        .resource_mut::<AssetServer>()
+        .unload_scope(Scope::Global);
+    frame(&mut app, &[]);
+    assert_eq!(app.world().resource::<Menus>().styles, other);
+}
+
+#[test]
 fn with_the_keys_play_loads_the_field_and_escape_pauses_and_resumes() {
     let mut app = menu_app();
     assert_eq!(page(&app), Page::Main);

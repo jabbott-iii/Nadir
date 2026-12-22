@@ -9345,7 +9345,7 @@ views of the world inside a panel.
     matches.
   - Verify: `cargo test -p nadir_engine`
 
-- [ ] **M16.4 — facade and cook: UI styles**
+- [x] **M16.4 — facade and cook: UI styles**
   - Note (from M16.3, 2026-12-21): `UiColors` gained `shade`, `accepts`
     and `refuses` (ADR-0130); cook them with the rest of `UiStyle`.
   - Note (2026-12-11): the study's G16, fourth part (ADR-0104).
@@ -9354,6 +9354,23 @@ views of the world inside a panel.
     the renderer's glyphs and batches, for the budget to set here.
     `UiStyle` is in code now, with sizes and colors of its own, not the
     menu kit's (ADR-0129).
+  - Note (2026-12-21): the user set the UI budget at 0.5 ms for 500
+    widgets, and chose one file for both looks: the toolkit's `UiStyle`
+    and the menu kit's `MenuStyle`. Built as ADR-0131 describes: the
+    reader `nadir_codec::ui_style`, the cook's check of `data/ui/`, the
+    facade's `UiTheme` asset and `MenuStyle::of`, and the sandbox's menus
+    on `assets/data/ui/menu.jsonc`. The user accepted the rest of ADR-0131
+    as written the same day.
+  - Note (2026-12-21): `UiColors` gained `title` and `dim`, and its `shade`
+    is the menus' 144 of 255, not 128. A frame's sprite must not be
+    trimmed: give its PNG a sidecar with `"trim": false`.
+  - Note (2026-12-21): with `cargo xtask cook --watch` beside the `dev`
+    build, ten edits of the style reached the menus 204 to 444 ms after
+    they were saved (median 324 ms), and a malformed one failed the cook
+    with its file and field, the menus staying as they were. All 29 golden
+    scenes are unchanged. Of 29 bugs planted by hand, in the reader, the
+    cook's check, `UiTheme`, its hot reload, `MenuStyle::of` and the
+    sandbox's menus, the tests caught all 29.
   - Depends: M16.2, M5.8
   - Decide first: a UI budget for `docs/00-overview.md`, from M16.2's
     measurement (the study proposes about 0.5 ms for 500 widgets; the

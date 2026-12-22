@@ -203,7 +203,7 @@ flowchart TB
     end
     subgraph L1["Layer 1: OS behavior and formats"]
         n_platform["nadir-platform<br/>window and events, GL context through EGL on Linux and WGL on Windows, audio output through ALSA on Linux and WASAPI on Windows, gamepads through evdev on Linux and XInput on Windows, user folders, error dialog, precise sleep, dev allocation counter"]
-        n_codec["nadir-codec<br/>inflate, PNG behind the png feature, QOI, QOA, WAV, the sound file and resampling, KLZ, JSON and JSONC, KBJ, BMFont, Aseprite, LDtk, atlas, font, level, prefab, particle emitter, pack and save files"]
+        n_codec["nadir-codec<br/>inflate, PNG behind the png feature, QOI, QOA, WAV, the sound file and resampling, KLZ, JSON and JSONC, KBJ, BMFont, Aseprite, LDtk, atlas, font, level, prefab, particle emitter, UI style, pack and save files"]
     end
     subgraph L0["Layer 0: foundations"]
         n_core["nadir-core<br/>math, color, rects, time, logging, RNG, hashing, handles, keys, profile scopes, CLI parser"]
