@@ -1,0 +1,36 @@
+// The look of the fleet's screens: the refit screen, and the map's panel
+// over the battle (`docs/subsystems/assets-and-codecs.md`, "UI styles").
+// While `cargo run -p fleet --features dev` runs beside
+// `cargo xtask cook --game fleet --watch`, an edit here shows at once.
+//
+// games/sandbox/make_font.py writes the font and the white sprite, and
+// games/fleet/make_sprites.py the two frames, all in `fonts/`.
+{
+  "font": "atlas/fonts/menu.font.kbj",
+  "atlas": "atlas/fonts.kbj",
+  "white": "fonts/white",
+
+  // The texels of each frame that its left, top, right and bottom keep.
+  "panel": { "sprite": "fonts/panel", "border": [4, 4, 4, 4] },
+  "button": { "sprite": "fonts/button", "border": [3, 3, 3, 3] },
+
+  "padding": 4,
+  "gap": 2,
+  "row": 16,
+
+  // "#rrggbb", or "#rrggbbaa" with an alpha. The panel's frame has colors
+  // of its own, which white leaves as they are; the button's is light, and
+  // takes the widget's color.
+  "colors": {
+    "panel": "#ffffff",
+    "widget": "#1e2c48",
+    "focus": "#3c6496",
+    "pressed": "#142036",
+    "accent": "#78d2ff",
+    "text": "#e6eefa",
+    "track": "#0a1222",
+    "shade": "#04081290",
+    "accepts": "#2c7850",
+    "refuses": "#8c2c30"
+  }
+}

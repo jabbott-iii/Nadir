@@ -412,9 +412,9 @@
     {
       "name": "A space fleet game",
       "area": "Release",
-      "summary": "A second, small game, Fleet, pulls the space fleet features in. Its ship, flown by hand, fights waves of raiders that fly in a V, break off to circle it, and fire, steering clear of each other. Turrets turn with their ships and cool down on saved timers; a beam fires for a second, then cools for three; shields stop shots from ahead and recharge; engines leave trails, and hits and wrecks burst into particles; and a recorded fight replays exactly as it was played. The game will gain refit and cargo screens; hulls and weapons in checked tables; a campaign map with speed controls, routes, encounters, and battles; lighting and post-processing; and a sample mod.",
+      "summary": "A second, small game, Fleet, pulls the space fleet features in. Its ship, flown by hand, fights waves of raiders that fly in a V, break off to circle it, and fire, steering clear of each other. Turrets turn with their ships and cool down on saved timers; a beam fires for a second, then cools for three; shields stop shots from ahead and recharge; engines leave trails, and hits and wrecks burst into particles; and a recorded fight replays exactly as it was played, refits included. A refit screen holds the battle still while weapons move between the ship's three slots and its cargo hold, by mouse, keys, or gamepad, with a tooltip on each item. A small map shows the arena, and bars follow the ships. The game will gain hulls and weapons in checked tables; a campaign map with speed controls, routes, encounters, and battles; lighting and post-processing; and a sample mod.",
       "tasks": ["M14.8", "M15.7", "M16.6", "M17.6", "M18.9", "M19.7", "M20.8"],
-      "ticked": ["M14.8", "M15.7"]
+      "ticked": ["M14.8", "M15.7", "M16.6"]
     },
     {
       "name": "Scripting",

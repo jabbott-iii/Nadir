@@ -42,9 +42,19 @@
 //! engine's steering keeps them clear of each other and of the ship
 //! (`raiders.rs`). Each ship's engine leaves a trail. A ship whose
 //! integrity runs out breaks up in an explosion of particles; the player's
-//! comes back in the middle of the arena. A bar over each ship that has
-//! been hit shows what is left of it. The cooldowns, the shields' recharge,
-//! the waves and the player's return run on the engine's saved timers.
+//! comes back in the middle of the arena. The cooldowns, the shields'
+//! recharge, the waves and the player's return run on the engine's saved
+//! timers. A bar over each ship that has been hit shows what is left of it,
+//! and a map in the corner where the raiders are (`hud.rs`).
+//!
+//! Tab, or the pad's `Back`, holds the battle still and opens the refit
+//! screen (`refit.rs`): the ship's three slots, a gun on each wing and a
+//! beam in its nose, beside its hold, with a few spare weapons and some
+//! goods (`loadout.rs`). The player drags an item from one place to another
+//! with the mouse, or carries it with the arrows and Enter, or a pad's
+//! stick or D-pad and `A`; an item under the pointer or the focus says what
+//! it does. Back in the battle, the ship fights with what it now carries.
+//! The screen's look is a UI style the game cooks (`look.rs`).
 //!
 //! - `--fps N`: at most `N` frames a second; 0 for no limit (default 60)
 //! - `--no-vsync`: do not wait for the display's refresh
@@ -72,7 +82,11 @@ mod art;
 mod battle;
 mod beam;
 mod flight;
+mod hud;
+mod loadout;
+mod look;
 mod raiders;
+mod refit;
 mod replay;
 mod shields;
 mod weapons;
@@ -88,8 +102,12 @@ use nadir::prelude::*;
 use crate::art::Art;
 use crate::battle::{Battle, Next, Opening};
 use crate::beam::{Beam, Cooled};
-use crate::flight::{Flight, Helm};
+use crate::flight::{Flight, Helm, Triggers};
+use crate::hud::Hud;
+use crate::loadout::Loadout;
+use crate::look::Look;
 use crate::raiders::Raider;
+use crate::refit::{Mount, Order, Refit};
 use crate::shields::{Recharge, Shield};
 use crate::weapons::{Flame, Hit, Integrity, LAYERS, Reload, ShieldHit, Shot, Turret};
 
@@ -216,6 +234,23 @@ enum Act {
     /// Fire the beam: the left Shift, the pad's `B` (the right face
     /// button), or the right mouse button.
     Beam,
+    /// Open the refit screen, or close it: Tab, or the pad's `Back` (the
+    /// left one of the two small buttons in its middle).
+    Refit,
+    /// On the refit screen, move the focus: the arrows, W, A, S and D, the
+    /// D-pad, or the left stick.
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Take the item in the focus, or put down the one carried: Enter,
+    /// Space, or the pad's `A`.
+    Confirm,
+    /// Put back what is carried, or else go back to the battle: Escape,
+    /// Backspace, or the pad's `B`.
+    Back,
+    /// Take and drop with the pointer: the left mouse button.
+    Click,
 }
 
 impl ActionSet for Act {
@@ -226,6 +261,14 @@ impl ActionSet for Act {
         Act::Starboard,
         Act::Fire,
         Act::Beam,
+        Act::Refit,
+        Act::Up,
+        Act::Down,
+        Act::Left,
+        Act::Right,
+        Act::Confirm,
+        Act::Back,
+        Act::Click,
     ];
 
     fn index(self) -> usize {
@@ -233,13 +276,37 @@ impl ActionSet for Act {
     }
 
     fn name(self) -> &'static str {
-        ["ahead", "astern", "port", "starboard", "fire", "beam"][self as usize]
+        [
+            "ahead",
+            "astern",
+            "port",
+            "starboard",
+            "fire",
+            "beam",
+            "refit",
+            "up",
+            "down",
+            "left",
+            "right",
+            "confirm",
+            "back",
+            "click",
+        ][self as usize]
     }
 
     fn kind(self) -> ActionKind {
         match self {
             Act::Ahead | Act::Astern | Act::Port | Act::Starboard => ActionKind::Axis1,
-            Act::Fire | Act::Beam => ActionKind::Button,
+            Act::Fire
+            | Act::Beam
+            | Act::Refit
+            | Act::Up
+            | Act::Down
+            | Act::Left
+            | Act::Right
+            | Act::Confirm
+            | Act::Back
+            | Act::Click => ActionKind::Button,
         }
     }
 }
@@ -253,35 +320,48 @@ impl ActionSet for Act {
 fn actions() -> Result<ActionMap<Act>, nadir::input::InputError> {
     let mut map = ActionMap::<Act>::new()?;
     let (negative, positive) = (AxisSign::Negative, AxisSign::Positive);
-    let helm = [
-        (Act::Ahead, Key::W, Key::Up, GamepadAxis::LeftY, negative),
-        (Act::Astern, Key::S, Key::Down, GamepadAxis::LeftY, positive),
-        (Act::Port, Key::A, Key::Left, GamepadAxis::LeftX, negative),
-        (
-            Act::Starboard,
-            Key::D,
-            Key::Right,
-            GamepadAxis::LeftX,
-            positive,
-        ),
+    // Each way flies the ship in the battle, and moves the focus on the
+    // refit screen, which the D-pad does too.
+    let (x, y) = (GamepadAxis::LeftX, GamepadAxis::LeftY);
+    let ways = [
+        (Act::Ahead, Act::Up, Key::W, Key::Up, y, negative),
+        (Act::Astern, Act::Down, Key::S, Key::Down, y, positive),
+        (Act::Port, Act::Left, Key::A, Key::Left, x, negative),
+        (Act::Starboard, Act::Right, Key::D, Key::Right, x, positive),
     ];
-    for (action, letter, arrow, axis, sign) in helm {
-        map.bind(action, 0, Binding::Key(letter))?;
-        map.bind(action, 1, Binding::Key(arrow))?;
-        map.bind(action, 2, Binding::PadAxis { axis, sign })?;
+    for (helm, focus, letter, arrow, axis, sign) in ways {
+        for action in [helm, focus] {
+            map.bind(action, 0, Binding::Key(letter))?;
+            map.bind(action, 1, Binding::Key(arrow))?;
+            map.bind(action, 2, Binding::PadAxis { axis, sign })?;
+        }
     }
+    map.bind(Act::Up, 3, Binding::PadButton(GamepadButton::DPadUp))?;
+    map.bind(Act::Down, 3, Binding::PadButton(GamepadButton::DPadDown))?;
+    map.bind(Act::Left, 3, Binding::PadButton(GamepadButton::DPadLeft))?;
+    map.bind(Act::Right, 3, Binding::PadButton(GamepadButton::DPadRight))?;
     map.bind(Act::Fire, 0, Binding::Key(Key::Space))?;
     map.bind(Act::Fire, 1, Binding::PadButton(GamepadButton::A))?;
     map.bind(Act::Fire, 2, Binding::MouseButton(MouseButton::Left))?;
     map.bind(Act::Beam, 0, Binding::Key(Key::LeftShift))?;
     map.bind(Act::Beam, 1, Binding::PadButton(GamepadButton::B))?;
     map.bind(Act::Beam, 2, Binding::MouseButton(MouseButton::Right))?;
+    map.bind(Act::Refit, 0, Binding::Key(Key::Tab))?;
+    map.bind(Act::Refit, 1, Binding::PadButton(GamepadButton::Back))?;
+    map.bind(Act::Confirm, 0, Binding::Key(Key::Enter))?;
+    map.bind(Act::Confirm, 1, Binding::Key(Key::Space))?;
+    map.bind(Act::Confirm, 2, Binding::PadButton(GamepadButton::A))?;
+    map.bind(Act::Back, 0, Binding::Key(Key::Escape))?;
+    map.bind(Act::Back, 1, Binding::Key(Key::Backspace))?;
+    map.bind(Act::Back, 2, Binding::PadButton(GamepadButton::B))?;
+    map.bind(Act::Click, 0, Binding::MouseButton(MouseButton::Left))?;
     Ok(map)
 }
 
 /// Sets the game up in `app`: its collision layers, its components, its
-/// timers' keys, its art and prefabs, its actions, and its systems, in the
-/// game from the first frame, which opens the battle as `opening` says.
+/// timers' keys, its art, prefabs and look, its actions and orders, and its
+/// systems, in the game from the first frame, which opens the battle as
+/// `opening` says.
 ///
 /// A tick first hears the timers that fired, after the engine's
 /// `nadir::timers`: the turrets and the beam that may fire again, and the
@@ -291,14 +371,19 @@ fn actions() -> Result<ActionMap<Act>, nadir::input::InputError> {
 /// moves every ship. Then, after the children's offsets (`PostMovement`),
 /// it flies the shots and fires the beam against the shields and hulls
 /// where the tick left them, takes the hits, breaks the formations hit,
-/// and aims and fires the turrets; last (`Cleanup`), it runs the waves. A
-/// frame draws the bars, the shields and the beams; the engine draws the
-/// trails and the particles.
+/// and aims and fires the turrets; last (`Cleanup`), it runs the waves.
+///
+/// All of that is the battle's, which runs while the game is `InGame`. A
+/// tick with the refit screen open, when the game is `Paused`, runs the
+/// screen (`Gameplay`), then does what it was asked (`PostMovement`).
+///
+/// A frame draws the map, the bars and the screen, then the shields and the
+/// beams; the engine draws the trails and the particles.
 ///
 /// # Errors
 ///
-/// If the cooked assets cannot be loaded ([`Art::load`]), or the action
-/// map cannot be made.
+/// If the cooked assets cannot be loaded ([`Art::load`], [`Look::load`]),
+/// or the action map cannot be made.
 fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
     // The prefabs' components must be known before the prefabs load.
     let app = app
@@ -312,47 +397,52 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
         .register_component::<Flame>()
         .register_component::<Shield>()
         .register_component::<Beam>()
+        .register_component::<Mount>()
         .add_timers::<Reload>()
         .add_timers::<Recharge>()
         .add_timers::<Cooled>()
         .add_timers::<Next>();
     let art = Art::load(&app)?;
+    let look = Look::load(&app)?;
     let app = app
         .add_actions(actions()?)
+        .add_player_commands::<Order>()
         .insert_resource(art)
+        .insert_resource(look)
         .insert_resource(Battle::new(opening))
+        .insert_resource(Loadout::starting())
+        .insert_resource(Triggers::default())
+        .insert_resource(Refit::new())
+        .insert_resource(Hud::new())
         .insert_resource(StateMachine::new(GameState::InGame))
         .add_event::<Hit>()
         .add_event::<ShieldHit>()
         .on_enter(StateKind::InGame, "open_battle", battle::open_battle)
-        .add_fixed_system(FixedStage::Gameplay, "reload", weapons::reload)
-        .add_fixed_system(FixedStage::Gameplay, "recharge", shields::recharge)
-        .add_fixed_system(FixedStage::Gameplay, "cool_beams", beam::cool_beams)
-        .add_fixed_system(FixedStage::Gameplay, "fade_flashes", shields::fade_flashes)
-        .add_fixed_system(FixedStage::Gameplay, "steer_player", flight::steer_player)
-        .add_fixed_system(
+        .on_enter(StateKind::InGame, "refit_closed", refit::closed)
+        .on_enter(StateKind::Paused, "refit_opened", refit::opened);
+    let app = battle_systems(app)
+        .add_fixed_system_in(
+            StateKind::Paused,
             FixedStage::Gameplay,
-            "pilot_raiders",
-            raiders::pilot_raiders,
+            "refit_screen",
+            refit::run_screen,
         )
-        .add_fixed_system(FixedStage::Gameplay, "fly", flight::fly)
-        .add_fixed_system(FixedStage::Gameplay, "burn_flames", weapons::burn_flames)
-        .add_fixed_system(FixedStage::PostMovement, "fly_shots", weapons::fly_shots)
-        .add_fixed_system(FixedStage::PostMovement, "fire_beam", beam::fire_beam)
-        .add_fixed_system(FixedStage::PostMovement, "take_hits", weapons::take_hits)
-        .add_fixed_system(
+        .add_fixed_system_in(
+            StateKind::Paused,
             FixedStage::PostMovement,
-            "break_formation",
-            raiders::break_formation,
+            "take_orders",
+            refit::take_orders,
         )
-        .add_fixed_system(
-            FixedStage::PostMovement,
-            "aim_and_fire",
-            weapons::aim_and_fire,
-        )
-        .add_fixed_system(FixedStage::Cleanup, "run_battle", battle::run_battle)
         .add_frame_system(FrameStage::Camera, "follow_camera", battle::follow_camera)
-        .add_frame_system(FrameStage::Extract, "draw_bars", battle::draw_bars)
+        .add_frame_system(FrameStage::Camera, "map_battle", hud::map_battle)
+        .add_frame_system(FrameStage::Ui, "follow_look", look::follow_look)
+        .add_frame_system(FrameStage::Ui, "draw_hud", hud::draw_hud)
+        .add_frame_system_in(
+            StateKind::Paused,
+            FrameStage::Ui,
+            "draw_refit_screen",
+            refit::draw_screen,
+        )
         .add_frame_system(FrameStage::Extract, "draw_shields", shields::draw_shields)
         .add_frame_system(FrameStage::Extract, "draw_beams", beam::draw_beams);
     #[cfg(feature = "dev")]
@@ -362,6 +452,47 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
         flight::draw_headings,
     );
     Ok(app)
+}
+
+/// A system that runs in the ticks.
+type TickSystem = fn(&World, &Tick);
+
+/// Adds the systems of the battle's ticks to `app`, in the order they run.
+/// They run while the game is `InGame` alone, so that the battle holds
+/// still behind the refit screen.
+fn battle_systems(app: App) -> App {
+    let systems: [(FixedStage, &'static str, TickSystem); 15] = [
+        (FixedStage::Gameplay, "open_refit", refit::open),
+        (FixedStage::Gameplay, "reload", weapons::reload),
+        (FixedStage::Gameplay, "recharge", shields::recharge),
+        (FixedStage::Gameplay, "cool_beams", beam::cool_beams),
+        (FixedStage::Gameplay, "fade_flashes", shields::fade_flashes),
+        (FixedStage::Gameplay, "steer_player", flight::steer_player),
+        (
+            FixedStage::Gameplay,
+            "pilot_raiders",
+            raiders::pilot_raiders,
+        ),
+        (FixedStage::Gameplay, "fly", flight::fly),
+        (FixedStage::Gameplay, "burn_flames", weapons::burn_flames),
+        (FixedStage::PostMovement, "fly_shots", weapons::fly_shots),
+        (FixedStage::PostMovement, "fire_beam", beam::fire_beam),
+        (FixedStage::PostMovement, "take_hits", weapons::take_hits),
+        (
+            FixedStage::PostMovement,
+            "break_formation",
+            raiders::break_formation,
+        ),
+        (
+            FixedStage::PostMovement,
+            "aim_and_fire",
+            weapons::aim_and_fire,
+        ),
+        (FixedStage::Cleanup, "run_battle", battle::run_battle),
+    ];
+    systems.into_iter().fold(app, |app, (stage, name, system)| {
+        app.add_fixed_system_in(StateKind::InGame, stage, name, system)
+    })
 }
 
 #[cfg(test)]
@@ -414,7 +545,7 @@ mod tests {
     }
 
     /// The player's ship.
-    fn player(app: &App) -> Entity {
+    pub(crate) fn player(app: &App) -> Entity {
         let players = app.world().read::<Player>();
         assert_eq!(players.len(), 1, "one player's ship");
         players.entities()[0]
@@ -428,7 +559,7 @@ mod tests {
     }
 
     /// The children of `ship` with a `T`.
-    fn children<T: Component>(app: &App, ship: Entity) -> Vec<Entity> {
+    pub(crate) fn children<T: Component>(app: &App, ship: Entity) -> Vec<Entity> {
         let world = app.world();
         let parents = world.read::<Parent>();
         let marked = world.read::<T>();
@@ -441,7 +572,7 @@ mod tests {
     }
 
     /// Runs `ticks` ticks, a frame each, with `events` in the first.
-    fn run(app: &mut App, ticks: usize, events: &[nadir::Event]) {
+    pub(crate) fn run(app: &mut App, ticks: usize, events: &[nadir::Event]) {
         app.update(TICK, events);
         for _ in 1..ticks {
             app.update(TICK, &[]);
@@ -679,19 +810,24 @@ mod tests {
     /// ticks, past the end of each test that uses it but the one of that.
     fn empty_sky() -> App {
         let mut app = battle(Opening::Quiet);
-        let ship = player(&app);
-        let mut gone = children::<Turret>(&app, ship);
-        gone.extend(children::<Flame>(&app, ship));
+        wreck(&mut app);
+        app
+    }
+
+    /// Takes the player's ship out of `app`, with its turrets and flame.
+    pub(crate) fn wreck(app: &mut App) {
+        let ship = player(app);
+        let mut gone = children::<Turret>(app, ship);
+        gone.extend(children::<Flame>(app, ship));
         gone.push(ship);
         let world = app.world_mut();
         for entity in gone {
             world.despawn(entity);
         }
-        app
     }
 
     /// Spawns a raider at `at`, turned by `rotation`, into `app`.
-    fn raider_at(app: &mut App, at: Vec2, rotation: f32) -> Entity {
+    pub(crate) fn raider_at(app: &mut App, at: Vec2, rotation: f32) -> Entity {
         let world = app.world();
         let raider = spawn_ship(world, &mut world.commands(), Kind::Raider, at, rotation);
         app.world_mut().apply_commands();
@@ -1600,30 +1736,6 @@ mod tests {
             .count();
         assert!(stars > 0 && stars < STARS / 10, "{stars} stars drawn");
         assert_eq!(out.clear, Color::rgb(6, 8, 18));
-    }
-
-    #[test]
-    fn a_ship_that_was_hit_shows_a_bar_of_what_is_left() {
-        let mut app = empty_sky();
-        let at = Vec2::new(0.0, 0.0);
-        let raider = raider_at(&mut app, at, 0.0);
-        run(&mut app, 1, &[]);
-        let bars = |app: &App| {
-            let out = app.world().resource::<RenderFrame>();
-            out.sprites
-                .iter()
-                .filter(|sprite| sprite.layer == crate::weapons::BAR_LAYER)
-                .map(|sprite| sprite.size)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(bars(&app), [], "a whole ship has none");
-        app.world_mut()
-            .write::<Integrity>()
-            .get_mut(raider)
-            .expect("an integrity")
-            .points = 6.0;
-        run(&mut app, 1, &[]);
-        assert_eq!(bars(&app), [Vec2::new(20.0, 2.0), Vec2::new(5.0, 2.0)]);
     }
 
     #[cfg(feature = "dev")]

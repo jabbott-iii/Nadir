@@ -162,16 +162,44 @@ pub(crate) fn hold_in_arena(position: Vec2, velocity: Vec2, dt: f32) -> Vec2 {
     velocity
 }
 
+/// Which of the player's triggers were held as the battle went on after the
+/// refit screen: such a one fires nothing until it is let go, as the press
+/// that closed the screen can be a trigger too (the pad's `B` goes back
+/// there, and fires the beam here). A resource.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Triggers {
+    fire: bool,
+    beam: bool,
+}
+
+impl Triggers {
+    /// Holds both back until each is let go.
+    pub(crate) fn hold_back(&mut self) {
+        *self = Self {
+            fire: true,
+            beam: true,
+        };
+    }
+}
+
+/// Whether a trigger that is `pressed` fires: not while it is still
+/// `held_back`, which ends as it is let go.
+fn pulled(held_back: &mut bool, pressed: bool) -> bool {
+    *held_back &= pressed;
+    pressed && !*held_back
+}
+
 /// Sets the player's helm from the keys or the pad: ahead less astern, and
 /// starboard less port, each from 0 to 1, so that a diagonal of the stick
 /// or two keys at once give both in full; the turrets' fire; and the
-/// beam's.
+/// beam's, each unless its trigger is held back ([`Triggers`]).
 pub(crate) fn steer_player(world: &World, _tick: &Tick) {
     let actions = world.resource::<ActionState<Act>>();
+    let mut triggers = world.resource_mut::<Triggers>();
     let thrust = actions.value(Act::Ahead) - actions.value(Act::Astern);
     let turn = actions.value(Act::Starboard) - actions.value(Act::Port);
-    let fire = actions.pressed(Act::Fire);
-    let beam = actions.pressed(Act::Beam);
+    let fire = pulled(&mut triggers.fire, actions.pressed(Act::Fire));
+    let beam = pulled(&mut triggers.beam, actions.pressed(Act::Beam));
     let players = world.read::<Player>();
     let mut helms = world.write::<Helm>();
     for &ship in players.entities() {

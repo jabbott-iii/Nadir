@@ -22,7 +22,8 @@ Nadir is early (version 0.5), and its APIs will change. It is built one task
 of the [roadmap](https://github.com/jabbott-iii/Nadir/blob/main/docs/roadmap.md)
 at a time, alongside the game in `games/sandbox`, which pulls each feature in,
 and a second game in `games/fleet`, which pulls in those of a space fleet
-game: a ship flown by hand against waves of raiders (`cargo run -p fleet`).
+game: a ship flown by hand against waves of raiders, and refitted from its
+hold (`cargo run -p fleet`).
 
 - **On Linux (X11),** these work:
   - a window, with keyboard and mouse input, and gamepads, bound to a

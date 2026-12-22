@@ -36,7 +36,17 @@ a PNG and its sidecar, which gives its pivot:
                        brightens and dims along it, so that it is seen to
                        move as it scrolls; kept whole
   sprites/star.png     a star, 4 x 4, kept whole
-  sprites/white.png    one white pixel, which the hull bars are drawn of
+  sprites/white.png    one white pixel, which the hull bars and the map's
+                       marks are drawn of
+  sprites/item_*.png   the eight items of the refit screen, 16 x 16 each:
+                       three guns, two beams, and three goods
+
+the frames of the game's UI, which its style, `data/ui/fleet.jsonc`, names:
+
+  fonts/panel.png      a panel's frame, 12 x 12 with a border of 4: a dark
+                       blue pane with a steel blue edge and cut corners
+  fonts/button.png     a button's, 8 x 8 with a border of 3, light, as the
+                       style's colors tint it
 
 and the two hulls, as prefabs that the ships' own prefabs extend:
 
@@ -55,6 +65,11 @@ values, how they fly and how much they take, are in their own prefabs,
 The sprites have no image editor's files: this script is how they were made,
 run by hand to make them again, never by a build. It writes the same bytes
 each time.
+
+The UI's font and its white image, the other files of `fonts/`, are the
+sandbox's, written here by its own script:
+
+    python3 -B games/sandbox/make_font.py games/fleet/assets
 """
 import json
 import math
@@ -220,6 +235,90 @@ def star():
     return [[(255, 255, 255, alpha[c]) for c in row] for row in rows]
 
 
+# The items' colors.
+STEEL = (150, 158, 172, 255)
+LIGHT = (226, 232, 240, 255)
+DARK = (70, 78, 94, 255)
+BRASS = (232, 160, 84, 255)
+BLUE = (110, 176, 240, 255)
+CYAN = (150, 235, 255, 255)
+VIOLET = (214, 140, 255, 255)
+STONE = (150, 116, 88, 255)
+SHADE = (104, 78, 60, 255)
+GOLD = (240, 200, 90, 255)
+WHITE = (240, 244, 248, 255)
+GREEN = (70, 190, 110, 255)
+
+
+def icon(boxes):
+    """An item's icon, 16 x 16: `boxes`, each (x, y, width, height, color),
+    painted in order, with a dark outline where they border a clear pixel."""
+    pixels = [[(0, 0, 0, 0)] * 16 for _ in range(16)]
+    for x, y, width, height, color in boxes:
+        for j in range(y, y + height):
+            for i in range(x, x + width):
+                pixels[j][i] = color
+    outlined = [row[:] for row in pixels]
+    for j in range(16):
+        for i in range(16):
+            near = [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)]
+            if pixels[j][i][3] == 0 and any(
+                    0 <= a < 16 and 0 <= b < 16 and pixels[b][a][3] > 0 for a, b in near):
+                outlined[j][i] = (24, 28, 40, 255)
+    return outlined
+
+
+def items():
+    """The items' icons, by the names of their sprites."""
+    return {
+        # Guns: a round base and a barrel to the right, one thick, or two
+        # thin.
+        "autocannon": icon([(2, 5, 6, 6, STEEL), (3, 4, 4, 8, STEEL), (4, 6, 2, 4, DARK),
+                            (8, 7, 6, 2, LIGHT)]),
+        "heavy_cannon": icon([(1, 4, 7, 8, BRASS), (2, 3, 5, 10, BRASS), (3, 6, 3, 4, DARK),
+                              (8, 6, 6, 4, LIGHT), (13, 5, 2, 6, STEEL)]),
+        "repeater": icon([(2, 5, 6, 6, BLUE), (3, 4, 4, 8, BLUE), (4, 6, 2, 4, DARK),
+                          (8, 5, 6, 1, LIGHT), (8, 7, 6, 2, LIGHT), (8, 10, 6, 1, LIGHT)]),
+        # Beams: a housing, and its light, long and thin, or short and
+        # thick.
+        "lance": icon([(1, 5, 5, 6, STEEL), (2, 6, 3, 4, DARK), (6, 6, 1, 4, LIGHT),
+                       (7, 7, 8, 2, CYAN)]),
+        "cutter": icon([(1, 4, 7, 8, STEEL), (2, 5, 5, 6, DARK), (8, 5, 1, 6, LIGHT),
+                        (9, 6, 5, 4, VIOLET)]),
+        # Goods: two rocks with a vein, a white case with a green cross, and
+        # a cog.
+        "ore": icon([(2, 8, 7, 6, STONE), (3, 7, 5, 1, STONE), (8, 5, 6, 9, STONE),
+                     (9, 4, 4, 1, STONE), (2, 12, 12, 2, SHADE), (4, 9, 2, 2, GOLD),
+                     (10, 6, 2, 3, GOLD)]),
+        "medicine": icon([(2, 4, 12, 10, WHITE), (6, 2, 4, 1, STEEL), (5, 3, 6, 1, STEEL),
+                          (7, 6, 2, 6, GREEN), (5, 8, 6, 2, GREEN)]),
+        "parts": icon([(4, 4, 8, 8, STEEL), (7, 2, 2, 12, STEEL), (2, 7, 12, 2, STEEL),
+                       (3, 3, 2, 2, STEEL), (11, 3, 2, 2, STEEL), (3, 11, 2, 2, STEEL),
+                       (11, 11, 2, 2, STEEL), (6, 6, 4, 4, DARK)]),
+    }
+
+
+def frame(size, edge, inner, fill):
+    """A nine-slice frame, `size` square: an edge a pixel wide, a line
+    inside it, and a fill, its corners cut by a pixel."""
+    pixels = []
+    for j in range(size):
+        row = []
+        for i in range(size):
+            depth = min(i, j, size - 1 - i, size - 1 - j)
+            corner = min(i, size - 1 - i) + min(j, size - 1 - j)
+            if corner == 0:
+                row.append((0, 0, 0, 0))
+            elif depth == 0 or corner == 2 and depth == 1:
+                row.append(edge)
+            elif depth == 1:
+                row.append(inner)
+            else:
+                row.append(fill)
+        pixels.append(row)
+    return pixels
+
+
 def prefab(name, sprite, parts, layer, note):
     """A hull's prefab: its sprite in layer 2, and its parts, solid on
     `layer`, colliding with nothing, as a hull's parts stop no one; each
@@ -252,8 +351,10 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "assets")
     sprites = os.path.join(root, "sprites")
+    fonts = os.path.join(root, "fonts")
     prefabs = os.path.join(root, "data", "prefabs")
     os.makedirs(sprites, exist_ok=True)
+    os.makedirs(fonts, exist_ok=True)
     os.makedirs(prefabs, exist_ok=True)
     images = [
         ("ship", ship(), (16, 13), True),
@@ -265,12 +366,23 @@ def main():
         ("star", star(), (2, 2), False),
         ("white", [[(255, 255, 255, 255)]], None, True),
     ]
+    images += [(f"item_{name}", pixels, (8, 8), False) for name, pixels in items().items()]
     for name, pixels, pivot, trim in images:
         with open(os.path.join(sprites, f"{name}.png"), "wb") as out:
             out.write(png(len(pixels[0]), len(pixels), pixels))
         if pivot is not None:
             with open(os.path.join(sprites, f"{name}.sprite.jsonc"), "w", encoding="utf-8") as out:
                 out.write(sidecar(pivot, trim))
+    # The frames' corners are clear, and a frame is cut whole.
+    frames = [
+        ("panel", frame(12, (92, 132, 184, 255), (34, 52, 84, 255), (12, 18, 34, 255))),
+        ("button", frame(8, (255, 255, 255, 255), (190, 196, 208, 255), (214, 220, 230, 255))),
+    ]
+    for name, pixels in frames:
+        with open(os.path.join(fonts, f"{name}.png"), "wb") as out:
+            out.write(png(len(pixels[0]), len(pixels), pixels))
+        with open(os.path.join(fonts, f"{name}.sprite.jsonc"), "w", encoding="utf-8") as out:
+            out.write(sidecar((0, 0), False))
     hulls = [
         ("ship_hull", "sprites/ship", SHIP, "Player",
          ["The player's ship's sprite and hull, written by games/fleet/make_sprites.py",

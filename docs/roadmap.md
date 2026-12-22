@@ -9416,7 +9416,7 @@ views of the world inside a panel.
   - Verify: `cargo test -p nadir-render -p nadir_engine`;
     `cargo xtask golden`
 
-- [ ] **M16.6 — fleet: a refit screen, a cargo grid and a minimap**
+- [x] **M16.6 — fleet: a refit screen, a cargo grid and a minimap**
   - Note (from M16.5, ADR-0132): set a world view in the frame's `Camera`
     stage (`RenderFrame::views`), and show it with `UiPass::world_view`.
     The main camera has no mask of layers, so icons for the map alone stand
@@ -9429,6 +9429,47 @@ views of the world inside a panel.
     that a drop by the mouse replays; bind a menu press with
     `nadir::ui_press` for context menus.
   - Note (2026-12-11): the fleet game pulls in M16 (ADR-0104).
+  - Note (2026-12-22): the user played `cargo run -p fleet` on Linux, was
+    asked how the screens play with the mouse and a real pad, and answered
+    that they work and to tick the task. That session's log shows the
+    refit screen opened twice and no gamepad connected, so the pad's
+    evidence is the virtual pad of 2026-12-21, not a real one.
+  - Note (2026-12-21): the user's choices, asked on that date: the refit
+    screen opens at any time, and the battle holds still until it closes;
+    the hold starts with a fixed stock (a heavy cannon, a repeater, a
+    second beam and some goods), with no salvage; and the ship has three
+    slots, one on each wing for a gun and one in the nose for a beam.
+  - Note (2026-12-21): built in `games/fleet/src/`: `loadout.rs` (the
+    items, the slots and the hold), `refit.rs` (the screen and its
+    orders), `hud.rs` (the map and the bars) and `look.rs` (the style),
+    all new, and `battle.rs`, `flight.rs`, `art.rs`, `replay.rs` and
+    `main.rs`; eight item icons and two frames from `make_sprites.py`; the
+    sandbox's font, written by its `make_font.py`; and the game's own UI
+    style, `data/ui/fleet.jsonc`.
+  - Note (2026-12-21): Tab, or the pad's `Back`, sets the game to
+    `Paused`, and the battle's systems run `InGame` alone. The screen
+    changes nothing itself: a drop is the player command `Order::Move`,
+    and closing is `Order::Close`, as whether back closes the screen
+    depends on what the pointer carries, which a replay does not hold.
+    Replays recorded before this task no longer play.
+  - Note (2026-12-21): a weapon fitted during a battle cools for its whole
+    cooldown first, so that swapping never fires more often than keeping
+    one. A trigger still held as the screen closes fires nothing until it
+    is let go, as the pad's `B` closes the screen and also fires the beam.
+    A ship that comes back has what the last one had. The `Loadout` is a
+    resource, so the world's hash leaves it out, and the replay's test
+    compares it beside the hash.
+  - Note (2026-12-21): the map is a world view, 96 by 64 pixels, a
+    twenty-fifth of the arena, of marks set 4,000 pixels below the
+    battle's middle. In a `dev` build, a steady frame of the battle, and
+    one of the screen with an item carried, allocates nothing.
+  - Note (2026-12-21): checked by 28 new tests (the fleet's tests catch
+    all 36 bugs planted by hand), and by the built game, which a script
+    drove with a mouse, the keys and a virtual pad. Five sessions with a
+    refit by the mouse, recorded from the window, replayed with no window
+    to the same hash. No person has played it, and no real pad was used.
+    The help names an Xbox pad's buttons on every pad: `InputPrompts`, as
+    the sandbox uses it, would name each family's.
   - Depends: M15.7, M16.3, M16.4, M16.5
   - Do: a refit screen where weapons are dragged into slots, by mouse and
     by pad; a cargo grid; tooltips on items; a minimap of the battle;
@@ -9715,6 +9756,10 @@ or traced from them; stats with modifiers.
 
 - [ ] **M17.6 — fleet: hulls and weapons as checked tables**
   - Note (2026-12-11): the fleet game pulls in M17 (ADR-0104).
+  - Note (from M16.6): the weapons' stats are in `Item::fitting`, and the
+    slots' places in `Slot::mount`, both in `games/fleet/src/loadout.rs`;
+    the player's beam is no longer in `ship.jsonc`. The tooltips' text is
+    built from those stats once, in `Refit::new`.
   - Depends: M16.6, M17.2, M17.4, M17.5
   - Do: hulls, weapons and items in CSV tables with schemas; weapon
     slots and engine points from sprites' points; hull outlines traced

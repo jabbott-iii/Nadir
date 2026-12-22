@@ -64,9 +64,10 @@ const SIGHTS: f32 = 0.08;
 pub(crate) const BEAM_SPARKS: u64 = 4;
 
 /// The sprite layers: stars, then flames and trails, hulls (2, which the
-/// hulls' prefabs give), turrets, shots and beams, shields, the particles
-/// of hits and explosions, and the hulls' bars over them. Each effect drawn
-/// added has a layer of its own, as a batch breaks where the blend changes.
+/// hulls' prefabs give), turrets, shots and beams, shields, and the
+/// particles of hits and explosions. Each effect drawn added has a layer of
+/// its own, as a batch breaks where the blend changes. The last is the
+/// marks' of the map, which its view alone shows (`hud.rs`).
 pub(crate) const STAR_LAYER: u8 = 0;
 pub(crate) const FLAME_LAYER: u8 = 1;
 pub(crate) const TURRET_LAYER: u8 = 3;
@@ -76,7 +77,7 @@ pub(crate) const SHIELD_LAYER: u8 = 5;
 /// themselves: the tests check it.
 #[cfg(test)]
 pub(crate) const SPARK_LAYER: u8 = 6;
-pub(crate) const BAR_LAYER: u8 = 7;
+pub(crate) const MAP_LAYER: u8 = 7;
 
 nadir::scene::reflect_enum! {
     /// Whose a turret or a shot is.

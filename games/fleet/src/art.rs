@@ -24,6 +24,8 @@ use nadir::log::warn;
 use nadir::prelude::*;
 use nadir::scene::{PrefabLibrary, TypeRegistry};
 
+use crate::loadout::Item;
+
 /// What to do when the cooked assets are missing or stale.
 pub(crate) const COOK: &str =
     "run `cargo xtask cook` to cook `games/fleet/assets/` into `target/cooked-fleet`";
@@ -64,6 +66,9 @@ pub(crate) struct Art {
     pub(crate) star: Sprite,
     /// A white pixel.
     pub(crate) white: Sprite,
+    /// The icon of each item the ship carries, 16 × 16, in the order of
+    /// [`Item::ALL`].
+    pub(crate) items: [Sprite; Item::ALL.len()],
     /// The sparks of a hit on a hull, back the way the hit came.
     pub(crate) spark: Handle<Emitter>,
     /// The splash of a hit on a shield, back the way the hit came.
@@ -117,13 +122,19 @@ impl Art {
             let texture = *pages.get(frame.page()).ok_or_else(stale)?;
             Sprite::from_atlas(texture, sprite, 0).ok_or_else(stale)
         };
+        let white = sprite("sprites/white")?;
+        let mut items = [white; Item::ALL.len()];
+        for (icon, item) in items.iter_mut().zip(Item::ALL) {
+            *icon = sprite(item.sprite())?;
+        }
         let art = Self {
             turret: sprite("sprites/turret")?,
             shot: sprite("sprites/shot")?,
             glow: sprite("sprites/glow")?,
             beam: sprite("sprites/beam")?,
             star: sprite("sprites/star")?,
-            white: sprite("sprites/white")?,
+            white,
+            items,
             spark,
             shield_hit,
             explosion,

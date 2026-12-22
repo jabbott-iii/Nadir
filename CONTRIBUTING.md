@@ -150,9 +150,12 @@ docs say which).
 `cargo run -p fleet` runs the second game, of ships in space: W, A, S
 and D, or the arrows, fly the ship, Space fires its turrets at the
 nearest raider, and Shift fires its beam for up to a second, which then
-cools for three. `cargo xtask cook` cooks its assets, `games/fleet/assets/`,
-into `target/cooked-fleet` (ADR-0120); with `--features dev`, F1 and F4
-work as in the sandbox, and F4's window has the overlay `headings`.
+cools for three. Tab, or a gamepad's `Back`, holds the battle still and
+opens the refit screen, where the mouse drags weapons between the ship's
+slots and its hold, or the arrows and Enter carry them. `cargo xtask cook`
+cooks its assets, `games/fleet/assets/`, into `target/cooked-fleet`
+(ADR-0120); with `--features dev`, F1 and F4 work as in the sandbox, and
+F4's window has the overlay `headings`.
 
 ## Commands
 

@@ -1,8 +1,8 @@
 // The player's ship: its sprite and hull from `ship_hull.jsonc`, which
-// games/fleet/make_sprites.py writes, and how it flies, what it takes, its
-// shield and its beam, as games/fleet/src/flight.rs, weapons.rs, shields.rs
-// and beam.rs read them. Its turrets and its engine's flame are children the
-// game spawns with it (battle.rs).
+// games/fleet/make_sprites.py writes, and how it flies, what it takes and
+// its shield, as games/fleet/src/flight.rs, weapons.rs and shields.rs read
+// them. Its weapons are the game's loadout's (loadout.rs), and its engine's
+// flame is a child the game spawns with it (battle.rs).
 {
   "name": "ship",
   "extends": "ship_hull",
@@ -17,10 +17,6 @@
     "Integrity": { "points": 100, "max": 100 },
     // An arc round the nose, half a turn wide (radians), 22 pixels out,
     // back to full 240 ticks after the last shot it took.
-    "Shield": { "points": 40, "max": 40, "arc": 3.14159265, "radius": 22, "recharge": 240 },
-    // Pixels it reaches from the nose; what it takes off a hull or a shield
-    // each tick it touches; the most ticks it fires at once; and the ticks
-    // it cools for after.
-    "Beam": { "reach": 240, "damage": 0.75, "most": 60, "cooldown": 180 }
+    "Shield": { "points": 40, "max": 40, "arc": 3.14159265, "radius": 22, "recharge": 240 }
   }
 }

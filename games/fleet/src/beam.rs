@@ -16,7 +16,8 @@
 //! what it touches each tick, held for up to a second, then cooling for a
 //! few (the user's choice, 2026-12-17: the player's ship has one).
 //!
-//! A [`Beam`] is a ship's, from its prefab. While its ship's helm holds it
+//! A [`Beam`] is a ship's: the player's has the one its nose slot holds
+//! (`loadout.rs`), or none. While its ship's helm holds it
 //! (`Helm::beam`: Shift, the right mouse button or the pad's `B`), and it
 //! is not cooling, `fire_beam` casts a segment from the ship's nose along
 //! its heading, as far as [`Beam::reach`], against the foes' shields and
@@ -54,7 +55,7 @@ const TILE: f32 = 16.0;
 const SCROLL: f32 = 8.0;
 
 nadir::scene::reflect_struct! {
-    /// A ship's beam, which its prefab gives.
+    /// A ship's beam, as the item in its nose slot gives it.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub(crate) struct Beam {
         /// How far it reaches from its ship's nose, in pixels.

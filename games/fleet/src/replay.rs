@@ -15,7 +15,8 @@
 //! The fleet's replays, as the sandbox's (ADR-0025): `--record FILE`
 //! writes the battle's input as it comes, `--replay FILE` plays one in
 //! place of the keys, and `--headless` plays one with no window, as fast as
-//! it runs.
+//! it runs. A recording holds the refit screen's orders beside each tick's
+//! actions (ADR-0130), so that a weapon dragged by the mouse replays.
 //!
 //! Each logs how many ticks it recorded or played, and the world's hash
 //! after them: a replay of a recording, on the same system, logs the same,
@@ -34,9 +35,10 @@ use std::time::Duration;
 use nadir::input::{InputPlayer, InputRecorder};
 use nadir::log::{error, info};
 use nadir::prelude::*;
-use nadir::{Replay, world_hash};
+use nadir::{PlayerCommands, Replay, world_hash};
 
 use crate::Act;
+use crate::refit::Order;
 
 /// One tick's length, as a frame: it runs one tick.
 pub(crate) const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -49,6 +51,8 @@ pub(crate) struct Recording(Rc<RefCell<Session>>);
 /// A recording's state.
 struct Session {
     recorder: InputRecorder<Act>,
+    /// The tick's orders, as bytes: memory kept from tick to tick.
+    orders: Vec<u8>,
     /// The file, until a write to it fails.
     file: Option<File>,
     path: PathBuf,
@@ -72,11 +76,12 @@ struct Session {
 pub(crate) fn record(app: App, path: &Path) -> Result<(App, Recording), Box<dyn Error>> {
     let cannot = |error| format!("cannot write the replay {}: {error}", path.display());
     let mut file = File::create(path).map_err(cannot)?;
-    let recorder = InputRecorder::new()?;
+    let recorder = InputRecorder::with_commands()?;
     file.write_all(recorder.bytes()).map_err(cannot)?;
     let recording = Recording(Rc::new(RefCell::new(Session {
         written: recorder.bytes().len(),
         recorder,
+        orders: Vec::new(),
         file: Some(file),
         path: path.to_path_buf(),
         ticks: 0,
@@ -85,18 +90,21 @@ pub(crate) fn record(app: App, path: &Path) -> Result<(App, Recording), Box<dyn 
     })));
     let app = app
         .insert_resource(recording.clone())
-        .add_fixed_system(FixedStage::Input, "record_input", record_input)
+        .add_fixed_system(FixedStage::Cleanup, "record_input", record_input)
         .add_frame_system(FrameStage::Ui, "hash_recording", hash_recording);
     Ok((app, recording))
 }
 
-/// Adds this tick's actions to the recording and its file.
+/// Adds this tick's actions and orders to the recording and its file, at
+/// the end of the tick, once the refit screen has sent its orders.
 fn record_input(world: &World, _tick: &Tick) {
     let state = world.resource::<ActionState<Act>>();
+    let sent = world.resource::<PlayerCommands<Order>>();
     let recording = world.resource::<Recording>();
     let mut session = recording.0.borrow_mut();
     let Session {
         recorder,
+        orders,
         file,
         path,
         written,
@@ -104,7 +112,9 @@ fn record_input(world: &World, _tick: &Tick) {
         ticks_written,
         ..
     } = &mut *session;
-    recorder.record(&state);
+    orders.clear();
+    sent.encode(orders);
+    recorder.record_with(&state, orders);
     *ticks += 1;
     if let Some(out) = file {
         match out.write_all(&recorder.bytes()[*written..]) {
@@ -242,9 +252,13 @@ pub(crate) fn headless(mut app: App) -> Result<(u64, u64), Box<dyn Error>> {
 mod tests {
     use std::process;
 
+    use nadir::Event;
+
     use super::*;
     use crate::battle::Opening;
+    use crate::loadout::{Item, Loadout, Place, Slot};
     use crate::raiders::Raider;
+    use crate::refit::tests::{dragging, pixel, windowed};
     use crate::tests::{battle, key};
     use crate::weapons::Integrity;
 
@@ -349,6 +363,111 @@ mod tests {
         let played = headless(play(battle(Opening::Battle), &path).expect("a replay"));
         fs::remove_file(&path).expect("remove the replay's file");
         assert_eq!(played.expect("played"), (600, hashes[FIGHT]));
+    }
+
+    /// Records a fight with a refit in its middle: a second and a half of
+    /// firing, then the screen, where the mouse drags the heavy cannon to
+    /// the port wing, the keys carry the cutter to the nose, and `B` closes
+    /// it with something carried by the mouse, which takes it twice; then
+    /// four seconds more of the fight.
+    /// Returns the world's hash and the loadout before the first tick and
+    /// after each.
+    fn record_a_refit(path: &Path) -> Vec<(u64, Loadout)> {
+        let (mut app, _recording) = record(windowed(Opening::Battle), path).expect("a recording");
+        let now = |app: &App| (app.world_hash(), *app.world().resource::<Loadout>());
+        let mut seen = vec![now(&app)];
+        let mut frame = |app: &mut App, events: &[Event]| {
+            app.update(TICK, events);
+            seen.push(now(app));
+        };
+        let button = |button, pressed| Event::GamepadButton {
+            id: nadir::GamepadId::from_raw(1),
+            button,
+            pressed,
+        };
+        frame(&mut app, &[key(Key::Space, true), key(Key::W, true)]);
+        for _ in 0..90 {
+            frame(&mut app, &[]);
+        }
+        frame(&mut app, &[key(Key::Space, false), key(Key::W, false)]);
+        frame(&mut app, &[key(Key::Tab, true)]);
+        frame(&mut app, &[key(Key::Tab, false)]);
+        let (heavy, port) = (Place::Cell(0), Place::Slot(Slot::PortWing));
+        for events in dragging(pixel(&app, heavy), pixel(&app, port)) {
+            frame(&mut app, &events);
+        }
+        // The pointer leaves, so that it focuses nothing more; the focus is
+        // on the port wing, where it dropped.
+        frame(&mut app, &[Event::MouseMoved(Vec2::ZERO)]);
+        for code in [
+            Key::Right,
+            Key::Right,
+            Key::Right,
+            Key::Enter,
+            Key::Left,
+            Key::Left,
+            Key::Left,
+            Key::Down,
+            Key::Enter,
+        ] {
+            frame(&mut app, &[key(code, true)]);
+            frame(&mut app, &[key(code, false)]);
+        }
+        // The mouse takes the ore, and `B` puts it back, then closes.
+        let drag = dragging(pixel(&app, Place::Cell(5)), pixel(&app, Place::Cell(12)));
+        for events in &drag[..4] {
+            frame(&mut app, events);
+        }
+        for _ in 0..2 {
+            assert!(app.world().resource::<StateMachine>().is(StateKind::Paused));
+            frame(&mut app, &[button(GamepadButton::B, true)]);
+            frame(&mut app, &[button(GamepadButton::B, false)]);
+        }
+        assert!(app.world().resource::<StateMachine>().is(StateKind::InGame));
+        let fire = [key(Key::Space, true), key(Key::LeftShift, true)];
+        frame(&mut app, &fire);
+        for _ in 0..240 {
+            frame(&mut app, &[]);
+        }
+        seen
+    }
+
+    #[test]
+    fn a_refit_by_the_mouse_and_the_keys_replays_to_the_same_ship_and_world() {
+        let path = replay_file("refit");
+        let seen = record_a_refit(&path);
+        let last = seen[seen.len() - 1].1;
+        assert_eq!(
+            last.at(Place::Slot(Slot::PortWing)),
+            Some(Item::HeavyCannon)
+        );
+        assert_eq!(last.at(Place::Slot(Slot::Nose)), Some(Item::Cutter));
+        assert_eq!(last.at(Place::Cell(5)), Some(Item::Ore), "put back");
+
+        // Played in a window, over live input that drags other things: the
+        // pointer over the hold, its button going down and up, and keys.
+        let mut app = play(windowed(Opening::Battle), &path).expect("a replay");
+        assert_eq!(app.world_hash(), seen[0].0, "the same opening");
+        for (tick, &(hash, loadout)) in seen.iter().enumerate().skip(1) {
+            let at = Vec2::new(480.0 + (tick % 24) as f32 * 10.0, 200.0);
+            let live = [
+                Event::MouseMoved(at),
+                Event::MouseButton {
+                    button: MouseButton::Left,
+                    pressed: tick % 8 < 4,
+                },
+                key(Key::Enter, tick % 6 < 3),
+                key(Key::Right, tick % 10 < 5),
+            ];
+            app.update(TICK, &live);
+            assert_eq!(*app.world().resource::<Loadout>(), loadout, "tick {tick}");
+            assert_eq!(app.world_hash(), hash, "after tick {tick}");
+        }
+        // And with no window, as `--headless` plays it.
+        let played = headless(play(battle(Opening::Battle), &path).expect("a replay"));
+        fs::remove_file(&path).expect("remove the replay's file");
+        let ticks = seen.len() as u64 - 1;
+        assert_eq!(played.expect("played"), (ticks, seen[seen.len() - 1].0));
     }
 
     #[test]
