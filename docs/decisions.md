@@ -13226,9 +13226,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   pool and background jobs for the single-threaded schedule, and a
   parallel schedule a game may choose instead, with `unsafe` only if
   absolutely necessary. On 2026-12-22 the user accepted the pool's design,
-  in `nadir_core::jobs` (M22.1). The rest of the design that the decision
-  lists as proposed is proposed until M22.4 and M22.5 ask the user to
-  accept it.
+  in `nadir_core::jobs` (M22.1). As built in M22.2, `Config::threads` is a
+  new public field of `Config`, a break for a game that gives every field,
+  and holds a `Workers`, `Count(0)` by default. The rest of the design that
+  the decision lists as proposed is proposed until M22.4 and M22.5 ask the
+  user to accept it.
 - **Date:** 2026-12-19
 - **Context:**
   - ADR-0006 runs the simulation on one thread: a sparse-set entity

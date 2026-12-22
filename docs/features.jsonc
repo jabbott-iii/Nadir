@@ -406,9 +406,9 @@
     {
       "name": "Threads",
       "area": "Simulation",
-      "summary": "The engine's core has a pool of worker threads, which a program splits a heavy loop across: the result is the same, bit for bit, with any number of workers, and a loop allocates nothing once the pool is warm. The engine doesn't use the pool yet. Its own heavy loops will, and a system will start slow work, such as a long path search, whose result lands on a fixed later tick. A game will choose between the single-threaded schedule, the default, and a parallel one that runs systems at the same time when the data they declare doesn't overlap. Both will give the same world, so replays match on any machine.",
+      "summary": "The engine's core has a pool of worker threads, which a program splits a heavy loop across: the result is the same, bit for bit, with any number of workers, and a loop allocates nothing once the pool is warm. A game chooses how many workers its app has, none by default, and the engine then shares two of its own loops with them, the steering of a crowd and the searches of a thousand triggers or more; a game's systems can share theirs too. Moving entities along walls and each other stays on one thread, because each one's move depends on the ones before it. A system will start slow work, such as a long path search, whose result lands on a fixed later tick. A game will choose between the single-threaded schedule, the default, and a parallel one that runs systems at the same time when the data they declare doesn't overlap. Both will give the same world, so replays match on any machine.",
       "tasks": ["M22.1", "M22.2", "M22.3", "M22.4", "M22.5", "M22.6", "M22.7"],
-      "ticked": ["M22.1"]
+      "ticked": ["M22.1", "M22.2"]
     },
     {
       "name": "A space fleet game",

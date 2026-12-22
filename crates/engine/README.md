@@ -112,6 +112,10 @@ Built:
   time controls, F5 to pause, F6 to step a tick, F7
   to scale the game's time;
 - a world hash, to check that a replay gives the same simulation;
+- worker threads, if the game asks for them (`Config::threads`), that share
+  the steering of a crowd and the searches of 1,000 triggers or more, and
+  any loop a game's system splits across the `JobPool` resource, with the
+  same result, bit for bit, for any number of them;
 - crash reports: from the start of `App::run`, each of a run's first 8
   panics, on any thread, writes a report into the game's data folder, and on Windows a
   crash that no panic reports writes a crash dump there (roadmap task
@@ -459,8 +463,10 @@ rather than running a burst of ticks to catch up. `Config` sets the window
 (title, size, resizing, fullscreen), the pacing (`frame_rate_limit`, 60 by
 default, and `vsync`), the size of the image the world is drawn into
 (`virtual_resolution`, 480 × 270 by default), the folder the assets
-load from (`assets`), and each sound bus's volume as the game starts
-(`volumes`). `studio` and `game` name the folders of the log file.
+load from (`assets`), each sound bus's volume as the game starts
+(`volumes`), and the worker threads that share a tick's heaviest loops
+(`threads`, none by default). `studio` and `game` name the folders of the
+log file.
 
 ### The world, systems and stages
 

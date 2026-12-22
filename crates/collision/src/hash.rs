@@ -15,6 +15,9 @@
 //! [`SpatialHash`]: the broadphase, a uniform grid of cells hashed into an
 //! open-addressing table.
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use nadir_core::{IVec2, Rect, Vec2};
 
 use crate::geometry;
@@ -94,7 +97,7 @@ pub(crate) struct SpatialHash {
     order: Vec<(IVec2, u32)>,
     /// How many cells and entries queries have looked at, for tests.
     #[cfg(test)]
-    looked_at: std::cell::Cell<u64>,
+    looked_at: AtomicU64,
 }
 
 impl SpatialHash {
@@ -112,7 +115,7 @@ impl SpatialHash {
             widest: 0.0,
             order: Vec::new(),
             #[cfg(test)]
-            looked_at: std::cell::Cell::new(0),
+            looked_at: AtomicU64::new(0),
         }
     }
 
@@ -253,7 +256,7 @@ impl SpatialHash {
             let run = &self.entries[slot.start as usize..(slot.start + slot.len) as usize];
             #[cfg(test)]
             self.looked_at
-                .set(self.looked_at.get() + 1 + u64::from(slot.len));
+                .fetch_add(1 + u64::from(slot.len), Ordering::Relaxed);
             for entry in run {
                 // A collider covers a block of cells, and the region
                 // another: they share the block where they overlap, so
@@ -284,7 +287,7 @@ impl SpatialHash {
             for x in min.x..=max.x {
                 let cell = IVec2::new(x, y);
                 #[cfg(test)]
-                self.looked_at.set(self.looked_at.get() + 1);
+                self.looked_at.fetch_add(1, Ordering::Relaxed);
                 if let Some(slot) = self.find(cell) {
                     cell_of(cell, slot);
                 }
@@ -527,9 +530,10 @@ mod tests {
             square(65_536.0, 65_536.0, 4.0),
         ]);
         let everywhere = Rect::new(Vec2::splat(-1e9), Vec2::splat(1e9));
-        hash.looked_at.set(0);
+        hash.looked_at.store(0, Ordering::Relaxed);
         assert_eq!(found(&hash, everywhere), [0, 1, 2]);
-        assert!(hash.looked_at.get() <= 12, "{}", hash.looked_at.get());
+        let looked_at = hash.looked_at.load(Ordering::Relaxed);
+        assert!(looked_at <= 12, "{looked_at}");
         // A small one still walks its own cells, in the same order.
         let near = Rect::new(Vec2::new(-20.0, -20.0), Vec2::new(30.0, 30.0));
         assert_eq!(found(&hash, near), [1]);
@@ -550,8 +554,9 @@ mod tests {
         assert_eq!(hash.oversized(), [0]);
         // A query over all of it walks only the cells that hold colliders.
         let all = Rect::new(Vec2::splat(f32::MIN), Vec2::splat(f32::MAX));
-        hash.looked_at.set(0);
+        hash.looked_at.store(0, Ordering::Relaxed);
         assert_eq!(found(&hash, all), [0, 1, 2]);
-        assert!(hash.looked_at.get() <= 4, "{}", hash.looked_at.get());
+        let looked_at = hash.looked_at.load(Ordering::Relaxed);
+        assert!(looked_at <= 4, "{looked_at}");
     }
 }

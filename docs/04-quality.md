@@ -13,7 +13,7 @@ below is our own code (dependency policy items 26–28).
 | Property tests | `nadir-core::testing::check` | `cargo test` | Edge cases: collision never leaves overlap, codecs round-trip, sort keys monotonic |
 | Integration tests | `crates/*/tests/` | `cargo test` | Cross-module behavior (asset load → GPU upload with the headless device) |
 | Golden-image tests | `xtask golden`; scenes in the GL test binaries and the facade's, the studio's and the sandbox's unit tests, references in `tests/golden/` | Linux CI (llvmpipe); Windows and macOS locally before release | Rendering regressions, backend divergence |
-| Determinism tests | `crates/engine/tests/determinism.rs`, and `drags.rs` for a UI's drags replayed as player commands | `cargo test` | Replays producing different world state |
+| Determinism tests | `crates/engine/tests/determinism.rs`, `threads.rs` for the same hashes with any number of worker threads, and `drags.rs` for a UI's drags replayed as player commands | `cargo test` | Replays producing different world state |
 | Fuzz smoke | `xtask fuzz-smoke` | CI (30 s a target); the nightly workflow (30 minutes a target, ADR-0099) | Panics, hangs, huge allocations in parsers |
 | Soak tests | `xtask soak --audio` (M6.7; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
 | Benchmarks | `nadir-bench` | Manual; not yet in the nightly workflow, which only fuzzes (ADR-0099) | Performance regressions versus the stored baseline |
@@ -425,7 +425,9 @@ pub fn check_sized<T: std::fmt::Debug>(
 - `crates/engine/tests/jobs.rs` counts the allocations of a warm job pool
   (`nadir_core::jobs`, M22.1) on every thread, its workers' included: 0 in
   1,000 rounds of two loops. The count is the whole process's, so the file
-  has that one test.
+  has that one test. `crates/engine/tests/worker_allocations.rs` does the
+  same for 60 warm ticks of an app whose steering and triggers the workers
+  share, with 0, 1 and 4 of them (M22.2).
 - `crates/audio/tests/allocations.rs` counts every `Mixer::render` of a
   new mixer, from its first, through steals, refusals, music frames,
   loops and crossfades, a change of rate and a main thread that does not
@@ -486,6 +488,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     sprites (`facade_frame_10k`, M4.6, ADR-0024), and a frame of 50,000
     sprites, half of them turned and about 1% in view, which extraction
     culls (`facade_cull_50k`, M14.6, ADR-0119)
+  - a tick of the facade with 5,000 steering ships (`facade_steer_5k`), and
+    that tick and `facade_tick_5k`'s with a worker for each core but one
+    (`facade_steer_5k_pool`, `facade_tick_5k_pool`, M22.2, ADR-0128), whose
+    times depend on the machine's cores
   - a tick of the facade with 100,000 timers waiting, about 77 firing in a
     tick, and a cancel among them (`timers_tick_100k`,
     `timers_cancel_100k`, M15.1, ADR-0121)

@@ -15,15 +15,17 @@
 //! Steering in an app: ships that pass head on through `App::update`,
 //! neighbors predicted by the velocity they want, dead ones left out, the
 //! danger zones, a desired velocity of zero, the pause, the same hashes on
-//! every run, and steady ticks that allocate nothing.
+//! every run and with any number of workers, and steady ticks that allocate
+//! nothing.
 
 use std::time::Duration;
 
 use nadir_collision::{Arrival, Shape, arrive, orbit};
+use nadir_core::Pcg32;
 use nadir_scene::{GameState, StateMachine};
 
 use super::*;
-use crate::{App, Config, world_hash};
+use crate::{App, Config, Workers, world_hash};
 
 /// A tick, as the app's clock counts it.
 const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -188,6 +190,20 @@ fn a_neighbor_that_steers_is_predicted_by_the_velocity_it_wants() {
     let dodge = velocity(&app, a).expect("a velocity");
     assert!(dodge.y > 0.0, "{dodge:?}: it keeps right");
     assert_eq!(velocity(&app, b), Some(-east), "not steered");
+}
+
+#[test]
+fn a_ship_goes_on_round_the_side_it_already_turns_to() {
+    let east = Vec2::new(100.0, 0.0);
+    for side in [1.0, -1.0] {
+        let (app, a, b) = two_at_rest();
+        app.world().write::<Steering>().remove(b);
+        set_velocity(&app, b, -east);
+        set(&app, a, east, Vec2::new(70.0, 70.0 * side));
+        steer(&app);
+        let dodge = velocity(&app, a).expect("a velocity");
+        assert!(dodge.y * side > 0.0, "{dodge:?}, turning to {side}");
+    }
 }
 
 #[test]
@@ -362,6 +378,133 @@ fn a_ship_steers_from_its_collider_s_center() {
             horizon: nadir_collision::DEFAULT_HORIZON,
         }
     );
+}
+
+/// An app with `workers` workers and a crowd in which `steering` ships
+/// steer: among them ships that only drift, rocks that stand still, and
+/// hulls of two parts, two danger zones, and, after one update, ships
+/// despawned since the collision world was built.
+fn crowd(workers: usize, steering: usize) -> App {
+    let mut app = App::new(Config {
+        threads: Workers::Count(workers),
+        ..Config::default()
+    });
+    let mut rng = Pcg32::new(0x6372_6f77, 0);
+    let side = 20.0 * (steering as f32).sqrt();
+    let mut anywhere = move || Vec2::new(rng.range(0.0..side), rng.range(0.0..side));
+    let circle = Shape::Circle { radius: 5.0 };
+    let mut gone = Vec::new();
+    for index in 0..steering {
+        let world = app.world_mut();
+        let (at, desired) = (anywhere(), (anywhere() - anywhere()).normalize_or_zero());
+        let ship = Steering {
+            desired: desired * 90.0,
+            ..Steering::new(6.0)
+        };
+        let spawned = world.spawn().with(Transform::at(at)).with(ship);
+        if index % 3 == 0 {
+            let part = |x| {
+                Collider(nadir_collision::Collider {
+                    offset: Vec2::new(x, 0.0),
+                    ..nadir_collision::Collider::solid(circle)
+                })
+            };
+            spawned.with(crate::Hull::new([part(-3.0), part(3.0)]));
+        } else {
+            spawned.with(Collider::solid(circle));
+        }
+        let drift = Velocity((anywhere() - anywhere()) * 0.5);
+        let other = world
+            .spawn()
+            .with(Transform::at(anywhere()))
+            .with(Collider::solid(circle));
+        match index % 6 {
+            0 | 1 => {
+                other.with(drift);
+            }
+            2 => gone.push(other.with(drift).id()),
+            _ => {}
+        }
+    }
+    let mut dangers = app.world().resource_mut::<Dangers>();
+    dangers.add(Danger::new(Vec2::splat(side * 0.3), side * 0.1, 2.0));
+    dangers.add(Danger::new(Vec2::splat(side * 0.7), side * 0.1, 1.0));
+    drop(dangers);
+    app.update(TICK, &[]);
+    for entity in gone {
+        app.world_mut().despawn(entity);
+    }
+    app
+}
+
+/// The velocity of every entity that has one, to the bit.
+fn velocities(app: &App) -> Vec<(Entity, [u32; 2])> {
+    let velocities = app.world().read::<Velocity>();
+    let bits = |velocity: &Velocity| [velocity.0.x.to_bits(), velocity.0.y.to_bits()];
+    velocities
+        .iter()
+        .map(|(entity, velocity)| (entity, bits(velocity)))
+        .collect()
+}
+
+/// Whether the workers have shared a tick of the app's steering since its
+/// first, which has no collision world yet, and so no colliders to copy.
+fn shared(app: &App) -> bool {
+    let scratch = app.world().resource::<SteeringScratch>();
+    !scratch.seen.expected.is_empty()
+}
+
+#[test]
+fn workers_choose_the_velocities_that_one_thread_chooses() {
+    let alone = crowd(0, 300);
+    let before = velocities(&alone);
+    steer(&alone);
+    let chosen = velocities(&alone);
+    assert!(!shared(&alone));
+    // Many turned aside, so the choices are worth comparing.
+    let wanted = alone.world().read::<Steering>();
+    let turned = wanted.iter().filter(|&(entity, steering)| {
+        velocity(&alone, entity).is_some_and(|velocity| velocity != steering.desired)
+    });
+    assert!(turned.count() > 100);
+    assert_ne!(chosen, before);
+    for workers in [1, 4] {
+        let app = crowd(workers, 300);
+        assert_eq!(velocities(&app), before, "{workers} workers, a tick");
+        steer(&app);
+        assert!(shared(&app));
+        assert_eq!(velocities(&app), chosen, "{workers} workers");
+    }
+}
+
+#[test]
+fn a_few_ships_do_not_wake_the_workers() {
+    for (ships, wakes) in [(LEAST_SHARED - 1, false), (LEAST_SHARED, true)] {
+        let app = crowd(2, ships);
+        steer(&app);
+        assert_eq!(shared(&app), wakes, "{ships} ships");
+    }
+}
+
+#[test]
+fn a_shared_tick_heeds_the_dangers_of_that_tick_alone() {
+    let (app, alone) = (crowd(2, 200), crowd(0, 200));
+    let mut last = Vec::new();
+    // More zones, then none.
+    for zones in [5, 0] {
+        for app in [&app, &alone] {
+            let mut dangers = app.world().resource_mut::<Dangers>();
+            dangers.clear();
+            for zone in 0..zones {
+                dangers.add(Danger::new(Vec2::splat(zone as f32 * 60.0), 40.0, 3.0));
+            }
+            drop(dangers);
+            steer(app);
+        }
+        assert_eq!(velocities(&app), velocities(&alone), "{zones} zones");
+        assert_ne!(velocities(&app), last);
+        last = velocities(&app);
+    }
 }
 
 /// Under `dev`, which counts allocations.

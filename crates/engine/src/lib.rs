@@ -612,11 +612,16 @@
 //! # Using it well
 //!
 //! - **Threads.** The world, the systems, the window and the GPU all live
-//!   on the thread that runs the app, and systems run one at a time. The
-//!   asset server reads and decodes files on 1 to 4 worker threads of its
-//!   own, and the mixer runs on the audio output's thread, which
-//!   [`Audio`](audio::Audio)'s commands reach through a queue. Call
-//!   [`App::run`] on the main thread: macOS opens windows only there.
+//!   on the thread that runs the app, and systems run one at a time. A
+//!   system may split a heavy loop across the workers of the resource
+//!   [`JobPool`](jobs::JobPool), with the same result for any number of
+//!   them. [`Config::threads`] sets how many there are, none by default,
+//!   and the engine shares the steering of 128 entities or more with them,
+//!   and the searches of 1,000 triggers or more. The asset server reads and
+//!   decodes files on 1 to 4 worker threads of its own, and the mixer runs
+//!   on the audio output's thread, which [`Audio`](audio::Audio)'s commands
+//!   reach through a queue. Call [`App::run`] on the main thread: macOS
+//!   opens windows only there.
 //! - **Borrows.** Storages and resources are borrowed at run time. A system
 //!   that borrows one mutably while it is borrowed panics, with the
 //!   system's name and the type.
@@ -734,7 +739,7 @@ mod ui_input;
 mod ui_theme;
 mod window_size;
 
-pub use nadir_core::{cli, log};
+pub use nadir_core::{cli, jobs, log};
 #[cfg(feature = "dev")]
 pub use nadir_debug as debug;
 pub use nadir_gfx::GfxError;
@@ -749,7 +754,7 @@ pub use {
 pub use animation::{
     AnimationFinished, Animator, Clip, ClipError, ClipFrame, Clips, Placement, Playback,
 };
-pub use app::{App, Config, Offscreen, TICK_HZ, Volumes};
+pub use app::{App, Config, Offscreen, TICK_HZ, Volumes, Workers};
 pub use collisions::{Collisions, TriggerEnter, TriggerExit};
 pub use components::{
     AudioEmitter, AudioListener, Collider, Facing, Hull, MusicArea, Parent, Player, PrevTransform,
@@ -810,6 +815,6 @@ pub mod prelude {
         GamepadFamily, Gamepads, Hull, MusicArea, Navigation, Parent, ParticleEmitter, Particles,
         Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves, Sprite,
         Steering, TickStats, TimerFired, TimerKey, Timers, Trail, Transform, TriggerEnter,
-        TriggerExit, Velocity, Volumes,
+        TriggerExit, Velocity, Volumes, Workers,
     };
 }

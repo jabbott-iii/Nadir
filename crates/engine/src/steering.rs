@@ -20,10 +20,15 @@
 //! [`avoid`], and writes it into the entity's [`Velocity`] for
 //! `nadir::movement` to move it by.
 
+use std::cell::RefCell;
+use std::sync::Arc;
+
 use nadir_collision::{
-    Agent, DEFAULT_HORIZON, Danger, LayerMask, MAX_NEIGHBORS, Neighbor, avoid, neighbors,
+    Agent, CollisionWorld, DEFAULT_HORIZON, Danger, LayerMask, MAX_NEIGHBORS, Neighbor, avoid,
+    neighbors,
 };
 use nadir_core::Vec2;
+use nadir_core::jobs::JobPool;
 use nadir_core::time::Tick;
 use nadir_ecs::{Component, Entity, World};
 
@@ -172,16 +177,73 @@ impl Dangers {
     }
 }
 
+/// The fewest entities whose steering the job pool shares. Fewer take less
+/// time than waking the workers does: on an 8-core machine, the two are
+/// about even at 64 in a crowd, and more in the open.
+const LEAST_SHARED: usize = 128;
+
 /// `nadir::steering`'s buffers, kept from tick to tick so that a steady
 /// tick allocates nothing.
 #[derive(Default)]
 pub(crate) struct SteeringScratch {
-    /// The colliders [`neighbors`] found for one entity.
-    found: Vec<u32>,
-    /// Those colliders as neighbors.
-    near: Vec<Neighbor>,
-    /// Each entity's chosen velocity, written after all are chosen.
-    chosen: Vec<(Entity, Vec2)>,
+    /// The entities that steer.
+    steered: Vec<Steered>,
+    /// The velocity chosen for each, written after all are chosen.
+    chosen: Vec<Vec2>,
+    /// What the job pool's workers read, when they share the loop.
+    seen: Arc<Seen>,
+}
+
+/// An entity that steers, with all that the choice of its velocity reads of
+/// it.
+#[derive(Clone, Copy)]
+struct Steered {
+    entity: Entity,
+    agent: Agent,
+    desired: Vec2,
+    /// Its first collider, as [`Collisions::index`] gives it.
+    own: Option<u32>,
+}
+
+/// What every choice reads of the ECS world, copied, as a loop that threads
+/// share cannot borrow it.
+#[derive(Default)]
+struct Seen {
+    /// What [`choose`] takes each collider to do, by the collider's index.
+    expected: Vec<Option<Vec2>>,
+    dangers: Vec<Danger>,
+}
+
+thread_local! {
+    /// The buffers of the choice that this thread makes: the colliders found
+    /// near the entity, and those as neighbors.
+    static NEAR: RefCell<(Vec<u32>, Vec<Neighbor>)> =
+        const { RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// The velocity for `steered`: the one it wants, turned aside from its
+/// neighbors in `space` and from `dangers`. `expected` gives the velocity a
+/// collider is taken to move on at, or `None` for one whose entity is gone.
+fn choose(
+    space: &CollisionWorld,
+    steered: &Steered,
+    dangers: &[Danger],
+    expected: impl Fn(u32) -> Option<Vec2>,
+) -> Vec2 {
+    NEAR.with_borrow_mut(|(found, near)| {
+        // Room for the most there can be, so that a steady tick allocates
+        // nothing however close the crowd comes.
+        found.clear();
+        found.reserve(space.len());
+        near.clear();
+        near.reserve(MAX_NEIGHBORS);
+        neighbors(space, &steered.agent, steered.desired, steered.own, found);
+        near.extend(found.iter().filter_map(|&index| {
+            let velocity = expected(index)?;
+            Some(Neighbor::of(space, index, velocity))
+        }));
+        avoid(&steered.agent, steered.desired, near, dangers)
+    })
 }
 
 /// The center an entity steers from: its [`Collider`]'s, or else its
@@ -194,7 +256,8 @@ pub(crate) fn center(transform: &Transform, collider: Option<&Collider>) -> Vec2
 
 /// `nadir::steering`, first in the tick's `Movement` stage: writes into
 /// the [`Velocity`] of each entity with a [`Steering`] the velocity its
-/// AI wants, turned aside from its neighbors and the [`Dangers`].
+/// AI wants, turned aside from its neighbors and the [`Dangers`]. The job
+/// pool shares the choices of a crowd.
 pub(crate) fn steering(world: &World, _tick: &Tick) {
     let steerings = world.read::<Steering>();
     if steerings.is_empty() {
@@ -207,50 +270,70 @@ pub(crate) fn steering(world: &World, _tick: &Tick) {
     let mut velocities = world.write::<Velocity>();
     let mut scratch = world.resource_mut::<SteeringScratch>();
     let SteeringScratch {
-        found,
-        near,
+        steered,
         chosen,
+        seen,
     } = &mut *scratch;
-    let space = collisions.world();
-    // Room for the most there can be, so that a steady tick allocates
-    // nothing however close the crowd comes.
-    found.clear();
-    found.reserve(space.len());
-    near.clear();
-    near.reserve(MAX_NEIGHBORS);
-    chosen.clear();
-    chosen.reserve(steerings.len());
-    for (entity, steering) in steerings.iter() {
-        let Some(transform) = transforms.get(entity) else {
-            continue;
-        };
+
+    steered.clear();
+    steered.extend(steerings.iter().filter_map(|(entity, steering)| {
+        let transform = transforms.get(entity)?;
         let mut agent = Agent::new(center(transform, colliders.get(entity)), steering.radius);
         agent.velocity = velocities
             .get(entity)
             .map_or(Vec2::ZERO, |velocity| velocity.0);
         agent.horizon = steering.horizon;
         agent.mask = steering.mask;
-        let own = collisions.index(entity);
-        neighbors(space, &agent, steering.desired, own, found);
-        near.clear();
-        for &index in found.iter() {
-            let other = collisions.entity(index);
-            // Despawned since the last tick's rebuild.
-            if !world.is_alive(other) {
-                continue;
-            }
-            let velocity = match steerings.get(other) {
-                Some(steering) => steering.desired,
-                None => velocities
-                    .get(other)
-                    .map_or(Vec2::ZERO, |velocity| velocity.0),
-            };
-            near.push(Neighbor::of(space, index, velocity));
+        Some(Steered {
+            entity,
+            agent,
+            desired: steering.desired,
+            own: collisions.index(entity),
+        })
+    }));
+
+    // What a collider's entity is taken to do: the velocity it wants if it
+    // steers, or else its own.
+    let expected = |index: u32| {
+        let other = collisions.entity(index);
+        // Despawned since the last tick's rebuild.
+        if !world.is_alive(other) {
+            return None;
         }
-        let velocity = avoid(&agent, steering.desired, near, dangers.as_slice());
-        chosen.push((entity, velocity));
+        Some(match steerings.get(other) {
+            Some(steering) => steering.desired,
+            None => velocities
+                .get(other)
+                .map_or(Vec2::ZERO, |velocity| velocity.0),
+        })
+    };
+    let space = collisions.world();
+    let pool = world.resource::<JobPool>();
+    if pool.workers() > 0 && steered.len() >= LEAST_SHARED {
+        let copied = Arc::get_mut(seen).expect("a loop drops its hold of this before it ends");
+        copied.expected.clear();
+        copied
+            .expected
+            .extend((0..space.len() as u32).map(expected));
+        copied.dangers.clear();
+        copied.dangers.extend_from_slice(dangers.as_slice());
+        chosen.resize(steered.len(), Vec2::ZERO);
+        let (space, seen) = (collisions.shared(), Arc::clone(seen));
+        pool.map_chunks("nadir::steering", steered, chosen, move |steered| {
+            choose(&space, steered, &seen.dangers, |index| {
+                seen.expected[index as usize]
+            })
+        });
+    } else {
+        chosen.clear();
+        chosen.extend(
+            steered
+                .iter()
+                .map(|steered| choose(space, steered, dangers.as_slice(), expected)),
+        );
     }
-    for &(entity, velocity) in chosen.iter() {
+
+    for (&Steered { entity, .. }, &velocity) in steered.iter().zip(&*chosen) {
         match velocities.get_mut(entity) {
             Some(written) => written.0 = velocity,
             None => {

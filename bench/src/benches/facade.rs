@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! The facade's benchmarks: a whole tick of the engine for 5,000 colliding
-//! entities, a frame of 10,000 animated sprites, and a frame of 50,000
+//! entities, and for 5,000 that steer, each on one thread and with the job
+//! pool's workers; a frame of 10,000 animated sprites; and a frame of 50,000
 //! sprites, most of them out of view and culled.
 
 use std::hint::black_box;
@@ -22,12 +23,13 @@ use std::time::Duration;
 
 use nadir::ecs::{Component, Events, FixedStage, FrameStage, World};
 use nadir::{
-    AnimationFinished, Animator, App, Clip, ClipFrame, Clips, Collider, Collisions, Config, Facing,
-    Playback, Sprite, TickStats, Transform, Velocity,
+    AnimationFinished, Animator, App, Clip, ClipFrame, Clips, Collider, Collisions, Config,
+    Dangers, Facing, Playback, Sprite, Steering, TickStats, Transform, Velocity, Workers,
 };
 use nadir_collision::ColliderKind;
+use nadir_collision::{Danger, Shape, seek};
 use nadir_core::time::{Frame, Tick};
-use nadir_core::{GenIndex, Handle, Rect, Vec2};
+use nadir_core::{GenIndex, Handle, Pcg32, Rect, Vec2};
 use nadir_render::{RenderFrame, Texture};
 
 use super::collision::scene;
@@ -67,9 +69,13 @@ fn turn(world: &World, tick: &Tick) {
 
 /// The app of [`tick`]: `collision_slide_5k`'s crowd and walls as
 /// entities, a tenth of them triggers, with no sprites to draw.
-pub(super) fn crowd() -> App {
+pub(super) fn crowd(threads: Workers) -> App {
     let (grid, bodies) = scene();
-    let mut app = App::new(Config::default()).add_fixed_system(FixedStage::Gameplay, "turn", turn);
+    let config = Config {
+        threads,
+        ..Config::default()
+    };
+    let mut app = App::new(config).add_fixed_system(FixedStage::Gameplay, "turn", turn);
     let world = app.world_mut();
     world.register::<Body>();
     world.resource_mut::<Collisions>().set_grid(grid);
@@ -96,7 +102,19 @@ pub(super) fn crowd() -> App {
 /// The M4 exit budget is 4 ms a tick for 5,000 entities on the min-spec
 /// machine.
 pub(crate) fn tick(bencher: &mut Bencher) {
-    let mut app = crowd();
+    ticks(bencher, crowd(Workers::Count(0)));
+}
+
+/// `facade_tick_5k_pool`: the same with a worker for each of the machine's
+/// cores but one (M22.2, ADR-0128). Nothing in this crowd steers, its 500
+/// triggers are too few to share, and moving along walls and neighbors
+/// can't be split, so it shows what idle workers cost.
+pub(crate) fn tick_pool(bencher: &mut Bencher) {
+    ticks(bencher, crowd(Workers::Auto));
+}
+
+/// Times a tick of `app`, once it has settled.
+fn ticks(bencher: &mut Bencher, mut app: App) {
     for _ in 0..SETTLE_TICKS {
         app.update(TICK, &[]);
     }
@@ -104,6 +122,73 @@ pub(crate) fn tick(bencher: &mut Bencher) {
         app.update(black_box(TICK), &[]);
         app.world().resource::<TickStats>().ticks
     });
+}
+
+/// How many ships steer in [`fleet`], and the side of the square they
+/// cross, in pixels: as crowded as `steering_1k`'s.
+const SHIPS: usize = 5_000;
+const SEA: f32 = 4_580.0;
+
+/// Where a ship heads, and how fast.
+#[derive(Clone, Copy)]
+struct Course(Vec2, f32);
+
+impl Component for Course {}
+
+/// Each ship heads for its goal, then back across the middle.
+fn sail(world: &World, _tick: &Tick) {
+    let transforms = world.read::<Transform>();
+    let mut courses = world.write::<Course>();
+    for (entity, steering) in world.write::<Steering>().iter_mut() {
+        if let (Some(course), Some(at)) = (courses.get_mut(entity), transforms.get(entity)) {
+            if at.position.distance(course.0) < 20.0 {
+                course.0 = Vec2::splat(SEA) - course.0;
+            }
+            steering.desired = seek(at.position, course.0, course.1);
+        }
+    }
+}
+
+/// The app of [`steer`]: [`SHIPS`] ships of 6 to 9 px that cross the square
+/// at 60 to 120 px/s, steering round each other and 4 danger zones.
+fn fleet(threads: Workers) -> App {
+    let config = Config {
+        threads,
+        ..Config::default()
+    };
+    let mut app = App::new(config).add_fixed_system(FixedStage::Gameplay, "sail", sail);
+    let world = app.world_mut();
+    world.register::<Course>();
+    let mut rng = Pcg32::new(0x666c_6565, 0);
+    let anywhere = |rng: &mut Pcg32| Vec2::new(rng.range(0.0..SEA), rng.range(0.0..SEA));
+    for _ in 0..SHIPS {
+        let radius = rng.range(6.0..9.0);
+        world
+            .spawn()
+            .with(Transform::at(anywhere(&mut rng)))
+            .with(Collider::solid(Shape::Circle { radius }))
+            .with(Steering::new(radius))
+            .with(Course(anywhere(&mut rng), rng.range(60.0..120.0)));
+    }
+    for _ in 0..4 {
+        let danger = Danger::new(anywhere(&mut rng), rng.range(40.0..80.0), 1.0);
+        world.resource_mut::<Dangers>().add(danger);
+    }
+    app
+}
+
+/// `facade_steer_5k`: a frame of one tick, through `App::update`, of 5,000
+/// ships that steer round each other and slide along those they touch, on
+/// one thread.
+pub(crate) fn steer(bencher: &mut Bencher) {
+    ticks(bencher, fleet(Workers::Count(0)));
+}
+
+/// `facade_steer_5k_pool`: the same with a worker for each of the machine's
+/// cores but one, which share the steering (M22.2, ADR-0128). The time
+/// depends on the number of cores.
+pub(crate) fn steer_pool(bencher: &mut Bencher) {
+    ticks(bencher, fleet(Workers::Auto));
 }
 
 /// How many sprites animate in [`frame`].
@@ -272,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_frame_of_the_benchmark_runs_one_tick_of_5k_colliders() {
-        let mut app = crowd();
+        let mut app = crowd(Workers::Count(0));
         let before: Vec<Vec2> = app
             .world()
             .read::<Transform>()
@@ -294,10 +379,32 @@ mod tests {
 
     #[test]
     fn the_benchmark_times_its_work() {
-        let mut bencher = Bencher::new(Config::fast());
-        tick(&mut bencher);
-        let measurement = bencher.finish().unwrap();
-        assert!(measurement.median_ns() > 0.0);
+        for run in [tick, tick_pool, steer, steer_pool] {
+            let mut bencher = Bencher::new(Config::fast());
+            run(&mut bencher);
+            let measurement = bencher.finish().unwrap();
+            assert!(measurement.median_ns() > 0.0);
+        }
+    }
+
+    #[test]
+    fn the_steering_benchmark_turns_a_share_of_its_ships() {
+        let mut app = fleet(Workers::Count(3));
+        app.update(TICK, &[]);
+        app.update(TICK, &[]);
+        let world = app.world();
+        let velocities = world.read::<Velocity>();
+        let turned = world
+            .read::<Steering>()
+            .iter()
+            .filter(|&(ship, steering)| {
+                velocities
+                    .get(ship)
+                    .is_some_and(|velocity| velocity.0 != steering.desired)
+            })
+            .count();
+        assert_eq!(velocities.len(), SHIPS);
+        assert!(turned > SHIPS / 10 && turned < SHIPS, "{turned} turned");
     }
 
     #[test]

@@ -15,8 +15,11 @@
 //! [`Collisions`]: the entities' colliders, for movement, triggers and
 //! queries, and the trigger events.
 
+use std::sync::Arc;
+
 use nadir_collision::{CollisionWorld, Contact, TileGrid, Triggers, move_and_slide};
 use nadir_core::Vec2;
+use nadir_core::jobs::JobPool;
 use nadir_ecs::{Entity, Events, SparseSet};
 
 use crate::{Collider, Hull, Transform, Velocity};
@@ -81,7 +84,9 @@ const NONE: u32 = u32::MAX;
 ///   spawned since is missing: check what [`Collisions::entity`] gives
 ///   with `World::is_alive`.
 pub struct Collisions {
-    world: CollisionWorld,
+    /// Behind an `Arc` for the job pool's workers, which read it while they
+    /// share a loop and drop their hold of it before the loop ends.
+    world: Arc<CollisionWorld>,
     /// Each collider's entity, by index: `[0]` for the last rebuild, `[1]`
     /// for the one before, which the exits of the last tick's pairs are
     /// looked up in.
@@ -118,7 +123,7 @@ impl Collisions {
 
     fn with_world(world: CollisionWorld) -> Self {
         Self {
-            world,
+            world: Arc::new(world),
             entities: [Vec::new(), Vec::new()],
             slots: [Vec::new(), Vec::new()],
             parts: Vec::new(),
@@ -132,6 +137,12 @@ impl Collisions {
         &self.world
     }
 
+    /// The collision world, for a loop that the job pool shares. The loop
+    /// must drop it before it ends: the world can change again only then.
+    pub(crate) fn shared(&self) -> Arc<CollisionWorld> {
+        Arc::clone(&self.world)
+    }
+
     /// The tile grid.
     pub fn grid(&self) -> &TileGrid {
         self.world.grid()
@@ -139,12 +150,12 @@ impl Collisions {
 
     /// The tile grid, to change tiles.
     pub fn grid_mut(&mut self) -> &mut TileGrid {
-        self.world.grid_mut()
+        alone(&mut self.world).grid_mut()
     }
 
     /// Replaces the tile grid.
     pub fn set_grid(&mut self, grid: TileGrid) {
-        self.world.set_grid(grid);
+        alone(&mut self.world).set_grid(grid);
     }
 
     /// The entity of collider `index`, as of the last rebuild. It may have
@@ -244,7 +255,7 @@ impl Collisions {
                 collider,
             )
         });
-        self.world.rebuild_turned(colliders);
+        alone(&mut self.world).rebuild_turned(colliders);
     }
 
     /// Moves every entity with a `Velocity` and a `Collider` by its
@@ -257,6 +268,9 @@ impl Collisions {
         transforms: &mut SparseSet<Transform>,
         dt: f32,
     ) {
+        // Not shared by the job pool: each move reads where the ones before
+        // it went, so its result depends on theirs.
+        let world = alone(&mut self.world);
         for (index, &entity) in (0u32..).zip(&self.entities[0]) {
             // Only the `Collider` moves its entity.
             if self.parts[index as usize] != 0 {
@@ -272,14 +286,8 @@ impl Collisions {
             if delta == Vec2::ZERO {
                 continue;
             }
-            let end = move_and_slide(
-                &self.world,
-                index,
-                transform.position,
-                delta,
-                &mut self.contacts,
-            );
-            follow(&mut self.world, &self.entities[0], index, end);
+            let end = move_and_slide(world, index, transform.position, delta, &mut self.contacts);
+            follow(world, &self.entities[0], index, end);
             transform.position = end;
         }
     }
@@ -288,28 +296,31 @@ impl Collisions {
     /// to `position`: its `Hull`'s parts follow an entity that moves freely,
     /// with no `Collider`.
     pub(crate) fn follow(&mut self, first: u32, position: Vec2) {
-        follow(&mut self.world, &self.entities[0], first, position);
+        follow(alone(&mut self.world), &self.entities[0], first, position);
     }
 
     /// Moves every collider to its entity's position, where they differ.
     pub(crate) fn sync(&mut self, transforms: &SparseSet<Transform>) {
+        let world = alone(&mut self.world);
         for (index, &entity) in (0u32..).zip(&self.entities[0]) {
             if let Some(transform) = transforms.get(entity)
-                && self.world.position(index) != transform.position
+                && world.position(index) != transform.position
             {
-                self.world.set_position(index, transform.position);
+                world.set_position(index, transform.position);
             }
         }
     }
 
     /// Finds the trigger pairs that began and ended since the last call,
-    /// and sends them as events.
+    /// and sends them as events. The workers of `pool` share the triggers'
+    /// searches if there are many.
     pub(crate) fn update_triggers(
         &mut self,
+        pool: &JobPool,
         enter: &mut Events<TriggerEnter>,
         exit: &mut Events<TriggerExit>,
     ) {
-        self.triggers.update(&self.world);
+        self.triggers.update_with(pool, &self.world);
         for pair in self.triggers.entered() {
             if let (Some(trigger), Some(other)) =
                 (self.resolve(0, pair.trigger), self.resolve(0, pair.other))
@@ -346,6 +357,11 @@ impl Default for Collisions {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The collision world, to change.
+fn alone(world: &mut Arc<CollisionWorld>) -> &mut CollisionWorld {
+    Arc::get_mut(world).expect("a loop drops its hold of the world before it ends")
 }
 
 /// Moves collider `first`, and the colliders after it of the same entity,

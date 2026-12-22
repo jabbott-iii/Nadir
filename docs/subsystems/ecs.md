@@ -418,27 +418,52 @@ Not built: M18.4 will build them (ADR-0104), from
   grid do per group, as a world has one of each today.
 - Groups will be saved, so a save made in a battle loads into the battle.
 
-## Threads (planned, M22)
+## Threads (M22, built in part)
 
-The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"). The rest of
-this section is not. ADR-0128 plans threads for the simulation, in two forms
-a game chooses between: the single-threaded schedule described above, the
-default, whose systems may use a job pool and background jobs; or a parallel
-schedule, which runs systems at the same time when their data does not
-overlap. Both give the same world hash with any number of workers. The
+The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), and the
+facade's heavy loops use it (M22.2, "The pool in the facade" below). The
+rest of this section is not built. ADR-0128 plans threads for the
+simulation, in two forms a game chooses between: the single-threaded
+schedule described above, the default, whose systems may use a job pool and
+background jobs; or a parallel schedule, which runs systems at the same time
+when their data does not overlap. Both give the same world hash with any number of workers. The
 `Decide first` lines of the M22 tasks settle what this section leaves open.
 
 ### The pool in the facade (M22.2)
 
+Built in M22.2 as described here.
+
 - `Config::threads` sets the workers of the `JobPool` (`core.md`,
   "Jobs"): `Workers::Auto`, one fewer than the cores, or
-  `Workers::Count(n)`, where 0 starts no thread. The facade puts the pool
-  in the world as a resource.
-- The loops of `nadir::movement`, `nadir::triggers` and `nadir::steering`
-  whose entities don't read each other's results within the tick split
-  their entities across the pool. A loop in which one entity reads what
-  another wrote that tick stays on one thread, because splitting it
-  would change its result.
+  `Workers::Count(n)`, where 0 starts no thread. The default is
+  `Count(0)`, so a game that asks for no workers runs on one thread, as
+  before (ADR-0128). `App::new` puts the pool in the world as a resource,
+  which a game's systems may use for their own loops
+  (`nadir::jobs::JobPool`).
+- A loop is split only if no entity in it reads what another wrote that
+  tick, because the result would change otherwise, and only if it is heavy
+  enough to be faster split. Waking the workers takes tens of
+  microseconds. The times are medians on an i7-11800H with 15 workers
+  (December 22, 2026), of each loop alone, in a throwaway program, while
+  other programs kept part of the machine busy; `cargo xtask bench facade`
+  times whole ticks:
+
+  | Loop | Split | Why |
+  | :- | :- | :- |
+  | `nadir::steering`: each entity's neighbors and velocity | from 128 entities | Every velocity is chosen before any is written. 5,000 entities in a crowd take 2.0 ms, against 13.3 ms on one thread; 64 take about as long either way |
+  | `nadir::triggers`: each trigger's search for what it overlaps | from 1,000 triggers | No search changes the world. 5,000 take 0.12 ms, against 0.66 ms; 500 are faster on one thread |
+  | `nadir::movement`: entities that slide along colliders | never | Each sees where the ones before it went |
+  | `nadir::movement`: entities that move freely | never | 5,000 take 10 µs on one thread, and 81 µs split |
+  | `nadir::movement`: rebuilding the collision world | never | It fills one table, in the colliders' order |
+
+- The two limits change the time a tick takes, never its result: a loop
+  gives the same bits split or not.
+- The workers can't borrow the ECS world. `nadir::steering` copies what it
+  reads into slices first: each entity's agent, the velocity each
+  collider's entity is expected to keep, and the danger zones. The
+  `Collisions` resource holds its `CollisionWorld` in an `Arc`, which the
+  loop shares and lets go of before it ends, so the next system can change
+  the world again.
 
 ### Background jobs (M22.3)
 

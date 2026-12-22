@@ -33,7 +33,9 @@ Built:
 - casts (a segment, a moving box, a moving circle), which give where they
   touch what they hit and, for a polygon, its edge; and overlap queries (a
   point, a box, a circle, the nearest collider);
-- triggers: which pairs began and stopped overlapping, tick by tick;
+- triggers: which pairs began and stopped overlapping, tick by tick, the
+  searches of 1,000 triggers or more split across a job pool's workers if
+  you give it one;
 - A* on the tile grid, 8-connected with no corner cut, its path smoothed
   for an agent's box, and a queue that searches many agents' requests a
   budget of expansions a tick;

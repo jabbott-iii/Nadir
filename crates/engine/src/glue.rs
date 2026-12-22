@@ -24,6 +24,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use nadir_core::jobs::JobPool;
 use nadir_core::log::warn;
 use nadir_core::math::angle_delta;
 use nadir_core::time::{Frame, Tick};
@@ -88,6 +89,10 @@ pub(crate) fn snapshot(world: &World, _tick: &Tick) {
 /// with a [`Collider`] slides along what it meets, and the ones after it
 /// see where it went; one without moves freely. A [`Hull`](crate::Hull)'s
 /// parts go where their entity goes.
+///
+/// All of it runs on one thread, whatever the job pool: each entity that
+/// slides reads what the ones before it wrote, and moving 5,000 freely
+/// takes about 10 µs, less than waking the workers does.
 pub(crate) fn movement(world: &World, tick: &Tick) {
     let mut collisions = world.resource_mut::<Collisions>();
     let colliders = world.read::<Collider>();
@@ -133,13 +138,14 @@ pub(crate) fn parent_offsets(world: &World, _tick: &Tick) {
 
 /// `nadir::triggers`, after `nadir::parent_offsets`: moves every collider
 /// to its entity's position, then sends the trigger pairs that began and
-/// ended as [`TriggerEnter`] and [`TriggerExit`] events.
+/// ended as [`TriggerEnter`] and [`TriggerExit`] events. The job pool
+/// shares the searches of a crowd of triggers.
 pub(crate) fn triggers(world: &World, _tick: &Tick) {
     let mut collisions = world.resource_mut::<Collisions>();
     collisions.sync(&world.read::<Transform>());
     let mut enter = world.resource_mut::<Events<TriggerEnter>>();
     let mut exit = world.resource_mut::<Events<TriggerExit>>();
-    collisions.update_triggers(&mut enter, &mut exit);
+    collisions.update_triggers(&world.resource::<JobPool>(), &mut enter, &mut exit);
 }
 
 /// `nadir::animate`, first in the frame's `Animate` stage: advances every

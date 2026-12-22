@@ -46,7 +46,7 @@ fn connect(app: &mut App) -> Receiver<Record> {
 /// They find nothing, so they write nothing; each second sends its
 /// metrics, which the benchmark takes as the studio would.
 pub(crate) fn tick(bencher: &mut Bencher) {
-    let mut app = crowd();
+    let mut app = crowd(nadir::Workers::Count(0));
     let records = connect(&mut app);
     for _ in 0..SETTLE_TICKS {
         app.update(TICK, &[]);
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn the_crowd_s_checks_find_nothing_and_send_its_metrics() {
-        let mut app = crowd();
+        let mut app = crowd(nadir::Workers::Count(0));
         let records = connect(&mut app);
         for _ in 0..60 {
             app.update(TICK, &[]);

@@ -30,7 +30,9 @@ choose once M22 is done (ADR-0128: a job pool, background jobs and a
 parallel schedule, with the single-threaded schedule kept). It lives here
 because nadir-ecs and nadir-collision may depend on nadir-core alone, and
 because it needs no OS call of its own: `std::thread` starts its workers.
-Nothing in the engine uses it yet: the facade does from M22.2.
+The facade puts one in each app, with the workers `Config::threads` asks
+for, and its heaviest loops use it (M22.2; `ecs.md`, "The pool in the
+facade").
 
 ```rust
 pub struct JobPool { /* its workers, and the chunks it keeps for them */ }

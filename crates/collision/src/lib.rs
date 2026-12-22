@@ -66,9 +66,11 @@
 //! - **Overlap queries:** [`CollisionWorld::point`],
 //!   [`CollisionWorld::aabb`] and [`CollisionWorld::circle`] fill a list of
 //!   colliders' indices; [`CollisionWorld::nearest`] gives the nearest one.
-//! - **Triggers:** [`Triggers::update`], once a tick, then
-//!   [`Triggers::entered`] and [`Triggers::exited`]: the [`TriggerPair`]s,
-//!   by id, that began and stopped overlapping.
+//! - **Triggers:** [`Triggers::update`], once a tick, or
+//!   [`Triggers::update_with`], which shares a crowd of triggers between a
+//!   job pool's workers, then [`Triggers::entered`] and
+//!   [`Triggers::exited`]: the [`TriggerPair`]s, by id, that began and
+//!   stopped overlapping.
 //! - **Paths:** [`Pathfinder`], A* on the tile grid, 8-connected with no
 //!   corner cut, whose [`find`](Pathfinder::find) smooths the path for an
 //!   agent's size with [`line_of_sight`]; [`PathQueue`], requests by key
@@ -330,9 +332,10 @@
 //!   index ([`CollisionWorld`] has the details). Ties go to the lower
 //!   index, or to a tile before a collider.
 //! - **Allocation:** [`CollisionWorld::rebuild`],
-//!   [`CollisionWorld::rebuild_turned`] and [`Triggers::update`] keep their
-//!   buffers, and queries and moves fill a `Vec` you pass in, so
-//!   a steady tick that reuses them allocates nothing.
+//!   [`CollisionWorld::rebuild_turned`], [`Triggers::update`] and
+//!   [`Triggers::update_with`] keep their buffers, and queries and moves
+//!   fill a `Vec` you pass in, so a steady tick that reuses them allocates
+//!   nothing.
 //! - **Errors:** only [`ConvexPolygon::new`] returns one, a [`ShapeError`]
 //!   that says what is wrong with the points. Sizes must be finite and not
 //!   negative: others give meaningless results, but nothing panics or
@@ -342,7 +345,9 @@
 //!   collider's, a cell outside the grid, a cell size not above 0, a layer
 //!   past 31.
 //! - **Threads:** [`CollisionWorld`] is `Send` and `Sync`, and queries,
-//!   casts and [`move_and_slide`] take it by shared reference.
+//!   casts and [`move_and_slide`] take it by shared reference, so many
+//!   threads may ask it at once. This crate starts none:
+//!   [`Triggers::update_with`] uses the workers of a pool you give it.
 //! - **Paths and size:** A* walks cells, so an agent wider than a cell does
 //!   not fit every path it finds; smoothing keeps its box clear of the
 //!   tiles. Paths and flow fields see a grid's tiles only, not colliders:

@@ -9549,7 +9549,7 @@ one, and both give the same world hash (ADR-0128).
   - Verify: `cargo test -p nadir-core`; `cargo test -p nadir_engine
     --features dev`; `cargo xtask bench jobs`; `cargo xtask ci`
 
-- [ ] **M22.2 — facade and collision: the engine's heavy loops on the pool**
+- [x] **M22.2 — facade and collision: the engine's heavy loops on the pool**
   - Note (2026-12-19): the user's request (ADR-0128).
   - Note (from M22.1): `map_chunks` takes elements that are `Copy` and a
     closure that borrows nothing, so what a loop reads for every entity,
@@ -9562,6 +9562,35 @@ one, and both give the same world hash (ADR-0128).
   - Note (from M22.1): a function that panics on every entity can panic on
     each worker at once, and each panic takes one of the 8 crash reports a
     run may write (M9.6), before the caller's, which names the job.
+  - Note (2026-12-22): built as `ecs.md` ("The pool in the facade")
+    describes. `Config::threads` is a `Workers`, `Count(0)` by default, as
+    ADR-0128 has a game that changes nothing run on one thread. Two loops
+    are split: the choices of `nadir::steering`, from 128 entities, and
+    the searches of `nadir::triggers`, from 1,000 triggers, in
+    `Triggers::update_with`.
+  - Note (2026-12-22): no loop of `nadir::movement` is split. An entity
+    that slides along colliders sees where the ones before it went. Those
+    that move freely don't read each other's results, but moving 5,000 of
+    them takes 10 µs on one thread, and 81 µs on the pool with the copies
+    in and out. Rebuilding the collision world fills one table in order.
+  - Note (2026-12-22): on an i7-11800H (8 cores, 16 threads), x86_64
+    Linux, medians of three runs of `cargo xtask bench facade`, begun with
+    the CPUs 99% idle. `facade_tick_5k`, in which nothing steers and 500
+    triggers are too few to split: 2.6 to 2.7 ms with 0 workers, and 2.7
+    to 3.1 ms with 15 (`facade_tick_5k_pool`). `facade_steer_5k`, a new
+    benchmark of 5,000 steering ships: 20.2 to 23.8 ms with 0 workers, and
+    4.5 to 4.6 ms with 15 (`facade_steer_5k_pool`). Held to two cores, so
+    with one worker, that tick takes 11.5 ms, against 18.3 ms. With 0
+    workers, neither tick is slower than before this task.
+  - Note (2026-12-22): 10 new tests: the pairs with and without workers
+    (3, in `trigger.rs`); the steering (4) and `Workers` (1) in the facade;
+    5,000 ships for 600 ticks with 0, 1 and 4 workers
+    (`crates/engine/tests/threads.rs`, about 30 s unoptimized); and the
+    allocations of a warm tick on every thread
+    (`tests/worker_allocations.rs`). 1 more is the benchmark's. Of 22 bugs
+    planted by hand in a copy of the workspace, the tests catch all 22.
+    One was missed at first, a ship's own velocity left out of its choice,
+    and the tests gained a check.
   - Depends: M22.1
   - Do: `Config::threads` sets the workers (`Workers::Auto`, one fewer
     than the cores, or `Workers::Count(n)`) and puts the `JobPool` in
@@ -9650,6 +9679,9 @@ one, and both give the same world hash (ADR-0128).
 
 - [ ] **M22.6 — facade, core and debug: choosing the parallel schedule**
   - Note (2026-12-19): the user's request (ADR-0128).
+  - Note (from M22.2): `Config::threads` is a `Workers`, which has no
+    room for the schedule. Either it becomes a struct of both, a break, or
+    `ScheduleMode` gets a field of its own in `Config`.
   - Depends: M22.2, M22.5
   - Do: `Config::threads` chooses `ScheduleMode::Serial` (the default)
     or `ScheduleMode::Parallel`; the engine's `nadir::*` systems declare

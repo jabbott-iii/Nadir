@@ -48,8 +48,7 @@ Not yet:
 - media keys, and the keys that only Japanese and Korean keyboards have;
 - collecting profile records from other threads: the profiler
   (nadir-debug's, M7.3) shows the main thread's;
-- jobs that run in the background while the simulation goes on, and the
-  engine's own systems on the pool (M22).
+- jobs that run in the background while the simulation goes on (M22.3).
 
 ## Usage
 

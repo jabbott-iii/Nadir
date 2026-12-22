@@ -17,13 +17,16 @@
 
 use std::any::type_name;
 use std::cell::RefCell;
+use std::num::NonZero;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use nadir_assets::{AssetServer, FinalizeCtx, OnFailure};
 use nadir_audio::{AudioConfig, Bus, Mixer};
 use nadir_core::UVec2;
+use nadir_core::jobs::JobPool;
 use nadir_core::log::{debug, error, info, warn};
 use nadir_core::profile::{self, ScopeRecord};
 use nadir_core::profile_scope;
@@ -127,6 +130,11 @@ pub struct Config {
     /// The volume of each of the mixer's buses as the game starts, unless
     /// the settings file gives them ([`App::run`]): full, by default.
     pub volumes: Volumes,
+    /// The worker threads that share the heaviest loops of a tick with the
+    /// thread that runs the app: none, by default. [`App::new`] starts them,
+    /// in the resource [`JobPool`], which a game's own systems may use too.
+    /// The simulation gives the same results with any number of them.
+    pub threads: Workers,
 }
 
 impl Default for Config {
@@ -145,6 +153,52 @@ impl Default for Config {
             virtual_resolution: UVec2::new(480, 270),
             assets: PathBuf::from("assets"),
             volumes: Volumes::default(),
+            threads: Workers::default(),
+        }
+    }
+}
+
+/// How many worker threads an app's [`JobPool`] has: [`Config::threads`].
+///
+/// The thread that runs the app works beside them, so with none, the
+/// default, everything the app simulates runs on that thread alone.
+///
+/// ```
+/// use nadir::jobs::JobPool;
+/// use nadir::prelude::*;
+///
+/// let app = App::new(Config {
+///     threads: Workers::Count(3),
+///     ..Config::default()
+/// });
+/// assert_eq!(app.world().resource::<JobPool>().workers(), 3);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Workers {
+    /// One fewer than the processor's cores, as many as the system says the
+    /// game may use. A core that runs two threads at once counts as two.
+    Auto,
+    /// This many, 63 at most ([`JobPool::new`]). With 0, no thread starts.
+    Count(usize),
+}
+
+impl Default for Workers {
+    /// None: `Workers::Count(0)`.
+    fn default() -> Self {
+        Self::Count(0)
+    }
+}
+
+impl Workers {
+    /// How many workers to start on this machine.
+    fn count(self) -> usize {
+        match self {
+            // One thread for each core, the one that runs the app included.
+            // None if the system cannot say how many cores there are.
+            Self::Auto => {
+                thread::available_parallelism().map_or(0, |cores| NonZero::get(cores) - 1)
+            }
+            Self::Count(count) => count,
         }
     }
 }
@@ -792,6 +846,7 @@ impl App {
         world.insert_resource(TileLayers::new());
         world.insert_resource(FrameStats::default());
         world.insert_resource(TickStats::default());
+        world.insert_resource(JobPool::new(config.threads.count()));
         world.insert_resource(Collisions::new());
         world.insert_resource(crate::Navigation::new());
         world.insert_resource(Clips::new());
@@ -2373,6 +2428,25 @@ mod tests {
             assert_eq!(config.volumes.get(bus), 100, "{bus:?}");
             assert_eq!(config.volumes.gain(bus), 1.0, "{bus:?}");
         }
+        assert_eq!(config.threads, Workers::Count(0));
+    }
+
+    #[test]
+    fn an_app_has_the_workers_its_configuration_asks_for() {
+        let workers = |threads: Workers| {
+            let app = App::new(Config {
+                threads,
+                ..Config::default()
+            });
+            let pool = app.world().resource::<JobPool>();
+            pool.workers()
+        };
+        assert_eq!(workers(Workers::default()), 0);
+        assert_eq!(workers(Workers::Count(2)), 2);
+        // A loop is split into 64 chunks at most, one of them the caller's.
+        assert_eq!(workers(Workers::Count(1_000)), 63);
+        let cores = thread::available_parallelism().unwrap().get();
+        assert_eq!(workers(Workers::Auto), (cores - 1).min(63));
     }
 
     #[test]
@@ -2418,6 +2492,7 @@ mod tests {
                 ui: 100,
                 ambience: 40,
             },
+            threads: Workers::Count(2),
         };
         let expected = WindowConfig {
             title: "Sandbox".to_string(),

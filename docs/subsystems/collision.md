@@ -171,6 +171,14 @@ pub fn move_and_slide(
 - A trigger never detects a collider with its own id, and two colliders
   of one id in a trigger are one pair (ADR-0117): an entity's hull is
   never in its own trigger, and its parts enter and leave as one.
+- `Triggers::update_with(&pool, &world)` gives the same pairs in the same
+  order, with the triggers' searches split across a `JobPool`'s workers
+  (`core.md`, "Jobs"; M22.2, ADR-0128). It takes the world in an `Arc`,
+  and lets go of it before it returns. Fewer than 1,000 triggers, or a
+  pool with no workers, are searched on the calling thread. A split loop
+  returns values of one size, so each search returns up to 8 colliders and
+  how many there were; a trigger that overlaps more is searched again on
+  the calling thread.
 
 ## The facade's glue
 
@@ -186,7 +194,9 @@ The facade's systems drive the world each tick (ADR-0022):
   has a `Steering` moves on at its `desired`, one with a `Velocity` at
   that, and one with neither stands still; one despawned since is left
   out. Every entity's velocity is chosen before any is written, so their
-  order does not matter. It does not run while the game is paused.
+  order does not matter, and from 128 entities the job pool's workers
+  share the choices (M22.2; `ecs.md`, "The pool in the facade"). It does
+  not run while the game is paused.
 - `nadir::movement` (after `nadir::steering`) rebuilds the world, with
   `rebuild_turned`, from every entity with a `Transform` and a `Collider`,
   a `Hull` or both, with the entity's generation and index as the id of
@@ -205,12 +215,15 @@ The facade's systems drive the world each tick (ADR-0022):
   `set_position` after each move for the `Collider` and the entity's
   parts, so the movers after it meet its hull where it went. A `Hull`'s
   parts never move their entity: one with a `Velocity` and no `Collider`
-  moves freely, and its parts go with it.
+  moves freely, and its parts go with it. All of this runs on one thread,
+  whatever the job pool, as each mover sees where the ones before it went.
 - `nadir::triggers` (in `PostMovement`) first moves every collider to its
   entity's `Transform`, so that moves made after the engine's, by a game or
   by `nadir::parent_offsets`, reach the triggers. Then it sends the pairs
   that began and ended as `TriggerEnter` and `TriggerExit`, naming
-  entities. An exit can name an entity despawned since.
+  entities. An exit can name an entity despawned since. It uses
+  `update_with`, so the job pool's workers share the searches of 1,000
+  triggers or more.
 - The `Collisions` resource gives the world to systems for queries, with
   `entity(index)`, `part(index)` and `index(entity)`. Until the next
   tick's movement, its colliders are the last tick's: check that an
@@ -695,6 +708,12 @@ aren't a battle's pixels, rather than one world.
     `exited` equal the brute-force diff, as colliders move, leave and
     arrive in a shuffled order. Every enter eventually has an exit when
     the shapes separate.
+  - the triggers' searches split across a pool (`src/trigger.rs`): over 12
+    ticks of 1,000 moving triggers among as many solids, `update_with`
+    gives `update`'s pairs with 0, 1 and 4 workers, some triggers
+    overlapping more colliders than a split loop returns; triggers over
+    7, 8, 9 and 24 colliders keep every pair; and 999 triggers are not
+    split.
   - polygons (`polygons.rs`): the overlap queries, `nearest` and the
     triggers against an `f64` check that samples a grid of up to 41 × 41
     points over where each pair's boxes meet, for random convex polygons
@@ -877,6 +896,12 @@ aren't a battle's pixels, rather than one world.
     an entity; nothing steers while paused; the same world hashes every
     run; and a steady tick of 40 steering ships allocates nothing
     (feature `dev`). `debug_ui.rs` checks F4's arrows and circles.
+  - With workers (M22.2): 300 ships among drifting, still and despawned
+    neighbors, hulls and danger zones choose the same velocities, to the
+    bit, with 0, 1 and 4 workers, and 127 ships are not shared.
+    `crates/engine/tests/threads.rs` runs 5,000 ships, a quarter of them
+    triggers, for 600 ticks: the world hashes and the trigger events, in
+    order, are the same with 0, 1 and 4 workers.
 - **Benchmarks** (`cargo xtask bench collision`):
   - `collision_hash_5k`: rebuild plus 5k overlap queries;
   - `collision_polygons_5k`: the same for 5,000 convex polygons of 3 to 8
@@ -887,6 +912,11 @@ aren't a battle's pixels, rather than one world.
   - `facade_tick_5k` (`cargo xtask bench facade`): the same crowd as
     entities, a tenth of them triggers, through a whole tick of the facade,
     after 60 ticks have jammed it: most moves are stopped (ADR-0022);
+  - `facade_steer_5k` (`cargo xtask bench facade`, M22.2): a whole tick of
+    the facade for 5,000 ships that steer round each other and 4 danger
+    zones, as crowded as `steering_1k`'s; and `facade_tick_5k_pool` and
+    `facade_steer_5k_pool`, the two ticks with a worker for each core but
+    one;
   - `astar_256` (`cargo xtask bench astar`, M9.5): A* from corner to
     corner of 256 × 256 cells, 30% solid, smoothed for a 10 × 6 box: about
     22,000 expansions, 5.3 ms on an i7-11800H, of which the smoothing is
