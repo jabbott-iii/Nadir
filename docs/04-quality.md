@@ -422,6 +422,10 @@ pub fn check_sized<T: std::fmt::Debug>(
 - `crates/engine/tests/allocations.rs` holds checks of code outside the
   loop, such as a QOI file too short for its size being refused before
   anything is allocated.
+- `crates/engine/tests/jobs.rs` counts the allocations of a warm job pool
+  (`nadir_core::jobs`, M22.1) on every thread, its workers' included: 0 in
+  1,000 rounds of two loops. The count is the whole process's, so the file
+  has that one test.
 - `crates/audio/tests/allocations.rs` counts every `Mixer::render` of a
   new mixer, from its first, through steals, refusals, music frames,
   loops and crossfades, a change of rate and a main thread that does not
@@ -495,6 +499,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     counting allocator, which a steady tick or frame does not call
   - A* on 256×256 (`astar_256`, M9.5: from corner to corner of 256 × 256
     cells, 30% solid, smoothed for a 10 × 6 box, ADR-0069)
+  - a loop shared by the job pool (`jobs_map_5k`, M22.1, ADR-0128: the
+    5,000 moves of `collision_slide_5k`, with a worker for each core but
+    one, so its time depends on the machine's cores), and the same with no
+    workers (`jobs_map_5k_alone`)
   - a tick of steering for 1,000 agents (`steering_1k`, M15.6, ADR-0126:
     each agent's neighbors found by a `circle` query in a square of 2,048
     px, and its velocity chosen among 16 or more against them and 4

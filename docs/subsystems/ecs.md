@@ -420,13 +420,13 @@ Not built: M18.4 will build them (ADR-0104), from
 
 ## Threads (planned, M22)
 
-Not built yet. ADR-0128 plans threads for the simulation, in two forms a
-game chooses between: the single-threaded schedule described above, the
-default, whose systems may use a job pool and background jobs; or a
-parallel schedule, which runs systems at the same time when their data
-does not overlap. Both give the same world hash with any number of
-workers. The `Decide first` lines of the M22 tasks settle what this
-section leaves open.
+The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"). The rest of
+this section is not. ADR-0128 plans threads for the simulation, in two forms
+a game chooses between: the single-threaded schedule described above, the
+default, whose systems may use a job pool and background jobs; or a parallel
+schedule, which runs systems at the same time when their data does not
+overlap. Both give the same world hash with any number of workers. The
+`Decide first` lines of the M22 tasks settle what this section leaves open.
 
 ### The pool in the facade (M22.2)
 

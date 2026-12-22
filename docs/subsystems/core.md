@@ -20,49 +20,87 @@ OS calls, no dependencies.
 | `cli` | Minimal argument parser for `xtask`, `cook` and the game binary (`--flag`, `--key value`, positional) |
 | `civil` | UTC date/time from `SystemTime` (days-to-civil conversion) for log lines and crash-file names |
 | `error` | `CoreError` and the `ErrorContext` helper for adding "while doing X" context to errors (`ErrorContext` is not built yet) |
-| `jobs` | Not built yet: `JobPool`, worker threads that a system splits a heavy loop across (M22.1, ADR-0128); see "Jobs" |
+| `jobs` | `JobPool`: worker threads that share a heavy loop with the thread that calls, with the same result for any number of workers (M22.1, ADR-0128); see "Jobs" |
 
-## Jobs (planned, M22.1)
+## Jobs
 
-Not built yet. M22.1 adds `jobs`, a pool of worker threads that a system
-splits a heavy loop across, for both of the schedules a game may choose
-(ADR-0128: a job pool, background jobs and a parallel schedule, with the
-single-threaded schedule kept). It lives here because nadir-ecs and
-nadir-collision may depend on nadir-core alone, and because it needs no
-OS call of its own: `std::thread` starts its workers.
-
-A sketch, whose names and bounds M22.1 settles:
+Built in M22.1. `jobs` has `JobPool`, a pool of worker threads that a
+system splits a heavy loop across, for both of the schedules a game may
+choose once M22 is done (ADR-0128: a job pool, background jobs and a
+parallel schedule, with the single-threaded schedule kept). It lives here
+because nadir-ecs and nadir-collision may depend on nadir-core alone, and
+because it needs no OS call of its own: `std::thread` starts its workers.
+Nothing in the engine uses it yet: the facade does from M22.2.
 
 ```rust
-pub struct JobPool { /* its workers, each with buffers of its own */ }
+pub struct JobPool { /* its workers, and the chunks it keeps for them */ }
 
 impl JobPool {
-    pub fn new(workers: usize) -> Self;   // 0: every chunk runs on the caller's thread
+    pub fn new(workers: usize) -> Self;   // 0: every loop runs on the caller's thread
     pub fn workers(&self) -> usize;
-    /// Runs `f` over `input` in chunks, writing `output` in chunk order.
-    pub fn map_chunks<T, U>(&self, name: &'static str, input: &[T], output: &mut [U], f: fn(&T) -> U);
+    /// Sets each of `output` to `function` of the element of `input` at its place.
+    pub fn map_chunks<T, U, F>(&self, name: &'static str, input: &[T], output: &mut [U], function: F)
+    where
+        T: Copy + Send + 'static,
+        U: Copy + Send + 'static,
+        F: Fn(&T) -> U + Clone + Send + 'static;
 }
 ```
 
-- **The same bits with any number of workers.** A chunk's size depends
-  on the input's length alone, never on the number of workers, and the
-  results land in chunk order. So 0 workers or 16 give the same output,
-  floating-point results included, and a replay matches on every
-  machine.
+- **The same bits with any number of workers.** The input is split into
+  at most 64 chunks, whose length (the input's divided by 64, rounded up)
+  depends on the input's length alone, never on the number of workers, and
+  the results land in the input's order. Each chunk runs a clone of the
+  function of its own, so even a function that keeps a buffer or a count
+  gives the same output with 0 workers or 16, floating-point results
+  included, and a replay matches on every machine.
 - **No `unsafe`.** A chunk's input is copied into a buffer its worker
-  owns, and its output is copied back, through bounded channels
-  (`std::sync::mpsc::sync_channel`), which M22.1 checks allocate nothing
-  once warm. Lending the caller's slices to threads that outlive the call
-  would need `unsafe` (ADR-0128).
-- **The caller works too.** The calling thread runs chunks while it
-  waits, so a pool of 0 workers runs every chunk there and starts no
-  thread: the single-threaded case.
-- **Panics and shutdown.** A job's panic is caught on its worker and
-  raised again on the caller, naming the job. Dropping the pool joins its
-  workers.
-- **Profiling.** `profile_scope!` on a worker records into that thread's
-  buffer; M22.6 makes `profile::take_frame` gather the workers' records
-  too.
+  owns, and its output is copied back. Lending the caller's slices to
+  threads that outlive the call would need `unsafe` (ADR-0128). So the
+  elements are `Copy`, and neither they nor the function may borrow: what
+  every element reads, such as the collision world, goes into the function
+  behind an `Arc`. Every clone of the function is dropped before the call
+  returns, so the caller can then change that data again
+  (`Arc::get_mut`). A loop that needs a buffer of its own keeps it in a
+  `thread_local!`, as the benchmark does: one in the function would be a
+  new one for each chunk.
+- **Bounded channels.** Each worker has a queue
+  (`std::sync::mpsc::sync_channel`) with room for the chunk it runs and
+  one that waits, and hands its chunks back through one channel they all
+  share. The chunks and their buffers are kept for the next loop of the
+  same types, so a warm loop allocates nothing on any thread. The pool is
+  warm once a loop of those types and that length has run, and each worker
+  has waited for work once, as the standard library allocates a thread's
+  waker at its first wait.
+- **The caller works too.** The calling thread runs chunks while the
+  workers do, straight from the input into the output, with no copy, and
+  the last chunk is always its own. A pool of 0 workers starts no thread:
+  the single-threaded case. A pool has 63 workers at most, as more could
+  never all have a chunk. If the system refuses a thread, the pool warns
+  in the log and goes on with those it has.
+- **One loop at a time.** A loop that starts while the workers share
+  another, on another thread or inside the other's function, runs on the
+  thread that called it, with the same result, so loops inside loops
+  cannot deadlock.
+- **Panics and shutdown.** A panic in the function is caught on the
+  thread it happens on. The chunks already handed out finish, no more are,
+  and the caller panics with the job's name and the message of the first
+  element, in the input's order, that panicked, the same with any number
+  of workers. The panic hook runs on the thread of each panic, and again
+  for the caller's, so a crash report has the backtrace of the worker's
+  thread.
+  Dropping the pool joins its workers.
+- **Profiling.** The pool records no scope of its own: the system's covers
+  the loop. `profile_scope!` in the function records into the buffer of
+  the thread it runs on, which nothing collects on a worker until M22.6
+  makes `profile::take_frame` gather the workers' records too.
+- **What it costs.** On an i7-11800H (8 cores, 16 threads; Linux), the
+  5,000 moves of `collision_slide_5k` take 1.1 ms on one thread, the same
+  as without the pool, and 0.25 ms with 15 workers (`jobs_map_5k`,
+  December 22, 2026). Copying their data takes about 2 µs, measured on one
+  thread, far from the quarter of the loop's time at which ADR-0128 asks
+  to look again. Waking the workers takes tens of microseconds, so a loop
+  shorter than about 50 µs is faster on one thread.
 
 ## Invariants
 
@@ -92,6 +130,10 @@ impl JobPool {
   system does not iterate one (ADR-0025). Never use
   `std::collections::HashMap` with `RandomState` in simulation code. No
   lint checks this yet.
+- `JobPool::map_chunks` gives the same output, bit for bit, with any
+  number of workers, and the same panic, for a function whose value
+  depends on its element alone. A warm call allocates nothing on any
+  thread.
 
 ## Tests
 
@@ -109,3 +151,17 @@ impl JobPool {
   angles, which CI checks on Linux, Windows and macOS.
 - `civil` against known timestamps, including leap years and the 2038
   boundary.
+- `jobs` (`jobs/tests.rs`): the bits of a loop's output against a plain
+  loop's, for 0, 1, 2 and 7 workers and lengths around each change of the
+  chunks', and for 200 random loops; where each chunk starts; that the
+  workers and the caller run chunks at the same time, by having them wait
+  for each other; panics, in the function and in its clones, the pool used
+  again after each; loops inside loops, and from several threads; and that
+  a drop waits for the workers.
+- The pool's allocations, with the `dev` allocation counter, in the
+  facade's tests (`crates/engine/tests/jobs.rs`), as nadir-core may not
+  depend on nadir-platform: none on any thread in 1,000 rounds of two
+  loops, with 0, 1, 3 and 7 workers.
+- Benchmark: `jobs_map_5k` and `jobs_map_5k_alone` in `nadir-bench`
+  (`cargo xtask bench jobs`): the moves of `collision_slide_5k` through a
+  pool, with a worker for each core but one, and with none.

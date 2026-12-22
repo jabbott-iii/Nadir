@@ -461,14 +461,15 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
 | Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
 | Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
-| Job workers (planned: M22.1 to M22.6, ADR-0128), the facade's `JobPool`, as many as `Config::threads` sets | Chunks of a system's loop, background jobs, and, under the parallel schedule, whole systems | Bounded channels of jobs in and results out; main waits for a loop's chunks, and for a background job when its tick comes |
+| Job workers, `nadir-jobs-N`: those of a `nadir_core::jobs::JobPool` (M22.1, ADR-0128), which nothing in the engine starts yet. Planned: the facade's pool, as many as `Config::threads` sets (M22.2) | Chunks of a loop. Planned: background jobs (M22.3) and, under the parallel schedule, whole systems (M22.5) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. Planned: main waits for a background job when its tick comes |
 
 - No thread touches the GPU except main.
 - No thread touches the ECS except main.
 - The simulation is single-threaded by design until profiling proves
   otherwise (ADR-0006).
-- M22 plans a job pool and background jobs for the single-threaded
-  schedule, and a parallel schedule a game may choose, under which the
+- The job pool is built (M22.1). M22 plans its use by the engine's
+  systems and background jobs for the single-threaded schedule, and a
+  parallel schedule a game may choose, under which the
   workers run systems on the shared world, each within the types it
   declares; both schedules are to give the same world hash (ADR-0128).
 

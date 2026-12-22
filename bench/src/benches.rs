@@ -21,6 +21,7 @@ mod diagnostics;
 mod ecs;
 mod facade;
 mod inflate;
+mod jobs;
 mod json;
 mod mixer;
 mod particles;
@@ -77,6 +78,8 @@ pub(crate) const ALL: &[Benchmark] = &[
     Benchmark::plain("collision_polygons_5k", collision::polygon_hash),
     Benchmark::plain("collision_slide_5k", collision::slide),
     Benchmark::plain("astar_256", collision::astar),
+    Benchmark::plain("jobs_map_5k", jobs::map),
+    Benchmark::plain("jobs_map_5k_alone", jobs::map_alone),
     Benchmark::plain("steering_1k", steering::steer),
     Benchmark::plain("facade_tick_5k", facade::tick),
     Benchmark::plain("facade_frame_10k", facade::frame),
@@ -146,6 +149,8 @@ mod tests {
                 ("collision_polygons_5k", !with),
                 ("collision_slide_5k", !with),
                 ("astar_256", !with),
+                ("jobs_map_5k", !with),
+                ("jobs_map_5k_alone", !with),
                 ("steering_1k", !with),
                 ("facade_tick_5k", !with),
                 ("facade_frame_10k", !with),

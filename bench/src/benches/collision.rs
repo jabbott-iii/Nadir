@@ -159,8 +159,8 @@ pub(crate) fn polygon_hash(bencher: &mut Bencher) {
     });
 }
 
-/// The world of the movement benchmark: the [`scene`]'s crowd and walls.
-fn slide_world() -> (CollisionWorld, Vec<Body>) {
+/// The world of the movement benchmarks: the [`scene`]'s crowd and walls.
+pub(super) fn slide_world() -> (CollisionWorld, Vec<Body>) {
     let (grid, bodies) = scene();
     let mut world = CollisionWorld::new();
     world.set_grid(grid);

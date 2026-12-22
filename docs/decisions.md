@@ -13225,8 +13225,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Status:** Accepted in part: on 2026-12-19 the user chose to add a job
   pool and background jobs for the single-threaded schedule, and a
   parallel schedule a game may choose instead, with `unsafe` only if
-  absolutely necessary. The rest, the design that the decision lists as
-  proposed, is proposed until M22.1, M22.4 and M22.5 ask the user to
+  absolutely necessary. On 2026-12-22 the user accepted the pool's design,
+  in `nadir_core::jobs` (M22.1). The rest of the design that the decision
+  lists as proposed is proposed until M22.4 and M22.5 ask the user to
   accept it.
 - **Date:** 2026-12-19
 - **Context:**

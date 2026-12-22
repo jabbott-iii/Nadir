@@ -9492,10 +9492,40 @@ systems at the same time when their data doesn't overlap. A game
 chooses the single-threaded schedule, the default, or the parallel
 one, and both give the same world hash (ADR-0128).
 
-- [ ] **M22.1 — core: the job pool**
+- [x] **M22.1 — core: the job pool**
   - Note (2026-12-19): the user's request: a job pool and background
     jobs for the single-threaded schedule, and a parallel schedule a
     game may choose; `unsafe` only if absolutely necessary (ADR-0128).
+  - Note (2026-12-22): the user's choices, asked on that date: the pool
+    lives in `nadir_core::jobs`, and ADR-0128's pool design, whose chunks
+    are copied into buffers the workers own, is accepted. The question
+    gave a throwaway prototype's numbers: copying 5,000 elements in and
+    out took 5 to 7 µs, and a warm call allocated nothing.
+  - Note (2026-12-22): built as `core.md` ("Jobs") describes, in
+    `crates/core/src/jobs.rs`. What the design left open: a loop has at
+    most 64 chunks and a pool at most 63 workers; each worker has a queue
+    of its own, with room for two chunks; the last chunk is always the
+    calling thread's; the function is a closure, cloned for each chunk,
+    not a function pointer, so that it can hold an `Arc` of what every
+    element reads; and a loop started while the workers share another
+    runs on its own thread.
+  - Note (2026-12-22): `jobs_map_5k`, the 5,000 moves of
+    `collision_slide_5k`, on an i7-11800H (8 cores, 16 threads), x86_64
+    Linux: with 15 workers, a median of 0.25 ms in each of three runs of
+    `cargo xtask bench jobs`, begun with the CPUs 93% idle; with none
+    (`jobs_map_5k_alone`), 1.1 ms, as `collision_slide_5k` itself. Seven
+    runs before them, while other projects' tests came and went, gave 0.22
+    to 0.41 ms and 1.1 to 1.3 ms. Copying the data in and out takes 2.0 to
+    2.4 µs on one thread, about 1% of the pooled loop.
+  - Note (2026-12-22): 20 new tests: 19 in `crates/core/src/jobs/tests.rs`
+    and the allocations' in `crates/engine/tests/jobs.rs`, a file of its
+    own because it counts the whole process; and 2 of the benchmark. The
+    pool's tests ran 60 times on a busy machine with no failure. Of 26
+    bugs planted by hand in a copy of nadir-core, the tests catch all 26.
+    One was missed at first, chunks still given out after a panic, and the
+    tests gained a check. Another showed that a loop inside the last chunk
+    could take the workers, which the caller now keeps until that chunk
+    has run.
   - Note (2026-12-19): the milestone is listed after M16, the user's
     choice, so that the bounds M22.4 adds to `Component` come before
     scripting (M13) and mods (M20) freeze the API.
@@ -9521,6 +9551,17 @@ one, and both give the same world hash (ADR-0128).
 
 - [ ] **M22.2 — facade and collision: the engine's heavy loops on the pool**
   - Note (2026-12-19): the user's request (ADR-0128).
+  - Note (from M22.1): `map_chunks` takes elements that are `Copy` and a
+    closure that borrows nothing, so what a loop reads for every entity,
+    such as `Collisions`' `CollisionWorld`, must be behind an `Arc`, which
+    is the caller's alone again after the call (`Arc::get_mut`), and what
+    it reads of each entity is copied into a slice first. A loop's scratch
+    buffers (`SteeringScratch`'s `found` and `near`) go in a
+    `thread_local!`, as `bench/src/benches/jobs.rs` does with its
+    contacts. A loop under about 50 µs is faster on one thread.
+  - Note (from M22.1): a function that panics on every entity can panic on
+    each worker at once, and each panic takes one of the 8 crash reports a
+    run may write (M9.6), before the caller's, which names the job.
   - Depends: M22.1
   - Do: `Config::threads` sets the workers (`Workers::Auto`, one fewer
     than the cores, or `Workers::Count(n)`) and puts the `JobPool` in

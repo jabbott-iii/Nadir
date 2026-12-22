@@ -14,7 +14,8 @@
 
 //! Foundation types for the Nadir engine: 2D math, color, fixed-step time,
 //! logging, random numbers, hashing, generational handles, key names,
-//! profile scopes, a command-line parser and a property-test harness.
+//! profile scopes, a job pool, a command-line parser and a property-test
+//! harness.
 //!
 //! This crate is the bottom layer of
 //! [Nadir](https://github.com/jabbott-iii/Nadir), and most of the engine's
@@ -78,6 +79,9 @@
 //! - **Profiling**, in [`profile`]: [`profile_scope!`] times the rest of a
 //!   block, and [`profile::take_frame`] collects the calling thread's
 //!   [`profile::ScopeRecord`]s. Recording needs the `profile` feature.
+//! - **Worker threads**, in [`jobs`]: [`jobs::JobPool`] shares a heavy
+//!   loop over a slice between its threads and the one that calls, with the
+//!   same result for any number of threads.
 //! - **Command lines**, in [`cli`]: [`cli::Args`], a parser with no schema,
 //!   for `--flag`, `--key value` and positional arguments. Nadir's tools
 //!   and the sandbox game use it.
@@ -195,8 +199,8 @@
 //! }
 //! ```
 //!
-//! The modules have more: [`log`], [`time`], [`cli`], [`testing`] and
-//! [`profile_scope!`] each have an example of their own.
+//! The modules have more: [`log`], [`time`], [`jobs`], [`cli`],
+//! [`testing`] and [`profile_scope!`] each have an example of their own.
 //!
 //! # Errors and panics
 //!
@@ -210,7 +214,8 @@
 //!   a stale index, [`math::clamp`] accepts `min > max`, and
 //!   [`Pcg32::range`] returns the start of an empty range.
 //! - Only these panic: [`GenArena::insert`], if the arena would need more
-//!   than `u32::MAX` slots; [`testing::check`] and
+//!   than `u32::MAX` slots; [`jobs::JobPool::map_chunks`], if its slices
+//!   differ in length or its function panics; [`testing::check`] and
 //!   [`testing::check_sized`], on a failing case, as a test should; and,
 //!   where overflow checks are on, as in debug builds, the arithmetic
 //!   operators of [`IVec2`] and [`UVec2`], on overflow, as Rust's integers
@@ -244,6 +249,10 @@
 //!   another. Nadir's own tick systems do not use them, so that a replay
 //!   hashes alike on every system (ADR-0025).
 //!
+//! - [`jobs::JobPool::map_chunks`] gives the same bits with any number of
+//!   worker threads, for a function whose value depends on its element
+//!   alone.
+//!
 //! # Threads and allocation
 //!
 //! - There is one logger per process, and any thread can log. It takes a
@@ -259,6 +268,9 @@
 //! - [`GenArena`] reuses freed slots before it grows, so a steady pattern
 //!   of inserts and removes does not allocate.
 //! - [`Handle`] is `Copy`, and `Send + Sync` whatever it refers to.
+//! - A [`jobs::JobPool`] starts its threads when it is made, and joins them
+//!   when it is dropped. A loop allocates nothing once the pool is warm
+//!   ([`jobs::JobPool::map_chunks`] says when that is).
 //! - The math, color, time and random-number types never allocate.
 //!
 //! # Features
@@ -277,6 +289,7 @@ pub mod color;
 pub mod error;
 pub mod handle;
 pub mod hash;
+pub mod jobs;
 pub mod keys;
 pub mod log;
 pub mod math;

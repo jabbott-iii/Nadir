@@ -2,7 +2,7 @@
 
 Foundation types for the Nadir engine: 2D math, color, fixed-step time,
 logging, random numbers, hashing, generational handles, key names, profile
-scopes, a command-line parser and a property-test harness.
+scopes, a job pool, a command-line parser and a property-test harness.
 
 It is part of [Nadir](https://github.com/jabbott-iii/Nadir), a 2D engine for
 top-down games on Windows, macOS and Linux, written in Rust with no
@@ -37,6 +37,8 @@ What is built:
 - `Key` (118 physical keys, numbered by USB HID usage), `MouseButton`, and
   a gamepad's `GamepadButton` and `GamepadAxis`;
 - `profile_scope!` timers, behind the `profile` feature;
+- `jobs::JobPool`, worker threads that share a heavy loop with the thread
+  that calls, with the same result for any number of threads;
 - `cli::Args`, a small argument parser;
 - `civil::DateTime`, UTC calendar time for log lines and file names;
 - `testing::check` and `testing::check_sized`, a property-test harness.
@@ -45,7 +47,9 @@ Not yet:
 
 - media keys, and the keys that only Japanese and Korean keyboards have;
 - collecting profile records from other threads: the profiler
-  (nadir-debug's, M7.3) shows the main thread's.
+  (nadir-debug's, M7.3) shows the main thread's;
+- jobs that run in the background while the simulation goes on, and the
+  engine's own systems on the pool (M22).
 
 ## Usage
 
@@ -101,6 +105,26 @@ while let Some(tick) = clock.consume_tick() {
 assert_eq!(clock.ticks(), 3);
 // Then draw, blending the last two ticks by `frame.alpha`.
 assert_eq!(frame.alpha, 0.0);
+```
+
+A heavy loop shared by worker threads. The input is copied to the workers
+in chunks, so the elements are `Copy`, and what every element reads goes into
+the closure behind an `Arc`. Loops shorter than about 50 µs are faster on one
+thread.
+
+```rust
+use std::sync::Arc;
+
+use nadir_core::jobs::JobPool;
+
+// Three threads, started once and kept. With 0, the caller does all the work.
+let pool = JobPool::new(3);
+
+let heights = Arc::new(vec![2.0_f32; 256]);
+let columns: Vec<usize> = (0..5_000).collect();
+let mut ground = vec![0.0; columns.len()];
+pool.map_chunks("ground", &columns, &mut ground, move |&x| heights[x % 256] * 0.5);
+assert_eq!(ground[4_999], 1.0);
 ```
 
 ## Features

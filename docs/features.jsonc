@@ -406,8 +406,9 @@
     {
       "name": "Threads",
       "area": "Simulation",
-      "summary": "Games will be able to use more than one CPU core. A system will split a heavy loop across a pool of worker threads, and start slow work, such as a long path search, whose result lands on a fixed later tick. A game will choose between the single-threaded schedule, the default, and a parallel one that runs systems at the same time when the data they declare doesn't overlap. Both will give the same world, so replays match on any machine.",
-      "tasks": ["M22.1", "M22.2", "M22.3", "M22.4", "M22.5", "M22.6", "M22.7"]
+      "summary": "The engine's core has a pool of worker threads, which a program splits a heavy loop across: the result is the same, bit for bit, with any number of workers, and a loop allocates nothing once the pool is warm. The engine doesn't use the pool yet. Its own heavy loops will, and a system will start slow work, such as a long path search, whose result lands on a fixed later tick. A game will choose between the single-threaded schedule, the default, and a parallel one that runs systems at the same time when the data they declare doesn't overlap. Both will give the same world, so replays match on any machine.",
+      "tasks": ["M22.1", "M22.2", "M22.3", "M22.4", "M22.5", "M22.6", "M22.7"],
+      "ticked": ["M22.1"]
     },
     {
       "name": "A space fleet game",
