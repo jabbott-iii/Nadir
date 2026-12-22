@@ -13228,9 +13228,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   absolutely necessary. On 2026-12-22 the user accepted the pool's design,
   in `nadir_core::jobs` (M22.1). As built in M22.2, `Config::threads` is a
   new public field of `Config`, a break for a game that gives every field,
-  and holds a `Workers`, `Count(0)` by default. The rest of the design that
-  the decision lists as proposed is proposed until M22.4 and M22.5 ask the
-  user to accept it.
+  and holds a `Workers`, `Count(0)` by default. On 2026-12-22 the user also
+  accepted the background jobs' design (M22.3): they run on the pool's own
+  workers, a job's ticks stand still while the game is paused, a result not
+  taken in the tick it lands on is dropped, and frame systems get no result
+  sooner until a game asks. The rest of the design that the decision lists
+  as proposed is proposed until M22.4 and M22.5 ask the user to accept it.
 - **Date:** 2026-12-19
 - **Context:**
   - ADR-0006 runs the simulation on one thread: a sparse-set entity

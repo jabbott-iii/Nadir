@@ -116,6 +116,10 @@ Built:
   the steering of a crowd and the searches of 1,000 triggers or more, and
   any loop a game's system splits across the `JobPool` resource, with the
   same result, bit for bit, for any number of them;
+- background jobs, for work that takes longer than a tick: a system starts
+  one through the `Jobs` resource, the workers run it, and its result lands
+  on a tick fixed when it starts, so a replay matches on any machine; path
+  searches run as such jobs if the game asks;
 - crash reports: from the start of `App::run`, each of a run's first 8
   panics, on any thread, writes a report into the game's data folder, and on Windows a
   crash that no panic reports writes a crash dump there (roadmap task
@@ -503,6 +507,7 @@ adds its own first in their stages:
 | :- | :- | :- |
 | tick `Input` | `nadir::snapshot` | Copies each `Transform` into its `PrevTransform` |
 | tick `Input` | `nadir::saves` | Sends a `SaveEvent` for each save or load that `Saves` made since the last tick |
+| tick `Input` | `nadir::jobs` | Lands the background jobs of `Jobs` due this tick |
 | tick `Movement` | `nadir::movement` | Moves each entity with a `Velocity`; one with a `Collider` slides along what it meets |
 | tick `PostMovement` | `nadir::parent_offsets` | Puts each entity with a `Parent` at its parent's position, plus its offset turned by the parent's rotation, and turns it with its parent |
 | tick `PostMovement` | `nadir::triggers` | Sends `TriggerEnter` and `TriggerExit` |
@@ -741,6 +746,54 @@ grid's tiles only: a game whose props stand in the way gives `Navigation`
 a grid of its own with their cells solid (`set_grid`). A crowd heading to
 one place follows a `nadir::collision::FlowField` instead: the way to it
 from every cell, computed again as the goal moves.
+
+A game with worker threads can have each path searched whole in the
+background: insert `Navigation::in_background(ticks)` in place of the
+engine's `Navigation`, and a path comes `ticks` ticks after it was asked
+for, whatever the machine.
+
+### Work longer than a tick
+
+The resource `Jobs` runs a function in the background, on the workers that
+`Config::threads` asks for, and gives its result a fixed number of ticks
+later. That tick waits for the job if it hasn't ended, so the world is the
+same on a slow machine as on a fast one. With no workers, the default, the
+job runs in the tick it lands on.
+
+```rust
+use nadir::prelude::*;
+
+/// The map's danger, worked out in the background, and the job at work on it.
+#[derive(Default)]
+struct Danger {
+    job: Option<JobId<Vec<u32>>>,
+    cells: Vec<u32>,
+}
+
+fn update_danger(world: &World, _tick: &Tick) {
+    let mut jobs = world.resource_mut::<Jobs>();
+    let mut danger = world.resource_mut::<Danger>();
+    if let Some(cells) = danger.job.and_then(|job| jobs.take(job)) {
+        danger.cells = cells;
+        danger.job = None;
+    }
+    if danger.job.is_none() {
+        // The job owns its input. Its result is there in 30 ticks, 0.5 s.
+        let width = 256_u32;
+        let job = jobs.spawn("danger", width, |width| vec![0; (width * width) as usize], 30);
+        danger.job = Some(job);
+    }
+}
+
+let app = App::new(Config { threads: Workers::Auto, ..Config::default() })
+    .insert_resource(Danger::default())
+    .add_fixed_system(FixedStage::Gameplay, "update_danger", update_danger);
+```
+
+`Jobs::take` gives a result only in the tick it lands on; one that no
+system takes there is dropped. A job's ticks don't count while the game is
+paused, and a save keeps no jobs. The function must depend on its input
+alone, with no clock and no random state of its own, or replays won't match.
 
 ### Animation
 

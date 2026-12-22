@@ -121,6 +121,9 @@
 //!   a game's work by tick, once or repeating, and pause with the game; the
 //!   event [`TimerFired`] says when a timer comes due, and saves keep the
 //!   timers.
+//! - [`Jobs`], a resource of every app, runs work that takes longer than a
+//!   tick in the background, and gives each result on a tick fixed when the
+//!   job starts.
 //!
 //! # The engine's components
 //!
@@ -279,7 +282,8 @@
 //! gives it, each tick, within a budget of expansions, so that the path is
 //! there by the next tick, or, if the budget runs out first, a tick or more
 //! later. A crowd heading to one place follows a
-//! [`FlowField`](collision::FlowField) instead.
+//! [`FlowField`](collision::FlowField) instead. One made with
+//! [`Navigation::in_background`] searches each path in a background job.
 //!
 //! A [`Steering`] entity keeps clear of the others as it moves: a game's
 //! AI writes the velocity it wants, with [`collision`]'s behaviors such as
@@ -617,7 +621,10 @@
 //!   [`JobPool`](jobs::JobPool), with the same result for any number of
 //!   them. [`Config::threads`] sets how many there are, none by default,
 //!   and the engine shares the steering of 128 entities or more with them,
-//!   and the searches of 1,000 triggers or more. The asset server reads and
+//!   and the searches of 1,000 triggers or more. They also run the
+//!   background jobs a system starts through [`Jobs`], for work that takes
+//!   longer than a tick, each of whose results lands on a tick fixed when it
+//!   starts. The asset server reads and
 //!   decodes files on 1 to 4 worker threads of its own, and the mixer runs
 //!   on the audio output's thread, which [`Audio`](audio::Audio)'s commands
 //!   reach through a queue. Call [`App::run`] on the main thread: macOS
@@ -698,6 +705,7 @@ pub(crate) const PLACEHOLDERS: bool = cfg!(any(feature = "dev", feature = "diagn
 
 mod animation;
 mod app;
+mod background;
 mod collisions;
 mod components;
 mod crash;
@@ -755,6 +763,7 @@ pub use animation::{
     AnimationFinished, Animator, Clip, ClipError, ClipFrame, Clips, Placement, Playback,
 };
 pub use app::{App, Config, Offscreen, TICK_HZ, Volumes, Workers};
+pub use background::{JobId, Jobs};
 pub use collisions::{Collisions, TriggerEnter, TriggerExit};
 pub use components::{
     AudioEmitter, AudioListener, Collider, Facing, Hull, MusicArea, Parent, Player, PrevTransform,
@@ -812,9 +821,9 @@ pub mod prelude {
     pub use crate::{
         AnimationFinished, Animator, App, AudioEmitter, AudioListener, AudioState, ButtonPrompts,
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter, Facing,
-        GamepadFamily, Gamepads, Hull, MusicArea, Navigation, Parent, ParticleEmitter, Particles,
-        Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves, Sprite,
-        Steering, TickStats, TimerFired, TimerKey, Timers, Trail, Transform, TriggerEnter,
+        GamepadFamily, Gamepads, Hull, JobId, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
+        Particles, Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves,
+        Sprite, Steering, TickStats, TimerFired, TimerKey, Timers, Trail, Transform, TriggerEnter,
         TriggerExit, Velocity, Volumes, Workers,
     };
 }

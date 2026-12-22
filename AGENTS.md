@@ -106,7 +106,7 @@ roadmap task is ticked: check before assuming.
 
 | Path | Package | Purpose | `unsafe` |
 | :- | :- | :- | :- |
-| `crates/core` | `nadir-core` | Math, color, rects, time, logging, RNG, hashing/CRC32, generational handles, key enums, profiling scopes, a job pool (threads that share a loop), CLI parsing, errors, test helpers | deny |
+| `crates/core` | `nadir-core` | Math, color, rects, time, logging, RNG, hashing/CRC32, generational handles, key enums, profiling scopes, a job pool (threads that share a loop, and run jobs in the background), CLI parsing, errors, test helpers | deny |
 | `crates/sys` | `nadir-sys` | Hand-written raw FFI declarations (Win32, WASAPI, XInput, Cocoa/objc, X11, EGL, GL, ALSA, evdev and inotify; CoreAudio to come) | allowed |
 | `crates/platform` | `nadir-platform` | Windows, event loop, input devices, GL/Metal surfaces, audio device output, paths, dynamic loading, crash dumps | allowed |
 | `crates/gfx` | `nadir-gfx` | Small render hardware interface (RHI) with an OpenGL 3.3 core backend and, from M10, a Metal backend | allowed |

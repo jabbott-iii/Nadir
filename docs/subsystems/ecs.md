@@ -420,8 +420,9 @@ Not built: M18.4 will build them (ADR-0104), from
 
 ## Threads (M22, built in part)
 
-The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), and the
-facade's heavy loops use it (M22.2, "The pool in the facade" below). The
+The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), the
+facade's heavy loops use it (M22.2, "The pool in the facade" below), and
+its workers run background jobs (M22.3, "Background jobs" below). The
 rest of this section is not built. ADR-0128 plans threads for the
 simulation, in two forms a game chooses between: the single-threaded
 schedule described above, the default, whose systems may use a job pool and
@@ -467,18 +468,61 @@ Built in M22.2 as described here.
 
 ### Background jobs (M22.3)
 
-- A `Jobs` resource starts work that takes longer than a tick, such as a
-  long path search: `spawn` takes a name, an owned input, a function and
-  a number of ticks, and returns a `JobId`.
-- The result comes back at the start of the tick that many ticks after
-  the job's start, never sooner and never later. If no worker has
-  finished it, that tick waits for it, so a slow machine gives the same
-  world as a fast one, and a replay matches.
-- With no workers, the job runs on the main thread when its tick comes.
-- `Navigation` may search its paths as a background job, in place of
-  its budget of cells a tick.
-- Whether frame systems may also take a result as soon as it is ready,
-  which no replay can repeat, is M22.3's question.
+Built in M22.3 as described here (ADR-0128, the background jobs' design,
+which the user accepted on 2026-12-22).
+
+```rust
+impl Jobs { // a resource of every app
+    /// Starts `function` on `input`; the result lands `ticks` ticks later.
+    pub fn spawn<I, T, F>(&mut self, name: &'static str, input: I, function: F, ticks: u64) -> JobId<T>
+    where
+        I: Send + 'static,
+        T: Send + 'static,
+        F: FnOnce(I) -> T + Send + 'static;
+    pub fn take<T: Send + 'static>(&mut self, id: JobId<T>) -> Option<T>; // in its landing tick
+    pub fn is_pending<T>(&self, id: JobId<T>) -> bool;
+    pub fn cancel<T>(&mut self, id: JobId<T>) -> bool;
+}
+```
+
+- **What for.** Work that takes longer than a tick, such as a long path
+  search. The function owns its input, copied out of the world or behind an
+  `Arc`, as the ticks go on while it runs.
+- **It lands on a fixed tick.** The result comes back at the start of the
+  tick `ticks` after the one that started the job (0 counts as 1), never
+  sooner and never later. The engine's system `nadir::jobs`, in the tick
+  stage `Input`, lands the jobs due, before a game's first system. If no
+  worker has finished one, that tick waits for it, so a slow machine gives
+  the same world as a fast one, and a replay matches.
+- **Who runs it.** The workers of the app's `JobPool`, the ones that share
+  the heavy loops, in the order the jobs were started (`core.md`, "Jobs").
+  A worker that runs a job takes no part in a loop until it is done. A job
+  that no worker has begun by its tick runs on the main thread there, so
+  with no workers, the default, each runs whole in the tick it lands on.
+- **Taking it.** `take` gives the result in the tick it lands on, once. A
+  result left there is dropped as the next tick starts, with a line in the
+  log at debug level, so a job whose entity is gone leaves nothing behind.
+  Frame systems get no result sooner: no replay could repeat that, and no
+  game has asked for it (the user's choice, 2026-12-22).
+- **Paused.** A job's ticks are those that run while the game state isn't
+  `Paused`, as a timer's are. The workers go on meanwhile.
+- **Saves.** A save keeps no job, and a load leaves those under way as
+  they are. A game cancels those that the loaded world has no use for, and
+  starts again what it needs.
+- **Replays** match as long as the function's result depends on its input
+  alone: it reads no clock, and nothing that other threads change.
+- **Panics and quitting.** A job's panic is raised again in the tick it
+  lands on, with its name. Dropping the app waits for the jobs that a
+  worker has begun, and drops the rest.
+- **Allocations.** A tick that starts no job allocates nothing, even as
+  one lands. Starting one allocates 3 times on Linux and Windows, and up to
+  5 on macOS, whose standard library allocates a lock and a condition
+  variable (`crates/engine/tests/job_allocations.rs`).
+- **Paths.** `Navigation::in_background(ticks)`, which a game inserts in
+  place of the engine's `Navigation`, searches each request whole in a job
+  of its own, in place of its budget of cells a tick (`collision.md`,
+  "Pathfinding"). It is off by default (the user's choice, 2026-12-22): with no
+  workers a whole search runs in one tick, where a budget spreads it.
 
 ### A world threads can share (M22.4)
 

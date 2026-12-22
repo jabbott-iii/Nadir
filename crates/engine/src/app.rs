@@ -131,7 +131,8 @@ pub struct Config {
     /// the settings file gives them ([`App::run`]): full, by default.
     pub volumes: Volumes,
     /// The worker threads that share the heaviest loops of a tick with the
-    /// thread that runs the app: none, by default. [`App::new`] starts them,
+    /// thread that runs the app, and run its background jobs
+    /// ([`Jobs`](crate::Jobs)): none, by default. [`App::new`] starts them,
     /// in the resource [`JobPool`], which a game's own systems may use too.
     /// The simulation gives the same results with any number of them.
     pub threads: Workers,
@@ -600,6 +601,8 @@ impl EngineCore {
 /// - `nadir::saves` (tick `Input`): sends a [`SaveEvent`](crate::SaveEvent)
 ///   for each save or load made since the last tick
 ///   ([`Saves`](crate::Saves));
+/// - `nadir::jobs` (tick `Input`): lands the background jobs of
+///   [`Jobs`](crate::Jobs) due this tick, waiting for those not finished;
 /// - `nadir::trails` (tick `Input`): keeps where the last tick left each
 ///   entity with a [`Trail`](crate::Trail) in its trail;
 /// - `nadir::timers` (tick `Gameplay`): sends a
@@ -619,7 +622,7 @@ impl EngineCore {
 ///   [`TriggerExit`];
 /// - `nadir::navigation` (tick `PostMovement`): forgets the paths of
 ///   entities despawned and searches the [`Navigation`](crate::Navigation)
-///   requests, within its budget;
+///   requests, within its budget, or starts a background job for each;
 /// - `nadir::animate` (frame `Animate`): advances every [`Animator`] and
 ///   writes its frame into its [`Sprite`], sends [`AnimationFinished`],
 ///   mirrors the Sprite of each entity that faces [`Facing::Left`], and
@@ -643,11 +646,11 @@ impl EngineCore {
 ///   [`Trail`](crate::Trail) the camera's view meets, as a strip from where
 ///   its entity is drawn.
 ///
-/// While the game is paused ([`StateMachine`]), `nadir::trails`,
-/// `nadir::timers`, `nadir::steering`, `nadir::movement`,
-/// `nadir::parent_offsets`,
-/// `nadir::triggers` and `nadir::navigation` do not run, and the timers'
-/// clock stands still; while it loads, `nadir::extract_sprites`,
+/// While the game is paused ([`StateMachine`]), `nadir::jobs`,
+/// `nadir::trails`, `nadir::timers`, `nadir::steering`,
+/// `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
+/// `nadir::navigation` do not run, and the timers' clock and the background
+/// jobs' ticks stand still; while it loads, `nadir::extract_sprites`,
 /// `nadir::extract_level`, `nadir::extract_particles` and
 /// `nadir::extract_trails` do not, and no tick does ([`App::update`],
 /// ADR-0067).
@@ -704,6 +707,10 @@ impl EngineCore {
 /// - [`Timers`](crate::Timers), the game's timers, of the key types
 ///   [`App::add_timers`] adds, each with its event,
 ///   [`TimerFired`](crate::TimerFired)
+/// - [`Jobs`](crate::Jobs), the work that runs in the background while the
+///   ticks go on, and [`JobPool`], the worker threads that run it and share
+///   heavy loops, as many as [`Config::threads`] asks for
+/// - [`Navigation`](crate::Navigation), the paths systems ask for
 /// - [`Particles`](crate::Particles), the particles of the emitters and
 ///   the bursts
 /// - [`Dangers`](crate::Dangers), the danger zones that steering keeps
@@ -846,7 +853,9 @@ impl App {
         world.insert_resource(TileLayers::new());
         world.insert_resource(FrameStats::default());
         world.insert_resource(TickStats::default());
-        world.insert_resource(JobPool::new(config.threads.count()));
+        let pool = JobPool::new(config.threads.count());
+        world.insert_resource(crate::Jobs::new(pool.background()));
+        world.insert_resource(pool);
         world.insert_resource(Collisions::new());
         world.insert_resource(crate::Navigation::new());
         world.insert_resource(Clips::new());
@@ -929,6 +938,12 @@ impl App {
         schedule
             .add_fixed(FixedStage::Input, "nadir::snapshot", glue::snapshot)
             .add_fixed(FixedStage::Input, "nadir::saves", crate::saves::send_events)
+            .add_fixed_if(
+                FixedStage::Input,
+                "nadir::jobs",
+                crate::background::land,
+                still,
+            )
             .add_fixed_if(
                 FixedStage::Input,
                 "nadir::trails",
@@ -2528,6 +2543,7 @@ mod tests {
             [
                 "tick  Input: nadir::snapshot",
                 "tick  Input: nadir::saves",
+                "tick  Input: nadir::jobs (conditional)",
                 "tick  Input: nadir::trails (conditional)",
                 "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: walk (conditional)",

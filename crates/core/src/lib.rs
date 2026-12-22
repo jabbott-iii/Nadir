@@ -81,7 +81,8 @@
 //!   [`profile::ScopeRecord`]s. Recording needs the `profile` feature.
 //! - **Worker threads**, in [`jobs`]: [`jobs::JobPool`] shares a heavy
 //!   loop over a slice between its threads and the one that calls, with the
-//!   same result for any number of threads.
+//!   same result for any number of threads. [`jobs::Background`] runs whole
+//!   jobs on them while the caller goes on.
 //! - **Command lines**, in [`cli`]: [`cli::Args`], a parser with no schema,
 //!   for `--flag`, `--key value` and positional arguments. Nadir's tools
 //!   and the sandbox game use it.
@@ -215,7 +216,8 @@
 //!   [`Pcg32::range`] returns the start of an empty range.
 //! - Only these panic: [`GenArena::insert`], if the arena would need more
 //!   than `u32::MAX` slots; [`jobs::JobPool::map_chunks`], if its slices
-//!   differ in length or its function panics; [`testing::check`] and
+//!   differ in length or its function panics; [`jobs::BackgroundJob::wait`],
+//!   if the job's function does; [`testing::check`] and
 //!   [`testing::check_sized`], on a failing case, as a test should; and,
 //!   where overflow checks are on, as in debug builds, the arithmetic
 //!   operators of [`IVec2`] and [`UVec2`], on overflow, as Rust's integers
@@ -251,7 +253,8 @@
 //!
 //! - [`jobs::JobPool::map_chunks`] gives the same bits with any number of
 //!   worker threads, for a function whose value depends on its element
-//!   alone.
+//!   alone. When a [`jobs::BackgroundJob`] ends depends on the machine: only
+//!   its result does not, if the function depends on what it owns alone.
 //!
 //! # Threads and allocation
 //!
@@ -270,7 +273,8 @@
 //! - [`Handle`] is `Copy`, and `Send + Sync` whatever it refers to.
 //! - A [`jobs::JobPool`] starts its threads when it is made, and joins them
 //!   when it is dropped. A loop allocates nothing once the pool is warm
-//!   ([`jobs::JobPool::map_chunks`] says when that is).
+//!   ([`jobs::JobPool::map_chunks`] says when that is). Starting a
+//!   background job allocates; running it and waiting for it don't.
 //! - The math, color, time and random-number types never allocate.
 //!
 //! # Features

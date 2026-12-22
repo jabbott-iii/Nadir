@@ -9606,8 +9606,45 @@ one, and both give the same world hash (ADR-0128).
   - Verify: `cargo test -p nadir-collision`; `cargo test -p nadir_engine
     --all-features`; `cargo xtask bench facade`; `cargo xtask ci`
 
-- [ ] **M22.3 — facade: background jobs that land on a fixed tick**
+- [x] **M22.3 — facade: background jobs that land on a fixed tick**
   - Note (2026-12-19): the user's request (ADR-0128).
+  - Note (2026-12-22, the user's choices): frame systems get no result
+    before its tick until a game asks; ADR-0128's design for background
+    jobs is accepted, the jobs running on the pool's own workers, their
+    ticks standing still while the game is paused, and a result not taken
+    in the tick it lands on dropped; and `Navigation` gains the background
+    search as an option, off by default.
+  - Note (2026-12-22): built as `ecs.md` ("Background jobs") describes, in
+    two parts: `JobPool::background` in nadir-core (`core.md`, "Background
+    jobs"), which runs a job on a worker, or on the thread that waits for
+    it if no worker has begun it; and the facade's `Jobs`, which lands each
+    on its tick in a new engine system, `nadir::jobs`, in the tick stage
+    `Input`. `Navigation::in_background(ticks)` is the option.
+  - Note (2026-12-22): on an i7-11800H (8 cores, 16 threads), x86_64
+    Linux, begun with the CPUs 98% idle: `facade_tick_5k`'s crowd run at 60
+    ticks a second for 8 s, with `astar_256`'s search (4.7 ms alone) begun
+    every 40 ticks and landing 10 later. With 1 worker or 15, the median
+    tick is 2.4 to 2.5 ms with the search and without it, and so is the
+    median tick a search lands on. With 0 workers, that tick takes 7.4 ms,
+    against 2.4 ms, as the whole search runs in it. In
+    `cargo xtask bench facade`, whose ticks follow one another with no
+    pause, `facade_tick_5k_search` takes 2.5 ms and `facade_tick_5k_pool`
+    2.4 ms. That is one round: another program ran during the next two.
+  - Note (2026-12-22): a tick that starts no job allocates nothing on any
+    thread, even as one runs or lands. Starting one allocates 3 times (104
+    bytes for a job that takes and gives a `u64`), and up to 5 on macOS,
+    by how std's locks are made there, which was not run.
+  - Note (2026-12-22): 36 new tests: the pool's jobs (15), `Jobs` (12),
+    `Navigation` (6), a replay's hashes with 0, 1 and 4 workers and with
+    jobs held past the tick before the one they land on
+    (`crates/engine/tests/background_jobs.rs`), the allocations
+    (`tests/job_allocations.rs`), and the benchmark's. Of 26 bugs planted by
+    hand in a copy of the workspace, the tests catch all 26. Three were
+    missed at first, and three tests were made stricter.
+  - Note (2026-12-22): the profiler's list of a tick's systems is a row
+    longer, so the test of F3 turns the wheel to reach the game's system.
+    Its assertions are as they were. The engine's and the sandbox's tests
+    of the whole schedule list the new system.
   - Depends: M22.2
   - Decide first: whether frame systems may also take a result as soon
     as it is ready, which no replay can repeat (recommended: not until
@@ -9629,6 +9666,9 @@ one, and both give the same world hash (ADR-0128).
 
 - [ ] **M22.4 — ecs: a world that threads can share**
   - Note (2026-12-19): the user's request (ADR-0128).
+  - Note (from M22.3): the facade's `Jobs` holds results of types that are
+    only `Send`, so it is not `Sync`. Either it keeps them behind a
+    `Mutex`, or `Jobs::spawn` asks that a result be `Sync` too, a break.
   - Depends: —
   - Decide first: accept ADR-0128's storage design: storages,
     resources, the entity allocator and the command queue behind

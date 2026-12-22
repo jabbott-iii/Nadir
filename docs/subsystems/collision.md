@@ -370,6 +370,21 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
     or a cell set since it began (each `TileGrid` edit takes a new stamp).
   - The facade's `Navigation` is one, keyed by entity, which searches a
     grid of its own when the game gives it one (`set_grid`).
+- **In the background** (M22.3, ADR-0128): a game that inserts
+  `Navigation::in_background(ticks)` has each request searched whole by a
+  background job (`ecs.md`, "Background jobs") instead of by the queue.
+  - The path comes `ticks` ticks after the tick that asked, at its start,
+    before the game's first system. The queue's budget doesn't count; its
+    `limit` does.
+  - The search crosses the grid as it was when it began, which the
+    searches share as a copy: a cell set since does not start it again,
+    unlike the queue's.
+  - A request for other ends while one is searched gives that search up
+    and starts again from its own tick, so an agent that asks for new ends
+    more often than every `ticks` ticks gets no path. The last path stays
+    until the new one comes.
+  - Each thread that searches keeps a `Pathfinder`, 12 bytes for each cell
+    of the largest grid it searched.
 - **Flow fields** (`FlowField`), for many agents heading to one goal:
   - a Dijkstra integration field from the goal's cell over A*'s steps;
   - a direction field from it: toward the neighbor that leads to the goal
@@ -916,7 +931,8 @@ aren't a battle's pixels, rather than one world.
     the facade for 5,000 ships that steer round each other and 4 danger
     zones, as crowded as `steering_1k`'s; and `facade_tick_5k_pool` and
     `facade_steer_5k_pool`, the two ticks with a worker for each core but
-    one;
+    one; `facade_tick_5k_search` (M22.3) is `facade_tick_5k_pool`'s tick
+    while a worker runs `astar_256`'s search in the background;
   - `astar_256` (`cargo xtask bench astar`, M9.5): A* from corner to
     corner of 256 × 256 cells, 30% solid, smoothed for a 10 × 6 box: about
     22,000 expansions, 5.3 ms on an i7-11800H, of which the smoothing is

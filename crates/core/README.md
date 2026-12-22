@@ -38,7 +38,8 @@ What is built:
   a gamepad's `GamepadButton` and `GamepadAxis`;
 - `profile_scope!` timers, behind the `profile` feature;
 - `jobs::JobPool`, worker threads that share a heavy loop with the thread
-  that calls, with the same result for any number of threads;
+  that calls, with the same result for any number of threads, and that run
+  whole jobs in the background (`jobs::Background`);
 - `cli::Args`, a small argument parser;
 - `civil::DateTime`, UTC calendar time for log lines and file names;
 - `testing::check` and `testing::check_sized`, a property-test harness.
@@ -47,8 +48,7 @@ Not yet:
 
 - media keys, and the keys that only Japanese and Korean keyboards have;
 - collecting profile records from other threads: the profiler
-  (nadir-debug's, M7.3) shows the main thread's;
-- jobs that run in the background while the simulation goes on (M22.3).
+  (nadir-debug's, M7.3) shows the main thread's.
 
 ## Usage
 
@@ -124,6 +124,18 @@ let columns: Vec<usize> = (0..5_000).collect();
 let mut ground = vec![0.0; columns.len()];
 pool.map_chunks("ground", &columns, &mut ground, move |&x| heights[x % 256] * 0.5);
 assert_eq!(ground[4_999], 1.0);
+```
+
+Work that takes longer than its caller can wait, on the same threads. `wait`
+gives the result, and runs the job itself if no thread has begun it.
+
+```rust
+use nadir_core::jobs::JobPool;
+
+let pool = JobPool::new(3);
+let job = pool.background().spawn("sum", || (1..=1_000_u64).sum::<u64>());
+// The calling thread goes on with its own work here.
+assert_eq!(job.wait(), 500_500);
 ```
 
 ## Features

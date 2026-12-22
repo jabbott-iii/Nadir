@@ -14,25 +14,28 @@
 
 //! The facade's benchmarks: a whole tick of the engine for 5,000 colliding
 //! entities, and for 5,000 that steer, each on one thread and with the job
-//! pool's workers; a frame of 10,000 animated sprites; and a frame of 50,000
+//! pool's workers; the first again with a long search in the background; a
+//! frame of 10,000 animated sprites; and a frame of 50,000
 //! sprites, most of them out of view and culled.
 
 use std::hint::black_box;
 use std::num::NonZeroU32;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use nadir::ecs::{Component, Events, FixedStage, FrameStage, World};
 use nadir::{
     AnimationFinished, Animator, App, Clip, ClipFrame, Clips, Collider, Collisions, Config,
-    Dangers, Facing, Playback, Sprite, Steering, TickStats, Transform, Velocity, Workers,
+    Dangers, Facing, Navigation, Playback, Sprite, Steering, TickStats, Transform, Velocity,
+    Workers,
 };
 use nadir_collision::ColliderKind;
-use nadir_collision::{Danger, Shape, seek};
+use nadir_collision::{Danger, PathRequest, Shape, seek};
 use nadir_core::time::{Frame, Tick};
 use nadir_core::{GenIndex, Handle, Pcg32, Rect, Vec2};
 use nadir_render::{RenderFrame, Texture};
 
-use super::collision::scene;
+use super::collision::{maze, scene};
 use crate::harness::Bencher;
 
 /// A frame one tick long: it runs one tick.
@@ -111,6 +114,47 @@ pub(crate) fn tick(bencher: &mut Bencher) {
 /// can't be split, so it shows what idle workers cost.
 pub(crate) fn tick_pool(bencher: &mut Bencher) {
     ticks(bencher, crowd(Workers::Auto));
+}
+
+/// How many ticks a search of [`searching`] takes to land: the benchmark's
+/// ticks follow one another with no pause, so more than a game would give
+/// it, for a worker to end the search before the tick it lands on.
+const SEARCH_TICKS: u64 = 40;
+
+/// Asks for the path across the maze whenever none is searched.
+fn search(world: &World, _tick: &Tick) {
+    let mut navigation = world.resource_mut::<Navigation>();
+    let bodies = world.read::<Body>();
+    let entity = bodies.entities()[0];
+    if !navigation.is_pending(entity) {
+        navigation.request(entity, maze_request());
+    }
+}
+
+/// The request of `astar_256`, whose grid [`searching`] gives `Navigation`.
+fn maze_request() -> PathRequest {
+    static REQUEST: OnceLock<PathRequest> = OnceLock::new();
+    *REQUEST.get_or_init(|| maze().1)
+}
+
+/// The app of [`tick_search`]: [`crowd`]'s, with a search under way in the
+/// background at every tick.
+fn searching(threads: Workers) -> App {
+    let app = crowd(threads)
+        .insert_resource(Navigation::in_background(SEARCH_TICKS))
+        .add_fixed_system(FixedStage::Gameplay, "search", search);
+    app.world()
+        .resource_mut::<Navigation>()
+        .set_grid(Some(maze().0));
+    app
+}
+
+/// `facade_tick_5k_search`: the tick of `facade_tick_5k_pool`, while a
+/// worker runs the search of `astar_256` in the background, one after
+/// another (M22.3, ADR-0128): what a long search costs the ticks it runs
+/// beside, which without a worker would wait for the whole of it.
+pub(crate) fn tick_search(bencher: &mut Bencher) {
+    ticks(bencher, searching(Workers::Auto));
 }
 
 /// Times a tick of `app`, once it has settled.
@@ -458,6 +502,27 @@ mod tests {
                 "{bounds:?} in {view:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_search_benchmark_finds_the_same_path_again_and_again() {
+        let mut app = searching(Workers::Count(1));
+        let mut found = 0;
+        let mut pending = false;
+        for _ in 0..3 * (SEARCH_TICKS + 1) {
+            app.update(TICK, &[]);
+            let navigation = app.world().resource::<Navigation>();
+            let entity = app.world().read::<Body>().entities()[0];
+            // A new search begins in the tick the last one lands on.
+            pending |= navigation.is_pending(entity);
+            if let Some(path) = navigation.path(entity) {
+                found += 1;
+                let points = path.points().expect("a way across");
+                assert!(points.len() > 10, "{}", points.len());
+            }
+        }
+        assert!(pending);
+        assert_eq!(found, 2 * (SEARCH_TICKS + 1) + 1);
     }
 
     #[test]

@@ -452,6 +452,8 @@ nadir-scene's functions are unchanged:
   M15.1, ADR-0121), the facade's `Timers` is a saved resource too: the
   timers' clock and each timer, its entity by its `SaveId`, which a load
   puts back with the rest (`docs/subsystems/ecs.md`, "Saved timers").
+- **Background jobs** (`Jobs`, M22.3) are not saved, and a load leaves those
+  under way as they are (`docs/subsystems/ecs.md`, "Background jobs").
 - **The outcome** is a `SaveEvent` (`Saved`, `Loaded` with `from_backup`,
   `SaveFailed`, `LoadFailed` with `missing`), which the engine's
   `nadir::saves` sends in the next tick, to its readers and the frame's.

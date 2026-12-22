@@ -12,13 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Worker threads that share the work of one heavy loop: [`JobPool`].
+//! Worker threads that share the work of one heavy loop, or run a job in the
+//! background: [`JobPool`].
 //!
 //! A pool starts its workers once and keeps them, and
 //! [`JobPool::map_chunks`] splits a loop over a slice across them and the
 //! thread that calls it. The result has the same bits with any number of
 //! workers, none included, so a simulation that uses a pool replays alike on
 //! every machine (ADR-0128).
+//!
+//! [`JobPool::background`] starts work that takes longer than its caller can
+//! wait ([`Background::spawn`]): a worker runs it while the caller goes on,
+//! until the caller asks for the result ([`BackgroundJob::wait`]).
 //!
 //! It is a module of its own because nadir-ecs and nadir-collision may
 //! depend on this crate alone.
@@ -29,10 +34,15 @@ use std::io;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::{self, JoinHandle};
 
 use crate::log::warn;
+
+mod background;
+
+use background::Backlog;
+pub use background::{Background, BackgroundJob};
 
 /// The most chunks a loop is split into.
 ///
@@ -56,10 +66,12 @@ type Payload = Box<dyn Any + Send>;
 /// What a worker's thread runs.
 type Body = Box<dyn FnOnce() + Send>;
 
-/// Worker threads that share the work of a heavy loop.
+/// Worker threads that share the work of a heavy loop, or run jobs in the
+/// background.
 ///
 /// The workers start in [`JobPool::new`] and stop when the pool is dropped,
-/// which waits for them. Between loops they sleep.
+/// which waits for them, and so for the background jobs they have begun.
+/// Between loops and jobs they sleep.
 ///
 /// The pool is `Sync`, but its workers share one loop at a time. A loop that
 /// starts while they share another, on another thread or inside the other's
@@ -86,6 +98,8 @@ type Body = Box<dyn FnOnce() + Send>;
 pub struct JobPool {
     /// Held by the call whose loop the workers share.
     crew: Mutex<Crew>,
+    /// The background jobs that wait for a worker.
+    backlog: Arc<Backlog>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -110,13 +124,17 @@ impl JobPool {
         // Room for every chunk that can be out at once, so that a worker
         // never waits to hand one back.
         let (finished, done) = sync_channel(workers * CHUNKS_EACH);
+        let backlog = Arc::new(Backlog::new(workers));
         let mut queues = Vec::with_capacity(workers);
         let mut threads = Vec::with_capacity(workers);
         for index in 0..workers {
-            let (queue, chunks) = sync_channel(CHUNKS_EACH);
+            // Room for the chunks, and for an order to run background jobs.
+            let (queue, orders) = sync_channel(CHUNKS_EACH + 1);
             let finished = finished.clone();
+            let jobs = Arc::clone(&backlog);
             let thread = thread::Builder::new().name(format!("nadir-jobs-{index}"));
-            match spawn(thread, Box::new(move || work(&chunks, &finished))) {
+            let body = move || work(index, &orders, &finished, &jobs);
+            match spawn(thread, Box::new(body)) {
                 Ok(thread) => {
                     queues.push(queue);
                     threads.push(thread);
@@ -127,13 +145,16 @@ impl JobPool {
                 }
             }
         }
+        backlog.open(queues.clone());
         let crew = Crew {
             queues,
+            backlog: Arc::clone(&backlog),
             done,
             spare: Vec::with_capacity(workers * CHUNKS_EACH),
         };
         Self {
             crew: Mutex::new(crew),
+            backlog,
             threads,
         }
     }
@@ -142,6 +163,11 @@ impl JobPool {
     /// [`JobPool::map_chunks`] works too, and is not counted.
     pub fn workers(&self) -> usize {
         self.threads.len()
+    }
+
+    /// A handle that starts background jobs on the pool's workers.
+    pub fn background(&self) -> Background {
+        Background::new(Arc::clone(&self.backlog))
     }
 
     /// Sets each element of `output` to `function` of the element of `input`
@@ -164,7 +190,7 @@ impl JobPool {
     /// outlive the call would need `unsafe`. This is why the elements are
     /// `Copy`, and why neither they nor `function` may borrow (`'static`):
     /// data that every element reads goes into `function` behind an
-    /// [`Arc`](std::sync::Arc). Every clone of `function` is dropped before
+    /// [`Arc`]. Every clone of `function` is dropped before
     /// the call returns, so an `Arc` held nowhere else is the caller's alone
     /// again.
     ///
@@ -177,6 +203,10 @@ impl JobPool {
     ///
     /// Waking the workers takes tens of microseconds, so a loop shorter than
     /// about 50 µs is faster on one thread, without a pool.
+    ///
+    /// The workers that run background jobs ([`JobPool::background`]) are
+    /// left out of the loop. If all of them do, the calling thread runs it
+    /// alone.
     ///
     /// # Panics
     ///
@@ -250,6 +280,7 @@ impl Drop for JobPool {
     fn drop(&mut self) {
         let crew = self.crew.get_mut().unwrap_or_else(PoisonError::into_inner);
         crew.queues.clear();
+        self.backlog.close();
         for thread in self.threads.drain(..) {
             // A worker catches its chunks' panics, so it ends cleanly; if one
             // did not, there is nothing left to do for it.
@@ -284,22 +315,44 @@ fn message(payload: &(dyn Any + Send)) -> &str {
     }
 }
 
-/// A worker's loop: runs the chunks of its queue and hands each back, until
+/// What a worker is told to do.
+enum Order {
+    /// Run a loop's chunk, and hand it back.
+    Chunk(Box<dyn Work>),
+    /// Run background jobs until none waits.
+    Background,
+}
+
+/// The loop of the worker `index`: carries out the orders of its queue, until
 /// the queue closes.
-fn work(chunks: &Receiver<Box<dyn Work>>, finished: &SyncSender<Box<dyn Work>>) {
-    while let Ok(mut chunk) = chunks.recv() {
-        chunk.run();
-        // Fails only if the pool is gone, and the queue is then closed too.
-        if finished.send(chunk).is_err() {
-            return;
+fn work(
+    index: usize,
+    orders: &Receiver<Order>,
+    finished: &SyncSender<Box<dyn Work>>,
+    backlog: &Backlog,
+) {
+    while let Ok(order) = orders.recv() {
+        match order {
+            Order::Chunk(mut chunk) => {
+                chunk.run();
+                // Fails only if the pool is gone, and the queue is then
+                // closed too.
+                if finished.send(chunk).is_err() {
+                    return;
+                }
+            }
+            Order::Background => backlog.work(index),
         }
     }
 }
 
 /// The calling thread's side of the workers.
 struct Crew {
-    /// Each worker's queue, with room for [`CHUNKS_EACH`] chunks.
-    queues: Vec<SyncSender<Box<dyn Work>>>,
+    /// Each worker's queue, with room for [`CHUNKS_EACH`] chunks and an order
+    /// to run background jobs.
+    queues: Vec<SyncSender<Order>>,
+    /// Which workers run background jobs, and get no chunk.
+    backlog: Arc<Backlog>,
     /// The chunks the workers have run.
     done: Receiver<Box<dyn Work>>,
     /// Chunks of earlier loops, kept for their buffers. A loop uses those of
@@ -424,14 +477,19 @@ where
 
     /// Shares the loop with the workers: gives each its first chunks, then
     /// runs chunks on the calling thread, giving a worker another as soon as
-    /// it hands one back. Returns once every chunk given out is back, when
-    /// one may be left to run.
+    /// it hands one back. A worker that runs background jobs gets none, as the
+    /// loop would wait for them. Returns once every chunk given out is back,
+    /// when some may be left to run: one, or more if workers went to
+    /// background jobs.
     fn share(&mut self, crew: &mut Crew) {
         // How many chunks the workers hold.
         let mut out = 0;
         // A first chunk for every worker, before any gets a second.
         for _ in 0..CHUNKS_EACH {
             for worker in 0..crew.queues.len() {
+                if crew.backlog.is_busy(worker) {
+                    continue;
+                }
                 let Some(place) = self.next_for_worker() else {
                     break;
                 };
@@ -460,7 +518,12 @@ where
             };
             let mut chunk = own(work);
             self.collect(&mut chunk);
-            match self.next_for_worker() {
+            let place = if crew.backlog.is_busy(chunk.worker) {
+                None
+            } else {
+                self.next_for_worker()
+            };
+            match place {
                 Some(place) => {
                     self.fill(&mut chunk, place);
                     crew.send(chunk);
@@ -512,7 +575,7 @@ impl Crew {
         F: Fn(&T) -> U + Send + 'static,
     {
         self.queues[chunk.worker]
-            .send(chunk)
+            .send(Order::Chunk(chunk))
             .expect("a worker runs until the pool is dropped");
     }
 

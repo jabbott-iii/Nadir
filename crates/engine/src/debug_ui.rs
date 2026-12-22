@@ -1897,7 +1897,13 @@ mod tests {
             "{:?}",
             texts(&app)
         );
+        // The game's come after the engine's, past the window's end until
+        // the wheel scrolls it: down for them, and back up.
+        app.update(TICK, &[Event::MouseWheel(Vec2::new(0.0, -1.0))]);
+        app.update(TICK, &[]);
         assert!(shows_starting(&app, "  count "), "{:?}", texts(&app));
+        app.update(TICK, &[Event::MouseWheel(Vec2::new(0.0, 1.0))]);
+        app.update(TICK, &[]);
 
         // Without App::run there is no folder to write a trace to.
         let button = text_at(&app, "Write trace").expect("the button");

@@ -20,7 +20,7 @@ OS calls, no dependencies.
 | `cli` | Minimal argument parser for `xtask`, `cook` and the game binary (`--flag`, `--key value`, positional) |
 | `civil` | UTC date/time from `SystemTime` (days-to-civil conversion) for log lines and crash-file names |
 | `error` | `CoreError` and the `ErrorContext` helper for adding "while doing X" context to errors (`ErrorContext` is not built yet) |
-| `jobs` | `JobPool`: worker threads that share a heavy loop with the thread that calls, with the same result for any number of workers (M22.1, ADR-0128); see "Jobs" |
+| `jobs` | `JobPool`: worker threads that share a heavy loop with the thread that calls, with the same result for any number of workers (M22.1, ADR-0128), and run jobs in the background (`Background`, M22.3); see "Jobs" |
 
 ## Jobs
 
@@ -104,6 +104,50 @@ impl JobPool {
   to look again. Waking the workers takes tens of microseconds, so a loop
   shorter than about 50 µs is faster on one thread.
 
+### Background jobs
+
+Built in M22.3. The pool's workers also run whole jobs while the threads
+that started them go on. The facade's `Jobs` builds on this, and adds the
+tick each result lands on (`ecs.md`, "Background jobs").
+
+```rust
+impl JobPool {
+    /// What starts jobs on this pool's workers: cheap to clone, and good on any thread.
+    pub fn background(&self) -> Background;
+}
+
+impl Background {
+    pub fn spawn<T, F>(&self, name: &'static str, function: F) -> BackgroundJob<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static;
+}
+
+impl<T> BackgroundJob<T> {
+    /// The result, once there is one.
+    pub fn wait(self) -> T;
+}
+```
+
+- **In order.** Free workers begin the jobs in the order they were started.
+- **`wait` never waits for a job that no worker has begun.** The calling
+  thread takes that job and runs it there. So a pool of no workers runs
+  each job as it is waited for, and jobs that wait for other jobs cannot
+  deadlock.
+- **Loops go on without a busy worker.** A worker that runs a job is left
+  out of the loops `map_chunks` splits, whose results are the same without
+  it. So a loop doesn't wait for the jobs started before it. It may wait for
+  one that another thread starts while it runs, if that job takes a worker
+  that still has a chunk to run.
+- **Giving up.** Dropping a `BackgroundJob` takes its job off the queue if
+  no worker has begun it, and otherwise lets it run and drops its result.
+  Dropping the pool waits for the jobs begun; the rest run when they are
+  waited for.
+- **Panics.** A job's panic is caught on the thread that runs it, and
+  `wait` panics with the job's name and the message.
+- **Allocations.** Starting a job allocates. Running it and waiting for it
+  don't, but for what the function does.
+
 ## Invariants
 
 - `GenArena` never hands out an index whose generation matches a removed
@@ -136,6 +180,8 @@ impl JobPool {
   number of workers, and the same panic, for a function whose value
   depends on its element alone. A warm call allocates nothing on any
   thread.
+- A background job runs once at most, and `BackgroundJob::wait` returns
+  whatever the number of workers.
 
 ## Tests
 
@@ -160,6 +206,10 @@ impl JobPool {
   for each other; panics, in the function and in its clones, the pool used
   again after each; loops inside loops, and from several threads; and that
   a drop waits for the workers.
+- Background jobs (`jobs/background/tests.rs`): their order, on a worker
+  and on the thread that waits; a job given up before it begins and while
+  it runs; loops beside a job that holds a worker; jobs that wait for jobs;
+  panics; and a pool dropped with jobs left.
 - The pool's allocations, with the `dev` allocation counter, in the
   facade's tests (`crates/engine/tests/jobs.rs`), as nadir-core may not
   depend on nadir-platform: none on any thread in 1,000 rounds of two

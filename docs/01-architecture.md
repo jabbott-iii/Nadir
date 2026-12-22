@@ -294,23 +294,24 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | :- | :- | :- |
   | tick `Input` | `nadir::snapshot` | copies `Transform` into `PrevTransform` |
   | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each save or load that `Saves` made between ticks since the last tick (M9.8, ADR-0078) |
+  | tick `Input` | `nadir::jobs` | lands the background jobs of `Jobs` due this tick, waiting for those not finished, and gives `Navigation` the paths among them (M22.3, ADR-0128) |
   | tick `Input` | `nadir::trails` | keeps where the last tick left each entity with a `Trail` in its ring of places (M15.5, ADR-0125) |
   | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M15.1, ADR-0121) |
   | tick `Movement` | `nadir::steering` | writes into each `Steering` entity's `Velocity` the velocity its AI wants, turned aside from its neighbors in last tick's `Collisions` and from the `Dangers` (M15.6, ADR-0126) |
   | tick `Movement` | `nadir::movement` | rebuilds `Collisions`, moves each `Velocity`, sliding `Collider`s |
   | tick `PostMovement` | `nadir::parent_offsets` | puts each `Parent`'s child at its root plus the offsets |
   | tick `PostMovement` | `nadir::triggers` | sends `TriggerEnter` and `TriggerExit` |
-  | tick `PostMovement` | `nadir::navigation` | forgets despawned entities' paths, then searches the `Navigation` requests on the grid, within its budget (M9.5, ADR-0069) |
+  | tick `PostMovement` | `nadir::navigation` | forgets despawned entities' paths, then searches the `Navigation` requests on the grid, within its budget (M9.5, ADR-0069), or starts a background job for each (M22.3) |
   | frame `Animate` | `nadir::animate` | advances each `Animator` by the clock's step, writes its frame into its `Sprite`, sends `AnimationFinished`, mirrors each Sprite that faces left and unmirrors the rest with a `Facing` (ADR-0024) |
   | frame `Extract` | `nadir::sound` | puts the listener at the first `AudioListener` or the camera, plays each `AudioEmitter` at its entity between the last two ticks, sends the track of the `MusicArea` the listener is in, then calls `Audio::update` (ADR-0051) |
   | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those that the camera's view, and the frame's world views, miss, which it culls (M14.6, ADR-0119; M16.5, ADR-0132) |
   | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |
   | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view and the frame's world views miss (M15.5, ADR-0125) |
 
-  `nadir::trails`, `nadir::timers`, `nadir::steering`,
+  `nadir::jobs`, `nadir::trails`, `nadir::timers`, `nadir::steering`,
   `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
-  `nadir::navigation` do not run while the game state is `Paused`, when the timers' clock stands
-  still too, and `nadir::extract_sprites`, `nadir::extract_level` and
+  `nadir::navigation` do not run while the game state is `Paused`, when the timers' clock and
+  the background jobs' ticks stand still too, and `nadir::extract_sprites`, `nadir::extract_level` and
   `nadir::extract_trails` not while it is `Loading`, when no tick runs
   either (M9.1, ADR-0067;
   `docs/subsystems/scene.md`, "Game states").
@@ -461,7 +462,7 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
 | Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
 | Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
-| Job workers, `nadir-jobs-N`: those of the app's `nadir_core::jobs::JobPool` (M22.1, ADR-0128), a resource that `App::new` makes with as many as `Config::threads` asks for, none by default (M22.2) | Chunks of a loop: `nadir::steering`'s from 128 entities, `nadir::triggers`' from 1,000 triggers, and those a game's systems split. Planned: background jobs (M22.3) and, under the parallel schedule, whole systems (M22.5) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. Planned: main waits for a background job when its tick comes |
+| Job workers, `nadir-jobs-N`: those of the app's `nadir_core::jobs::JobPool` (M22.1, ADR-0128), a resource that `App::new` makes with as many as `Config::threads` asks for, none by default (M22.2) | Chunks of a loop: `nadir::steering`'s from 128 entities, `nadir::triggers`' from 1,000 triggers, and those a game's systems split; and background jobs, those a game starts with `Jobs` and the searches of a `Navigation` made for them (M22.3). Planned: under the parallel schedule, whole systems (M22.5) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. A queue of background jobs behind a lock; main waits for a job on the tick it lands on, or runs it there if no worker has begun it |
 
 - No thread touches the GPU except main.
 - No thread touches the ECS except main.
@@ -471,10 +472,13 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
   the facade"). What the loop reads is copied out of the ECS world, or
   behind an `Arc`, and the result is the same, bit for bit, with any number
   of workers.
-- M22 also plans background jobs for this single-threaded schedule, and a
-  parallel schedule a game may choose, under which the workers run systems
-  on the shared world, each within the types it declares; both schedules
-  are to give the same world hash (ADR-0128).
+- A system may also start work that takes longer than a tick, as a
+  background job (`Jobs`, M22.3; `ecs.md`, "Background jobs"). Its input is
+  its own, and its result lands on a tick fixed when it starts, which waits
+  for it, so the workers' speed never changes the world.
+- M22 also plans a parallel schedule a game may choose, under which the
+  workers run systems on the shared world, each within the types it
+  declares; both schedules are to give the same world hash (ADR-0128).
 
 ## Feature flags
 

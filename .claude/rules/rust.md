@@ -73,8 +73,9 @@ so they can fill them in.
   server's workers, and the `dev` file watchers talk to it through channels, a command queue, and
   atomics ("Threading model" in `docs/01-architecture.md`). The simulation is single-threaded
   (ADR-0006). `nadir_core::jobs::JobPool` splits a heavy loop across worker threads (M22.1), as
-  many as `Config::threads` asks for, and the engine's steering and triggers use it (M22.2);
-  M22 also plans background jobs and a parallel schedule a game may choose (ADR-0128).
+  many as `Config::threads` asks for, and the engine's steering and triggers use it (M22.2).
+  Its workers also run background jobs, whose results the facade's `Jobs` lands on a fixed tick
+  (M22.3); M22 also plans a parallel schedule a game may choose (ADR-0128).
 - **Public API:** the **Published crates**, above all `nadir_engine`, the facade games use. No
   tool catches a break (`cargo semver-checks` is third party), so review catches it, and a
   decision record records it (`AGENTS.md`, rule 6).

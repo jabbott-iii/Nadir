@@ -1702,6 +1702,7 @@ mod tests {
             [
                 "tick  Input: nadir::snapshot",
                 "tick  Input: nadir::saves",
+                "tick  Input: nadir::jobs (conditional)",
                 "tick  Input: nadir::trails (conditional)",
                 "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: move_player (conditional)",

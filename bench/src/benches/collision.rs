@@ -202,7 +202,7 @@ const MAZE: i32 = 256;
 /// three in ten solid, but for the 5 × 5 cells round each end; and the
 /// request, from near the top-left corner to near the bottom-right, for a
 /// box of 10 × 6 px. The same every time.
-fn maze() -> (TileGrid, PathRequest) {
+pub(super) fn maze() -> (TileGrid, PathRequest) {
     let mut rng = Pcg32::new(0x6173_7461, 0);
     let mut grid = TileGrid::new(MAZE as u32, MAZE as u32, TILE, Vec2::ZERO);
     let (start, goal) = (IVec2::splat(4), IVec2::splat(MAZE - 5));

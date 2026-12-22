@@ -427,7 +427,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   1,000 rounds of two loops. The count is the whole process's, so the file
   has that one test. `crates/engine/tests/worker_allocations.rs` does the
   same for 60 warm ticks of an app whose steering and triggers the workers
-  share, with 0, 1 and 4 of them (M22.2).
+  share, with 0, 1 and 4 of them (M22.2). `crates/engine/tests/job_allocations.rs`
+  counts a background job's (M22.3): 0 in a tick that starts none, even as
+  one runs or lands, and 3 to start one, or up to 5 on macOS.
 - `crates/audio/tests/allocations.rs` counts every `Mixer::render` of a
   new mixer, from its first, through steals, refusals, music frames,
   loops and crossfades, a change of rate and a main thread that does not
@@ -491,7 +493,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   - a tick of the facade with 5,000 steering ships (`facade_steer_5k`), and
     that tick and `facade_tick_5k`'s with a worker for each core but one
     (`facade_steer_5k_pool`, `facade_tick_5k_pool`, M22.2, ADR-0128), whose
-    times depend on the machine's cores
+    times depend on the machine's cores; and the second again while a
+    worker runs `astar_256`'s search in the background
+    (`facade_tick_5k_search`, M22.3)
   - a tick of the facade with 100,000 timers waiting, about 77 firing in a
     tick, and a cancel among them (`timers_tick_100k`,
     `timers_cancel_100k`, M15.1, ADR-0121)
