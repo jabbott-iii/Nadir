@@ -133,6 +133,9 @@ mod tests {
                 particles: 0,
                 strips: 0,
                 ui_strips: 0,
+                ui_views: 0,
+                views: 0,
+                view_draws: 0,
             }
         );
     }

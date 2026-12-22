@@ -384,7 +384,11 @@
 //! world points, and a focus that moves to the nearest widget in the
 //! pressed direction. The menu kit lays its column out with it. Its
 //! widgets, a [`Ui`](ui::Ui) of the game's, run in a tick system on
-//! [`read_ui_input`]'s input. The pointer is not in replays, so what a
+//! [`read_ui_input`]'s input. One of them,
+//! [`UiPass::world_view`](ui::UiPass::world_view), shows the picture of a
+//! second camera on the world, such as a minimap's, which a system of the
+//! frame's `Camera` stage sets in the frame's
+//! [`RenderFrame::views`](render::RenderFrame::views). The pointer is not in replays, so what a
 //! click or a drop changes in the game, such as an item moved from one
 //! slot to another, reaches it as a [`PlayerCommand`] sent through
 //! [`PlayerCommands`], which a replay records (ADR-0130).

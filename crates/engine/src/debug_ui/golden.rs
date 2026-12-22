@@ -16,8 +16,9 @@
 //! `tests/golden/<scene>.qoi` (`docs/04-quality.md`, ADR-0017), drawn
 //! offscreen as render's scenes are drawn: a fixed layout of debug windows
 //! over the game's UI, in the engine's font; a trail behind an entity
-//! that turns a corner (roadmap M15.5); and a reference screen of the game
-//! UI toolkit's widgets, in the engine's font too (roadmap M16.2).
+//! that turns a corner (roadmap M15.5); a reference screen of the game UI
+//! toolkit's widgets, in the engine's font too (roadmap M16.2); and a panel
+//! of two views of the world (roadmap M16.5).
 //!
 //! When `NADIR_GOLDEN_DIR` names a directory, each scene writes its pixels
 //! there as `<scene>.pam`; without it, it still draws and checks them.
@@ -37,7 +38,10 @@ use nadir_debug::Ui;
 use nadir_ecs::{FixedStage, FrameStage, World};
 use nadir_gfx::GfxError;
 use nadir_platform::Event;
-use nadir_render::{Font, RenderError, RenderFrame, SpriteDraw, StripDraw, Texture};
+use nadir_render::{
+    Camera2D, Font, RenderError, RenderFrame, SpriteDraw, StripDraw, Texture, ViewLayers, ViewSlot,
+    WorldView,
+};
 use nadir_ui::{
     Alignment, Anchor, Container, Edge, FontMeasure, Insets, NineSlice, Press, Scope, UiId,
     UiInput, UiStyle,
@@ -624,6 +628,185 @@ fn ui_widgets() {
         MIDDLE,
         "the panel beside the list",
     );
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The toolkit's pass of the scene of world views, and the rects of its two
+/// pictures.
+struct Views {
+    ui: nadir_ui::Ui,
+    style: UiStyle,
+    measure: FontMeasure,
+    map: Rect,
+    ship: Rect,
+}
+
+/// The layer of the map's icons, which stand on a stage of their own, far
+/// from the game: the main camera never sees them.
+const ICONS: u8 = 5;
+const STAGE: Vec2 = Vec2::new(1000.0, 0.0);
+const MAP_SIZE: UVec2 = UVec2::new(64, 48);
+const SHIP_SIZE: UVec2 = UVec2::new(96, 96);
+/// What the main camera looks at.
+const LOOK: Vec2 = Vec2::new(-56.0, -32.0);
+const SHIP: [u8; 4] = [90, 170, 250, 255];
+const RAIDER: [u8; 4] = [230, 70, 60, 255];
+const ROCK: [u8; 4] = [70, 74, 80, 255];
+const SPACE: [u8; 4] = [10, 12, 30, 255];
+
+const fn rgb([r, g, b, _]: [u8; 4]) -> Color {
+    Color::rgb(r, g, b)
+}
+
+/// A panel with a map, which draws the icons' layer alone, twice as large,
+/// over the panel's own ground, and the ship from close by, over a ground
+/// of its own.
+fn views_pass(world: &World, _: &Frame) {
+    let mut views = world.resource_mut::<Views>();
+    let views = &mut *views;
+    let input = UiInput {
+        size: SIZE.as_vec2(),
+        ..UiInput::NONE
+    };
+    {
+        let mut pass = views.ui.begin(&input, &views.style, &mut views.measure);
+        pass.panel(
+            pass.id(PANEL),
+            Container::row()
+                .anchored(Anchor::edge(Edge::TopLeft, Vec2::new(12.0, 8.0)))
+                .padding(Insets::all(6.0))
+                .spacing(6.0),
+        );
+        pass.open(pass.id("map"), Container::column().spacing(2.0));
+        pass.label("Map");
+        views.map = pass.world_view(ViewSlot::A, MAP_SIZE.as_vec2() * 2.0);
+        pass.close();
+        pass.open(pass.id("ship"), Container::column().spacing(2.0));
+        pass.label("Ship");
+        views.ship = pass.world_view(ViewSlot::B, SHIP_SIZE.as_vec2());
+        pass.close();
+        pass.close();
+    }
+    views.ui.draw(&mut world.resource_mut::<RenderFrame>().ui);
+}
+
+/// The frame's three cameras: the game's, up and left of the ship, so that
+/// the panel does not cover it, and the views'.
+fn views_cameras(world: &World, _: &Frame) {
+    let camera = |position: Vec2, zoom: f32| Camera2D {
+        position,
+        zoom,
+        ..Camera2D::default()
+    };
+    let mut frame = world.resource_mut::<RenderFrame>();
+    frame.clear = rgb(CLEAR);
+    frame.camera = camera(LOOK, 2.0);
+    let mut map = WorldView::new(camera(STAGE, 1.0), MAP_SIZE);
+    map.layers = ViewLayers::only(ICONS);
+    let mut ship = WorldView::new(camera(Vec2::ZERO, 4.0), SHIP_SIZE);
+    ship.clear = rgb(SPACE);
+    frame.views.set(ViewSlot::A, map);
+    frame.views.set(ViewSlot::B, ship);
+}
+
+/// Two views of the world in a panel of the toolkit's: a map masked to one
+/// layer, and the ship enlarged.
+#[test]
+fn world_views() {
+    let app = App::new(Config {
+        virtual_resolution: SIZE,
+        ..Config::default()
+    })
+    .add_frame_system(FrameStage::Camera, "cameras", views_cameras)
+    .add_frame_system(FrameStage::Ui, "views", views_pass);
+    let (font, measure, white) = {
+        let mut server = app.world().resource_mut::<AssetServer>();
+        let font = Font::load_now_in(
+            &mut server,
+            font::FONT,
+            nadir_assets::Scope::Global,
+            &mut FinalizeCtx::new(),
+        )
+        .expect("the engine's font");
+        let measure = FontMeasure::new(server.get(font).cloned().expect("the font loaded"));
+        (font, measure, server.load::<Texture>(font::WHITE))
+    };
+    let mut style = UiStyle::new(font, white, Rect::new(Vec2::ZERO, Vec2::ONE));
+    // Opaque, so that nothing but the panel is behind the map.
+    style.colors.panel = rgb(MIDDLE);
+    let mut app = app.insert_resource(Views {
+        ui: nadir_ui::Ui::new(),
+        style,
+        measure,
+        map: Rect::new(Vec2::ZERO, Vec2::ZERO),
+        ship: Rect::new(Vec2::ZERO, Vec2::ZERO),
+    });
+    // The ship among rocks, a raider beside it; then the map's icons, over
+    // a slab of another layer, which the map leaves out.
+    let mut place = |x: f32, y: f32, size: Vec2, layer: u8, color: [u8; 4]| {
+        let mut sprite = Sprite::new(white, size);
+        sprite.pivot = Vec2::splat(0.5);
+        sprite.layer = layer;
+        sprite.color = rgb(color);
+        app.world_mut()
+            .spawn()
+            .with(Transform::at(Vec2::new(x, y)))
+            .with(sprite);
+    };
+    place(-9.0, 6.0, Vec2::splat(6.0), 0, ROCK);
+    place(8.0, -7.0, Vec2::splat(4.0), 0, ROCK);
+    place(0.0, 0.0, Vec2::new(8.0, 4.0), 1, SHIP);
+    place(3.0, 0.0, Vec2::new(2.0, 8.0), 1, SHIP);
+    place(14.0, 4.0, Vec2::new(6.0, 4.0), 1, RAIDER);
+    place(STAGE.x, STAGE.y, Vec2::splat(40.0), 0, GOLD);
+    for (x, y, color) in [
+        (0.0, 0.0, SHIP),
+        (12.0, 4.0, RAIDER),
+        (-20.0, -14.0, RAIDER),
+        (24.0, 16.0, ROCK),
+    ] {
+        place(STAGE.x + x, STAGE.y + y, Vec2::splat(4.0), ICONS, color);
+    }
+    let Some(mut offscreen) = offscreen(app) else {
+        return;
+    };
+    let mut bytes = Vec::new();
+    for _ in 0..4 {
+        bytes = offscreen.frame(Duration::ZERO, &[]).expect("a frame");
+    }
+    let pixels: Vec<[u8; 4]> = bytes.as_chunks::<4>().0.to_vec();
+    save("world_views", offscreen.renderer(), &pixels);
+
+    let views = offscreen.app().world().resource::<Views>();
+    assert_eq!(views.map.size(), Vec2::new(128.0, 96.0));
+    assert_eq!(views.ship.size(), Vec2::new(96.0, 96.0));
+    // A point of each view's world, `x` and `y` from what its camera looks
+    // at, on the output; and one of the main camera's.
+    let map = |x: f32, y: f32| views.map.center() + Vec2::new(x, y) * 2.0;
+    let ship = |x: f32, y: f32| views.ship.center() + Vec2::new(x, y) * 4.0;
+    let world = |x: f32, y: f32| SIZE.as_vec2() * 0.5 + (Vec2::new(x, y) - LOOK) * 2.0;
+    let mut failed = Vec::new();
+    for (at, expected, what) in [
+        (map(0.5, 0.5), SHIP, "the ship's icon"),
+        (map(13.5, 5.5), RAIDER, "the raider's icon"),
+        (map(-21.5, -15.5), RAIDER, "the other raider's, up and left"),
+        (map(25.5, 17.5), ROCK, "the rock's icon, down and right"),
+        (map(6.5, 0.5), MIDDLE, "the panel, not the slab, in the map"),
+        (map(-31.5, 23.5), MIDDLE, "the map's bottom left corner"),
+        (ship(-3.5, 0.5), SHIP, "the ship enlarged"),
+        (ship(3.5, -3.5), SHIP, "its wing"),
+        (ship(-9.5, 6.5), ROCK, "a rock enlarged"),
+        (ship(11.75, 4.5), RAIDER, "the raider, at the view's edge"),
+        (ship(-11.5, -11.5), SPACE, "the view's own ground"),
+        (world(-3.5, 0.5), SHIP, "the ship in the world"),
+        (world(14.5, 4.5), RAIDER, "the raider in the world"),
+        (Vec2::new(300.0, 20.0), CLEAR, "the world beside the panel"),
+    ] {
+        let found = pixels[(at.y as u32 * SIZE.x + at.x as u32) as usize];
+        if !found.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 2) {
+            failed.push(format!("{what} at {at:?} is {found:?}, not {expected:?}"));
+        }
+    }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 

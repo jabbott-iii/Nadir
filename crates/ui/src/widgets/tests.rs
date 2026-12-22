@@ -19,7 +19,7 @@ use std::num::NonZeroU32;
 
 use nadir_core::{Color, GenIndex, Handle, Key, Rect, Vec2};
 use nadir_input::UiEvent;
-use nadir_render::{SpriteDraw, TextLayout, UiDraw, UiList, UiScale, UiView};
+use nadir_render::{SpriteDraw, TextLayout, UiDraw, UiList, UiScale, UiView, ViewSlot};
 
 use super::*;
 use crate::layout::Scope;
@@ -163,6 +163,7 @@ fn run<R>(ui: &mut Ui, input: &UiInput<'_>, body: impl FnOnce(&mut UiPass<'_>) -
 enum Drawn {
     Sprite(Rect, Rect, Color, UiView),
     Text(Vec2, String, Color, UiView),
+    View(ViewSlot, Rect, Color, UiView),
 }
 
 fn drawn(ui: &Ui) -> Vec<Drawn> {
@@ -179,6 +180,7 @@ fn drawn(ui: &Ui) -> Vec<Drawn> {
             UiDraw::Text(text, characters) => {
                 Drawn::Text(text.position, characters.to_string(), text.color, view)
             }
+            UiDraw::ViewImage(image) => Drawn::View(image.view, image.rect, image.color, view),
             other => panic!("not drawn by the toolkit: {other:?}"),
         })
         .collect()
@@ -199,7 +201,7 @@ fn texts(ui: &Ui) -> Vec<(Vec2, String)> {
         .into_iter()
         .filter_map(|drawn| match drawn {
             Drawn::Text(at, text, _, _) => Some((at, text)),
-            Drawn::Sprite(..) => None,
+            Drawn::Sprite(..) | Drawn::View(..) => None,
         })
         .collect()
 }
@@ -316,7 +318,7 @@ fn rich_text_wraps_round_an_icon_as_round_a_word() {
         .into_iter()
         .filter_map(|drawn| match drawn {
             Drawn::Sprite(rect, ..) => Some(rect),
-            Drawn::Text(..) => None,
+            Drawn::Text(..) | Drawn::View(..) => None,
         })
         .collect();
     assert_eq!(sprites, [rect(1.0, 10.0, 6.0, 4.0)], "on the second line");
@@ -345,6 +347,32 @@ fn an_image_draws_its_sprite_where_it_is_laid_out() {
             icon().color,
             UiView::default()
         )]
+    );
+}
+
+#[test]
+fn a_world_view_draws_its_image_where_it_is_laid_out_and_in_its_clip() {
+    let mut ui = Ui::new();
+    let (above, inside) = run(&mut ui, &input(), |pass| {
+        pass.open(pass.id("column"), Container::column().spacing(2.0));
+        let above = pass.world_view(ViewSlot::C, Vec2::new(40.0, 30.0));
+        pass.scroll(pass.id("area"), Length::Fixed(20.0), Length::Fixed(10.0));
+        (above, pass.world_view(ViewSlot::A, Vec2::new(16.0, 60.0)))
+    });
+    assert_eq!(above, rect(0.0, 0.0, 40.0, 30.0));
+    assert_eq!(inside, rect(0.0, 32.0, 16.0, 60.0));
+    let views: Vec<Drawn> = drawn(&ui)
+        .into_iter()
+        .filter(|drawn| matches!(drawn, Drawn::View(..)))
+        .collect();
+    let free = UiView::default();
+    let clip = free.clipped(rect(0.0, 32.0, 20.0, 10.0));
+    assert_eq!(
+        views,
+        [
+            Drawn::View(ViewSlot::C, above, Color::WHITE, free),
+            Drawn::View(ViewSlot::A, inside, Color::WHITE, clip),
+        ]
     );
 }
 

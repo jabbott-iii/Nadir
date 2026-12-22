@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use nadir_codec::json::{self, Value};
 use nadir_core::profile::ScopeRecord;
+use nadir_render::{MAX_WORLD_VIEWS, ViewSlot};
 
 use crate::{Plot, Ui};
 
@@ -90,24 +91,65 @@ pub struct GpuTiming {
     pub submitted: Instant,
     /// The world pass: the world drawn into the virtual image.
     pub world: Duration,
+    /// The pass of each world view the UI showed, drawn after the world
+    /// pass in the order of the slots, by [`ViewSlot::index`]: `None` for a
+    /// view not drawn.
+    pub views: [Option<Duration>; MAX_WORLD_VIEWS],
     /// The output pass: the virtual image onto the window, then the UI.
     pub output: Duration,
 }
 
 impl GpuTiming {
     /// A drawing started at `submitted`, whose passes took the GPU `world`
-    /// and `output`.
+    /// and `output`, with no world view drawn.
     pub fn new(submitted: Instant, world: Duration, output: Duration) -> Self {
         Self {
             submitted,
             world,
+            views: [None; MAX_WORLD_VIEWS],
             output,
         }
     }
 
+    /// The same drawing, whose world views took the GPU `views`
+    /// ([`GpuTiming::views`]).
+    #[must_use]
+    pub fn with_views(self, views: [Option<Duration>; MAX_WORLD_VIEWS]) -> Self {
+        Self { views, ..self }
+    }
+
     /// The passes' times together.
     pub fn total(&self) -> Duration {
-        self.world + self.output
+        self.passes().map(|(_, time)| time).sum()
+    }
+
+    /// Each pass's name and time, in the order the GPU did them.
+    fn passes(&self) -> impl Iterator<Item = (&'static str, Duration)> + use<> {
+        std::iter::once(("world", self.world))
+            .chain(self.views_drawn())
+            .chain(std::iter::once(("output", self.output)))
+    }
+
+    /// The name and the time of each view drawn.
+    fn views_drawn(&self) -> impl Iterator<Item = (&'static str, Duration)> + use<> {
+        ViewSlot::ALL
+            .into_iter()
+            .zip(self.views)
+            .filter_map(|(slot, time)| Some((slot.name(), time?)))
+    }
+}
+
+/// The times of a drawing's world views, for the window: `view A 0.120,
+/// view C 0.040`.
+struct ViewTimes(GpuTiming);
+
+impl fmt::Display for ViewTimes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, (name, time)) in self.0.views_drawn().enumerate() {
+            let comma = if index == 0 { "" } else { ", " };
+            write!(f, "{comma}{name} {:.3}", millis(time))?;
+        }
+        Ok(())
     }
 }
 
@@ -419,12 +461,17 @@ impl Profiler {
             ui.label(format_args!("{} more scopes not kept", slot.dropped));
         }
         match slot.gpu {
-            Some(gpu) => ui.label(format_args!(
-                "GPU {:.3} ms: world {:.3}, output {:.3}",
-                millis(gpu.total()),
-                millis(gpu.world),
-                millis(gpu.output)
-            )),
+            Some(gpu) => {
+                ui.label(format_args!(
+                    "GPU {:.3} ms: world {:.3}, output {:.3}",
+                    millis(gpu.total()),
+                    millis(gpu.world),
+                    millis(gpu.output)
+                ));
+                if gpu.views_drawn().next().is_some() {
+                    ui.label(ViewTimes(gpu));
+                }
+            }
             None => ui.label("no GPU time"),
         }
         start_order(&self.records[slot.range()], &mut self.keys, &mut self.order);
@@ -441,7 +488,8 @@ impl Profiler {
     ///
     /// When a frame it holds has its GPU time, a second track, named
     /// `gpu`, holds for each such frame an event `frame`, with its number
-    /// and GPU time as arguments, over its passes, `world` then `output`.
+    /// and GPU time as arguments, over its passes: `world`, each world
+    /// view drawn (`view A` to `view D`), then `output`.
     /// The GPU's timers measure how long, not when: each frame's passes
     /// are placed one after the other from when its drawing started, or
     /// from the end of the frame before on the track if that is later, as
@@ -470,8 +518,10 @@ impl Profiler {
             let ts = since(start);
             (ts, since(start + duration) - ts)
         };
-        let timed = self.slots.iter().filter(|slot| slot.gpu.is_some()).count();
-        let mut events = Vec::with_capacity(2 + self.slots.len() + self.records_held() + 3 * timed);
+        // An event for each frame timed, and for each of its passes.
+        let timed = self.slots.iter().filter_map(|slot| slot.gpu);
+        let timed: usize = timed.map(|gpu| 1 + gpu.passes().count()).sum();
+        let mut events = Vec::with_capacity(2 + self.slots.len() + self.records_held() + timed);
         let (mut keys, mut ordered) = (Vec::new(), Vec::new());
         events.push(thread_name(TID, "main"));
         if timed > 0 {
@@ -497,20 +547,23 @@ impl Profiler {
                 continue;
             };
             let start = gpu_free.map_or(gpu.submitted, |free| free.max(gpu.submitted));
-            let between = start + gpu.world;
-            let end = between + gpu.output;
+            let end = start + gpu.total();
             gpu_free = Some(end);
             let gpu_ms = micros(gpu.total()) as f64 / 1000.0;
             let args = object(vec![
                 ("index", Value::Int(index)),
                 ("gpu_ms", Value::Float(gpu_ms)),
             ]);
-            // The output pass starts where the world pass ends, each
-            // instant rounded alike, so that they meet inside the frame.
-            let (start, between, end) = (since(start), since(between), since(end));
-            events.push(complete(GPU_TID, "frame", start, end - start, Some(args)));
-            events.push(complete(GPU_TID, "world", start, between - start, None));
-            events.push(complete(GPU_TID, "output", between, end - between, None));
+            let (ts, dur) = span(start, gpu.total());
+            events.push(complete(GPU_TID, "frame", ts, dur, Some(args)));
+            // Each pass starts where the one before it ends, each instant
+            // rounded alike, so that they meet inside the frame.
+            let mut at = start;
+            for (name, time) in gpu.passes() {
+                let (ts, dur) = span(at, time);
+                events.push(complete(GPU_TID, name, ts, dur, None));
+                at += time;
+            }
         }
         json::to_string_compact(&object(vec![("traceEvents", Value::Array(events))]))
     }
@@ -870,6 +923,39 @@ mod tests {
         assert!(profiler.set_gpu(100, gpu));
         assert!(profiler.set_gpu(100, later));
         assert_eq!(profiler.frame(100).and_then(|frame| frame.gpu), Some(later));
+    }
+
+    #[test]
+    fn a_frame_s_views_are_in_its_gpu_time_and_between_its_passes_in_the_trace() {
+        let mut profiler = Profiler::new();
+        let start = Instant::now();
+        for index in 0..2 {
+            let start = start + index * 16 * MS;
+            profiler.push(timing(start), &frame_records(start));
+        }
+        // Passes that end between microseconds: they still meet.
+        let part = Duration::from_nanos(250);
+        let views = [Some(100 * US + part), None, None, Some(60 * US)];
+        let gpu = GpuTiming::new(start + MS, 40 * US, 200 * US).with_views(views);
+        assert_eq!(gpu.total(), 400 * US + part);
+        assert_eq!(ViewTimes(gpu).to_string(), "view A 0.100, view D 0.060");
+        assert!(profiler.set_gpu(0, gpu));
+        let (_, complete) = events(&profiler.trace_json());
+        let found: Vec<(&str, i64, i64)> = complete
+            .iter()
+            .filter(|event| event.tid == GPU_TID)
+            .map(|event| (event.name.as_str(), event.start, event.end))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("frame", 1_000, 1_400),
+                ("world", 1_000, 1_040),
+                ("view A", 1_040, 1_140),
+                ("view D", 1_140, 1_200),
+                ("output", 1_200, 1_400),
+            ]
+        );
     }
 
     /// An event of the parsed trace: its track, its name, and when it

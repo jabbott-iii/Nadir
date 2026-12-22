@@ -18,9 +18,11 @@ use std::env;
 use std::time::Duration;
 
 use nadir_assets::Handle;
-use nadir_core::{UVec2, Vec2};
+use nadir_core::{Rect, UVec2, Vec2};
 use nadir_gfx::{GfxError, ResourceKind, TextureFormat};
-use nadir_render::{Output, RenderError, RenderFrame, SpriteDraw, Texture};
+use nadir_render::{
+    Camera2D, Output, RenderError, RenderFrame, SpriteDraw, Texture, ViewImage, ViewSlot, WorldView,
+};
 
 use crate::common::{EXPECT_RENDERER, Stage};
 
@@ -121,6 +123,54 @@ fn each_render_is_timed_and_read_back_two_renders_later() {
     stage.renderer.set_gpu_timing(false);
     render(&mut stage, &frame).unwrap();
     assert_eq!(stage.renderer.gpu_times(), [], "off again");
+}
+
+#[test]
+fn each_view_drawn_is_timed_and_one_not_shown_is_not() {
+    let Some(mut stage) = timed_stage("gpu_times_of_views") else {
+        return;
+    };
+    let texture = stage.image("sprites/white.qoi", 1, 1, &[[255; 4]]);
+    stage.finish();
+    let mut frame = crowd(texture);
+    let camera = Camera2D {
+        position: Vec2::new(160.0, 90.0),
+        ..Camera2D::default()
+    };
+    for slot in [ViewSlot::A, ViewSlot::B, ViewSlot::D] {
+        let size = UVec2::new(200, 100);
+        frame.views.set(slot, WorldView::new(camera, size));
+    }
+    let area = Rect::new(Vec2::ZERO, Vec2::new(100.0, 50.0));
+    for slot in [ViewSlot::B, ViewSlot::D] {
+        frame.ui.view_image(ViewImage::new(slot, area));
+    }
+    render(&mut stage, &frame).unwrap();
+
+    stage.renderer.set_gpu_timing(true);
+    let without = crowd(texture);
+    for render_index in 0..12 {
+        // The views come and go, every four renders.
+        let shows = |index: u32| index % 4 < 2;
+        let drawn = if shows(render_index) {
+            &frame
+        } else {
+            &without
+        };
+        render(&mut stage, drawn).unwrap();
+        if render_index < 2 {
+            continue;
+        }
+        let times = stage.renderer.gpu_times();
+        assert_eq!(times.len(), 1, "render {render_index}: {times:?}");
+        let times = times[0];
+        let timed = times.views.map(|time| time.is_some());
+        let expected = shows(render_index - 2);
+        assert_eq!(timed, [false, expected, false, expected], "{times:?}");
+        let views: Duration = times.views.iter().flatten().sum();
+        assert_eq!(views > Duration::ZERO, expected, "{times:?}");
+        assert_eq!(times.total(), times.world + views + times.output);
+    }
 }
 
 #[test]

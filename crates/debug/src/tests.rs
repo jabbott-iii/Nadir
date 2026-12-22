@@ -1720,6 +1720,16 @@ fn the_profiler_shows_a_frame_s_gpu_time_beside_its_cpu_time() {
     // Below it, the tree.
     let tick = label(&harness, "nadir::tick 0.500 ms");
     assert!(tick.y > label(&harness, "GPU 0.430 ms: world 0.140, output 0.290").y);
+    // No view was drawn, and the window says nothing of them. Two views
+    // have their line between the passes' and the tree.
+    let views = "view B 0.050, view D 0.020";
+    assert!(!harness.shows(views));
+    let gpu = gpu.with_views([None, Some(50 * us), None, Some(20 * us)]);
+    assert!(profiler.set_gpu(1, gpu));
+    harness.profiler(&mut profiler);
+    let passes = label(&harness, "GPU 0.500 ms: world 0.140, output 0.290");
+    let views = label(&harness, views);
+    assert!(passes.y < views.y && views.y < label(&harness, "nadir::tick 0.500 ms").y);
 
     profiler.select(Some(0));
     harness.profiler(&mut profiler);

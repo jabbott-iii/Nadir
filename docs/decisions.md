@@ -13705,3 +13705,107 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   machine; a game needs frames from more than one atlas, or a frame for
   another widget than a panel and a button; or a wrong name in a style
   reaches a release, which a check in the cook would have stopped.
+
+## ADR-0132 — World views inside the UI: up to four more cameras a frame in named slots, each with a mask of layers, drawn only while the UI shows them, into pooled targets of premultiplied color; `FrameStats` gains `ui_views`, `views` and `view_draws`
+
+- **Status:** Accepted: the cap of four, the camera, the size and the mask
+  of each view, and the pooled targets are M16.5's plan, which the user
+  approved with the roadmap's M16 (ADR-0104). The user accepted the rest
+  of the design as written on 2026-12-21.
+- **Date:** 2026-12-21
+- **Context:**
+  - M16.5 builds the space fleet study's G15
+    (`docs/space-fleet-games.md`): minimaps, radars, and a ship turning on
+    a pedestal in a refit screen. M16.6, the fleet's screens, uses it.
+  - Until now a frame had one camera. The renderer planned one world pass,
+    drew it into the virtual image, and then drew the UI over the scaled
+    image (ADR-0055).
+  - The UI toolkit records its drawing in a tick and replays it in every
+    frame (ADR-0129), but a camera moves in every frame. A widget cannot
+    hold the camera, or the picture would step 60 times a second beside a
+    world that moves smoothly.
+  - Extraction culls each sprite, particle pool and trail by the main
+    camera (ADR-0119, ADR-0123, ADR-0125), so what only a view sees would
+    never reach the renderer.
+  - `nadir_collision::LayerMask`, a mask of collision layers, is already
+    in the facade's prelude.
+- **Decision:**
+  - **Slots.** `RenderFrame::views` holds one `WorldView` at most in each
+    of four `ViewSlot`s, `A` to `D`. A frame system sets the view, and the
+    UI names the slot, with `UiList::view_image` or the toolkit's
+    `UiPass::world_view`. `RenderFrame::clear` empties the slots.
+  - **A view** is a `Camera2D`, the size of its image in pixels,
+    `ViewLayers` (a mask of the 256 sprite layers), and a clear color,
+    transparent by default. The mask applies to everything of the world
+    that has a layer: sprites, texts, tile layers, particles and strips.
+  - **Pixel-perfect,** as the main camera is: a view's zoom is rounded to
+    a whole number, at least 1. A game shows more of the world with a
+    larger image in a smaller rectangle.
+  - **The main camera gets no mask.** Icons for a map alone stand where
+    the main camera does not look.
+  - **Only what is shown is drawn.** A view that no image shows, or whose
+    images are all outside their clips, is not drawn. An image of an empty
+    slot is not drawn, and counts in `FrameStats::skipped`.
+  - **Premultiplied color.** The image holds color already times its
+    alpha, and the UI draws it with one more pipeline of the sprite
+    program, blended as premultiplied. What is half transparent or
+    additive in a view then does to the UI under it what it would do drawn
+    there.
+  - **The pool** gives a view a target of exactly its size, whichever slot
+    had it before. It destroys those that no view needs before it makes
+    others, so it never holds more than four.
+  - **Culling.** `RenderFrame::culling` gives a `WorldCulling`, which says
+    whether the camera, or a view that draws the layer, shows a box. The
+    facade's extraction asks it, so views are set in the `Camera` stage.
+    In a frame with views, the renderer also leaves out of each pass the
+    sprites and strips that the pass does not show.
+  - **Measuring.** Each view drawn has a GPU timer: `GpuTimes::views`,
+    `GpuTiming::views`, a line in the profiler's window, and a span in the
+    trace. F1's draw calls count the views'.
+- **Consequences:**
+  - Good: a toolkit panel recorded in a tick shows a picture that moves in
+    every frame, and a closed panel's view costs nothing.
+  - Good: a frame without views is drawn as before. All 29 golden scenes
+    are unchanged, and `facade_cull_50k`, which culls 50,000 sprites, takes
+    as long as before the change, about 0.86 ms at the median on an
+    i7-11800H.
+  - Good: a view shows what the main camera would from the same place,
+    pixel for pixel, which a test of 330 sprites, with tiles, texts,
+    particles and strips, holds.
+  - Bad: `FrameStats` is exhaustive, so a struct literal that names every
+    field stops compiling, as in ADR-0119 and ADR-0123.
+  - Bad: `FrameStats::sprites`, `strips` and `glyphs` count the main
+    camera's pass alone. With views, `sprites` leaves out what only a view
+    shows.
+  - Bad: each view plans, sorts and packs the world again, so four views
+    of a crowded world cost four more passes.
+  - Bad: a view whose size changes in every frame remakes its target each
+    time. The size of the rectangle can change freely.
+  - Bad: a `Multiply` sprite over a view's clear ground darkens nothing,
+    as it cannot reach the UI below.
+  - Bad: a map cannot show less than a pixel a unit in the world, nor a
+    fractional zoom, until M18.6.
+  - Follow-up: M16.6 uses a view for its minimap or its refit screen;
+    M18.6 brings its zooms to views; M10.3's Metal sources mind that a
+    view's image is stored from its bottom row on OpenGL alone.
+- **Alternatives considered:**
+  - A list of views, with the UI naming one by its index: a view left out
+    one frame would renumber the rest, and a panel would show another
+    view's picture.
+  - The camera in the image that the UI draws: the picture would step with
+    the ticks, and two images of one view would draw it twice.
+  - Views as textures, with a `Handle<Texture>` a sprite could show: the
+    asset server would hold a texture that nothing loads, and a sprite in
+    the world could show the view that draws it.
+  - A mask for the main camera too: it would let icons stand in place in
+    the world. It is one more rule for every sprite a game draws, which no
+    game needs yet, and it can be added without a break.
+  - Straight (not premultiplied) color in the image: half-transparent and
+    additive pixels would be weighed by their alpha twice, and come out
+    darker over the UI.
+  - Targets kept by slot, or the larger of two sizes reused with a
+    viewport: the first keeps targets that nothing uses, and the second
+    saves memory for no game measured.
+- **Revisit when:** a game needs a fifth view, or icons in place in the
+  world that the main camera hides; or the profiler shows views taking
+  more than 2 ms of a frame on the min-spec machine.

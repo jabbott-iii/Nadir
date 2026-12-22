@@ -80,7 +80,8 @@ Built:
   widgets on it, from nine-slice panels and buttons to lists, scroll
   areas and text fields, with `read_ui_input` and `TickUiEvents` to run
   them in ticks; drag and drop by the mouse and by the keys or a gamepad,
-  tooltips, modal windows and context menus; and player commands, which
+  tooltips, modal windows and context menus; live views of the world from
+  up to four more cameras, such as a minimap; and player commands, which
   carry what a click or a drop changes into replays; and `UiTheme`, a
   style file the cook checks, whose font, frames, sizes and colors dress
   the toolkit's widgets and, through `MenuStyle::of`, the menus;
@@ -502,7 +503,7 @@ adds its own first in their stages:
 | tick `PostMovement` | `nadir::navigation` | Searches the paths asked of `Navigation`, within its budget of expansions a tick |
 | frame `Animate` | `nadir::animate` | Advances each `Animator`, writes its frame into its `Sprite`, and mirrors the sprites that face left |
 | frame `Extract` | `nadir::sound` | Puts the listener at the `AudioListener` or the camera, plays each `AudioEmitter` at its entity, and sends the track of the `MusicArea` the listener is in |
-| frame `Extract` | `nadir::extract_sprites` | Draws each `Sprite` into the `RenderFrame`, between the last two ticks, and leaves out (culls) those the camera's view misses |
+| frame `Extract` | `nadir::extract_sprites` | Draws each `Sprite` into the `RenderFrame`, between the last two ticks, and leaves out (culls) those that the camera's view, and the frame's world views, miss |
 | frame `Extract` | `nadir::extract_level` | Draws the `CurrentLevel`'s tile layers, with its background as the clear color |
 
 So a game sets velocities in `Gameplay`, and reacts to the moves after the
@@ -575,6 +576,45 @@ widget in the pressed direction. A game can build screens of its own with
 the toolkit's widgets: a `nadir::ui::Ui` run in a tick system, from the
 input `nadir::read_ui_input` reads and the text the `TickUiEvents`
 resource holds, and drawn in a frame system with `Ui::draw`.
+
+A screen can show the world from a second camera, such as a minimap. The
+widget `UiPass::world_view` places the picture of one of four slots, and a
+frame system in the `Camera` stage says what that slot looks at. The
+engine draws the view only while the UI shows it:
+
+```rust
+use nadir::ecs::World;
+use nadir::prelude::*;
+use nadir::render::{ViewLayers, ViewSlot, WorldView};
+
+/// The layer the game draws its map icons in.
+const ICONS: u8 = 9;
+
+/// The minimap's camera, over the player: 256 × 256 units of the world, of
+/// which it draws the icons alone.
+fn map_camera(world: &World, _: &Frame) {
+    let mut frame = world.resource_mut::<RenderFrame>();
+    let mut map = WorldView::new(frame.camera, UVec2::new(256, 256));
+    map.camera.zoom = 1.0;
+    map.layers = ViewLayers::only(ICONS);
+    frame.views.set(ViewSlot::A, map);
+}
+
+/// The minimap, 64 units square, in the UI's top right corner.
+fn map_panel(pass: &mut nadir::ui::UiPass<'_>) {
+    use nadir::ui::{Anchor, Container, Edge};
+
+    let corner = Anchor::edge(Edge::TopRight, Vec2::new(-4.0, 4.0));
+    pass.panel(pass.id("map"), Container::column().anchored(corner));
+    pass.world_view(ViewSlot::A, Vec2::splat(64.0));
+    pass.close();
+}
+
+let app = App::new(Config::default())
+    .add_frame_system(nadir::ecs::FrameStage::Camera, "map_camera", map_camera);
+# let _ = (app, map_panel);
+```
+
 [nadir-ui's README](https://github.com/jabbott-iii/Nadir/blob/main/crates/ui/README.md)
 has examples.
 

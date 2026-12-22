@@ -513,7 +513,7 @@ impl DebugTools {
                 continue;
             }
             if let Some((frame, submitted)) = self.drawn[slot(render - ago)] {
-                let gpu = GpuTiming::new(submitted, time.world, time.output);
+                let gpu = GpuTiming::new(submitted, time.world, time.output).with_views(time.views);
                 self.profiler.set_gpu(frame, gpu);
             }
         }
@@ -805,7 +805,7 @@ fn stats(world: &World, profiler: &Profiler, work: Duration) -> Stats {
     stats.frame_time = work;
     stats.tick_time = ticks.time;
     stats.ticks = ticks.ticks;
-    stats.draw_calls = drawn.batches + drawn.chunks + drawn.ui_batches;
+    stats.draw_calls = drawn.batches + drawn.chunks + drawn.view_draws + drawn.ui_batches;
     stats.sprites = drawn.sprites;
     stats.culled_sprites = world.resource::<crate::glue::Culling>().culled;
     stats.culled_glyphs = drawn.culled_glyphs;
@@ -1935,6 +1935,22 @@ mod tests {
     }
 
     #[test]
+    fn f1_counts_the_draws_of_the_world_its_views_and_the_ui() {
+        let mut app = app();
+        {
+            let mut drawn = app.world().resource_mut::<FrameStats>();
+            (drawn.batches, drawn.chunks) = (1, 2);
+            (drawn.view_draws, drawn.ui_batches) = (4, 8);
+        }
+        app.update(TICK, &tap(Key::F1));
+        let shown = texts(&app);
+        assert!(
+            shown.iter().any(|text| text == "draw calls 15"),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
     fn f1_counts_the_particles_drawn_culled_refused_and_waiting() {
         // Out of view, a pool of one whose second burst is refused; then an
         // emitter on an entity too big for the room left, which waits. (In
@@ -2021,9 +2037,13 @@ mod tests {
         // slot now holds render 9, frame 10's. (Eight back would be the
         // slot of the render being drawn, whose frame is not held yet.)
         let mut read: [&[GpuTimes]; 12] = [&[]; 12];
+        // Render 1 drew two world views too.
+        let views = [None, Some(30), Some(40), None].map(|us| us.map(Duration::from_micros));
+        let mut with_views = gpu_times(2, 300, 400);
+        with_views.views = views;
         let (first, second, behind) = (
             [gpu_times(2, 100, 200)],
-            [gpu_times(2, 300, 400)],
+            [with_views],
             [gpu_times(3, 500, 600)],
         );
         let late = [gpu_times(9, 1, 1), gpu_times(7, 700, 800)];
@@ -2053,7 +2073,7 @@ mod tests {
         let mut expected: Vec<(u64, Option<GpuTiming>)> =
             (0..12).map(|index| (index, None)).collect();
         expected[0].1 = gpu(0, 100, 200);
-        expected[1].1 = gpu(1, 300, 400);
+        expected[1].1 = gpu(1, 300, 400).map(|gpu| gpu.with_views(views));
         expected[3].1 = gpu(3, 500, 600);
         expected[4].1 = gpu(4, 700, 800);
         assert_eq!(held, expected);

@@ -47,8 +47,9 @@
 //!   [`Direction`], or [`Wrap`] round.
 //! - **Widgets:** [`Ui`], kept from pass to pass, and the [`UiPass`] that
 //!   [`Ui::begin`] gives, whose methods are the widgets: panels, labels,
-//!   rich text, images, progress bars, buttons, toggles, sliders, rows,
-//!   lists, tabs, scroll areas and text fields. A pass reads a
+//!   rich text, images, pictures of the world from a camera of their own
+//!   ([`UiPass::world_view`]), progress bars, buttons, toggles, sliders,
+//!   rows, lists, tabs, scroll areas and text fields. A pass reads a
 //!   [`UiInput`] of [`Press`]es, and a held direction repeats after
 //!   [`REPEAT_DELAY`] passes, then every [`REPEAT_EVERY`].
 //! - **Drag and drop:** [`UiPass::slot`], a slot that holds an [`Item`] of

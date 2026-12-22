@@ -21,7 +21,9 @@ use std::hash::Hash;
 use std::sync::Arc;
 
 use nadir_core::{Color, Handle, Rect, Vec2};
-use nadir_render::{SpriteDraw, TextDraw, TextLayout, Texture, UiList, UiView};
+use nadir_render::{
+    SpriteDraw, TextDraw, TextLayout, Texture, UiList, UiView, ViewImage, ViewSlot,
+};
 
 use crate::draw::{DrawList, FrameSlot};
 use crate::field;
@@ -616,6 +618,20 @@ impl UiPass<'_> {
         drawn.size = rect.size();
         drawn.pivot = Vec2::ZERO;
         self.ui.draws.sprite(drawn);
+        rect
+    }
+
+    /// The picture of the frame's world view `view`, such as a minimap,
+    /// stretched to `size`, laid out as a widget of that size: its rect.
+    ///
+    /// The pass records only which view it shows, and where. The camera is
+    /// the frame's: a system of each frame sets it in
+    /// `nadir_render::RenderFrame::views`, so the picture moves smoothly
+    /// between ticks. Where no view is set there, nothing is drawn.
+    pub fn world_view(&mut self, view: ViewSlot, size: Vec2) -> Rect {
+        let id = self.auto_id();
+        let rect = self.place(id, size);
+        self.ui.draws.view_image(ViewImage::new(view, rect));
         rect
     }
 

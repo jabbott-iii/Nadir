@@ -35,7 +35,8 @@ Built:
   the nearest focusable widget in the pressed direction, or wraps round;
 - widgets, each laid out, used and drawn in one call: panels framed by
   nine-slice sprites, labels that wrap, text with colors and inline
-  icons, images, progress bars, buttons, toggles, sliders, selectable
+  icons, images, pictures of the world from a camera of their own (such
+  as a minimap), progress bars, buttons, toggles, sliders, selectable
   rows, lists, tabs, scroll areas moved by the wheel, their bar or the
   focus, and text fields edited from the keys and text typed;
 - drag and drop between slots, by the pointer or by the keys and a pad

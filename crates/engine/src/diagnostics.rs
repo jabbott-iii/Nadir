@@ -693,6 +693,7 @@ impl Diagnostics {
         metrics.draw_calls = drawn
             .batches
             .saturating_add(drawn.chunks)
+            .saturating_add(drawn.view_draws)
             .saturating_add(drawn.ui_batches);
         metrics.sprites = drawn.sprites;
         metrics.voices = audio.active_voices;

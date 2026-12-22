@@ -179,9 +179,10 @@ impl Component for ParticleEmitter {}
 ///   too ([`Particles::refused`]), as F1's stats show them, under `dev`.
 /// - **Drawing.** `nadir::extract_particles`, in the frame's `Extract`
 ///   stage, draws each pool with the clip of [`Clips`] its emitter file
-///   names, unless the box round its particles misses the camera's view,
-///   as `nadir::extract_sprites` culls sprites; it counts those it leaves
-///   out ([`Particles::culled`]). A clip that is not in `Clips`, or that
+///   names, unless the box round its particles misses the camera's view
+///   and those of the frame's world views, as `nadir::extract_sprites`
+///   culls sprites; it counts those it leaves out
+///   ([`Particles::culled`]). A clip that is not in `Clips`, or that
 ///   has a frame with no [`Placement`](crate::Placement), draws nothing,
 ///   with a warning once for the emitter.
 ///
@@ -554,16 +555,14 @@ pub(crate) fn particles(world: &World, frame: &Frame) {
 
 /// `nadir::extract_particles`, in the frame's `Extract` stage: draws each
 /// pool's particles into the [`RenderFrame`] with its emitter's clip,
-/// unless the box round them misses the cull rect of the frame's camera,
-/// as `nadir::extract_sprites` culls sprites; it counts those it leaves
-/// out ([`Particles::culled`]).
+/// unless the box round them misses the cull rect of the frame's camera
+/// and of its world views, as `nadir::extract_sprites` culls sprites; it
+/// counts those it leaves out ([`Particles::culled`]).
 pub(crate) fn extract_particles(world: &World, _frame: &Frame) {
     let server = world.resource::<AssetServer>();
     let clips = world.resource::<Clips>();
     let mut out = world.resource_mut::<RenderFrame>();
-    let view = out
-        .camera
-        .cull_rect(world.resource::<Culling>().virtual_size);
+    let shown = out.culling(world.resource::<Culling>().virtual_size);
     let mut particles = world.resource_mut::<Particles>();
     let Particles {
         pools,
@@ -583,7 +582,7 @@ pub(crate) fn extract_particles(world: &World, _frame: &Frame) {
             continue;
         };
         match pool.particles.bounds(clip) {
-            Some(bounds) if bounds.intersects(view) => {
+            Some(bounds) if shown.shows(pool.particles.layer(), bounds) => {
                 out.particles.push(&pool.particles, clip, pool.sort);
             }
             Some(_) => {

@@ -303,9 +303,9 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | tick `PostMovement` | `nadir::navigation` | forgets despawned entities' paths, then searches the `Navigation` requests on the grid, within its budget (M9.5, ADR-0069) |
   | frame `Animate` | `nadir::animate` | advances each `Animator` by the clock's step, writes its frame into its `Sprite`, sends `AnimationFinished`, mirrors each Sprite that faces left and unmirrors the rest with a `Facing` (ADR-0024) |
   | frame `Extract` | `nadir::sound` | puts the listener at the first `AudioListener` or the camera, plays each `AudioEmitter` at its entity between the last two ticks, sends the track of the `MusicArea` the listener is in, then calls `Audio::update` (ADR-0051) |
-  | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those the camera's view misses, which it culls (M14.6, ADR-0119) |
+  | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those that the camera's view, and the frame's world views, miss, which it culls (M14.6, ADR-0119; M16.5, ADR-0132) |
   | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |
-  | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view misses (M15.5, ADR-0125) |
+  | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view and the frame's world views miss (M15.5, ADR-0125) |
 
   `nadir::trails`, `nadir::timers`, `nadir::steering`,
   `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and

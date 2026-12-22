@@ -223,8 +223,9 @@ impl Culling {
 /// sprite's own. A child is drawn where its parent is drawn, by its offset
 /// and rotation ([`drawn`]). A sprite whose bounds miss the camera's view,
 /// its [`cull_rect`](nadir_render::Camera2D::cull_rect) for the frame's
-/// camera, which the game's `Camera` stage has set, is left out and
-/// counted in [`Culling`].
+/// camera, and that of each of the frame's world views that draws its
+/// layer, is left out and counted in [`Culling`]. The game's `Camera`
+/// stage has set the camera and the views.
 pub(crate) fn extract_sprites(world: &World, frame: &Frame) {
     let sprites = world.read::<Sprite>();
     let transforms = world.read::<Transform>();
@@ -232,13 +233,13 @@ pub(crate) fn extract_sprites(world: &World, frame: &Frame) {
     let parents = world.read::<Parent>();
     let mut culling = world.resource_mut::<Culling>();
     let mut out = world.resource_mut::<RenderFrame>();
-    let view = out.camera.cull_rect(culling.virtual_size);
+    let shown = out.culling(culling.virtual_size);
     let mut culled = 0u32;
     for (entity, sprite) in sprites.iter() {
         if let Some(place) = drawn(&transforms, &previous, &parents, entity, frame.alpha) {
             let mut draw = sprite.draw(place.position);
             draw.rotation += place.rotation;
-            if draw.bounds().intersects(view) {
+            if shown.shows(draw.layer, draw.bounds()) {
                 out.sprites.push(draw);
             } else {
                 culled = culled.saturating_add(1);
@@ -347,7 +348,7 @@ mod tests {
     use nadir_collision::{LayerMask, Shape, TileGrid};
     use nadir_core::{GenIndex, IVec2, Rect};
     use nadir_ecs::{FixedStage, FrameStage};
-    use nadir_render::{Camera2D, Flip, Texture};
+    use nadir_render::{Camera2D, Flip, Texture, ViewLayers, ViewSlot, WorldView};
 
     use super::*;
     use crate::{App, Clip, ClipFrame, Config, Hull, Placement, Playback};
@@ -1763,6 +1764,46 @@ mod tests {
         app.update(5 * MS, &[]);
         assert_eq!(extracted(&app), [Vec2::new(20.0, 0.0)]);
         assert_eq!(culled(&app), 1);
+    }
+
+    #[test]
+    fn a_sprite_out_of_the_camera_s_view_is_drawn_for_a_view_of_its_layer() {
+        // Two views of 32 × 32 far from the camera, the first of layer 3
+        // alone, which the game's `Camera` stage sets.
+        let mut app = app().add_frame_system(FrameStage::Camera, "views", |world, _| {
+            let mut frame = world.resource_mut::<RenderFrame>();
+            for (slot, x, layers) in [
+                (ViewSlot::A, 1000.0, ViewLayers::only(3)),
+                (ViewSlot::D, 2000.0, ViewLayers::ALL),
+            ] {
+                let camera = Camera2D {
+                    position: Vec2::new(x, 0.0),
+                    ..Camera2D::default()
+                };
+                let mut view = WorldView::new(camera, UVec2::new(32, 32));
+                view.layers = layers;
+                frame.views.set(slot, view);
+            }
+        });
+        let mut place = |x: f32, layer: u8| {
+            let mut sprite = Sprite::new(texture(), Vec2::splat(8.0));
+            sprite.layer = layer;
+            app.world_mut().spawn().with(at(x, 0.0)).with(sprite);
+        };
+        place(0.0, 0);
+        place(1000.0, 3);
+        // Of a layer the view there does not draw.
+        place(1000.0, 0);
+        place(2000.0, 0);
+        // Beside the view.
+        place(1030.0, 3);
+        app.update(5 * MS, &[]);
+        let kept = [0.0, 1000.0, 2000.0].map(|x| Vec2::new(x, 0.0));
+        assert_eq!(extracted(&app), kept);
+        assert_eq!(culled(&app), 2);
+        // Set anew each frame, by the same system, and not kept over it.
+        app.update(5 * MS, &[]);
+        assert_eq!(extracted(&app), kept);
     }
 
     // -- animation ----------------------------------------------------------------

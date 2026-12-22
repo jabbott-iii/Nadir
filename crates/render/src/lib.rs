@@ -45,7 +45,7 @@
 //! passes on the GPU, where the device has timer queries, and
 //! [`Renderer::gpu_times`] gives the [`GpuTimes`] of earlier renders that
 //! the last one read back: two renders later, so that reading never waits
-//! for the GPU.
+//! for the GPU. Each world view drawn has a time of its own.
 //!
 //! **Reloading.** [`Renderer::reload_program`] builds one of the renderer's
 //! [`Program`]s again from GLSL it is given, such as its files under
@@ -61,8 +61,8 @@
 //! clear color, the [`SpriteDraw`]s (each with a [`SortMode`], a [`Flip`]
 //! and a [`SpriteBlend`]), the [`TileLayerDraw`]s, the texts in a
 //! [`TextList`], the particles in a [`ParticleList`], the strips in a
-//! [`StripList`], the UI in a [`UiList`], and the time that animated tiles
-//! show.
+//! [`StripList`], the UI in a [`UiList`], the world views in
+//! [`WorldViews`], and the time that animated tiles show.
 //!
 //! **Culling.** [`SpriteDraw::bounds`] is the box round a sprite's quad as
 //! drawn, and [`Camera2D::cull_rect`] the camera's view grown by half a
@@ -70,7 +70,10 @@
 //! so it can be skipped before it is sorted. The renderer skips the glyphs
 //! of the world's texts that way, and counts them in
 //! [`FrameStats::culled_glyphs`]; it draws every sprite it is given, which
-//! the engine's facade culls as it extracts them.
+//! the engine's facade culls as it extracts them. In a frame with world
+//! views, ask [`RenderFrame::culling`] instead: its [`WorldCulling`] knows
+//! what the camera and each view show, and the renderer leaves out of each
+//! what it does not.
 //!
 //! **Particles.** A [`ParticlePool`] runs one emitter's particles, from
 //! its cooked emitter file, a `nadir_codec::emitter::EmitterDef`, in
@@ -105,6 +108,13 @@
 //! in the [`UiView`] set before it: a [`UiScale`], pixel UI or a free
 //! scale, and a clip. [`UiList::iter`] gives them back as [`UiDraw`]s,
 //! each with its view.
+//!
+//! **World views.** [`RenderFrame::views`] holds up to [`MAX_WORLD_VIEWS`]
+//! more cameras, each a [`WorldView`] in a [`ViewSlot`]: it draws the
+//! layers of the world in its [`ViewLayers`] into an image of its own,
+//! which a [`ViewImage`] of the UI shows, such as a minimap or a preview.
+//! A view that no image shows is not drawn. The images are kept from frame
+//! to frame, and given to whichever view needs one of their size.
 //!
 //! **Text.** A [`TextDraw`] draws a text in a [`Font`]: laid out with a
 //! [`TextLayout`] (a width to wrap at, an [`Align`]ment, and the color
@@ -315,6 +325,41 @@
 //! assert_eq!(hud.to_ui(Vec2::new(60.0, 70.0)), Vec2::new(15.0, 17.5));
 //! ```
 //!
+//! # Example: a minimap
+//!
+//! A world view draws the frame's world from a second camera, and the UI
+//! shows it. This map draws only the ground, layer 0, and the icons that
+//! the game draws in layer 9, 256 × 256 units of the world in a square of
+//! 64 on the screen:
+//!
+//! ```
+//! use nadir_core::{Color, Rect, UVec2, Vec2};
+//! use nadir_render::{
+//!     Camera2D, RenderFrame, ViewImage, ViewLayers, ViewSlot, WorldView,
+//! };
+//!
+//! fn minimap(frame: &mut RenderFrame, player: Vec2) {
+//!     let camera = Camera2D { position: player, ..Camera2D::default() };
+//!     // A pixel a unit: a larger image shows more of the world.
+//!     let mut map = WorldView::new(camera, UVec2::new(256, 256));
+//!     map.layers = ViewLayers::only(0).with(9);
+//!     map.clear = Color::rgb(10, 12, 30);
+//!     frame.views.set(ViewSlot::A, map);
+//!     // The UI makes it smaller, by leaving pixels out.
+//!     let corner = Rect::from_min_size(Vec2::new(4.0, 4.0), Vec2::splat(64.0));
+//!     frame.ui.view_image(ViewImage::new(ViewSlot::A, corner));
+//! }
+//!
+//! let mut frame = RenderFrame::new();
+//! minimap(&mut frame, Vec2::new(900.0, 40.0));
+//! // An icon near the player is worth pushing, though the camera, at the
+//! // origin, does not see it; a sprite of another layer there is not.
+//! let culling = frame.culling(UVec2::new(320, 180));
+//! let icon = Rect::from_min_size(Vec2::new(990.0, 40.0), Vec2::splat(8.0));
+//! assert!(culling.shows(9, icon));
+//! assert!(!culling.shows(1, icon));
+//! ```
+//!
 //! # Example: reloading a shader
 //!
 //! The renderer reads no file. A game that watches its shader files reads
@@ -501,6 +546,7 @@ mod tiles;
 mod timing;
 mod ui;
 mod view;
+mod views;
 
 // The README's examples are compiled as doc tests too.
 #[cfg(doctest)]
@@ -530,3 +576,6 @@ pub use tiles::{TILE_INSTANCE_FLOATS, Tile, TileLayer, TileLayerDraw, TileLayers
 pub use timing::GpuTimes;
 pub use ui::{UiDraw, UiList, UiScale, UiSpace, UiView};
 pub use view::{Upscale, WorldToScreen};
+pub use views::{
+    MAX_WORLD_VIEWS, ViewImage, ViewLayers, ViewSlot, WorldCulling, WorldView, WorldViews,
+};

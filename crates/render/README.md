@@ -49,7 +49,7 @@ Built:
 - a program rebuilt from new GLSL sources while the game runs, the one it
   had kept when they do not compile or do not declare its interface, and
   textures reloaded behind their handles drawn from the next frame;
-- the GPU's time over its passes, when asked for, read back two frames
+- the GPU's time over each of its passes, when asked for, read back two frames
   later so that it never waits for the GPU;
 - particle pools: one emitter's particles, from its cooked emitter file,
   kept in arrays of a fixed size (20,000 particles at most, in all pools),
@@ -57,6 +57,9 @@ Built:
   instances that share their emitter's one sort key, at which the
   renderer draws them among the frame's sprites, with the box round a
   pool's particles for culling it;
+- world views: up to four more cameras a frame, each drawing the layers it
+  is given into an image that the UI shows, for minimaps, radars and
+  previews, and only while the UI shows it;
 - strips, for beams, trails and outlines: runs of points, each with a
   width, a color and a place along a texture, drawn as bands mitered where
   they turn, with a texture region stretched or repeated along them, in

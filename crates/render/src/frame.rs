@@ -22,7 +22,10 @@ use nadir_assets::Handle;
 use nadir_core::{Color, Rect, UVec2, Vec2};
 
 use crate::view::View;
-use crate::{Font, ParticleList, StripList, TextLayout, Texture, TileLayerDraw, UiList};
+use crate::{
+    Font, ParticleList, StripList, TextLayout, Texture, TileLayerDraw, UiList, WorldCulling,
+    WorldViews,
+};
 
 /// How far past the edges of the view, in virtual pixels, a sprite or a
 /// glyph is still drawn ([`Camera2D::cull_rect`]).
@@ -56,7 +59,9 @@ impl Camera2D {
     /// sprites, and [`Renderer::render`](crate::Renderer::render) such
     /// glyphs of the world's texts, counting them in
     /// [`FrameStats::culled_glyphs`](crate::FrameStats::culled_glyphs). A
-    /// game that pushes its own sprites can skip them the same way.
+    /// game that pushes its own sprites can skip them the same way, with
+    /// [`RenderFrame::culling`] when the frame has world views, which may
+    /// see what the camera does not.
     ///
     /// The half pixel is room for rounding: a turned quad's corners on the
     /// GPU, whose sine and cosine differ a little from the processor's,
@@ -380,9 +385,16 @@ pub struct RenderFrame {
     /// key, after the sprites, texts, tile layers and particles of its
     /// layer and depth, and moved as a whole onto the pixel grid.
     pub strips: StripList,
-    /// The UI: sprites, texts and strips drawn on the output after the world is
-    /// scaled up into it, each in its [`UiView`](crate::UiView)'s scale and
-    /// clip, by layer and depth and then in the order they are pushed.
+    /// More views of the world, four at most, each drawn into an image of
+    /// its own if [`RenderFrame::ui`] shows it
+    /// ([`UiList::view_image`]). Set them where the camera is set, before
+    /// what the frame does not show is left out
+    /// ([`RenderFrame::culling`]).
+    pub views: WorldViews,
+    /// The UI: sprites, texts, strips and the images of world views drawn
+    /// on the output after the world is scaled up into it, each in its
+    /// [`UiView`](crate::UiView)'s scale and clip, by layer and depth and
+    /// then in the order they are pushed.
     pub ui: UiList,
     /// The time animated tiles show. The shader reads it in whole
     /// milliseconds, which wrap after 2^32 (49.7 days).
@@ -400,21 +412,31 @@ impl RenderFrame {
             texts: TextList::new(),
             particles: ParticleList::new(),
             strips: StripList::new(),
+            views: WorldViews::new(),
             ui: UiList::new(),
             time: Duration::ZERO,
         }
     }
 
-    /// Empties the lists for the next frame, keeping their capacity, and
-    /// puts the UI's view back to the default. The camera, the clear color
-    /// and the time stay as they are.
+    /// Empties the lists for the next frame, keeping their capacity, takes
+    /// the world views away, and puts the UI's view back to the default.
+    /// The camera, the clear color and the time stay as they are.
     pub fn clear(&mut self) {
         self.sprites.clear();
         self.tile_layers.clear();
         self.texts.clear();
         self.particles.clear();
         self.strips.clear();
+        self.views.clear();
         self.ui.clear();
+    }
+
+    /// What the frame shows of the world in a virtual image
+    /// `virtual_size` large: through its camera, and through the world
+    /// views set so far. What it does not show
+    /// ([`WorldCulling::shows`]) draws no pixel, and need not be pushed.
+    pub fn culling(&self, virtual_size: UVec2) -> WorldCulling {
+        WorldCulling::new(self.camera.cull_rect(virtual_size), &self.views)
     }
 }
 
@@ -430,6 +452,7 @@ mod tests {
     use nadir_core::testing::check;
 
     use super::*;
+    use crate::{ViewSlot, WorldView};
 
     fn draw(x: f32) -> TextDraw {
         let font = Handle::new(GenIndex::new(0, std::num::NonZeroU32::MIN));
@@ -496,6 +519,25 @@ mod tests {
             (frame.texts.text.as_ptr(), frame.texts.draws.as_ptr()),
             pointers
         );
+    }
+
+    #[test]
+    fn a_cleared_frame_has_no_views_and_culls_by_its_camera_alone() {
+        let size = UVec2::new(16, 16);
+        let far = Camera2D {
+            position: Vec2::new(500.0, 0.0),
+            ..Camera2D::default()
+        };
+        let there = Rect::new(Vec2::new(500.0, 0.0), Vec2::new(501.0, 1.0));
+        let here = Rect::new(Vec2::ZERO, Vec2::ONE);
+        let mut frame = RenderFrame::new();
+        frame.views.set(ViewSlot::A, WorldView::new(far, size));
+        let culling = frame.culling(size);
+        assert!(culling.shows(0, here) && culling.shows(0, there));
+        frame.clear();
+        assert!(frame.views.is_empty());
+        let culling = frame.culling(size);
+        assert!(culling.shows(0, here) && !culling.shows(0, there));
     }
 
     #[test]

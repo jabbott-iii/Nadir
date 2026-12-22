@@ -17,7 +17,8 @@ the toolkit is a crate of its own, and the debug UI keeps its own code).
 M16.3 added drag and drop, tooltips, modal windows and context menus,
 and player commands, through which what a click or a drop changes in the
 game reaches replays (ADR-0130). M16.4 added styles read from data, which
-the menu kit's look comes from too (ADR-0131).
+the menu kit's look comes from too (ADR-0131). M16.5 added the widget that
+shows a world view, such as a minimap (ADR-0132).
 
 ## Why this design
 
@@ -356,6 +357,7 @@ pub struct Press { pub held: bool, pub just_pressed: bool, pub just_released: bo
 | `label(text)`, `wrapped(text, width)` | Text, with the font's color markup, on one line or wrapped at `width` | its rect |
 | `rich(text, width, icons)` | Text with `{i:N}` drawing `icons[N]` inline | its rect |
 | `image(sprite)` | A sprite, at its size | its rect |
+| `world_view(slot, size)` | The picture of one of the frame's world views, stretched to `size` (M16.5) | its rect |
 | `progress(fraction, size)` | A bar filled from its left | its rect |
 | `button(label)` | A box, nine-sliced from `UiStyle::button` or plain, its label in the middle | activated |
 | `toggle(label, &mut bool)` | A box filled while on, then its label | flipped |
@@ -368,6 +370,13 @@ pub struct Press { pub held: bool, pub just_pressed: bool, pub just_released: bo
 
 - A focused widget's box is drawn in `UiColors::focus` with an accent
   bar at its left; a pressed one in `UiColors::pressed`.
+- **World views** (`world_view`; `render.md`, "Views inside the UI"): the
+  pass records which slot's picture goes where, and nothing of the camera,
+  which a system of the frame's `Camera` stage sets in
+  `RenderFrame::views`. So a pass that runs in a tick shows a picture that
+  moves in every frame. Where the frame sets no view in the slot, the
+  widget keeps its room and draws nothing. For a tint, or another layer,
+  push a `ViewImage` into the `UiList` instead.
 - **Nine-slice frames** (`NineSlice`: a texture region, its size and its
   border in texels): the four corners are drawn at their size, the edges
   stretched along, and the middle both ways. Corners wider or taller
@@ -724,6 +733,9 @@ impl nadir::menu::MenuStyle {
   `cargo xtask golden`) draws a reference screen of every widget in the
   engine's font, its frames nine-sliced from textures of 12 texels, and
   checks the frame's corners, edges and middle by their pixels.
+- `a_world_view_draws_its_image_where_it_is_laid_out_and_in_its_clip`
+  checks the `world_view` widget, in a column and in a scroll area, and
+  the facade's golden scene `world_views` draws two in a panel.
 - `ui_500` (`bench/src/benches/ui.rs`, `cargo xtask bench ui`) times a
   pass and replay of 500 widgets in a scroll area, for the budget of
   0.5 ms on min-spec (ADR-0131).

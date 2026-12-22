@@ -1040,6 +1040,7 @@ fn the_metrics_of_a_second_are_sent_after_its_findings() {
         batches: 3,
         chunks: 2,
         ui_batches: 1,
+        view_draws: 4,
         ..FrameStats::default()
     };
     demo.second();
@@ -1060,7 +1061,7 @@ fn the_metrics_of_a_second_are_sent_after_its_findings() {
     expected.frame_us_mean = 16_666;
     expected.frame_us_max = 16_666;
     expected.entities = 3;
-    expected.draw_calls = 6;
+    expected.draw_calls = 3 + 2 + 1 + 4;
     expected.sprites = 40;
     // The times of the ticks and the allocations vary from run to run.
     expected.tick_us_mean = metrics.tick_us_mean;

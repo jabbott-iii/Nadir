@@ -6660,7 +6660,8 @@ by the batched sprite renderer.
       the GLSL in `crates/render/shaders/`.
     - The blit's uv, in `BLIT_QUAD` in `crates/render/src/renderer.rs`,
       samples the virtual image bottom-up, as a GL render target is stored.
-      Metal's is top-down.
+      Metal's is top-down. `pack_image` in `crates/render/src/ui.rs` flips
+      the uv of a world view's image for the same reason (M16.5).
     - `.claude/rules/shaders.md` asks for both sources of a program in the
       same task. M3.3 wrote GLSL only, since this task is where the `.metal`
       sources are scheduled.
@@ -6682,6 +6683,9 @@ by the batched sprite renderer.
     define after the `#version` line (`with_multiply` in
     `crates/render/src/renderer.rs`). Their MSL twins need the same
     variant, as a function constant or a second entry point.
+  - Note (from M16.5, ADR-0132): the sprite program has a fourth pipeline,
+    `BlendMode::PremultipliedAlpha`, for the world views' images. It needs
+    no variant of the source.
   - Depends: M10.2
   - Do: write a `.metal` source for every program; extend the parity test
     to parse MSL attributes.
@@ -9385,8 +9389,22 @@ views of the world inside a panel.
   - Verify: `cargo test -p nadir_engine -p nadir-cook`;
     `cargo xtask golden`; `cargo dev` with a style edited (manual)
 
-- [ ] **M16.5 — render and facade: world views inside the UI**
+- [x] **M16.5 — render and facade: world views inside the UI**
   - Note (2026-12-11): the study's G15 (ADR-0104).
+  - Note (2026-12-21): built as ADR-0132 describes, which the user accepted
+    as written the same day: `RenderFrame::views` with four `ViewSlot`s,
+    `UiList::view_image`, and the toolkit's `UiPass::world_view`. It
+    touches nadir-ui, for the widget, and nadir-debug, for the profiler,
+    beside nadir-render and the facade.
+  - Note (2026-12-21): the golden scene is `world_views`; the 29 others are
+    unchanged. Of 36 bugs planted by hand in the four crates, the tests
+    caught all 36.
+  - Note (2026-12-21): `WorldCulling::shows` asks whether the frame has
+    views before it looks at them. Without that, `facade_cull_50k`, whose
+    frames have none, took about 1.0 ms in place of 0.86 ms on an
+    i7-11800H; with it, the medians of the last commit and of this one, run
+    in turn, are within 1%. `sprite_sort_batch` is within noise too. What a
+    crowded view costs on the GPU is not measured on real hardware.
   - Depends: M7.8, M14.6
   - Do: extra views in `RenderFrame`, each with a camera, a size and a
     mask of the sprite layers it draws, drawn into pooled render targets
@@ -9399,6 +9417,12 @@ views of the world inside a panel.
     `cargo xtask golden`
 
 - [ ] **M16.6 — fleet: a refit screen, a cargo grid and a minimap**
+  - Note (from M16.5, ADR-0132): set a world view in the frame's `Camera`
+    stage (`RenderFrame::views`), and show it with `UiPass::world_view`.
+    The main camera has no mask of layers, so icons for the map alone stand
+    far from the battle, or are drawn as UI strips over the map. A view
+    shows a unit of the world in one pixel at least: for a wide battle, make
+    its image larger than its rectangle.
   - Note (from M16.3): send each move of the refit screen and the cargo
     grid as a player command (`nadir::PlayerCommands`, ADR-0130), and
     record the fleet's replays with `InputRecorder::with_commands`, so
@@ -9793,6 +9817,10 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     `cargo xtask bench graph_path`
 
 - [ ] **M18.6 — render: the native-resolution camera and camera helpers**
+  - Note (from M16.5, ADR-0132): a world view (`WorldView`) rounds its zoom
+    to a whole number, at least 1, as the pixel-perfect camera does. Give
+    views the new mode and its fractional zooms too, so that a minimap can
+    show more than a unit a pixel.
   - Note (2026-12-11): the study's G11, first part (ADR-0104). It builds
     the smooth mode that `render.md` has planned since M3.3.
   - Depends: M3.3, M14.6

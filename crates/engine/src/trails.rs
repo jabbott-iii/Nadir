@@ -58,8 +58,8 @@ pub const MAX_TRAIL_TICKS: u32 = 3600;
 ///   point's `u` is its age over [`Trail::ticks`], 0 at its first point
 ///   and 1 at its end once the trail is full. A trail whose box, grown by
 ///   half its width, misses the cull rect of the frame's camera
-///   ([`Camera2D::cull_rect`](nadir_render::Camera2D::cull_rect)) is left
-///   out, as sprites are. While the game is paused, a trail is drawn as at
+///   ([`Camera2D::cull_rect`](nadir_render::Camera2D::cull_rect)) and of
+///   its world views is left out, as sprites are. While the game is paused, a trail is drawn as at
 ///   the end of the frame's tick, where the paused sprites stand.
 /// - **Moves.** A trail draws a line from where its entity was to where it
 ///   is, a teleport too: [`Trail::clear`] forgets the places.
@@ -208,7 +208,7 @@ pub(crate) fn record(world: &World, _tick: &Tick) {
 
 /// `nadir::extract_trails`, in the frame's `Extract` stage: draws each
 /// [`Trail`] into the [`RenderFrame`]'s strips, unless its box misses the
-/// cull rect of the frame's camera.
+/// cull rect of the frame's camera and of its world views.
 pub(crate) fn extract_trails(world: &World, frame: &Frame) {
     let transforms = world.read::<Transform>();
     let previous = world.read::<PrevTransform>();
@@ -224,7 +224,7 @@ pub(crate) fn extract_trails(world: &World, frame: &Frame) {
     let virtual_size = world.resource::<Culling>().virtual_size;
     let mut points = world.resource_mut::<TrailPoints>();
     let mut out = world.resource_mut::<RenderFrame>();
-    let view = out.camera.cull_rect(virtual_size);
+    let shown = out.culling(virtual_size);
     for (entity, trail) in trails.iter() {
         let Some(place) = drawn(&transforms, &previous, &parents, entity, alpha) else {
             continue;
@@ -241,7 +241,8 @@ pub(crate) fn extract_trails(world: &World, frame: &Frame) {
                 bounds.max.max(point.position),
             );
         }
-        if Rect::new(bounds.min - reach, bounds.max + reach).intersects(view) {
+        let bounds = Rect::new(bounds.min - reach, bounds.max + reach);
+        if shown.shows(trail.draw.layer, bounds) {
             out.strips.push(trail.draw, &points.0);
         }
     }

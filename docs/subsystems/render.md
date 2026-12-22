@@ -70,18 +70,23 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
   renderer (ADR-0125), for the facade's debug drawing, which now draws
   with strips, as do its trails ("Debug draw" and "Strips and vector
   shapes" below)
+- M16.5: world views (ADR-0132), in "Views inside the UI" below:
+  `RenderFrame::views`, `WorldView`, `WorldViews`, `ViewSlot`,
+  `ViewLayers`, `MAX_WORLD_VIEWS`, `UiList::view_image`, `ViewImage`,
+  `RenderFrame::culling`, `WorldCulling`, `GpuTimes::views`, and
+  `FrameStats::views`, `view_draws` and `ui_views`
 - Not built yet:
   - render's own debug draw, and post-processing (M19.1, M19.2)
   - the smooth-camera mode, and the native-resolution mode (M18.6)
   - the Metal sources (M10.3)
-  - planned for the space fleet milestones (ADR-0104), each in a section
-    below: views inside the UI (M16.5), and lighting (M19.3, M19.4)
+  - planned for the space fleet milestones (ADR-0104), in a section
+    below: lighting (M19.3, M19.4)
 
 ```rust
 impl Renderer {
     pub fn new(device: &mut Device, config: &RenderConfig) -> Result<Self, RenderError>;
-    /// Inside a device frame: the world pass into the virtual image, then the
-    /// blit into `output` (the window, or a render target; Rgba8Srgb).
+    /// Inside a device frame: the world pass into the virtual image, each world
+    /// view the UI shows into its image (M16.5), then the blit into `output` (the window, or a render target; Rgba8Srgb).
     pub fn render(&mut self, device: &mut Device, assets: &AssetServer, tiles: &TileLayers,
                   frame: &RenderFrame, output: Output) -> Result<FrameStats, RenderError>;
     pub fn reload_program(&mut self, device: &mut Device, program: Program,
@@ -94,7 +99,9 @@ impl Renderer {
     pub fn gpu_timing(&self) -> bool;
     pub fn gpu_times(&self) -> &[GpuTimes];                         // read back by the last render, oldest first
 }
-#[non_exhaustive] pub struct GpuTimes { pub renders_ago: u32, pub world: Duration, pub output: Duration }  // total()
+#[non_exhaustive] pub struct GpuTimes { pub renders_ago: u32, pub world: Duration,
+                        pub views: [Option<Duration>; MAX_WORLD_VIEWS],          // M16.5: by slot
+                        pub output: Duration }                                   // total()
 pub struct Output { pub target: PassTarget, pub size: UVec2 }      // the caller knows the window's size
 pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
                         pub tiles: u32, pub chunks: u32,
@@ -103,7 +110,8 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
                         pub ui_batches: u32,                                     // the UI: M7.8
                         pub culled_glyphs: u32,                                  // M14.6
                         pub particles: u32,                                      // M15.3
-                        pub strips: u32, pub ui_strips: u32 }                    // M15.4
+                        pub strips: u32, pub ui_strips: u32,                     // M15.4
+                        pub ui_views: u32, pub views: u32, pub view_draws: u32 } // M16.5
 ```
 
 - Textures are looked up in the `AssetServer`.
@@ -115,7 +123,8 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
   `tile_layers` and `time`, since M7.1 `texts`, a `TextList` (ADR-0054),
   and since M7.8 `ui`, a `UiList` (ADR-0055), in place of the planned
   `ui_sprites`, since M15.3 `particles`, a `ParticleList` (ADR-0123), and
-  since M15.4 `strips`, a `StripList` (ADR-0124). The other fields below
+  since M15.4 `strips`, a `StripList` (ADR-0124), and since M16.5 `views`,
+  a `WorldViews` (ADR-0132). The other fields below
   come with their tasks: it is
   `#[non_exhaustive]` since M7.1, made with `RenderFrame::new`.
   `Camera2D` has no rotation yet.
@@ -168,7 +177,9 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
   sprites. The UI's are apart (M7.8, ADR-0055): `ui_sprites`, `ui_glyphs`,
   `ui_texts` and, from M15.4, `ui_strips`, and `ui_batches` its draws onto
   the output, after the blit; a quad or a strip wholly outside its view's
-  clip is in none. `skipped` and
+  clip is in none. The world views' are apart too (M16.5, ADR-0132):
+  `views` drawn, `view_draws` their draws and chunks, and `ui_views` the
+  images of them on the UI. `skipped` and
   `skipped_texts` count the UI's with the world's. `SpriteBatcher::stats`
   knows no tile layers, texts or UI: its `batches` is before any split,
   and its `tiles`, `chunks`, `texts`, `skipped_texts` and `ui_` counts are
@@ -189,6 +200,7 @@ pub struct RenderFrame {
     pub ui: UiList,                       // the UI's sprites, texts and strips, in push order (M7.8, ADR-0055)
     pub particles: ParticleList,          // packed particles and their runs (M15.3, ADR-0123)
     pub strips: StripList,                // strips and shapes, made into vertices as pushed (M15.4, ADR-0124)
+    pub views: WorldViews,                // cameras besides `camera`, for the UI to show (M16.5, ADR-0132)
     pub debug: DebugDrawList,             // lines/rects/circles, cleared per frame
     pub post: PostSettings,               // fade, tint, color grade LUT handle (optional)
     pub time: Duration,                   // for animated tiles/shaders (and the facade's clips, ADR-0024); whole ms reach the shader
@@ -646,11 +658,13 @@ impl UiList {
     pub fn write(&mut self, draw: TextDraw, args: fmt::Arguments<'_>);
     pub fn strip(&mut self, draw: StripDraw, points: &[StripPoint]);   // M15.4
     pub fn shape(&mut self, draw: StripDraw, shape: StripShape<'_>);   // M15.4
+    pub fn view_image(&mut self, image: ViewImage);                    // M16.5, "Views inside the UI"
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (UiDraw<'_>, UiView)>;
     pub fn len(&self) -> usize; is_empty(); clear();
 }
 #[non_exhaustive] pub enum UiDraw<'a> { Sprite(&'a SpriteDraw), Text(&'a TextDraw, &'a str),
-                                        Strip(&'a StripDraw, &'a [StripVertex]) }
+                                        Strip(&'a StripDraw, &'a [StripVertex]),
+                                        ViewImage(&'a ViewImage) }
 pub struct UiView { /* private */ }          // Default: UiScale::Pixel(1), unclipped
 impl UiView { new(scale) -> Self, clipped(self, rect: Rect) -> Self, scale(), clip() -> Option<Rect> }
 #[non_exhaustive] pub enum UiScale { Pixel(u32) /* default 1 */, Free(f32) }
@@ -752,8 +766,10 @@ pub enum SpriteBlend { #[default] Alpha, Additive, Multiply }
   of files. The multiply ones are made from the files with
   `#define NADIR_MULTIPLY` added after the first line, the `#version`
   line, which turns on the fragment shaders' `#ifdef NADIR_MULTIPLY`
-  branch, the mix toward white. That makes 11 pipelines in all, with
-  `tile_chunk` and `blit`.
+  branch, the mix toward white. That makes 12 pipelines in all, with
+  `tile_chunk`, `blit`, and since M16.5 the sprite program once more, for
+  the world views' images, whose colors are already times their alpha
+  (premultiplied).
 - **Batches:** a batch is one texture, program and mode. The sort order
   stays layer, then depth; the mode is not in it, so a batch breaks where
   the mode changes, as it does where the texture does. Effects belong in a
@@ -814,6 +830,14 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
   trail whose points' box, grown by half its width, misses the camera's
   cull rect (M15.5). A spatial index for sprites that
   never move waits for the backlog's ECS change detection.
+- **World views (M16.5):** a frame with views shows more of the world than
+  its camera does. `RenderFrame::culling(virtual_size)` gives a
+  `WorldCulling`, whose `shows(layer, bounds)` is true when the box
+  overlaps the camera's cull rect, or that of a view that draws the layer.
+  The facade's three extraction systems ask it, so the game must set its
+  views in the `Camera` stage, as it does its camera. The renderer then
+  leaves out of each pass the sprites and strips that pass does not show;
+  without views, it draws every one it is given, as before.
 
 ## Particles
 
@@ -1087,15 +1111,72 @@ pub const STRIP_MITER_LIMIT: f32 = 4.0;
 
 ## Views inside the UI
 
-Not built: M16.5 will build them (ADR-0104), from
-`docs/space-fleet-games.md`, G15: minimaps, radars, and a ship turning on
-a pedestal in a screen.
+Built in M16.5 (ADR-0132: views in four named slots, each with a mask of
+layers, drawn only while the UI shows them), from
+`docs/space-fleet-games.md`, G15. A world view is a second look at the
+frame's world, by a camera of its own, drawn into an image that the UI
+shows: a minimap, a radar, or a ship turning on a pedestal in a screen.
 
-- Extra views in `RenderFrame`, each with a camera, a size and a mask of
-  the sprite layers it draws. Each will draw into a pooled render target
-  before the UI pass, and the UI will show it as an image in a rectangle.
-- Each view is one more world pass, so there will be at most four. A map
-  of icons and lines is cheaper drawn as UI strips.
+```rust
+pub const MAX_WORLD_VIEWS: usize = 4;
+pub enum ViewSlot { A, B, C, D }             // ALL, index(), name() -> "view A"
+#[non_exhaustive] pub struct WorldView {
+    pub camera: Camera2D,
+    pub size: UVec2,                         // the image's, in pixels
+    pub layers: ViewLayers,                  // the layers it draws: all of them by default
+    pub clear: Color,                        // clear by default: the UI below shows through
+}                                            // new(camera, size)
+pub struct ViewLayers { /* 256 bits */ }     // ALL, NONE, only(layer), with, without, contains
+pub struct WorldViews { /* private */ }      // RenderFrame::views: set(slot, view), get, iter, is_empty, clear
+#[non_exhaustive] pub struct ViewImage {
+    pub view: ViewSlot,
+    pub rect: Rect,                          // in UI units; the image is stretched over it
+    pub color: Color,                        // a tint; its alpha fades the image
+    pub layer: u8, pub sort: SortMode,       // among the UI's draws
+}                                            // new(view, rect)
+impl RenderFrame { pub fn culling(&self, virtual_size: UVec2) -> WorldCulling; }
+impl WorldCulling { pub fn shows(&self, layer: u8, bounds: Rect) -> bool; }
+```
+
+- **Two halves.** A system in the frame's `Camera` stage sets the view in
+  a slot; the UI shows that slot's picture with `UiList::view_image`, or
+  with the toolkit's `UiPass::world_view` (`ui.md`). The slot is all the
+  two share, so a UI recorded in a tick shows a camera that moves every
+  frame. `RenderFrame::clear` empties the slots: a view is set again each
+  frame it is wanted.
+- **What it draws:** everything of the frame's world that has a layer in
+  its mask: sprites, texts, tile layers, particles and strips, in the
+  world's own order. It is pixel-perfect, as the main camera is: its zoom
+  is rounded to a whole number, at least 1. To show more of the world than
+  `size` holds at zoom 1, make the image larger and its rectangle smaller,
+  which leaves pixels out. Fractional zoom comes with the
+  native-resolution camera (M18.6).
+- **The main camera has no mask.** What only a view should show, such as
+  a map's icons, goes where the main camera does not look: on a stage far
+  from the game's world.
+- **When it is drawn.** Before the output pass, in the slots' order, once
+  a frame, however many images show it. A view that no image shows, or
+  whose images are all outside their clips, is not drawn and costs
+  nothing. An image of an empty slot, or of a view with a side of 0, is
+  not drawn, and counts in `skipped`.
+- **How its image blends.** The image holds premultiplied color (color
+  already times its alpha), over a clear ground by default. So what is
+  half transparent, or adds light, does to the UI under the image what it
+  would do drawn there. A `Multiply` sprite darkens only what the view
+  itself drew under it, never the UI. The image is sampled at its nearest
+  pixel, and its corners snap as a UI sprite's do.
+- **Pooled targets.** The images are render targets kept from frame to
+  frame. A view takes one of exactly its size, whichever slot had it
+  before, and none is made while the sizes stay the same. Those that no
+  view needs are destroyed before others are made, so at most four are
+  held. A view whose size changes every frame remakes its target each
+  time: change the rectangle instead.
+- **What it costs.** Each view is one more world pass: its own cull, sort,
+  batches and draws. That is why there are at most four. A map of icons
+  and lines is cheaper drawn as UI strips. Particles are packed once, and
+  a run is drawn whole in every view that draws its layer.
+- **Errors:** a view larger than the device's largest texture fails the
+  render with `GfxError::TooLarge`, and the next frame draws again.
 
 ## Post-processing
 
@@ -1152,14 +1233,15 @@ Measured on min-spec; see `docs/00-overview.md`.
 As built (M7.11, ADR-0060), for the profiler (M7.12):
 
 - With `set_gpu_timing(true)`, on a device with `Caps::timer_queries`,
-  each `render` times its two passes with the device's timers: the world
+  each `render` times its passes with the device's timers: the world
   into the virtual image (`world`), and the output, the blit then the UI
   (`output`). Each timer stops whether its pass fails or not.
 - A render's times are read back two renders later, while the GPU keeps
   up, so that reading never waits: `gpu_times()` gives those the last
   render read, oldest first, each with `renders_ago`. A ring of four slots
-  holds two timers each, made at a slot's first render: a render reads the
-  renders at least two before it whose timers both have results, then
+  holds two timers each, made at a slot's first render, and the world
+  views' (below): a render reads the renders at least two before it whose
+  timers all have results, then
   takes its slot, or is not timed while that slot still waits. A render
   that fails is not waited for.
 - A time longer than the wall time since its render started is dropped,
@@ -1167,6 +1249,9 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   started and before the result came. llvmpipe (Mesa 26.1) times a
   context's first drawing at hours.
 - `FrameStats` is unchanged: it says what this frame drew.
+- Each world view drawn has a timer of its own since M16.5, in
+  `GpuTimes::views` by its slot, `None` for a view not drawn. A slot of
+  the ring makes a view's timer the first time it times that view.
 - The facade turns the timing on in `App::run`'s loop under `dev`, and
   gives the profiler each time read back, for the frame of the render
   `renders_ago` back (M7.12, ADR-0061). On a headless context the
@@ -1230,6 +1315,8 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
     and 3 wide), and curves and fills (`strip_arcs`: circles 1 and 3 wide,
     an arc with a texture stretched along it, a ring, a sector, a
     hexagon, a rectangle's outline, and a disc in the UI)
+  - world views (M16.5): the facade's `world_views`, a panel of the UI
+    toolkit with two of them (`docs/04-quality.md`)
   - debug draw primitives, once render's own debug draw is built (it is
     not yet)
 - **Benchmarks:** sort+batch for 10k sprites; chunk rebuild
@@ -1258,7 +1345,7 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   every pipeline of the sprite and text programs, and a reload whose
   multiply pipeline alone fails keeps all three; since M15.4, the strip
   program's too. These tests also check, with `Device::live_pipelines`,
-  that the device holds the renderer's 11 pipelines and no more after
+  that the device holds the renderer's 12 pipelines and no more after
   each reload and each refusal. A unit
   test puts the define after the first line, whatever its newline, or at
   the end of a source of one line or none.
@@ -1320,3 +1407,18 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   `VirtualResolution`; and show the counts in F1. The sandbox's test
   draws only what the field's 480 × 270 view overlaps, and nadir-bench's
   `facade_cull_50k` times a frame of 50,000 sprites, about 1% in view.
+- As built (M16.5, ADR-0132), the world views' unit tests: the layer
+  mask, the slots, the culling by camera and views, the target pool
+  (reuse by size in any slot, freeing before making, errors), images
+  among the UI's draws, their packing and clips, and each view's timer. On
+  a GPU: the targets held from frame to frame, none made while the sizes
+  stay the same, and all of them destroyed. The headless tests draw a
+  view masked to one layer over every kind of thing the world has; 330
+  sprites, tiles, texts, particles and strips from three places, each
+  view's image equal, pixel for pixel, to what the main camera draws from
+  there, with the world and the UI as they are without views; an image
+  the right way up, scaled, clipped and clear where empty; its blending,
+  ground and tint over the UI; a view nothing shows, not drawn; a view too
+  large for the device; and the views' times on the GPU, as views come
+  and go. The facade's steady-frame test draws one, and allocates
+  nothing.

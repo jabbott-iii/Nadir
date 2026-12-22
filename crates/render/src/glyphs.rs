@@ -28,6 +28,7 @@ use crate::plan::GlyphQuad;
 use crate::sort::sortable_bits;
 use crate::text::run_color;
 use crate::view::snap;
+use crate::views::Shown;
 use crate::{
     Atlas, Flip, Font, GlyphMode, PlacedGlyph, SortMode, SpriteDraw, TextDraw, TextList, Texture,
 };
@@ -120,13 +121,20 @@ impl<K: Copy> TextPass<K> {
     }
 
     /// Lays out `texts` as [`build`](Self::build) does, leaving out each
-    /// glyph whose quad does not overlap `cull`, the camera's
+    /// text of a layer that `shown` lacks, and each glyph whose quad does
+    /// not overlap its rectangle, the camera's
     /// [`cull_rect`](crate::Camera2D::cull_rect): the world's texts.
-    pub(crate) fn build_culled(&mut self, texts: &TextList, library: &impl Library<K>, cull: Rect) {
-        self.build_with(texts, library, Some(cull));
+    pub(crate) fn build_culled(
+        &mut self,
+        texts: &TextList,
+        library: &impl Library<K>,
+        shown: Shown,
+    ) {
+        self.build_with(texts, library, Some(shown));
     }
 
-    fn build_with(&mut self, texts: &TextList, library: &impl Library<K>, cull: Option<Rect>) {
+    fn build_with(&mut self, texts: &TextList, library: &impl Library<K>, shown: Option<Shown>) {
+        let cull = shown.map(|shown| shown.rect);
         self.quads.clear();
         self.texts = 0;
         self.skipped_texts = 0;
@@ -135,6 +143,9 @@ impl<K: Copy> TextPass<K> {
         // A frame of more than u32::MAX texts is far past any budget; such
         // texts are not drawn.
         for (index, (draw, text)) in (0..u32::MAX).zip(texts.iter()) {
+            if shown.is_some_and(|shown| !shown.layers.contains(draw.layer)) {
+                continue;
+            }
             if self.add(index, draw, text, library, cull) {
                 self.texts += 1;
             } else {
@@ -361,6 +372,7 @@ mod tests {
 
     use super::*;
     use crate::SpriteBlend::{self, Additive, Alpha, Multiply};
+    use crate::ViewLayers;
     use crate::font::tests::{FONT, decoded, kbj};
 
     /// The program of a mask's glyphs, painted over.
@@ -522,6 +534,50 @@ mod tests {
         assert_eq!(logged(&[shelf.path, "no glyph for 'B' (U+0042)"]), 1);
     }
 
+    /// What a camera whose cull rect is `rect` shows, with every layer.
+    fn shown(rect: Rect) -> Shown {
+        Shown {
+            rect,
+            layers: ViewLayers::ALL,
+        }
+    }
+
+    #[test]
+    fn a_text_of_a_layer_not_shown_is_not_laid_out_nor_counted() {
+        let shelf = Shelf::at("atlas/fonts/masked.font.kbj");
+        let mut texts = TextList::new();
+        let mut draw = TextDraw::new(handle(1), Vec2::ZERO);
+        for layer in [2, 7, 2] {
+            draw.layer = layer;
+            texts.push(draw, "A");
+        }
+        // One whose font is not ready, in the layer left out.
+        draw.font = handle(9);
+        draw.layer = 7;
+        texts.push(draw, "A");
+        let mut pass = TextPass::new();
+        let everywhere = Rect::new(Vec2::splat(-100.0), Vec2::splat(100.0));
+        pass.build_culled(
+            &texts,
+            &shelf,
+            Shown {
+                rect: everywhere,
+                layers: ViewLayers::only(2),
+            },
+        );
+        // Each glyph still names its text by its place in the list.
+        let drawn: Vec<(u8, u32)> = pass
+            .quads
+            .iter()
+            .map(|quad| (quad.sprite.layer, quad.text))
+            .collect();
+        assert_eq!(drawn, [(2, 0), (2, 2)]);
+        assert_eq!(
+            (pass.texts, pass.skipped_texts, pass.culled_glyphs),
+            (2, 0, 0)
+        );
+    }
+
     #[test]
     fn glyphs_whose_quads_miss_the_cull_rect_are_left_out() {
         // "AiB" at (100, 50): A from x = 101 to 103, i from 106 to 107,
@@ -529,7 +585,7 @@ mod tests {
         let shelf = Shelf::at("atlas/fonts/culled.font.kbj");
         let mut pass = TextPass::new();
         let texts = text(Vec2::new(100.0, 50.0), "AiB");
-        let from = |x: f32| Rect::new(Vec2::new(x, 0.0), Vec2::new(200.0, 100.0));
+        let from = |x: f32| shown(Rect::new(Vec2::new(x, 0.0), Vec2::new(200.0, 100.0)));
         let drawn = |pass: &TextPass<u32>| -> Vec<f32> {
             pass.quads
                 .iter()
@@ -569,7 +625,7 @@ mod tests {
         pass.build_culled(
             &text(Vec2::new(100.0, 50.0), "AiB"),
             &shelf,
-            Rect::new(Vec2::new(107.0, 0.0), Vec2::new(200.0, 100.0)),
+            shown(Rect::new(Vec2::new(107.0, 0.0), Vec2::new(200.0, 100.0))),
         );
         assert_eq!(
             (pass.quads.len(), pass.culled_glyphs, pass.skipped_glyphs),

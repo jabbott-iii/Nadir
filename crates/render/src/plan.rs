@@ -21,8 +21,10 @@ use crate::sort::sort_key;
 /// What a sprite's texture is, for drawing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Resolved<K> {
-    /// Not ready yet: the sprite is not drawn.
+    /// Not ready yet: the sprite is not drawn, and is counted as skipped.
     Skip,
+    /// Not in what is shown: the sprite is not drawn, nor counted.
+    Hidden,
     /// The texture.
     Draw(K),
     /// The placeholder of a texture that failed: all of it is drawn.
@@ -72,7 +74,8 @@ pub(crate) struct Plan<K> {
     /// (key, group, index) of each drawn sprite and glyph: the group is 0
     /// for a sprite, and its text's place plus 1 for a glyph.
     keys: Vec<(u64, u32, u32)>,
-    /// Each sprite's and glyph's texture, by index; `None` when skipped.
+    /// Each sprite's and glyph's texture, by index; `None` when skipped or
+    /// hidden.
     textures: Vec<Option<(K, bool)>>,
     pub(crate) order: Vec<Drawn>,
     pub(crate) batches: Vec<Batch<K>>,
@@ -133,13 +136,16 @@ impl<K: Copy + Eq> Plan<K> {
                 continue;
             };
             let texture = match resolve(sprite) {
-                Resolved::Skip => None,
+                Resolved::Skip => {
+                    self.skipped += 1;
+                    None
+                }
+                Resolved::Hidden => None,
                 Resolved::Draw(texture) => Some((texture, false)),
                 Resolved::Placeholder(texture) => Some((texture, true)),
             };
             self.textures.push(texture);
             if texture.is_none() {
-                self.skipped += 1;
                 continue;
             }
             self.keys.push((key_of(sprite, index), 0, index));
@@ -316,6 +322,20 @@ mod tests {
             ]
         );
         assert_eq!(batches(&plan), [(20, 0, 1), (3, 1, 1)]);
+    }
+
+    #[test]
+    fn hidden_sprites_are_neither_drawn_nor_skipped() {
+        let sprites = [sprite(1, 10.0), sprite(2, 20.0), sprite(3, 30.0)];
+        let mut plan = Plan::new();
+        plan.build(&sprites, |sprite| match sprite.texture.id().index() {
+            1 => Resolved::Skip,
+            2 => Resolved::Hidden,
+            texture => Resolved::Draw(texture),
+        });
+        assert_eq!(plan.skipped, 1);
+        assert_eq!(order(&plan), [2]);
+        assert_eq!(batches(&plan), [(3, 0, 1)]);
     }
 
     #[test]

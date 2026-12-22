@@ -353,8 +353,9 @@ pub struct Profiler;   // new, push(timing, records), len, is_empty, frames, fra
 - **The stats overlay** (F1, a window named `nadir::stats`): the frame
   rate; the last frame's processor time; this frame's ticks and how long
   they took (`TickStats`, set before the window is filled); the draw calls
-  of the last frame drawn (`batches + chunks +
-  ui_batches` of `FrameStats`: the blit onto the window is not counted);
+  of the last frame drawn (`batches + chunks + view_draws +
+  ui_batches` of `FrameStats`, the world views' since M16.5: the blit onto
+  the window is not counted);
   the world's sprites drawn; since M14.6 (ADR-0119), the sprites that
   `nadir::extract_sprites` culled this frame and the world's glyphs the
   last frame drawn culled (`FrameStats::culled_glyphs`), on one line,
@@ -428,7 +429,8 @@ The renderer's timers (M7.11) feed the profiler in development builds
 ```rust
 // nadir-debug:
 #[non_exhaustive] pub struct GpuTiming { pub submitted: Instant, pub world: Duration,
-                                         pub output: Duration }   // new, total
+                                         pub views: [Option<Duration>; MAX_WORLD_VIEWS],  // M16.5
+                                         pub output: Duration }   // new, with_views, total
 // ProfiledFrame gains `pub gpu: Option<GpuTiming>`; Profiler gains
 // next_index() -> u64 and set_gpu(index, GpuTiming) -> bool.
 ```
@@ -446,15 +448,18 @@ The renderer's timers (M7.11) feed the profiler in development builds
   it holds. The newest two or three frames wait for theirs; on llvmpipe
   the first has none (ADR-0060).
 - **The window:** under the processor's graph, a graph of each frame's
-  GPU time, both passes, on the same scale, 0 to 33 ms, and with the same
+  GPU time, all its passes, on the same scale, 0 to 33 ms, and with the same
   frame marked; a frame without one is a gap. Either graph says the frame
   under the pointer, `frame 1157: 6.28 ms CPU, 4.49 ms GPU, 16.67 ms long`
   (without the GPU's part when it has none), and selects the one clicked.
   Under the selected frame's line, `GPU 4.366 ms: world 2.157, output
-  2.209`, or `no GPU time`, then its tree.
+  2.209`, or `no GPU time`, then its tree. When the frame drew world views
+  (M16.5, ADR-0132), a line below gives each one's time, by its slot:
+  `view A 0.120, view C 0.040`.
 - **The trace:** when a frame held has a GPU time, a second track, `tid`
   2, named `gpu`: for each frame with a time, an event `frame` (`args`:
-  `index`, `gpu_ms`) over its passes, `world` then `output`. The timers
+  `index`, `gpu_ms`) over its passes: `world`, each world view drawn
+  (`view A` to `view D`, M16.5), then `output`. The timers
   give lengths, not when: a frame's passes start at the later of when its
   drawing started on the processor and when the frame before on the track
   ended, one after the other, as a GPU does one frame's work after

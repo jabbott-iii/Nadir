@@ -17,6 +17,7 @@
 use crate::instance::push_instance;
 use crate::plan::{Batch, GlyphQuad, Plan, Resolved};
 use crate::view::pixel_zoom;
+use crate::views::Shown;
 use crate::{Camera2D, FrameStats, SpriteBlend, SpriteDraw};
 
 /// The program a batch draws with, and the blend mode of its pipeline: a
@@ -72,27 +73,34 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
         camera: &Camera2D,
         texture: impl FnMut(&SpriteDraw) -> Option<(K, bool)>,
     ) {
-        self.build_with(sprites, &[], camera, texture);
+        self.build_with(sprites, &[], camera, None, texture);
     }
 
     /// Builds `sprites` and the texts' `glyphs`, whose textures and
     /// programs are found, as [`SpriteBatcher::build`] builds sprites: a
-    /// batch is one texture, one program and one blend mode.
+    /// batch is one texture, one program and one blend mode. A sprite that
+    /// `shown` does not show, if it is given, is left out before its
+    /// texture is looked up, and is not counted.
     pub(crate) fn build_with(
         &mut self,
         sprites: &[SpriteDraw],
         glyphs: &[GlyphQuad<(K, Pipe)>],
         camera: &Camera2D,
+        shown: Option<Shown>,
         mut texture: impl FnMut(&SpriteDraw) -> Option<(K, bool)>,
     ) {
-        self.plan
-            .build_with(sprites, glyphs, |sprite| match texture(sprite) {
+        self.plan.build_with(sprites, glyphs, |sprite| {
+            if shown.is_some_and(|shown| !shown.shows(sprite.layer, sprite.bounds())) {
+                return Resolved::Hidden;
+            }
+            match texture(sprite) {
                 None => Resolved::Skip,
                 Some((texture, false)) => Resolved::Draw((texture, Pipe::Sprite(sprite.blend))),
                 Some((texture, true)) => {
                     Resolved::Placeholder((texture, Pipe::Sprite(sprite.blend)))
                 }
-            });
+            }
+        });
         let zoom = pixel_zoom(camera.zoom);
         self.packed.clear();
         for drawn in &self.plan.order {
@@ -113,8 +121,9 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
     }
 
     /// What the last build drew. It knows nothing of tile layers, of texts,
-    /// of particles, of strips or of the UI: `tiles`, `chunks`, `texts`,
-    /// `skipped_texts`, `particles`, `strips` and the `ui_` counts are 0,
+    /// of particles, of strips, of world views or of the UI: `tiles`,
+    /// `chunks`, `texts`, `skipped_texts`, `particles`, `strips`, `views`,
+    /// `view_draws` and the `ui_` counts are 0,
     /// and `batches` counts the batches before a tile layer, a run of
     /// particles or a strip drawn among the sprites splits one in two.
     pub fn stats(&self) -> FrameStats {
@@ -136,6 +145,9 @@ impl<K: Copy + Eq> SpriteBatcher<K> {
             ui_texts: 0,
             ui_batches: 0,
             ui_strips: 0,
+            ui_views: 0,
+            views: 0,
+            view_draws: 0,
         }
     }
 
@@ -166,11 +178,12 @@ impl<K: Copy + Eq> Default for SpriteBatcher<K> {
 #[cfg(test)]
 mod tests {
     use nadir_assets::Handle;
-    use nadir_core::{GenIndex, Vec2};
+    use nadir_core::{GenIndex, Rect, Vec2};
 
     use super::*;
     use crate::SPRITE_INSTANCE_FLOATS;
     use crate::SpriteBlend::{Additive, Alpha, Multiply};
+    use crate::ViewLayers;
 
     fn sprite(texture: u32, y: f32) -> SpriteDraw {
         let id = GenIndex::new(texture, std::num::NonZeroU32::MIN);
@@ -225,6 +238,30 @@ mod tests {
     }
 
     #[test]
+    fn a_sprite_not_shown_is_left_out_before_its_texture_is_looked_up() {
+        let shown = Shown {
+            rect: Rect::new(Vec2::ZERO, Vec2::new(20.0, 20.0)),
+            layers: ViewLayers::only(1),
+        };
+        // 8 × 8 at x = 10: one whose bottom edge only touches the top of
+        // the view, one that reaches into it, and one of another layer.
+        let mut sprites = [sprite(0, 0.0), sprite(1, 1.0), sprite(2, 10.0)];
+        sprites[0].layer = 1;
+        sprites[1].layer = 1;
+        let mut asked = Vec::new();
+        let mut batcher = SpriteBatcher::new();
+        let camera = Camera2D::default();
+        batcher.build_with(&sprites, &[], &camera, Some(shown), |sprite| {
+            asked.push(sprite.texture.id().index());
+            Some((0, false))
+        });
+        assert_eq!(asked, [1]);
+        let stats = batcher.stats();
+        assert_eq!((stats.sprites, stats.skipped), (1, 0));
+        assert_eq!(batcher.instances()[1], 1.0, "the second's y");
+    }
+
+    #[test]
     fn glyphs_are_packed_after_sprites_at_a_tie_and_split_batches_by_program() {
         let mut panel = sprite(0, 5.0);
         panel.sort = crate::SortMode::Fixed(3);
@@ -239,7 +276,7 @@ mod tests {
         };
         let glyphs = [glyph(Pipe::Text(Alpha)), glyph(Pipe::Sprite(Alpha))];
         let mut batcher = SpriteBatcher::new();
-        batcher.build_with(&[panel], &glyphs, &Camera2D::default(), |_| {
+        batcher.build_with(&[panel], &glyphs, &Camera2D::default(), None, |_| {
             Some((0, false))
         });
         let stats = batcher.stats();

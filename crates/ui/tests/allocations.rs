@@ -25,7 +25,7 @@ use std::num::NonZeroU32;
 use nadir_core::{GenIndex, Handle, Key, Rect, Vec2};
 use nadir_input::UiEvent;
 use nadir_platform::thread_alloc_counts;
-use nadir_render::{SpriteDraw, TextLayout, UiDraw, UiList};
+use nadir_render::{SpriteDraw, TextLayout, UiDraw, UiList, ViewSlot};
 use nadir_ui::{
     Alignment, Anchor, Container, Direction, Dropped, Edge, GlyphAt, Insets, Item, Layout, Length,
     NineSlice, Press, Scope, TOOLTIP_DELAY, TextMeasure, Ui, UiId, UiInput, UiStyle, Wrap,
@@ -150,7 +150,7 @@ struct Screen {
 }
 
 /// One pass of a screen of every kind of widget, in a framed panel: tabs,
-/// labels, rich text with icons, an image, progress bars, buttons, toggles,
+/// labels, rich text with icons, an image, a world view, progress bars, buttons, toggles,
 /// sliders, a list of 40 rows that scrolls, and a text field being edited;
 /// then drawn.
 fn widgets(
@@ -178,6 +178,7 @@ fn widgets(
         pass.wrapped("A long line of text that wraps at its width.", 120.0);
         pass.rich("Fuel {i:0} 40 and ammo {i:0} 12", Some(120.0), &[icon]);
         pass.image(icon);
+        pass.world_view(ViewSlot::A, Vec2::new(40.0, 20.0));
         for share in 0..5_u8 {
             pass.progress(f32::from(share) / 4.0, Vec2::new(60.0, 4.0));
         }

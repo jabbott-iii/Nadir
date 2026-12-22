@@ -25,9 +25,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use nadir_assets::{AssetPath, OnFailure, Source};
 use nadir_codec::{Limits, json, kbj};
 use nadir_core::time::Tick;
-use nadir_core::{GenIndex, Rect};
+use nadir_core::{GenIndex, Rect, UVec2};
 use nadir_ecs::FixedStage;
-use nadir_render::{Camera2D, Texture};
+use nadir_render::{Camera2D, Texture, ViewLayers, ViewSlot, WorldView};
 
 use super::*;
 use crate::{App, ClipFrame, Config, Placement};
@@ -495,6 +495,33 @@ fn a_pool_whose_box_misses_the_view_is_culled_and_counted() {
     app.update(TICK, &[]);
     assert_eq!(drawn(&app), [(inside, 0.0), (inside, 0.0)]);
     assert_eq!((particles(&app).alive(), particles(&app).culled()), (4, 2));
+}
+
+#[test]
+fn a_pool_out_of_the_camera_s_view_is_drawn_for_a_view_of_its_layer() {
+    let burst = r#""capacity": 1, "bursts": [{ "at": 0, "count": 1 }]"#;
+    let (mut app, emitters, _) = app(&[
+        ("low", &format!("{burst}, \"layer\": 1")),
+        ("high", &format!("{burst}, \"layer\": 2")),
+    ]);
+    app = app.add_frame_system(nadir_ecs::FrameStage::Camera, "views", |world, _| {
+        let camera = Camera2D {
+            position: Vec2::new(1000.0, 0.0),
+            ..Camera2D::default()
+        };
+        let mut view = WorldView::new(camera, UVec2::new(64, 64));
+        view.layers = ViewLayers::only(2);
+        let mut frame = world.resource_mut::<RenderFrame>();
+        frame.views.set(ViewSlot::C, view);
+    });
+    {
+        let mut particles = app.world().resource_mut::<Particles>();
+        particles.burst(emitters[0], Vec2::new(1000.0, 0.0), 0.0);
+        particles.burst(emitters[1], Vec2::new(1008.0, 0.0), 0.0);
+    }
+    app.update(TICK, &[]);
+    assert_eq!(drawn(&app), [(Vec2::new(1008.0, 0.0), 0.0)]);
+    assert_eq!((particles(&app).alive(), particles(&app).culled()), (2, 1));
 }
 
 #[test]

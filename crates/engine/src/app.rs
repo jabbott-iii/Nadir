@@ -4816,7 +4816,8 @@ mod tests {
     /// now drawn from entities, over a level's tile layer, which the
     /// engine's `nadir::extract_level` draws (M5.6), with the hot reload
     /// watching its files and nothing changing (M5.8), and with strips
-    /// that move in the world and one in the UI (M15.4).
+    /// that move in the world and one in the UI (M15.4), and with a world
+    /// view in the UI (M16.5).
     #[cfg(feature = "dev")]
     mod steady_frames {
         use std::env;
@@ -4832,7 +4833,10 @@ mod tests {
         use nadir_platform::{
             AllocCounts, HeadlessGl, PlatformError, create_headless_gl, thread_alloc_counts,
         };
-        use nadir_render::{SortMode, StripDraw, StripPoint, StripShape, Texture};
+        use nadir_render::{
+            SortMode, StripDraw, StripPoint, StripShape, Texture, ViewImage, ViewLayers, ViewSlot,
+            WorldView,
+        };
 
         use super::*;
         use crate::{Clip, ClipFrame, FrameAllocs, Playback};
@@ -4858,6 +4862,9 @@ mod tests {
         const COUNTED: usize = 100;
         /// The view, which the walkers stay inside.
         const VIEW: Vec2 = Vec2::new(480.0, 270.0);
+        /// The world view's image, in the UI's corner: some hundred walkers
+        /// over the corners of the four chunks.
+        const CLOSE: UVec2 = UVec2::new(64, 48);
 
         /// The frames drawn so far, by which the camera moves.
         struct Ground(usize);
@@ -4980,10 +4987,15 @@ mod tests {
                 VIEW * 0.5
             };
             ground.0 += 1;
+            // The middle of what the camera sees, but for the strips.
+            let mut view = WorldView::new(out.camera, CLOSE);
+            view.layers = ViewLayers::ALL.without(2);
+            out.views.set(ViewSlot::B, view);
         }
 
         /// Draws three strips over the walkers, which move a fraction of a
-        /// pixel each frame, so they snap anew, and a ring in the UI.
+        /// pixel each frame, so they snap anew, and in the UI a ring and
+        /// the picture of the world view.
         fn trace(world: &World, _: &Frame) {
             let texture = world.resource::<Traced>().0;
             let shift = (world.resource::<Ground>().0 % 8) as f32 * 0.375;
@@ -5032,6 +5044,8 @@ mod tests {
                 color: white,
             };
             out.ui.shape(StripDraw::new(texture), ring);
+            let corner = Rect::from_min_size(Vec2::new(40.0, 8.0), CLOSE.as_vec2());
+            out.ui.view_image(ViewImage::new(ViewSlot::B, corner));
         }
 
         /// Writes `json` as KBJ at `path`.
@@ -5273,10 +5287,15 @@ mod tests {
                     ui_sprites: 0,
                     ui_glyphs: 0,
                     ui_texts: 0,
-                    ui_batches: 1,
+                    // The ring, then the world view's picture.
+                    ui_batches: 2,
                     particles: 0,
                     strips: 3 + TRAILS as u32,
                     ui_strips: 1,
+                    ui_views: 1,
+                    views: 1,
+                    // The four chunks, then the walkers.
+                    view_draws: 5,
                 };
                 assert_eq!(seen[WARM_UP].1, all, "drawn before the counting starts");
                 assert_eq!(seen[WARM_UP + COUNTED - 1].1, all);

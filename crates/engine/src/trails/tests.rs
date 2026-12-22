@@ -20,9 +20,9 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use nadir_assets::Handle;
-use nadir_core::GenIndex;
+use nadir_core::{GenIndex, UVec2};
 use nadir_ecs::Entity;
-use nadir_render::{Camera2D, Texture};
+use nadir_render::{Camera2D, Texture, ViewLayers, ViewSlot, WorldView};
 use nadir_scene::{GameState, StateMachine};
 
 use super::*;
@@ -295,6 +295,45 @@ fn a_trail_whose_box_misses_the_view_is_not_drawn() {
     spawn(242.5, 4.0, Color::rgb(1, 0, 0));
     spawn(242.5, 5.0, Color::rgb(2, 0, 0));
     spawn(1000.0, 5.0, Color::rgb(3, 0, 0));
+    for _ in 0..4 {
+        app.update(FRAME, &[]);
+    }
+    let frame = app.world().resource::<RenderFrame>();
+    let drawn: Vec<Color> = frame
+        .strips
+        .iter()
+        .map(|(_, vertices)| vertices[0].color)
+        .collect();
+    assert_eq!(drawn, [Color::rgb(2, 0, 0)]);
+}
+
+#[test]
+fn a_trail_out_of_the_camera_s_view_is_drawn_for_a_view_of_its_layer() {
+    let mut app = App::new(Config::default()).add_frame_system(
+        nadir_ecs::FrameStage::Camera,
+        "views",
+        |world, _| {
+            let camera = Camera2D {
+                position: Vec2::new(1000.0, 0.0),
+                ..Camera2D::default()
+            };
+            let mut view = WorldView::new(camera, UVec2::new(64, 64));
+            view.layers = ViewLayers::only(2);
+            let mut frame = world.resource_mut::<RenderFrame>();
+            frame.views.set(ViewSlot::B, view);
+        },
+    );
+    let mut spawn = |layer: u8, color: Color| {
+        let mut trail = Trail::new(StripDraw::new(texture()), 4, 5.0, color);
+        trail.draw.layer = layer;
+        app.world_mut()
+            .spawn()
+            .with(Transform::at(Vec2::new(1000.0, 0.0)))
+            .with(Velocity(Vec2::new(0.0, 120.0)))
+            .with(trail);
+    };
+    spawn(1, Color::rgb(1, 0, 0));
+    spawn(2, Color::rgb(2, 0, 0));
     for _ in 0..4 {
         app.update(FRAME, &[]);
     }

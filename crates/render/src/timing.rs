@@ -22,6 +22,8 @@ use std::time::Instant;
 use nadir_core::log::warn;
 use nadir_gfx::{Device, GfxError, TimerId};
 
+use crate::{MAX_WORLD_VIEWS, ViewSlot};
+
 /// The GPU's time over the passes of one call of
 /// [`Renderer::render`](crate::Renderer::render), as the device's timers
 /// measured it. [`Renderer::gpu_times`](crate::Renderer::gpu_times) gives
@@ -36,19 +38,24 @@ pub struct GpuTimes {
     /// The world pass: the sprites, texts and tile layers drawn into the
     /// virtual image.
     pub world: Duration,
+    /// Each world view drawn into its image, by its slot's
+    /// [`index`](ViewSlot::index): `None` for a slot whose view was not
+    /// drawn.
+    pub views: [Option<Duration>; MAX_WORLD_VIEWS],
     /// The output pass: the virtual image scaled onto the output, then the
     /// UI drawn over it.
     pub output: Duration,
 }
 
 impl GpuTimes {
-    /// The two passes' times together.
+    /// The passes' times together.
     pub fn total(&self) -> Duration {
-        self.world + self.output
+        let views: Duration = self.views.iter().flatten().sum();
+        self.world + views + self.output
     }
 }
 
-/// The passes a render times: the world's, then the output's.
+/// The passes every render times: the world's, then the output's.
 pub(crate) const PASSES: usize = 2;
 
 /// The renders whose times can wait for the GPU at once. A render whose
@@ -89,9 +96,47 @@ impl Timers for Device {
 struct Slot<T> {
     /// Made at the slot's first render.
     timers: Option<[T; PASSES]>,
+    /// The timers of the world views' passes, each made at the first of
+    /// the slot's renders that draws the view.
+    views: [Option<T>; MAX_WORLD_VIEWS],
+    /// The views the slot's last render timed.
+    timed: [bool; MAX_WORLD_VIEWS],
     /// The render the timers timed, and when it started, until its times
     /// are read.
     waiting: Option<(u64, Instant)>,
+}
+
+impl<T: Copy> Slot<T> {
+    /// The times of its last render, 0 renders ago, or `None` while a timer
+    /// of it has no result: `ids` are its timers, and those after the first
+    /// without a result are not asked.
+    fn read(
+        &self,
+        timers: &mut impl Timers<Id = T>,
+        [world, output]: [T; PASSES],
+    ) -> Result<Option<GpuTimes>, GfxError> {
+        let Some(world) = timers.result(world)? else {
+            return Ok(None);
+        };
+        let Some(output) = timers.result(output)? else {
+            return Ok(None);
+        };
+        let mut views = [None; MAX_WORLD_VIEWS];
+        for ((time, timer), timed) in views.iter_mut().zip(self.views).zip(self.timed) {
+            if let (Some(timer), true) = (timer, timed) {
+                *time = timers.result(timer)?;
+                if time.is_none() {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(GpuTimes {
+            renders_ago: 0,
+            world,
+            views,
+            output,
+        }))
+    }
 }
 
 /// The renders being timed, and the times read back.
@@ -113,6 +158,8 @@ impl<T: Copy> TimerRing<T> {
         Self {
             slots: [Slot {
                 timers: None,
+                views: [None; MAX_WORLD_VIEWS],
+                timed: [false; MAX_WORLD_VIEWS],
                 waiting: None,
             }; SLOTS],
             renders: 0,
@@ -162,38 +209,25 @@ impl<T: Copy> TimerRing<T> {
             let (Some(ids), Some((_, started))) = (slot.timers, slot.waiting) else {
                 continue;
             };
-            let mut times = [Duration::ZERO; PASSES];
-            let mut ready = true;
-            for (time, id) in times.iter_mut().zip(ids) {
-                match timers.result(id)? {
-                    Some(result) => *time = result,
-                    None => {
-                        ready = false;
-                        break;
-                    }
-                }
-            }
-            if !ready {
+            let Some(times) = slot.read(timers, ids)? else {
                 continue;
-            }
+            };
             slot.waiting = None;
-            let [world, output] = times;
             let passed = now.saturating_duration_since(started);
-            if world + output > passed {
+            if times.total() > passed {
                 if !self.warned {
                     self.warned = true;
                     warn!(
                         "the GPU's timers gave {:?} for a render {passed:?} ago: the driver \
                          timed it wrong, and its times are dropped (logged once)",
-                        world + output
+                        times.total()
                     );
                 }
                 continue;
             }
             self.read.push(GpuTimes {
                 renders_ago: u32::try_from(render - timed).unwrap_or(u32::MAX),
-                world,
-                output,
+                ..times
             });
         }
 
@@ -210,8 +244,33 @@ impl<T: Copy> TimerRing<T> {
                 ids
             }
         };
+        slot.timed = [false; MAX_WORLD_VIEWS];
         self.current = Some((index, render, now));
         Ok(Some(ids))
+    }
+
+    /// The timer to time the pass of the view in `view` with, in the render
+    /// started last: made the first time its slot needs it, and none while
+    /// that render is not timed.
+    pub(crate) fn view_timer(
+        &mut self,
+        timers: &mut impl Timers<Id = T>,
+        view: ViewSlot,
+    ) -> Result<Option<T>, GfxError> {
+        let Some((index, ..)) = self.current else {
+            return Ok(None);
+        };
+        let slot = &mut self.slots[index];
+        let timer = match slot.views[view.index()] {
+            Some(timer) => timer,
+            None => {
+                let timer = timers.create()?;
+                slot.views[view.index()] = Some(timer);
+                timer
+            }
+        };
+        slot.timed[view.index()] = true;
+        Ok(Some(timer))
     }
 
     /// Ends the render started last, which timed its passes: its slot
@@ -299,6 +358,7 @@ mod tests {
                 let times = GpuTimes {
                     renders_ago: 2,
                     world: ms(u64::from(frame - 2)),
+                    views: [None; MAX_WORLD_VIEWS],
                     output: ms(1),
                 };
                 assert_eq!(ring.read(), [times], "render {frame}");
@@ -307,6 +367,66 @@ mod tests {
         }
         // Four slots of two timers, made once each.
         assert_eq!(gpu.made, 8);
+    }
+
+    #[test]
+    fn a_view_is_timed_in_the_renders_that_draw_it() {
+        let (mut ring, mut gpu) = (TimerRing::new(), FakeGpu::default());
+        let start = Instant::now();
+        // No render has started: there is nothing to time.
+        assert_eq!(ring.view_timer(&mut gpu, ViewSlot::A).unwrap(), None);
+        // Renders 0 to 7 draw D, and the odd ones B too.
+        for frame in 0..8u32 {
+            let now = start + FRAME * frame;
+            let passes = ring.begin_render(&mut gpu, now).unwrap().expect("timed");
+            let mut timers = Vec::new();
+            for view in [ViewSlot::B, ViewSlot::D] {
+                if view == ViewSlot::D || frame % 2 == 1 {
+                    timers.push(ring.view_timer(&mut gpu, view).unwrap().expect("a timer"));
+                }
+            }
+            ring.end_render();
+            if frame >= 2 {
+                let drawn = frame - 2;
+                let time = |ms_| Some(ms(ms_));
+                let b = if drawn % 2 == 1 { time(3) } else { None };
+                let times = ring.read()[0];
+                assert_eq!(times.views, [None, b, None, time(2)], "render {frame}");
+                let views = if drawn % 2 == 1 { 5 } else { 2 };
+                assert_eq!(times.total(), ms(1 + 1 + views), "render {frame}");
+            }
+            // The GPU keeps up.
+            gpu.finish(passes, [ms(1), ms(1)]);
+            for (&timer, time) in timers.iter().rev().zip([2, 3]) {
+                gpu.results[timer as usize] = Some(ms(time));
+            }
+        }
+        // Four slots of two passes and D, and B in the two slots of the odd
+        // renders, each made once.
+        assert_eq!(gpu.made, 4 * 3 + 2);
+    }
+
+    #[test]
+    fn a_render_waits_for_its_views_times_and_a_failed_one_s_are_not_asked() {
+        let (mut ring, mut gpu) = (TimerRing::new(), FakeGpu::default());
+        let start = Instant::now();
+        // A render that fails after its view's pass, and one that ends,
+        // whose view the GPU is slow to finish.
+        ring.begin_render(&mut gpu, start).unwrap();
+        let failed = ring.view_timer(&mut gpu, ViewSlot::A).unwrap().unwrap();
+        let passes = ring.begin_render(&mut gpu, start + FRAME).unwrap().unwrap();
+        let slow = ring.view_timer(&mut gpu, ViewSlot::A).unwrap().unwrap();
+        ring.end_render();
+        gpu.finish(passes, [ms(1), ms(1)]);
+        for frame in 2..4 {
+            render(&mut ring, &mut gpu, start + FRAME * frame);
+            assert_eq!(ring.read(), [], "render {frame}");
+        }
+        gpu.results[slow as usize] = Some(ms(4));
+        render(&mut ring, &mut gpu, start + FRAME * 4);
+        assert_eq!(ring.read().len(), 1);
+        assert_eq!(ring.read()[0].views, [Some(ms(4)), None, None, None]);
+        assert!(!gpu.asked.contains(&failed));
     }
 
     #[test]

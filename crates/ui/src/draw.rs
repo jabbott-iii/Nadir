@@ -13,13 +13,14 @@
 // limitations under the License.
 
 //! What a pass draws, kept until the next pass, so that each frame draws
-//! the last tick's widgets: views, sprites, texts, and frames whose rect a
+//! the last tick's widgets: views, sprites, texts, images of the frame's
+//! world views, and frames whose rect a
 //! panel sets when it closes, after its children are drawn over it. What a
 //! modal window, a context menu, a tooltip or a carried item draws goes in
 //! a layer over the rest, wherever the pass draws it.
 
 use nadir_core::{Color, Handle, Rect, Vec2};
-use nadir_render::{SpriteDraw, TextDraw, Texture, UiList, UiView};
+use nadir_render::{SpriteDraw, TextDraw, Texture, UiList, UiView, ViewImage};
 
 use crate::style::NineSlice;
 
@@ -31,6 +32,8 @@ enum Command {
     Sprite(SpriteDraw),
     /// A text: its draw, and its bytes in [`DrawList::text`].
     Text(TextDraw, usize, usize),
+    /// An image of one of the frame's world views.
+    ViewImage(ViewImage),
     /// A panel's frame or box, under its children.
     Frame(Frame),
 }
@@ -106,6 +109,10 @@ impl DrawList {
         self.layer().push(Command::Sprite(sprite));
     }
 
+    pub(crate) fn view_image(&mut self, image: ViewImage) {
+        self.layer().push(Command::ViewImage(image));
+    }
+
     /// A box of `rect`, of `white`'s region `uv` tinted `color`: none for a
     /// clear color or a rect with no area.
     pub(crate) fn quad(&mut self, white: Handle<Texture>, uv: Rect, rect: Rect, color: Color) {
@@ -162,6 +169,7 @@ impl DrawList {
                 Command::View(view) => out.set_view(view),
                 Command::Sprite(sprite) => out.sprite(sprite),
                 Command::Text(draw, start, end) => out.text(draw, &self.text[start..end]),
+                Command::ViewImage(image) => out.view_image(image),
                 Command::Frame(frame) => {
                     if frame.color.a == 0 || frame.rect.is_empty() {
                         continue;

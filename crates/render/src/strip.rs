@@ -29,6 +29,7 @@ use nadir_core::{Color, Rect, Vec2};
 
 use crate::sort::sortable_bits;
 use crate::view::snap;
+use crate::views::Shown;
 use crate::{SortMode, SpriteBlend, Texture};
 
 /// The sharpest join a strip miters: the ratio of the miter's length,
@@ -332,6 +333,18 @@ impl Placed<'_> {
             SortMode::YSort => sortable_bits(self.first.y),
             SortMode::Fixed(depth) => depth,
         }
+    }
+
+    /// The box round its vertices, before it moves onto the pixel grid by
+    /// less than a pixel's half: a list's strips have two vertices at least.
+    pub(crate) fn bounds(&self) -> Rect {
+        let mut min = Vec2::splat(f32::INFINITY);
+        let mut max = Vec2::splat(f32::NEG_INFINITY);
+        for vertex in self.vertices {
+            min = min.min(vertex.position);
+            max = max.max(vertex.position);
+        }
+        Rect::new(min, max)
     }
 }
 
@@ -932,13 +945,14 @@ impl<K: Copy> StripPass<K> {
     }
 
     /// Plans and packs `list` at `zoom` virtual pixels a world unit, a whole
-    /// number. `texture` finds a strip's texture: `None` while it is not
+    /// number: every strip, or those `shown` shows, if it is given. `texture` finds a strip's texture: `None` while it is not
     /// ready, else the texture and whether it shows that texture's
     /// placeholder.
     pub(crate) fn build(
         &mut self,
         list: &StripList,
         zoom: f32,
+        shown: Option<Shown>,
         mut texture: impl FnMut(Handle<Texture>) -> Option<(K, bool)>,
     ) {
         self.keys.clear();
@@ -947,11 +961,15 @@ impl<K: Copy> StripPass<K> {
         self.skipped = 0;
         // The list holds fewer than u32::MAX strips.
         for (index, strip) in (0u32..).zip(&list.strips) {
+            let placed = list.get(index as usize);
+            if shown.is_some_and(|shown| !shown.shows(strip.draw.layer, placed.bounds())) {
+                continue;
+            }
             let Some((texture, placeholder)) = texture(strip.draw.texture) else {
                 self.skipped += 1;
                 continue;
             };
-            let depth = list.get(index as usize).depth();
+            let depth = placed.depth();
             self.keys
                 .push((strip.draw.layer, depth, index, texture, placeholder));
         }
@@ -985,6 +1003,7 @@ mod tests {
     use nadir_core::GenIndex;
 
     use super::*;
+    use crate::ViewLayers;
 
     fn handle<T>(index: u32) -> Handle<T> {
         Handle::new(GenIndex::new(index, NonZeroU32::MIN))
@@ -1822,7 +1841,9 @@ mod tests {
     /// ready.
     fn pass(list: &StripList, zoom: f32) -> StripPass<u32> {
         let mut pass = StripPass::new();
-        pass.build(list, zoom, |texture| Some((texture.id().index(), false)));
+        pass.build(list, zoom, None, |texture| {
+            Some((texture.id().index(), false))
+        });
         pass
     }
 
@@ -1939,6 +1960,40 @@ mod tests {
     }
 
     #[test]
+    fn the_pass_leaves_out_a_strip_not_shown_and_does_not_count_it() {
+        let shown = Shown {
+            rect: Rect::new(Vec2::ZERO, Vec2::splat(10.0)),
+            layers: ViewLayers::only(4),
+        };
+        let mut list = StripList::new();
+        let mut add = |texture: u32, layer: u8, x: f32| {
+            let mut draw = StripDraw::new(handle(texture));
+            draw.layer = layer;
+            list.push(
+                draw,
+                &[point(x, 5.0, 2.0, 0.0), point(x + 3.0, 5.0, 2.0, 1.0)],
+            );
+        };
+        add(0, 4, 9.5);
+        // It only touches the edge.
+        add(1, 4, 10.0);
+        add(2, 5, 1.0);
+        // One that is not ready, out of view, is not skipped but unseen;
+        // in view, it is skipped.
+        add(7, 4, 50.0);
+        add(7, 4, 1.0);
+        let ready = |texture: Handle<Texture>| {
+            Some((texture.id().index(), false)).filter(|&(texture, _)| texture != 7)
+        };
+        let mut pass = StripPass::new();
+        pass.build(&list, 1.0, Some(shown), ready);
+        let drawn: Vec<u32> = pass.ready.iter().map(|strip| strip.texture).collect();
+        assert_eq!((drawn, pass.skipped), (vec![0], 1));
+        pass.build(&list, 1.0, None, ready);
+        assert_eq!((pass.ready.len(), pass.skipped), (3, 2));
+    }
+
+    #[test]
     fn the_pass_skips_a_strip_not_ready_and_shows_a_failed_ones_placeholder() {
         let mut list = StripList::new();
         let mut region = StripDraw::new(handle(2));
@@ -1952,7 +2007,7 @@ mod tests {
             &[point(0.0, 0.0, 1.0, 0.0), point(1.0, 0.0, 1.0, 1.0)],
         );
         let mut pass = StripPass::new();
-        pass.build(&list, 1.0, |texture| match texture.id().index() {
+        pass.build(&list, 1.0, None, |texture| match texture.id().index() {
             7 => None,
             texture => Some((texture, true)),
         });
@@ -1967,7 +2022,7 @@ mod tests {
         fill(&mut list);
         let mut pass = StripPass::new();
         let ready = |texture: Handle<Texture>| Some((texture.id().index(), false));
-        pass.build(&list, 2.0, ready);
+        pass.build(&list, 2.0, None, ready);
         let held = |pass: &StripPass<u32>| {
             (
                 (pass.keys.as_ptr(), pass.keys.capacity()),
@@ -1977,7 +2032,7 @@ mod tests {
         };
         let before = held(&pass);
         for _ in 0..3 {
-            pass.build(&list, 2.0, ready);
+            pass.build(&list, 2.0, None, ready);
             assert_eq!(held(&pass), before);
         }
     }

@@ -14,7 +14,7 @@
 
 //! Tests that draw on an offscreen OpenGL context from
 //! `Device::new_headless`: textures, the renderer's sprites, texts, tile
-//! layers, particles and strips, and the golden scenes.
+//! layers, particles and strips, world views, and the golden scenes.
 //!
 //! They need the `headless-test` feature and a working driver:
 //!
@@ -38,3 +38,4 @@ mod textures;
 mod tiles;
 mod timing;
 mod ui;
+mod views;

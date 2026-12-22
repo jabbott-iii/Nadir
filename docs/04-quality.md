@@ -146,6 +146,11 @@ pub fn check_sized<T: std::fmt::Debug>(
       text that wraps, text with icons, an image, progress bars, buttons
       framed by a second nine-slice, a toggle, a slider, a list scrolled
       part way, its rows clipped, and a text field being edited.
+    - `world_views` (M16.5, ADR-0132): a panel of the toolkit's with two
+      views of the world: a map that draws only the layer of its icons,
+      twice as large, over the panel's own ground, and leaves out a slab
+      of another layer; and the ship from close by, over a ground of its
+      own; with the main camera's world beside the panel.
 
     `cargo xtask golden` runs `cargo test -p nadir_engine --features dev
     --lib -- golden::` for them, after the gfx and render scenes.
