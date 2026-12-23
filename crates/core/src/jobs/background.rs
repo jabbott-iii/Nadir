@@ -25,6 +25,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use super::{Order, Payload, message};
+use crate::log::error;
 
 /// Starts jobs on a [`JobPool`](super::JobPool)'s workers, each of which
 /// runs in the background while the thread that started it goes on. A handle
@@ -93,6 +94,51 @@ impl Background {
             slot,
             backlog: Arc::clone(&self.backlog),
         }
+    }
+
+    /// Invites up to `most` of the pool's free workers to share in `work`, and
+    /// returns how many it invited, without waiting for them. `work` is called
+    /// once for each. A worker that is done early may make another's call.
+    ///
+    /// For work that threads take a piece of at a time from a list they
+    /// share, as nadir-ecs's parallel schedule takes systems. The thread that
+    /// invites takes pieces too, so it never waits for a worker to wake: it
+    /// waits only for the pieces that others have begun. A worker that runs a
+    /// background job, or was invited and has not finished, is not free, and
+    /// one that calls `work` is left out of the pool's loops until it
+    /// returns.
+    ///
+    /// A worker may call `work` long after this returns, when nothing is left
+    /// to do, and `work` must then return at once. Dropping the pool drops
+    /// the invitations that no worker has taken up. If `work` panics, the
+    /// worker logs an error and goes on.
+    ///
+    /// Inviting allocates nothing once the list of what waits has grown.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicUsize, Ordering};
+    ///
+    /// use nadir_core::jobs::JobPool;
+    ///
+    /// // A hundred pieces, taken one at a time by whichever thread is free.
+    /// let (next, done) = (AtomicUsize::new(0), Arc::new(AtomicUsize::new(0)));
+    /// let finished = Arc::clone(&done);
+    /// let work: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+    ///     while next.fetch_add(1, Ordering::Relaxed) < 100 {
+    ///         finished.fetch_add(1, Ordering::Release);
+    ///     }
+    /// });
+    /// let pool = JobPool::new(3);
+    /// assert!(pool.background().invite(&work, 3) <= 3);
+    /// work();
+    /// // Every piece is taken. A worker may still be finishing its last.
+    /// while done.load(Ordering::Acquire) < 100 {
+    ///     std::thread::yield_now();
+    /// }
+    /// ```
+    pub fn invite(&self, work: &Arc<dyn Fn() + Send + Sync>, most: usize) -> usize {
+        self.backlog.invite(work, most)
     }
 }
 
@@ -241,20 +287,30 @@ impl<T: Send> Task for Slot<T> {
     }
 }
 
-/// The background jobs of a pool that no thread has begun.
+/// What waits for a worker.
+enum Waits {
+    /// A background job that no thread has begun.
+    Job(Arc<dyn Task>),
+    /// An invitation to share in some work ([`Background::invite`]).
+    Invitation(Arc<dyn Fn() + Send + Sync>),
+}
+
+/// The background jobs of a pool that no thread has begun, and the
+/// invitations that no worker has taken up.
 ///
 /// A job leaves it when a worker begins it, or its handle is waited on or
-/// dropped, so it holds no more jobs than there are handles.
+/// dropped, so it holds no more jobs than there are handles. It holds no more
+/// invitations than there are workers, as each is made to one that is free.
 pub(super) struct Backlog {
     waiting: Mutex<Waiting>,
-    /// Whether each worker runs background jobs, or has been told to. Changed
+    /// Whether each worker runs what waits here, or has been told to. Changed
     /// only while `waiting` is held.
     busy: Box<[AtomicBool]>,
 }
 
 struct Waiting {
     /// The oldest first.
-    jobs: VecDeque<Arc<dyn Task>>,
+    jobs: VecDeque<Waits>,
     /// Each worker's queue, to wake it. None in a pool without workers, or
     /// once the pool is dropped.
     workers: Vec<SyncSender<Order>>,
@@ -285,15 +341,15 @@ impl Backlog {
         self.lock().workers = workers;
     }
 
-    /// Lets go of the workers' queues and the jobs that wait: their handles
-    /// run them.
+    /// Lets go of the workers' queues, the invitations, and the jobs that
+    /// wait: their handles run them.
     pub(super) fn close(&self) {
         let mut waiting = self.lock();
         waiting.workers.clear();
         waiting.jobs.clear();
     }
 
-    /// Whether `worker` runs background jobs. A loop that reads this a moment
+    /// Whether `worker` runs what waits here. A loop that reads this a moment
     /// late still ends with the same result: it does without a worker that is
     /// free again, or waits for a job that began meanwhile.
     pub(super) fn is_busy(&self, worker: usize) -> bool {
@@ -306,40 +362,59 @@ impl Backlog {
         if waiting.workers.is_empty() {
             return;
         }
-        waiting.jobs.push_back(job);
+        waiting.jobs.push_back(Waits::Job(job));
+        self.wake_one(&waiting);
+    }
+
+    /// Invites up to `most` free workers to `work`, and wakes them.
+    fn invite(&self, work: &Arc<dyn Fn() + Send + Sync>, most: usize) -> usize {
+        let mut waiting = self.lock();
+        let mut invited = 0;
+        while invited < most && self.wake_one(&waiting) {
+            waiting.jobs.push_back(Waits::Invitation(Arc::clone(work)));
+            invited += 1;
+        }
+        invited
+    }
+
+    /// Wakes a worker that is free to run what waits here, which it reads
+    /// once `waiting` is let go. Says whether there was one.
+    fn wake_one(&self, waiting: &Waiting) -> bool {
         // The last that is free, as a loop of few chunks gives them to the
         // first.
         let free = (0..waiting.workers.len())
             .rev()
             .find(|&worker| !self.is_busy(worker));
-        if let Some(worker) = free {
-            // Relaxed: `waiting`'s lock orders every change.
-            self.busy[worker].store(true, Ordering::Relaxed);
-            // Never waits: a worker gets no second order before it has
-            // carried out the first, and its queue has room for one. The
-            // worker runs until its queue closes, which `close` does.
-            waiting.workers[worker]
-                .send(Order::Background)
-                .expect("a worker runs until the pool is dropped");
-        }
+        let Some(worker) = free else {
+            return false;
+        };
+        // Relaxed: `waiting`'s lock orders every change.
+        self.busy[worker].store(true, Ordering::Relaxed);
+        // Never waits: a worker gets no second order before it has carried
+        // out the first, and its queue has room for one. The worker runs
+        // until its queue closes, which `close` does.
+        waiting.workers[worker]
+            .send(Order::Background)
+            .expect("a worker runs until the pool is dropped");
+        true
     }
 
     /// Takes `job` off the backlog, if it is there.
     fn remove<T>(&self, job: &Arc<Slot<T>>) {
         let mut waiting = self.lock();
-        let place = waiting
-            .jobs
-            .iter()
-            .position(|other| ptr::addr_eq(Arc::as_ptr(other), Arc::as_ptr(job)));
+        let place = waiting.jobs.iter().position(|waits| match waits {
+            Waits::Job(other) => ptr::addr_eq(Arc::as_ptr(other), Arc::as_ptr(job)),
+            Waits::Invitation(_) => false,
+        });
         if let Some(place) = place {
             waiting.jobs.remove(place);
         }
     }
 
-    /// Runs jobs on the thread of `worker`, until none waits.
+    /// Runs what waits on the thread of `worker`, until nothing does.
     pub(super) fn work(&self, worker: usize) {
         loop {
-            let job = {
+            let waits = {
                 let mut waiting = self.lock();
                 let Some(job) = waiting.jobs.pop_front() else {
                     self.busy[worker].store(false, Ordering::Relaxed);
@@ -347,7 +422,19 @@ impl Backlog {
                 };
                 job
             };
-            job.run();
+            match waits {
+                Waits::Job(job) => job.run(),
+                Waits::Invitation(work) => {
+                    // Unwind safe: this thread holds nothing of the work's,
+                    // which is shared, so whatever it locks tells the others.
+                    if let Err(payload) = catch_unwind(AssertUnwindSafe(|| work())) {
+                        error!(
+                            "job worker {worker}: shared work panicked: {}",
+                            message(payload.as_ref())
+                        );
+                    }
+                }
+            }
         }
     }
 }

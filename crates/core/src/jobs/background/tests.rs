@@ -366,3 +366,107 @@ fn handles_can_go_to_other_threads_and_show_what_they_are() {
     let job = background.spawn("shown", || ());
     assert_eq!(format!("{job:?}"), "BackgroundJob { name: \"shown\", .. }");
 }
+
+/// Work that tells each call's thread, then runs until it is let go.
+fn held_work() -> (Arc<dyn Fn() + Send + Sync>, Receiver<ThreadId>, Sender<()>) {
+    let (began, begun) = channel();
+    let (let_go, held) = channel::<()>();
+    let held = Mutex::new(held);
+    let work = Arc::new(move || {
+        began.send(thread::current().id()).unwrap();
+        // Ends when the test sends, or lets its sender go.
+        let _ = held.lock().unwrap().recv_timeout(PATIENCE);
+    });
+    (work, begun, let_go)
+}
+
+#[test]
+fn the_work_is_called_once_for_each_invited_worker() {
+    let pool = JobPool::new(4);
+    let background = pool.background();
+    let (work, begun, let_go) = held_work();
+    assert_eq!(background.invite(&work, 3), 3);
+    let threads: Vec<_> = (0..3)
+        .map(|_| begun.recv_timeout(PATIENCE).expect("a worker comes"))
+        .collect();
+    for (index, thread) in threads.iter().enumerate() {
+        assert_ne!(*thread, thread::current().id());
+        assert!(!threads[..index].contains(thread), "one worker came twice");
+    }
+    drop(let_go);
+    idle(&background);
+    assert!(begun.try_recv().is_err(), "a fourth call was made");
+}
+
+#[test]
+fn only_free_workers_are_invited() {
+    let pool = JobPool::new(3);
+    let background = pool.background();
+    let gate = Gate::shut(&background);
+    let (work, begun, let_go) = held_work();
+    assert_eq!(background.invite(&work, 1), 1);
+    assert_eq!(background.invite(&work, 63), 1, "one is left");
+    assert_eq!(background.invite(&work, 63), 0, "none is left");
+    drop(let_go);
+    for _ in 0..2 {
+        begun.recv_timeout(PATIENCE).expect("a worker comes");
+    }
+    gate.open();
+    idle(&background);
+    assert_eq!(background.invite(&work, 0), 0);
+    assert_eq!(background.invite(&work, 63), 3, "all are free again");
+    idle(&background);
+}
+
+#[test]
+fn a_pool_of_no_workers_or_one_dropped_invites_nobody() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let work: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        counted.fetch_add(1, Ordering::Relaxed);
+    });
+    let background = JobPool::new(0).background();
+    assert_eq!(background.invite(&work, 5), 0);
+    let pool = JobPool::new(2);
+    let background = pool.background();
+    drop(pool);
+    assert_eq!(background.invite(&work, 5), 0);
+    assert_eq!(waiting(&background), 0);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    // Nothing of the pool's still holds the work.
+    drop(work);
+    assert_eq!(Arc::strong_count(&calls), 1);
+}
+
+#[test]
+fn a_loop_leaves_out_a_worker_that_shares_in_other_work() {
+    let pool = JobPool::new(1);
+    let background = pool.background();
+    let (work, begun, let_go) = held_work();
+    assert_eq!(background.invite(&work, 1), 1);
+    begun.recv_timeout(PATIENCE).expect("the worker comes");
+    // The loop would wait for the worker's chunks, and so for `let_go`.
+    let start = Instant::now();
+    let input: Vec<u32> = (0..1000).collect();
+    let mut threads = vec![None; input.len()];
+    pool.map_chunks("ids", &input, &mut threads, |_| {
+        Some(thread::current().id())
+    });
+    assert!(threads.iter().all(|&id| id == Some(thread::current().id())));
+    assert!(start.elapsed() < PATIENCE, "the loop waited for the worker");
+    drop(let_go);
+    idle(&background);
+}
+
+#[test]
+fn work_that_panics_leaves_its_worker_to_the_next() {
+    let pool = JobPool::new(1);
+    let background = pool.background();
+    let work: Arc<dyn Fn() + Send + Sync> = Arc::new(|| panic!("a piece fails"));
+    assert_eq!(background.invite(&work, 1), 1);
+    idle(&background);
+    let job = background.spawn("next", || thread::current().id());
+    let gate = Gate::shut(&background);
+    assert_ne!(job.wait(), thread::current().id(), "the worker is gone");
+    gate.open();
+}

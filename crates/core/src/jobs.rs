@@ -24,6 +24,7 @@
 //! [`JobPool::background`] starts work that takes longer than its caller can
 //! wait ([`Background::spawn`]): a worker runs it while the caller goes on,
 //! until the caller asks for the result ([`BackgroundJob::wait`]).
+//! [`Background::invite`] asks workers to share in work of the caller's own.
 //!
 //! It is a module of its own because nadir-ecs and nadir-collision may
 //! depend on this crate alone.
@@ -204,9 +205,9 @@ impl JobPool {
     /// Waking the workers takes tens of microseconds, so a loop shorter than
     /// about 50 µs is faster on one thread, without a pool.
     ///
-    /// The workers that run background jobs ([`JobPool::background`]) are
-    /// left out of the loop. If all of them do, the calling thread runs it
-    /// alone.
+    /// The workers that run background jobs ([`JobPool::background`]), or
+    /// share in other work ([`Background::invite`]), are left out of the
+    /// loop. If all of them do, the calling thread runs it alone.
     ///
     /// # Panics
     ///
@@ -319,7 +320,7 @@ fn message(payload: &(dyn Any + Send)) -> &str {
 enum Order {
     /// Run a loop's chunk, and hand it back.
     Chunk(Box<dyn Work>),
-    /// Run background jobs until none waits.
+    /// Run background jobs, and take up invitations, until none waits.
     Background,
 }
 

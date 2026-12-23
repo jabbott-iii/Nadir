@@ -15,15 +15,18 @@
 //! [`World`]: the entities, their components by type, and the resources.
 
 use std::any::{Any, TypeId, type_name};
-use std::collections::VecDeque;
+use std::mem;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nadir_core::log::debug;
 use nadir_core::{FastHashMap, GenArena};
 
+use crate::access::Kind;
+use crate::commands::{Inserts, Op, Queue};
 use crate::events::EventClears;
 use crate::lock::{Lock, Res, ResMut};
-use crate::system::current_system;
-use crate::{Commands, Entity, SparseSet};
+use crate::system::{self, current_system};
+use crate::{Access, Commands, Entity, SparseSet};
 
 /// A type that entities can have as a component. Implement it for each
 /// component type, and register the type with [`World::register`] before
@@ -51,11 +54,9 @@ pub type Read<'a, T> = Res<'a, SparseSet<T>>;
 /// The components of type `T`, borrowed to change: [`World::write`].
 pub type Write<'a, T> = ResMut<'a, SparseSet<T>>;
 
-/// One component type's storage, and the inserts that commands queued
-/// for it, in order.
+/// One component type's storage.
 pub(crate) struct Storage<T> {
-    pub(crate) set: Lock<SparseSet<T>>,
-    pub(crate) pending: Lock<VecDeque<(Entity, T)>>,
+    set: Lock<SparseSet<T>>,
 }
 
 /// A [`Storage`] of any type, for what the world does to every storage.
@@ -63,11 +64,12 @@ trait ErasedStorage: Send + Sync {
     fn as_any(&self) -> &dyn Any;
     /// Takes `entity`'s component away, if it has one.
     fn remove(&mut self, entity: Entity);
-    /// Makes the oldest queued insert, if its entity is alive.
-    fn apply_insert(&mut self, entities: &GenArena<()>);
-    /// What its buffers hold before they must grow, for tests.
+    /// Makes the oldest of `inserts`, a queue's [`Inserts`] of its type, if
+    /// its entity is alive.
+    fn apply_insert(&mut self, inserts: &mut dyn Any, entities: &GenArena<()>);
+    /// What it and `inserts` hold before they must grow, for tests.
     #[cfg(test)]
-    fn capacities(&self) -> [usize; 2];
+    fn capacities(&self, inserts: Option<&dyn Any>) -> [usize; 2];
 }
 
 impl<T: Component> ErasedStorage for Storage<T> {
@@ -79,8 +81,11 @@ impl<T: Component> ErasedStorage for Storage<T> {
         self.set.get_mut().remove(entity);
     }
 
-    fn apply_insert(&mut self, entities: &GenArena<()>) {
-        let Some((entity, value)) = self.pending.get_mut().pop_front() else {
+    fn apply_insert(&mut self, inserts: &mut dyn Any, entities: &GenArena<()>) {
+        let inserts = inserts
+            .downcast_mut::<Inserts<T>>()
+            .expect("inserts are kept under their own type");
+        let Some((entity, value)) = inserts.pop_front() else {
             return;
         };
         if entities.contains(entity.id()) {
@@ -94,21 +99,14 @@ impl<T: Component> ErasedStorage for Storage<T> {
     }
 
     #[cfg(test)]
-    fn capacities(&self) -> [usize; 2] {
+    fn capacities(&self, inserts: Option<&dyn Any>) -> [usize; 2] {
         [
             self.set.read().expect("not borrowed").capacity(),
-            self.pending.read().expect("not borrowed").capacity(),
+            inserts
+                .and_then(|inserts| inserts.downcast_ref::<Inserts<T>>())
+                .map_or(0, Inserts::capacity),
         ]
     }
-}
-
-/// A structural change that commands queued, in the order they were made.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Op {
-    /// The oldest queued insert of this component type.
-    Insert(TypeId),
-    Remove(TypeId, Entity),
-    Despawn(Entity),
 }
 
 /// The entities, their components by type, and the resources: the state
@@ -118,25 +116,36 @@ pub(crate) enum Op {
 /// Borrowing something that is already borrowed mutably, or borrowing it
 /// mutably while it is borrowed, panics with a message that names the type
 /// and the running system. So does asking for a component type that is not
-/// registered, or a resource there is none of.
+/// registered, or a resource there is none of. A system added with an
+/// [`Access`](crate::Access) also panics when it borrows a type that its
+/// access leaves out.
 ///
 /// Threads can share a world: it is `Send` and `Sync`, and so are its
 /// components and resources. A borrow on one thread conflicts with those on
-/// the others, and panics rather than wait for them. Spawn and queue
-/// commands from one thread at a time: the entities' ids and the commands'
-/// order would depend on which thread came first. Two threads that do so at
-/// the same moment panic too, but two that miss each other go unnoticed.
+/// the others, and panics rather than wait for them. The parallel schedule
+/// ([`Schedule::set_workers`](crate::Schedule::set_workers)) keeps the
+/// systems it runs at the same time from conflicting. Threads that share a
+/// world without it must spawn and queue commands one at a time: the
+/// entities' ids and the commands' order depend on which thread comes first.
+/// Two that do so at the same moment panic, but two that miss each other go
+/// unnoticed.
 ///
 /// Systems change the world's structure (spawning, despawning, adding and
 /// removing components) through [`World::commands`], which the schedule
 /// applies after each tick and frame. Setup code and tests can use
 /// [`World::spawn`] and [`World::despawn`] directly.
 pub struct World {
+    /// Waited for, as nothing holds it for longer than one call: a system
+    /// may ask who is alive while another spawns.
     entities: Lock<GenArena<()>>,
+    /// Whether a command is spawning an entity at this moment.
+    spawning: AtomicBool,
     storages: FastHashMap<TypeId, Box<dyn ErasedStorage>>,
     /// Each a `Lock<R>`, `R` the type it is under.
     resources: FastHashMap<TypeId, Box<dyn Any + Send + Sync>>,
-    commands: Lock<Vec<Op>>,
+    /// The commands not yet made. The first queue is the world's own; each
+    /// other is a system's, in the order the parallel schedule runs them.
+    queues: Vec<Lock<Queue>>,
     /// How to clear each event type's buffers.
     pub(crate) events: Vec<EventClears>,
 }
@@ -146,9 +155,10 @@ impl World {
     pub fn new() -> Self {
         Self {
             entities: Lock::new(GenArena::new()),
+            spawning: AtomicBool::new(false),
             storages: FastHashMap::default(),
             resources: FastHashMap::default(),
-            commands: Lock::new(Vec::new()),
+            queues: vec![Lock::new(Queue::default())],
             events: Vec::new(),
         }
     }
@@ -159,7 +169,6 @@ impl World {
         self.storages.entry(TypeId::of::<T>()).or_insert_with(|| {
             Box::new(Storage::<T> {
                 set: Lock::new(SparseSet::new()),
-                pending: Lock::new(VecDeque::new()),
             })
         });
     }
@@ -175,6 +184,7 @@ impl World {
     ///
     /// If `T` is not registered, or its components are borrowed mutably.
     pub fn read<T: Component>(&self) -> Read<'_, T> {
+        self.check::<T>(Kind::Component, false);
         match self.storage::<T>().set.read() {
             Some(set) => set,
             None => conflict("component", type_name::<T>(), "being changed elsewhere"),
@@ -187,6 +197,7 @@ impl World {
     ///
     /// If `T` is not registered, or its components are borrowed.
     pub fn write<T: Component>(&self) -> Write<'_, T> {
+        self.check::<T>(Kind::Component, true);
         match self.storage::<T>().set.write() {
             Some(set) => set,
             None => conflict("component", type_name::<T>(), "borrowed elsewhere"),
@@ -224,6 +235,7 @@ impl World {
     ///
     /// If there is none, or it is borrowed mutably.
     pub fn resource<R: 'static>(&self) -> Res<'_, R> {
+        self.check::<R>(Kind::Resource, false);
         match self.resource_lock::<R>().read() {
             Some(value) => value,
             None => conflict("resource", type_name::<R>(), "being changed elsewhere"),
@@ -236,6 +248,7 @@ impl World {
     ///
     /// If there is none, or it is borrowed.
     pub fn resource_mut<R: 'static>(&self) -> ResMut<'_, R> {
+        self.check::<R>(Kind::Resource, true);
         match self.resource_lock::<R>().write() {
             Some(value) => value,
             None => conflict("resource", type_name::<R>(), "borrowed elsewhere"),
@@ -250,12 +263,13 @@ impl World {
 
     /// Whether `entity` is alive: spawned, and not despawned since.
     pub fn is_alive(&self, entity: Entity) -> bool {
-        self.entities().contains(entity.id())
+        self.entities.wait_to_read().contains(entity.id())
     }
 
     /// How many entities are alive.
     pub fn entity_count(&self) -> usize {
-        self.entities().len()
+        self.check_spawning("counted");
+        self.entities.wait_to_read().len()
     }
 
     /// Empties `out`, then puts every entity alive in it, by slot number:
@@ -265,7 +279,9 @@ impl World {
     /// list is walked.
     pub fn entities_into(&self, out: &mut Vec<Entity>) {
         out.clear();
-        out.extend(self.entities().iter().map(|(id, ())| Entity::new(id)));
+        self.check_spawning("listed");
+        let entities = self.entities.wait_to_read();
+        out.extend(entities.iter().map(|(id, ())| Entity::new(id)));
     }
 
     /// Spawns an entity with no components, to add them to.
@@ -290,14 +306,27 @@ impl World {
         true
     }
 
-    /// Makes every queued command, in the order they were queued.
+    /// Makes every queued command, in the order they were queued. Those of
+    /// the systems that the parallel schedule ran are made in the systems'
+    /// order, after any queued outside them.
     pub fn apply_commands(&mut self) {
-        // By index, so that the queue keeps its allocation.
-        for at in 0..self.commands.get_mut().len() {
-            match self.commands.get_mut()[at] {
+        for at in 0..self.queues.len() {
+            // Taken out while its commands are made, and put back, so that it
+            // keeps its allocations.
+            let mut queue = mem::take(self.queues[at].get_mut());
+            self.apply(&mut queue);
+            *self.queues[at].get_mut() = queue;
+        }
+    }
+
+    fn apply(&mut self, queue: &mut Queue) {
+        for op in queue.ops.drain(..) {
+            match op {
                 Op::Insert(type_id) => {
-                    if let Some(storage) = self.storages.get_mut(&type_id) {
-                        storage.apply_insert(self.entities.get_mut());
+                    if let Some(storage) = self.storages.get_mut(&type_id)
+                        && let Some(inserts) = queue.inserts.get_mut(&type_id)
+                    {
+                        storage.apply_insert(inserts.as_mut(), self.entities.get_mut());
                     }
                 }
                 Op::Remove(type_id, entity) => {
@@ -310,40 +339,63 @@ impl World {
                 }
             }
         }
-        self.commands.get_mut().clear();
     }
 
-    /// The entities alive.
-    fn entities(&self) -> Res<'_, GenArena<()>> {
-        self.entities
-            .read()
-            .unwrap_or_else(|| race("an entity is being spawned"))
+    /// The queue at `place`: the world's own at 0, and then one for each
+    /// system that [`World::make_queues`] made room for.
+    pub(crate) fn queue(&self, place: usize) -> &Lock<Queue> {
+        &self.queues[place]
+    }
+
+    /// Makes sure that there is a queue for each of `systems` systems, after
+    /// the world's own.
+    pub(crate) fn make_queues(&mut self, systems: usize) {
+        if self.queues.len() <= systems {
+            self.queues.resize_with(systems + 1, Lock::default);
+        }
     }
 
     /// Reserves a new entity, alive at once, for a command.
     pub(crate) fn reserve(&self) -> Entity {
-        let mut entities = self
-            .entities
-            .write()
-            .unwrap_or_else(|| race("the entities are in use"));
-        Entity::new(entities.insert(()))
+        self.check_spawning("spawned");
+        // Relaxed: the flag guards nothing. It only tells a thread that
+        // spawns too, a mistake, from one that asks who is alive.
+        let mut entities = match self.entities.write() {
+            Some(entities) => entities,
+            None if self.spawning.load(Ordering::Relaxed) => race("the entities are in use"),
+            None => self.entities.wait_to_write(),
+        };
+        self.spawning.store(true, Ordering::Relaxed);
+        let entity = Entity::new(entities.insert(()));
+        self.spawning.store(false, Ordering::Relaxed);
+        entity
     }
 
-    /// Queues a command.
-    pub(crate) fn queue(&self, op: Op) {
-        self.commands
-            .write()
-            .unwrap_or_else(|| race("a command is being queued"))
-            .push(op);
+    /// Panics if the running system's access leaves out this borrow.
+    fn check<T: 'static>(&self, kind: Kind, writes: bool) {
+        if !system::may(self, |access| {
+            access.covers(kind, TypeId::of::<T>(), writes)
+        }) {
+            panic!(
+                "the {kind} `{}` is {} outside the system's access (system `{}`): add it \
+                 to the `Access` that the system was added with",
+                type_name::<T>(),
+                if writes { "changed" } else { "read" },
+                current_system()
+            );
+        }
     }
 
-    /// Queues the value of an insert, whose [`Op::Insert`] comes next.
-    pub(crate) fn queue_value<T: Component>(&self, entity: Entity, value: T) {
-        self.storage::<T>()
-            .pending
-            .write()
-            .unwrap_or_else(|| race("a command is being queued"))
-            .push_back((entity, value));
+    /// Panics if the running system's access leaves out spawning. `what` is
+    /// done to the entities.
+    fn check_spawning(&self, what: &str) {
+        if !system::may(self, Access::covers_spawning) {
+            panic!(
+                "entities are {what} outside the system's access (system `{}`): add \
+                 `Access::spawns` to the `Access` that the system was added with",
+                current_system()
+            );
+        }
     }
 
     /// The storage of `T`.
@@ -393,7 +445,10 @@ impl World {
     /// The commands queued and not yet applied, for tests.
     #[cfg(test)]
     pub(crate) fn queued(&self) -> usize {
-        self.commands.read().expect("not borrowed").len()
+        let queues = self.queues.iter();
+        queues
+            .map(|queue| queue.read().expect("not borrowed").ops.len())
+            .sum()
     }
 
     /// What the world's buffers hold before they must grow, for tests: the
@@ -404,15 +459,33 @@ impl World {
     pub(crate) fn capacities(&self) -> Vec<usize> {
         let mut storages: Vec<_> = self.storages.iter().collect();
         storages.sort_by_key(|(type_id, _)| **type_id);
-        let mut all = vec![self.commands.read().expect("not borrowed").capacity()];
-        for (_, storage) in storages {
-            all.extend(storage.capacities());
+        let mut all = Vec::new();
+        // The queues that nothing uses hold nothing.
+        for queue in &self.queues {
+            let queue = queue.read().expect("not borrowed");
+            all.extend(Some(queue.ops.capacity()).filter(|&capacity| capacity > 0));
+            for (type_id, storage) in &storages {
+                if let Some(inserts) = queue.inserts.get(type_id) {
+                    all.extend(storage.capacities(Some(inserts.as_ref())));
+                }
+            }
         }
         for clears in &self.events {
             all.extend((clears.capacities)(self));
         }
         all
     }
+}
+
+/// Panics for two threads that spawn, or queue commands, at the same time.
+/// One thread never does: it holds what these need for a moment, inside one
+/// call.
+pub(crate) fn race(what: &str) -> ! {
+    panic!(
+        "{what} by another thread (system `{}`): spawn and queue commands from one \
+         thread at a time",
+        current_system()
+    )
 }
 
 impl Default for World {
@@ -425,17 +498,6 @@ impl Default for World {
 fn conflict(kind: &str, name: &str, how: &str) -> ! {
     panic!(
         "the {kind} `{name}` is {how} (system `{}`): end the other borrow first",
-        current_system()
-    )
-}
-
-/// Panics for two threads that spawn, or queue commands, at the same time.
-/// One thread never does: it holds what these need for a moment, inside one
-/// call.
-fn race(what: &str) -> ! {
-    panic!(
-        "{what} by another thread (system `{}`): spawn and queue commands from one \
-         thread at a time",
         current_system()
     )
 }
@@ -542,6 +604,36 @@ mod tests {
     }
 
     #[test]
+    fn a_spawn_and_a_look_at_who_is_alive_wait_for_each_other() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let mut world = World::new();
+        let entity = world.spawn().id();
+        let (tell, told) = channel();
+        let (world, tell) = (&world, &tell);
+        let soon = Duration::from_millis(50);
+        let patience = Duration::from_secs(30);
+        std::thread::scope(|scope| {
+            let spawning = world.entities.write().expect("free");
+            scope.spawn(move || tell.send(world.is_alive(entity)));
+            assert!(told.recv_timeout(soon).is_err(), "it did not wait");
+            drop(spawning);
+            assert_eq!(told.recv_timeout(patience), Ok(true));
+
+            let asking = world.entities.read().expect("free");
+            scope.spawn(move || {
+                let spawned = world.commands().spawn().id();
+                tell.send(world.is_alive(spawned))
+            });
+            assert!(told.recv_timeout(soon).is_err(), "it did not wait");
+            drop(asking);
+            assert_eq!(told.recv_timeout(patience), Ok(true));
+        });
+        assert_eq!(world.entity_count(), 2);
+    }
+
+    #[test]
     fn spawning_and_queueing_from_two_threads_at_once_panics() {
         let mut world = World::new();
         world.register::<Health>();
@@ -549,13 +641,7 @@ mod tests {
         {
             // As another thread's spawn holds them, for a moment.
             let _spawning = world.entities.write().expect("free");
-            let message = panic_elsewhere(|| {
-                world.is_alive(entity);
-            });
-            assert!(
-                message.starts_with("an entity is being spawned by another thread"),
-                "{message}"
-            );
+            world.spawning.store(true, Ordering::Relaxed);
             let message = panic_elsewhere(|| {
                 world.commands().spawn();
             });
@@ -564,8 +650,9 @@ mod tests {
                 "{message}"
             );
         }
+        world.spawning.store(false, Ordering::Relaxed);
         {
-            let _queueing = world.commands.write().expect("free");
+            let _queueing = world.queue(0).write().expect("free");
             let message = panic_elsewhere(|| world.commands().despawn(entity));
             assert!(
                 message.starts_with("a command is being queued by another thread"),
@@ -573,7 +660,7 @@ mod tests {
             );
         }
         {
-            let _queueing = world.storage::<Health>().pending.write().expect("free");
+            let _queueing = world.queue(0).write().expect("free");
             let message = panic_elsewhere(|| world.commands().insert(entity, Health));
             assert!(
                 message.starts_with("a command is being queued by another thread"),

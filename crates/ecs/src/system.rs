@@ -12,9 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The name of the system that is running, for panic messages.
+//! The system that is running on each thread: its name, for panic messages,
+//! what it may borrow, and where its commands go.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::ptr;
+use std::sync::Arc;
+
+use crate::{Access, World};
 
 /// What [`current_system`] says outside any system.
 const NONE: &str = "(none)";
@@ -23,6 +28,75 @@ thread_local! {
     /// The running system's name. A constant start and no destructor, so
     /// reading it never fails or allocates.
     static CURRENT: Cell<&'static str> = const { Cell::new(NONE) };
+    /// What the schedule gave the running system, if anything.
+    static GRANT: RefCell<Option<Grant>> = const { RefCell::new(None) };
+}
+
+/// What the schedule gives a system for as long as it runs.
+pub(crate) struct Grant {
+    /// The address of the world it runs on. A world of the system's own is
+    /// not the schedule's concern.
+    world: usize,
+    /// What it may borrow: anything, if `None`.
+    access: Option<Arc<Access>>,
+    /// The world's queue that its commands go to.
+    queue: usize,
+}
+
+impl Grant {
+    pub(crate) fn new(world: &World, access: Option<Arc<Access>>, queue: usize) -> Self {
+        Self {
+            world: address(world),
+            access,
+            queue,
+        }
+    }
+}
+
+fn address(world: &World) -> usize {
+    ptr::from_ref(world).addr()
+}
+
+/// The place in `world` of the queue for the running system's commands: 0,
+/// the world's own, unless the schedule gave it another.
+pub(crate) fn current_queue(world: &World) -> usize {
+    GRANT.with_borrow(|grant| match grant {
+        Some(grant) if grant.world == address(world) => grant.queue,
+        _ => 0,
+    })
+}
+
+/// Whether the running system may do to `world` what `covers` asks of its
+/// access. Outside a system, and in one with no access, it may.
+pub(crate) fn may(world: &World, covers: impl FnOnce(&Access) -> bool) -> bool {
+    GRANT.with_borrow(|grant| match grant {
+        Some(Grant {
+            world: on,
+            access: Some(access),
+            ..
+        }) if *on == address(world) => covers(access),
+        _ => true,
+    })
+}
+
+/// Keeps a system's [`Grant`] until it is dropped. The one before it comes
+/// back then, also when the system panics.
+pub(crate) struct GrantScope {
+    previous: Option<Grant>,
+}
+
+impl GrantScope {
+    pub(crate) fn enter(grant: Grant) -> Self {
+        Self {
+            previous: GRANT.replace(Some(grant)),
+        }
+    }
+}
+
+impl Drop for GrantScope {
+    fn drop(&mut self) {
+        GRANT.set(self.previous.take());
+    }
 }
 
 /// The name of the system running on this thread, or `(none)`.

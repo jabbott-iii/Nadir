@@ -18,13 +18,15 @@
 //!
 //! A `RefCell` that threads can share: a borrow that conflicts with another
 //! fails, and never waits. Waiting would hide the conflict, or hang when the
-//! other borrow is the same thread's.
+//! other borrow is the same thread's. Only what the world holds inside one
+//! call of its own, and never hands out, is waited for.
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 
 /// A value borrowed at run time, by any number of readers or one writer.
+#[derive(Default)]
 pub(crate) struct Lock<T>(RwLock<T>);
 
 impl<T> Lock<T> {
@@ -52,6 +54,20 @@ impl<T> Lock<T> {
             Err(TryLockError::Poisoned(value)) => Some(ResMut(value.into_inner())),
             Err(TryLockError::WouldBlock) => None,
         }
+    }
+
+    /// Borrows the value to read it, after waiting for whoever changes it.
+    ///
+    /// Only for a value that every borrow lets go before the call that made
+    /// it returns: a thread that holds one waits for itself forever.
+    pub(crate) fn wait_to_read(&self) -> Res<'_, T> {
+        Res(self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Borrows the value to change it, after waiting for whoever uses it.
+    /// Only for values as [`Lock::wait_to_read`] says.
+    pub(crate) fn wait_to_write(&self) -> ResMut<'_, T> {
+        ResMut(self.0.write().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// The value, with nothing else borrowing it: this takes no lock.

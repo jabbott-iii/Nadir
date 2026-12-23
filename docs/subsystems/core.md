@@ -121,6 +121,8 @@ impl Background {
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static;
+    /// Invites up to `most` free workers to share in `work`, called once for each (M22.5).
+    pub fn invite(&self, work: &Arc<dyn Fn() + Send + Sync>, most: usize) -> usize;
 }
 
 impl<T> BackgroundJob<T> {
@@ -147,6 +149,16 @@ impl<T> BackgroundJob<T> {
   `wait` panics with the job's name and the message.
 - **Allocations.** Starting a job allocates. Running it and waiting for it
   don't, but for what the function does.
+- **Invitations** (M22.5). `invite` asks free workers to share in work of
+  the caller's own, where threads take one piece at a time from a list, as
+  the parallel schedule takes systems (`ecs.md`, "The parallel schedule").
+  It returns at once, and the caller takes pieces too, so it never waits for
+  a worker that hasn't woken: it waits only for pieces that others have
+  begun. `map_chunks` deals every chunk out first, so its caller does wait.
+  A worker may come when nothing is left, so the work must then return at
+  once. An invited worker is left out of loops until it is done. Inviting
+  allocates nothing, and a panic in the work is logged and leaves the worker
+  running.
 
 ## Invariants
 
@@ -209,7 +221,9 @@ impl<T> BackgroundJob<T> {
 - Background jobs (`jobs/background/tests.rs`): their order, on a worker
   and on the thread that waits; a job given up before it begins and while
   it runs; loops beside a job that holds a worker; jobs that wait for jobs;
-  panics; and a pool dropped with jobs left.
+  panics; and a pool dropped with jobs left. Invitations: the work is
+  called once for each, only free workers are asked, a loop leaves out those that
+  came, and a panic leaves its worker to the next job.
 - The pool's allocations, with the `dev` allocation counter, in the
   facade's tests (`crates/engine/tests/jobs.rs`), as nadir-core may not
   depend on nadir-platform: none on any thread in 1,000 rounds of two

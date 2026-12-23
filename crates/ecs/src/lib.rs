@@ -19,8 +19,9 @@
 //! borrowed at run time, in the [`World`]; systems are plain functions that
 //! borrow what they need; structural changes go through [`Commands`]; and
 //! the [`Schedule`] runs the systems one at a time (ADR-0006), in stage
-//! order, then in the order they were added. `docs/subsystems/ecs.md` has
-//! the design.
+//! order, then in the order they were added; or, given workers, runs at the
+//! same time those that say what they borrow and don't conflict (ADR-0128).
+//! `docs/subsystems/ecs.md` has the design.
 //!
 //! The facade crate, `nadir_engine`, re-exports this crate as
 //! `nadir::ecs`, and its prelude has the names most games use. Its `App`
@@ -65,8 +66,11 @@
 //!   [`RunCondition`]. [`Schedule::run_fixed`] runs a tick and
 //!   [`Schedule::run_frame`] a frame. [`Schedule::describe`] lists the
 //!   systems in the order they run, as [`SystemInfo`] with its [`Stage`].
-//!   [`run_system`] runs a system outside the stages as the schedule runs
-//!   its own, named and timed.
+//!   [`Schedule::add_fixed_with`] and its kind add a system with its
+//!   [`Access`], the types it reads and writes, and
+//!   [`Schedule::set_workers`] chooses the parallel schedule. [`run_system`]
+//!   runs a system outside the stages as the schedule runs its own, named
+//!   and timed.
 //!
 //! # Example
 //!
@@ -161,7 +165,8 @@
 //!   resource that is borrowed mutably, or borrowing it mutably while it is
 //!   borrowed, panics with a message that names the type and the running
 //!   system. So does reading a component type that is not registered, or a
-//!   resource there is none of. Let every borrow end when its system
+//!   resource there is none of, and any borrow that the [`Access`] of the
+//!   running system leaves out. Let every borrow end when its system
 //!   returns, and borrow each type once per system.
 //! - **Structural changes wait.** Inside systems, spawn, despawn, insert and
 //!   remove through [`Commands`]. [`Schedule::run_fixed`] applies them after
@@ -183,28 +188,35 @@
 //!   last frame, in all its ticks, and is cleared after the frame stages.
 //!   Order writers before readers, by stage or by the order they were
 //!   added.
-//! - **Determinism.** Systems run in a fixed order, one at a time. A set's
+//! - **Determinism.** Systems run in a fixed order, one at a time, or with
+//!   the same outcome under the parallel schedule, whose systems name all
+//!   that they use ([`Access`] says what that is). A set's
 //!   iteration order depends only on its history of inserts and removes (a
 //!   remove moves the last component into the gap), so the same history
 //!   gives the same order on every run and every machine, as replays need.
 //! - **Allocation.** Sets, command queues and event buffers keep what they
 //!   have grown to, and freed entity slots are reused, so a steady pattern
 //!   of spawns, despawns, commands and events allocates nothing once the
-//!   buffers have grown.
+//!   buffers have grown, under the parallel schedule too.
 //! - **Threading.** The schedule runs every system on the thread that calls
-//!   it. A [`World`] is `Send` and `Sync`, so threads can share one: a borrow
-//!   that conflicts with another thread's panics, and never waits. Queue
-//!   commands from one thread at a time. The name of the running system is
-//!   kept per thread.
+//!   it, unless [`Schedule::set_workers`] gives it others. Then a system
+//!   added with an [`Access`] may run on any of them, and one added without
+//!   runs alone, on the calling thread. A [`World`] is `Send` and `Sync`, so
+//!   threads can share one without a schedule too: a borrow that conflicts
+//!   with another thread's panics, and never waits. Such threads must queue
+//!   commands one at a time. The name of the running system is kept per
+//!   thread.
 //! - **Profiling.** Each system runs inside `nadir_core::profile_scope!`
 //!   under its name, which records only with `nadir-core`'s `profile`
 //!   feature.
 
+mod access;
 mod commands;
 mod entity;
 mod events;
 mod join;
 mod lock;
+mod parallel;
 mod schedule;
 mod sparse;
 mod system;
@@ -217,6 +229,7 @@ mod world;
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
+pub use access::Access;
 pub use commands::{Commands, EntityCommands};
 pub use entity::Entity;
 pub use events::Events;

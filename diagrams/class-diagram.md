@@ -304,7 +304,8 @@ The `World` keeps the live entities in a `GenArena`, one sparse set per
 registered component type, and resources by type. Each storage and resource
 sits in a `Lock`, an `RwLock` that is never waited for, so systems that take
 the `World` by shared reference can borrow several at once, and threads can
-share the `World`. A clashing borrow panics with the system's name. Events
+share the `World`. A clashing borrow panics with the system's name. Only the
+`GenArena`'s lock is waited for, as no borrow of it outlives a call. Events
 are resources too, which the schedule clears.
 
 ```mermaid
@@ -312,9 +313,10 @@ classDiagram
     direction TB
     class World {
         -entities Lock~GenArena~
+        -spawning AtomicBool
         -storages FastHashMap
         -resources FastHashMap
-        -commands Lock~Vec~Op~~
+        -queues Vec~Lock~Queue~~
         -events Vec~EventClears~
         +new() World
         +register~T~()
@@ -341,11 +343,10 @@ classDiagram
     class ErasedStorage {
         <<trait>>
         -remove(entity)
-        -apply_insert(entities)
+        -apply_insert(inserts, entities)
     }
     class Storage~T~ {
         -set Lock~SparseSet~T~~
-        -pending Lock~VecDeque~
     }
     class SparseSet~T~ {
         -sparse Vec~u32~
@@ -387,10 +388,12 @@ classDiagram
 ## ecs: commands, borrows and joins
 
 Systems change the world's structure through `Commands`, which queue an
-`Op` for each insert, remove and despawn; an insert's value waits in its
-storage's `pending` queue. `spawn` reserves the entity at once, alive
-before any command runs. `apply_commands` runs the queue at the end of
-each tick and frame. `read` and `write` return borrows of a whole sparse
+`Op` for each insert, remove and despawn in a `Queue`, where an insert's
+value waits too, with the others of its type. The world has a `Queue` of its
+own, and one for each system that the parallel schedule runs. `spawn`
+reserves the entity at once, alive before any command runs.
+`apply_commands` runs the queues, in the systems' order, at the end of each
+tick and frame. `read` and `write` return borrows of a whole sparse
 set. The free function `join2` makes a `Join2`, which walks the smaller of
 two sets and looks each entity up in the other. `for_each_mut_with` walks a mutable
 first set, whatever its size, and looks each entity up in the second.
@@ -401,6 +404,7 @@ classDiagram
     class World
     class Commands {
         -world World
+        -queue Lock~Queue~
         +spawn() EntityCommands
         +entity(entity) EntityCommands
         +insert(entity, value)
@@ -408,7 +412,7 @@ classDiagram
         +despawn(entity)
     }
     class EntityCommands {
-        -world World
+        -commands Commands
         -entity Entity
         +with(value) EntityCommands
         +without~T~() EntityCommands
@@ -420,6 +424,10 @@ classDiagram
         +with(value) EntityMut
         +id() Entity
     }
+    class Queue {
+        -ops Vec~Op~
+        -inserts FastHashMap
+    }
     class Op {
         <<enumeration>>
         Insert
@@ -428,19 +436,17 @@ classDiagram
     }
     class Read~T~ {
         <<alias>>
-        Ref of SparseSet~T~
+        Res of SparseSet~T~
     }
     class Write~T~ {
         <<alias>>
-        RefMut of SparseSet~T~
+        ResMut of SparseSet~T~
     }
     class Res~R~ {
-        <<alias>>
-        Ref of R
+        -0 RwLockReadGuard~R~
     }
     class ResMut~R~ {
-        <<alias>>
-        RefMut of R
+        -0 RwLockWriteGuard~R~
     }
     class SparseSet~T~
     class Join2 {
@@ -456,9 +462,10 @@ classDiagram
     World ..> Commands : commands
     World ..> EntityMut : spawn
     Commands ..> EntityCommands : spawn, entity
-    Commands ..> Op : queues
-    EntityCommands ..> Op : queues
-    World "1" *-- "0..*" Op : apply_commands runs
+    Commands ..> Queue : queues in
+    EntityCommands "1" *-- "1" Commands
+    World "1" *-- "1..*" Queue : apply_commands runs
+    Queue "1" *-- "0..*" Op
     World ..> Read : read
     World ..> Write : write
     World ..> Res : resource
@@ -473,7 +480,11 @@ classDiagram
 
 A system is a plain function with a name. The schedule runs the fixed
 stages once per tick and the frame stages once per frame, in the order of
-the stage enums.
+the stage enums. `set_workers` gives it a `Crew` for the tick and one for the
+frame, which run the systems of a stage at the same time when their `Access`
+allows it. A `Crew` keeps a `Plan`, the systems in waves that don't conflict,
+and lends the `World` to a `Team` of threads, which take the systems of each
+`Wave` from a list.
 
 ```mermaid
 classDiagram
@@ -481,11 +492,17 @@ classDiagram
     class Schedule {
         -fixed Vec~Entry~ per FixedStage
         -frame Vec~Entry~ per FrameStage
+        -parallel Option~Parallel~
         +new() Schedule
+        +set_workers(workers) Schedule
         +add_fixed(stage, name, run) Schedule
         +add_fixed_if(stage, name, run, condition) Schedule
         +add_frame(stage, name, run) Schedule
         +add_frame_if(stage, name, run, condition) Schedule
+        +add_fixed_with(stage, name, run, access) Schedule
+        +add_fixed_if_with(stage, name, run, condition, access) Schedule
+        +add_frame_with(stage, name, run, access) Schedule
+        +add_frame_if_with(stage, name, run, condition, access) Schedule
         +run_fixed(world, tick)
         +run_frame(world, frame)
         +describe() Iterator~SystemInfo~
@@ -494,6 +511,48 @@ classDiagram
         -name str
         -run fn
         -condition Option~RunCondition~
+        -access Option~Arc~Access~~
+    }
+    class Access {
+        -uses Vec~Use~
+        -spawns bool
+        +new() Access
+        +reads~T~() Access
+        +writes~T~() Access
+        +reads_resource~R~() Access
+        +writes_resource~R~() Access
+        +reads_events~T~() Access
+        +sends_events~T~() Access
+        +spawns() Access
+    }
+    class Parallel {
+        -fixed Mutex~Crew~Tick~~
+        -frame Mutex~Crew~Frame~~
+    }
+    class Crew~C~ {
+        -workers Background
+        -spare Arc~World~
+        -plan Option~Arc~Plan~C~~~
+        -team Arc~Team~C~~
+        -work Arc~Fn~
+    }
+    class Plan~C~ {
+        -systems Vec~Planned~C~~
+        -waves Vec~Range~
+    }
+    class Team~C~ {
+        -wave Mutex~Wave~C~~
+        -ended Condvar
+    }
+    class Wave~C~ {
+        -shared Option~Shared~C~~
+        -left Range
+        -running usize
+        -panic Option
+    }
+    class Background["core::jobs::Background"] {
+        +spawn(name, function) BackgroundJob
+        +invite(work, most) usize
     }
     class FixedStage {
         <<enumeration>>
@@ -519,6 +578,7 @@ classDiagram
         +stage Stage
         +name str
         +conditional bool
+        +access Option~Access~
     }
     class FixedSystem {
         <<alias>>
@@ -535,6 +595,9 @@ classDiagram
     class SystemScope {
         -previous str
     }
+    class GrantScope {
+        -previous Option~Grant~
+    }
     class World
     Schedule "1" *-- "0..*" Entry : fixed and frame lists
     Schedule ..> FixedStage : orders by
@@ -546,8 +609,17 @@ classDiagram
     SystemInfo *-- Stage
     Stage *-- FixedStage : Fixed
     Stage *-- FrameStage : Frame
-    Schedule ..> SystemScope : names the running system
+    Entry ..> SystemScope : names the running system
+    Entry ..> GrantScope : holds it to its access
+    Entry "1" o-- "0..1" Access
     Schedule ..> World : runs systems on
+    Schedule "1" *-- "0..1" Parallel
+    Parallel "1" *-- "2" Crew : tick and frame
+    Crew "1" *-- "0..1" Plan : made when systems change
+    Crew "1" *-- "1" Team
+    Crew ..> Background : invites workers
+    Team "1" *-- "1" Wave : the systems that run at once
+    Plan "1" *-- "0..*" Entry
 ```
 
 ## assets: the server, its storage and its workers
@@ -3043,7 +3115,8 @@ The main files these diagrams were drawn from:
 
 - `crates/core/src/handle.rs`, `math/*.rs`, `color.rs`, `time.rs`, `error.rs`
 - `crates/ecs/src/world.rs`, `entity.rs`, `sparse.rs`, `commands.rs`,
-  `events.rs`, `join.rs`, `schedule.rs`, `system.rs`
+  `events.rs`, `join.rs`, `schedule.rs`, `system.rs`, `access.rs`,
+  `parallel.rs`
 - `crates/assets/src/server.rs`, `assets.rs`, `asset.rs`, `source.rs`,
   `workers.rs`, `path.rs`, `error.rs`
 - `crates/scene/src/reflect.rs`, `registry.rs`, `prefab.rs`, `level.rs`,

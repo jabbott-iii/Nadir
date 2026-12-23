@@ -25,12 +25,14 @@ Built today:
 - a world that threads can share: it is `Send` and `Sync`, and so is
   everything in it;
 - a schedule that runs systems once a fixed tick and once a frame, in
-  stages, with optional run conditions.
+  stages, with optional run conditions;
+- a parallel schedule, for a program that gives it worker threads: it runs
+  systems of a stage at the same time when the types they say they read and
+  write don't conflict, and leaves the same world as the serial one.
 
-By design there is no automatic ordering of systems: they run one at a
-time, in stage order, then in the order they were added. A schedule that
-runs systems at the same time, when the data they declare doesn't overlap,
-is planned.
+By design systems are never reordered: they run in stage order, then in the
+order they were added, and one at a time unless you give the schedule
+workers.
 
 ## Usage
 
@@ -117,6 +119,47 @@ Borrowing a component type or a resource that is already borrowed mutably
 panics, with a message that names the type and the running system. So does
 using a component type that is not registered. A borrow never waits, for
 another thread's borrows either.
+
+A system can say what it borrows. Then the schedule may run it beside others
+on worker threads, and a borrow it left out panics:
+
+```rust
+use nadir_core::jobs::JobPool;
+use nadir_core::time::Tick;
+use nadir_ecs::{Access, FixedStage, Schedule, World};
+
+struct Score(u32);
+struct Wind(f32);
+
+let mut world = World::new();
+world.insert_resource(Score(0));
+world.insert_resource(Wind(0.0));
+
+let mut schedule = Schedule::new();
+schedule
+    .add_fixed_with(
+        FixedStage::Gameplay,
+        "score",
+        |world, _| world.resource_mut::<Score>().0 += 1,
+        Access::new().writes_resource::<Score>(),
+    )
+    .add_fixed_with(
+        FixedStage::Gameplay,
+        "blow",
+        |world, tick| world.resource_mut::<Wind>().0 += tick.dt,
+        Access::new().writes_resource::<Wind>(),
+    );
+
+// Three worker threads, and this one.
+let pool = JobPool::new(3);
+schedule.set_workers(Some(pool.background()));
+schedule.run_fixed(&mut world, &Tick { index: 0, dt: 0.5 });
+assert_eq!(world.resource::<Score>().0, 1);
+assert_eq!(world.resource::<Wind>().0, 0.5);
+```
+
+Waking a worker takes tens of microseconds, so this pays off for systems
+that take longer than that. A system added without an access runs alone.
 
 Components, resources and events must be `Send` and `Sync`. One that holds
 an `Rc` or a `Cell` doesn't compile: hold an `Arc`, an atomic or a `Mutex`

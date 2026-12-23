@@ -9771,7 +9771,7 @@ one, and both give the same world hash (ADR-0128).
     --all-features`; `cargo xtask bench ecs`; `cargo xtask bench
     facade`; `cargo xtask ci`
 
-- [ ] **M22.5 — ecs: declared access and the parallel schedule**
+- [x] **M22.5 — ecs: declared access and the parallel schedule**
   - Note (2026-12-19): the user's request (ADR-0128).
   - Note (from M22.4): the commands' queue and each type's queued inserts
     are behind locks, which make spawning and despawning through commands
@@ -9779,6 +9779,31 @@ one, and both give the same world hash (ADR-0128).
     while the system runs, which could win that back. A push that meets
     another thread's panics, but two that miss each other don't, so the
     buffers, not the locks, must keep the order.
+  - Note (2026-12-22, the user's choices): ADR-0128's design for the
+    parallel schedule is accepted, the world reaching the workers in an
+    `Arc` that the schedule lends for a tick: a trial needed no `unsafe`
+    and allocated nothing once warm. A system's access is checked under
+    both schedules. The threads take systems from a list they share, in
+    place of a loop on `JobPool::map_chunks`, whose caller waits for
+    workers that have not woken yet. That adds a method to nadir-core.
+  - Note (2026-12-22): built with no `unsafe`, and no allocation in a warm
+    tick (`process_alloc_counts`, in a throwaway program: no crate's own
+    test counts them until M22.6's). `Schedule::set_workers` chooses the
+    parallel schedule, on a `JobPool`'s workers, and
+    `Background::invite` asks them to help. A stage's systems run in
+    waves, so a heavy system holds up those that follow its wave, as it
+    does under the serial schedule. `add_fixed_if_with` and
+    `add_frame_if_with` were added too, for the 12 of the engine's
+    systems that have a condition. `ecs.md` has the times.
+  - Note (2026-12-22): `is_alive` now waits for a spawn that is under way,
+    where M22.4 made it panic: a system may ask while another spawns.
+    M22.4's test keeps its other checks, and a new one checks the wait.
+  - Note (2026-12-22): the queues won back none of M22.4's cost, as each
+    command still takes a lock: `ecs_spawn_despawn` takes 14.4 µs at
+    best, against 13.8 µs before (medians 16.8 and 16.9 µs of 6 runs
+    each, i7-11800H, on a busy machine). `facade_tick_5k` is no slower.
+    Of 49 bugs planted by hand, the tests catch all, five of them after
+    new tests or a simpler queue lookup.
   - Depends: M22.1, M22.4
   - Decide first: how the world reaches the workers with no `unsafe`
     and no allocation a tick: kept in an `Arc` the schedule lends the
@@ -9807,6 +9832,17 @@ one, and both give the same world hash (ADR-0128).
   - Note (from M22.2): `Config::threads` is a `Workers`, which has no
     room for the schedule. Either it becomes a struct of both, a break, or
     `ScheduleMode` gets a field of its own in `Config`.
+  - Note (from M22.5): `Schedule::set_workers(Some(pool.background()))`
+    is the switch. A system that splits a loop with the `JobPool` must
+    declare that it reads that resource, and shares the workers with the
+    systems beside it; one with no access has them all.
+    `World::entity_count` and `entities_into` need `Access::spawns`. The
+    scratch buffers that steering, navigation and slides keep in a
+    `thread_local!` grow on each thread that runs them, so the allocation
+    test must warm every worker. `App::add_fixed_system_in` and its kind
+    add a condition that reads the game's state, which the access must
+    list. `profile_scope!` on a worker keeps records that nothing collects
+    until this task.
   - Depends: M22.2, M22.5
   - Do: `Config::threads` chooses `ScheduleMode::Serial` (the default)
     or `ScheduleMode::Parallel`; the engine's `nadir::*` systems declare

@@ -82,7 +82,8 @@
 //! - **Worker threads**, in [`jobs`]: [`jobs::JobPool`] shares a heavy
 //!   loop over a slice between its threads and the one that calls, with the
 //!   same result for any number of threads. [`jobs::Background`] runs whole
-//!   jobs on them while the caller goes on.
+//!   jobs on them while the caller goes on, and invites them to share in
+//!   work of the caller's own.
 //! - **Command lines**, in [`cli`]: [`cli::Args`], a parser with no schema,
 //!   for `--flag`, `--key value` and positional arguments. Nadir's tools
 //!   and the sandbox game use it.

@@ -154,7 +154,7 @@ The **fallback** column is a pre-evaluated crate we would consider if the
 | 5 | GPU abstraction | Build | Own RHI: OpenGL 3.3 core everywhere, Metal on macOS from M10 (ADR-0004) | `wgpu` | A need for compute or features GL 3.3 lacks; first consider an own D3D11 or Vulkan backend |
 | 6 | Shader cross-compilation | Build | Hand-written GLSL 330 and MSL per shader, parity tests (ADR-0005) | `naga` | More than about 20 shader programs, or repeated GLSL/MSL divergence bugs |
 | 7 | Math (vectors, matrices, rects) | Build | `nadir-core::math` | `glam` | Not expected |
-| 8 | ECS | Build | Sparse-set ECS, single-threaded schedule (ADR-0006) | `hecs` | ECS overhead above 25% of tick time at budget load after optimization |
+| 8 | ECS | Build | Sparse-set ECS, single-threaded schedule (ADR-0006), and a parallel one a program may choose (ADR-0128) | `hecs` | ECS overhead above 25% of tick time at budget load after optimization |
 | 9 | Serialization and reflection | Build | `macro_rules!` reflection plus own binary and JSONC formats (ADR-0007) | `serde` + `serde_json` | Macro limitations block more than 3 needed component shapes |
 | 10 | PNG decoding (cook tool only) | Build | Own inflate + PNG subset in `nadir-codec` behind feature `png` | `png` (cook only) | Required PNG features beyond the subset cost more than 1 week |
 | 11 | Runtime texture format | Build | QOI (own encoder and decoder) | — | — |

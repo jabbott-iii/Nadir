@@ -39,7 +39,8 @@ What is built:
 - `profile_scope!` timers, behind the `profile` feature;
 - `jobs::JobPool`, worker threads that share a heavy loop with the thread
   that calls, with the same result for any number of threads, and that run
-  whole jobs in the background (`jobs::Background`);
+  whole jobs in the background, or take pieces of work from a list that
+  threads share (`jobs::Background`);
 - `cli::Args`, a small argument parser;
 - `civil::DateTime`, UTC calendar time for log lines and file names;
 - `testing::check` and `testing::check_sized`, a property-test harness.

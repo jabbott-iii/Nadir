@@ -1,8 +1,8 @@
 # Subsystem: `nadir-ecs`
 
 A small, safe entity-component system. It uses sparse-set storage and has no
-`unsafe`. Its schedule runs systems one at a time (ADR-0006), and threads can
-share its world (ADR-0128).
+`unsafe`. Its schedule runs systems one at a time (ADR-0006), or, given worker
+threads, runs at the same time those whose data doesn't overlap (ADR-0128).
 
 ## Why ECS, and why this one
 
@@ -62,12 +62,13 @@ impl<T> SparseSet<T> {
 ```rust
 pub struct World {
     entities: Lock<GenArena<()>>,                                  // free list; commands reserve through &World
-    storages: FastHashMap<TypeId, Box<dyn ErasedStorage>>,          // Lock<SparseSet<T>> + queued inserts inside
+    spawning: AtomicBool,                                          // tells a second spawn at the same moment
+    storages: FastHashMap<TypeId, Box<dyn ErasedStorage>>,          // a Lock<SparseSet<T>> each
     resources: FastHashMap<TypeId, Box<dyn Any + Send + Sync>>,     // a Lock<R> each
-    commands: Lock<Vec<Op>>,                                       // queued structural changes
+    queues: Vec<Lock<Queue>>,                                      // queued structural changes: the world's own, then one per parallel system
     events: Vec<EventClears>,                                      // how to clear each event type
 }
-struct Lock<T>(RwLock<T>);     // std's, never waited for: "A world threads can share"
+struct Lock<T>(RwLock<T>);     // std's: "A world threads can share"
 // The storage of each type knows its name and how to remove an entity. The
 // reflection hooks live in nadir-scene's TypeRegistry (M4.2), not here.
 
@@ -153,10 +154,11 @@ cmd.insert(e, Stunned { ticks: 30 });
   it. They are applied in the order they were queued.
 - `Commands` has `spawn()`, `entity(e)`, `insert(e, c)`, `remove::<T>(e)` and
   `despawn(e)`. `EntityCommands` has `with(c)`, `without::<T>()` and `id()`.
-- Nothing is boxed. The queue holds small ops (insert of type T, remove,
-  despawn), and an insert's value waits in its own type's queue beside the
-  storage. Both are reused, so a steady stream of commands allocates
-  nothing once they have grown.
+- No command is boxed. A queue holds small ops (insert of type T, remove,
+  despawn), and an insert's value waits beside them, with the queue's other
+  inserts of its type. Both are reused, so a steady stream of commands
+  allocates nothing once they have grown. The parallel schedule gives each
+  system a queue of its own.
 - An insert whose entity was despawned before it applies is dropped, at
   debug level. A command for an unregistered type panics when it is
   queued.
@@ -189,11 +191,13 @@ impl<T: Clone> Events<T> {
 pub struct Schedule {
     fixed: [Vec<Entry<Tick>>; FixedStage::ALL.len()],
     frame: [Vec<Entry<Frame>>; FrameStage::ALL.len()],
+    parallel: Option<Parallel>,              // None for the serial schedule (M22.5)
 }
 struct Entry<C> {
     name: &'static str,
     run: fn(&World, &C),
     condition: Option<fn(&World) -> bool>,   // run condition, e.g. "only in GameState::InGame"
+    access: Option<Arc<Access>>,             // what it may borrow; anything, if None (M22.5)
 }
 ```
 
@@ -201,6 +205,10 @@ struct Entry<C> {
   - `add_fixed(stage, name, system)` and `add_frame(stage, name, system)`,
     with `add_fixed_if` and `add_frame_if` taking a run condition
     `fn(&World) -> bool`, asked right before each run.
+  - `add_fixed_with`, `add_frame_with`, `add_fixed_if_with` and
+    `add_frame_if_with` do the same for a system with its `Access`, and
+    `set_workers` chooses the parallel schedule (M22.5, "The parallel
+    schedule").
   - `run_fixed(&mut World, &Tick)`: clear the tick events, run the fixed
     stages, apply the commands.
   - `run_frame(&mut World, &Frame)`: run the frame stages, apply the
@@ -210,14 +218,15 @@ struct Entry<C> {
     system outside the stages as the schedule runs its own, named and
     timed, applying no commands: nadir-scene's game states run their enter
     and exit systems through it, between ticks.
-- Systems run strictly in stage order, then insertion order. There is no
-  automatic dependency inference and no parallelism. Names need not be
-  unique; they are labels.
+- Systems run strictly in stage order, then insertion order, one at a time
+  unless `set_workers` chose the parallel schedule. Nothing works out an
+  order from what systems use. Names need not be unique; they are labels.
 - Each system run is wrapped in `profile_scope!(name)` and sets the "current
   system" thread-local used in borrow-panic messages.
 - `Schedule::describe()` returns the ordered list, for the console and tests:
-  `SystemInfo { stage, name, conditional }`, which displays as
-  `tick  Gameplay: player_move`.
+  `SystemInfo { stage, name, conditional, access }`, which displays as
+  `tick  Gameplay: player_move`, or with its access as
+  `tick  Movement: move [reads Velocity; writes Position]`.
 
 ## Supporting patterns
 
@@ -428,12 +437,13 @@ The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), the
 facade's heavy loops use it (M22.2, "The pool in the facade" below), and
 its workers run background jobs (M22.3, "Background jobs" below); and the
 world is one that threads can share (M22.4, "A world threads can share"
-below). The parallel schedule is not built. ADR-0128 plans threads for the
-simulation, in two forms a game chooses between: the single-threaded
+below). nadir-ecs has the parallel schedule (M22.5, "The parallel schedule"
+below), which a game can't choose yet (M22.6). ADR-0128 gives the simulation
+threads in two forms a game will choose between: the single-threaded
 schedule described above, the default, whose systems may use a job pool and
-background jobs; or a parallel schedule, which runs systems at the same time
-when their data does not overlap. Both give the same world hash with any number of workers. The
-`Decide first` lines of the M22 tasks settle what this section leaves open.
+background jobs; or the parallel schedule, which runs systems at the same time
+when their data does not overlap. Both give the same world with any number of
+workers.
 
 ### The pool in the facade (M22.2)
 
@@ -532,15 +542,19 @@ impl Jobs { // a resource of every app
 ### A world threads can share (M22.4)
 
 Built in M22.4 as described here (ADR-0128, the shared world's design,
-which the user accepted on 2026-12-22). `World` is `Send + Sync`, with no
-`unsafe`. Nothing shares one between threads yet: M22.5's schedule will.
+which the user accepted on 2026-12-22), but for what M22.5 changed, which the
+points below say. `World` is `Send + Sync`, with no `unsafe`. The parallel
+schedule shares one between threads.
 
-- **Locks that never wait.** Each storage and resource, the entity
-  allocator, the command queue and each type's queued inserts sit in a
-  `Lock`, a `std::sync::RwLock` taken only by `try_read` and `try_write`.
-  A conflicting borrow panics at once, naming the system and the type, as
+- **Locks that never wait.** Each storage, resource and command queue sits in
+  a `Lock`, a `std::sync::RwLock` taken by `try_read` and `try_write`. A
+  conflicting borrow panics at once, naming the system and the type, as
   a `RefCell`'s did, whichever thread holds the other. Waiting would hide
   the conflict, or hang the thread when it holds the other borrow itself.
+- **One lock that waits: the entity allocator's** (M22.5). A system may ask
+  `is_alive` at the moment another spawns, which is no conflict, so the call
+  waits for the spawn to end. It can't hang: a call holds this lock only
+  until it returns, and runs none of the game's code meanwhile.
 - **After a panic.** Std's locks refuse a value whose writer panicked
   ("poisoning"). A `Lock` gives it as the panic left it, as a `RefCell`
   did, so a test that catches a system's panic can still read the world.
@@ -555,50 +569,99 @@ which the user accepted on 2026-12-22). `World` is `Send + Sync`, with no
   its own. The world has no store for such values until a game needs one
   (the user's choice, 2026-12-22; the roadmap's backlog).
 - **Commands from two threads.** `World::commands` works through `&World`,
-  so two threads could queue at once. Their order, and the ids of what they
-  spawn, would depend on which came first, so a push that meets another
-  thread's panics. The check is no guarantee: two pushes that miss each
-  other by a moment both succeed. M22.5 gives each system a buffer of its
-  own.
+  so two threads of a program's own could queue at once. Their order, and the
+  ids of what they spawn, would depend on which came first, so a push or a
+  spawn that meets another thread's panics. The check is no guarantee: two
+  that miss each other by a moment both succeed. Under the parallel schedule
+  no two meet: each system has a queue of its own, and two that spawn never
+  run at the same time.
 - **The cost.** One world serves both schedules, so the serial one takes a
   lock where it counted a `RefCell` borrow. A borrow is taken once for a
-  whole loop, so loops and ticks cost about the same as before. A spawn, a
-  despawn or a remove queued through commands takes one lock and an insert
-  two, and spawning and despawning that way takes about 1.8 times as long
-  (M22.4's notes in the roadmap have the numbers).
+  whole loop, so loops and ticks cost about the same as before. Each command
+  takes one lock, and spawning and despawning through commands takes about
+  1.8 times as long as it did with `RefCell` (M22.4's notes in the roadmap
+  have the numbers, which M22.5 left as they were).
 
 ### The parallel schedule (M22.5, M22.6)
 
-- A system's `Access` lists the component, resource and event types it
-  reads and writes, and whether it spawns entities. `add_fixed_with` and
-  `add_frame_with` add a system with its access; `add_fixed` and the
-  others add one with none.
-- Stages stay in order, and each ends before the next begins. Within a
-  stage, the parallel schedule runs at once the systems whose accesses
-  don't conflict (two conflict when one writes a type the other reads or
-  writes), keeps insertion order between those that do, and runs a
-  system with no declared access alone.
-- Each system's commands go in a buffer of its own, applied in insertion
-  order when the tick or the frame ends, as the serial schedule applies
-  its queue.
-  Spawning counts as access, so no two spawning systems run at once, and
-  entities get the ids the serial schedule gives them.
-- A borrow outside a system's access panics, naming the system and the
-  type.
-- So, with every access declared, the parallel schedule gives the world
-  the serial one gives. A seeded property test checks it (M22.5), and the
-  facade's determinism test and both games' replays run under both
-  schedules (M22.6, M22.7).
-- The world reaches the workers without `unsafe`, and without an
-  allocation a tick. Keeping it in an `Arc` that the schedule lends the
-  workers for a stage is the first way to try; `std::thread::scope`
-  spawns threads and allocates on every call. If no safe way meets the
-  budget, M22.5 stops and asks (ADR-0128).
-- `Config::threads` chooses the schedule (M22.6): `ScheduleMode::Serial`,
-  the default, or `ScheduleMode::Parallel`. The engine's `nadir::*`
-  systems declare their access, and `App::add_fixed_system_with` and
-  `add_frame_system_with` add a game's with theirs. The profiler gathers
-  the workers' scopes, and the trace export shows a track per thread.
+Built in nadir-ecs in M22.5 as described here (ADR-0128, whose design the
+user accepted on 2026-12-22). M22.6 will let a game choose it.
+
+```rust
+let access = Access::new().reads::<Velocity>().writes::<Position>();
+schedule.add_fixed_with(FixedStage::Movement, "move", move_system, access);
+schedule.set_workers(Some(pool.background()));   // None: the serial schedule
+```
+
+- **Declared access.** A system's `Access` lists the types it uses:
+  `reads` and `writes` for components, `reads_resource` and
+  `writes_resource`, `reads_events` and `sends_events`, and `spawns` for a
+  system that spawns entities, counts them or lists them. Two accesses
+  conflict when one writes a type the other reads or writes, or when both
+  spawn. A run condition belongs to its system: the access lists what it
+  reads too.
+- **What runs together.** Stages stay in order, and each ends before the
+  next begins. A stage's systems run in waves, one after the other. A system
+  goes in the first wave after those of every earlier system it conflicts
+  with, so two that conflict keep the order they were added in. The systems
+  of a wave run at the same time.
+- **A system with no access runs alone,** on the thread that runs the
+  schedule. That is where a system belongs that must stay on the main thread,
+  or that uses a `thread_local!` of the game's: one with an access may run on
+  any thread. A system alone in its wave also runs on that thread, so a loop
+  it splits with the `JobPool` gets all the free workers.
+- **Checked under both schedules.** A borrow that a system's access leaves
+  out panics, naming the system and the type, so a mistake shows before a
+  game turns threads on. `run_system` inside a system stays within that
+  system's access. A `World` that a system makes for itself isn't checked.
+- **Not checked:** a change made through a shared borrow, as by a `Mutex` or
+  an atomic in a resource. Its system must declare that it writes the
+  resource. Work outside the world, such as logging, may come in another
+  order.
+- **Commands.** Each system queues its commands apart, and `apply_commands`
+  makes them in the order of the systems, after any queued outside them, when
+  the tick or the frame ends. `despawn`, `insert` and `remove` need no access
+  for that reason. Two systems that spawn never run together, so entities get
+  the ids the serial schedule gives them.
+- **The same world.** So, if each access names all that its system uses, the
+  parallel schedule leaves the world as the serial one does, down to the order
+  inside each sparse set, with any number of workers.
+- **How the world reaches the workers.** No thread that outlives a call can
+  borrow the caller's `&mut World`, and `std::thread::scope` starts threads,
+  and allocates, on every call. So a run moves the world into an `Arc` it
+  keeps, and each thread clones that `Arc` for as long as it runs a system.
+  When every clone is gone the run moves the world back, also when a system
+  panics. None of this needs `unsafe`, or allocates once warm.
+- **Who runs what.** The threads take the systems of a wave from a list
+  behind a lock. The thread that runs the schedule asks free workers to help
+  (`Background::invite`, `core.md`, "Background jobs"), and takes systems
+  too. It never waits for a worker that hasn't woken, or that is busy with a
+  background job: it waits only for systems that others have begun.
+- **Panics.** No system of a wave begins after one has panicked. Those begun
+  end first. Then the panic goes on in the caller, the first by order if
+  there are several, so it is the same whatever the threads did. Systems that
+  the serial schedule would not have reached may have run.
+- **When it pays.** Waking a worker takes tens of microseconds. Medians of
+  a tick on an i7-11800H with 7 workers (December 22, 2026), with ticks 8 ms
+  apart, in a throwaway program, while other programs kept part of the
+  machine busy:
+
+  | A tick | Serial | Parallel |
+  | :- | :- | :- |
+  | 12 waves of 4 systems of about 3 µs | 0.16 ms | 0.14 ms |
+  | 5 waves of 4 systems of about 45 µs | 0.87 ms | 0.35 ms |
+  | 2 waves of 8 systems of about 0.5 ms | 8.5 ms | 1.3 ms |
+  | 3 waves of a 5 ms system beside 5 of about 3 µs | 15.1 ms | 14.8 ms |
+
+  A wave takes as long as its longest system, so one heavy system is better
+  added with no access and split with the pool.
+- **Choosing it (M22.6).** `Config::threads` will choose the schedule:
+  `ScheduleMode::Serial`, the default, or `ScheduleMode::Parallel`. The
+  engine's `nadir::*` systems will declare their access, and
+  `App::add_fixed_system_with` and `add_frame_system_with` will add a game's
+  with theirs. The profiler will gather the workers' scopes, and the trace
+  export will show a track per thread. The facade's determinism test and
+  both games' replays will run under both schedules (M22.6, M22.7).
 
 ## Invariants
 
@@ -608,6 +671,8 @@ which the user accepted on 2026-12-22). `World` is `Send + Sync`, with no
   history. This is required for deterministic replays.
 - No storage or resource is borrowed across systems. All borrows end when the
   system returns.
+- With every access complete, the parallel schedule leaves the world the
+  serial one leaves, with any number of workers.
 
 ## Tests
 
@@ -620,8 +685,16 @@ which the user accepted on 2026-12-22). `World` is `Send + Sync`, with no
 - Sharing: `World` is `Send + Sync`, checked when the tests compile, and a
   resource that holds an `Rc` doesn't compile (a doc test of
   `World::insert_resource`). Two threads read one world at once; a spawn or
-  a command that meets another thread's panics; and a value whose writer
-  panicked can still be borrowed.
+  a command that meets another thread's panics; `is_alive` and a spawn wait
+  for each other; and a value whose writer panicked can still be borrowed.
+- The parallel schedule (`parallel/tests.rs`): 200 random schedules of 12
+  systems, each on a world run for 6 ticks and 3 frames, whose components,
+  resources, events, entities and all that each system saw match the serial
+  schedule's after every run, with 0, 1, 2 and 4 workers; systems that wait
+  for each other, so they must run at the same time; the waves of small
+  schedules; each kind of borrow outside an access, under both schedules;
+  panics, and the schedule and the world used after them; and a steady run
+  whose buffers don't grow.
 - Event buffers: tick versus frame visibility across multiple ticks per
   frame.
 - Benchmark: join over 5k entities with 2 and 3 components; spawn/despawn

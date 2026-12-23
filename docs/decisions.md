@@ -13238,9 +13238,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   one: inserting such a resource doesn't compile. Measured in M22.4 on an
   i7-11800H, the locks change a tick of 5,000 entities by less than its
   runs differ, and make spawning and despawning 100 entities through
-  commands take 13.6 µs in place of 7.3 µs, a cost the user accepted. The
-  rest of the design that the decision lists as proposed is proposed until
-  M22.5 asks the user to accept it.
+  commands take 13.6 µs in place of 7.3 µs, a cost the user accepted. On
+  2026-12-22 the user accepted the rest of the design too (M22.5): declared
+  access, checked under both schedules, and the world lent to the workers
+  in an `Arc`. The threads take systems from a list they share, for which
+  `nadir_core::jobs` gets a method, `Background::invite`. As built, nadir-ecs's
+  `SystemInfo` borrows its system's access, so it has a lifetime and one
+  more public field, a break for code that names or builds one.
 - **Date:** 2026-12-19
 - **Context:**
   - ADR-0006 runs the simulation on one thread: a sparse-set entity
