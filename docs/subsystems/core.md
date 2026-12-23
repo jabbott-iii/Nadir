@@ -121,7 +121,7 @@ impl Background {
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static;
-    /// Invites up to `most` free workers to share in `work`, called once for each (M22.5).
+    /// Invites up to `most` workers to share in `work`, called once for each (M22.5).
     pub fn invite(&self, work: &Arc<dyn Fn() + Send + Sync>, most: usize) -> usize;
 }
 
@@ -149,16 +149,19 @@ impl<T> BackgroundJob<T> {
   `wait` panics with the job's name and the message.
 - **Allocations.** Starting a job allocates. Running it and waiting for it
   don't, but for what the function does.
-- **Invitations** (M22.5). `invite` asks free workers to share in work of
-  the caller's own, where threads take one piece at a time from a list, as
+- **Invitations** (M22.5). `invite` asks workers to share in work of the
+  caller's own, where threads take one piece at a time from a list, as
   the parallel schedule takes systems (`ecs.md`, "The parallel schedule").
   It returns at once, and the caller takes pieces too, so it never waits for
   a worker that hasn't woken: it waits only for pieces that others have
   begun. `map_chunks` deals every chunk out first, so its caller does wait.
   A worker may come when nothing is left, so the work must then return at
-  once. An invited worker is left out of loops until it is done. Inviting
-  allocates nothing, and a panic in the work is logged and leaves the worker
-  running.
+  once. If too few workers are free, the other invitations wait for the first
+  to end what they do: a worker that has just finished its share counts as
+  busy for a moment more, and would otherwise miss the next. At most one for
+  each worker waits for the same work. A worker that shares in work is left
+  out of loops until it is done. Inviting allocates nothing, and a panic in
+  the work is logged and leaves the worker running.
 
 ## Invariants
 

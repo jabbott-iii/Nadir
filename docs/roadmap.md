@@ -9804,6 +9804,12 @@ one, and both give the same world hash (ADR-0128).
     each, i7-11800H, on a busy machine). `facade_tick_5k` is no slower.
     Of 49 bugs planted by hand, the tests catch all, five of them after
     new tests or a simpler queue lookup.
+  - Note (2026-12-23): `Background::invite` asked only workers that were
+    free, and one that has just ended its share counts as busy for a
+    moment more, so a wave that began in that moment ran on fewer
+    threads. The world came out the same, but a test whose two systems
+    wait for each other failed on Windows in CI. An invitation now waits
+    for such a worker.
   - Depends: M22.1, M22.4
   - Decide first: how the world reaches the workers with no `unsafe`
     and no allocation a tick: kept in an `Arc` the schedule lends the

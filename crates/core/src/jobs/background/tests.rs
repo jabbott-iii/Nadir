@@ -419,6 +419,54 @@ fn only_free_workers_are_invited() {
 }
 
 #[test]
+fn an_invitation_waits_for_a_worker_that_is_about_to_be_free() {
+    let pool = JobPool::new(1);
+    let background = pool.background();
+    let (work, begun, let_go) = held_work();
+    assert_eq!(background.invite(&work, 1), 1);
+    begun.recv_timeout(PATIENCE).expect("the worker comes");
+    // The work's end shows before its worker counts as free, so whoever sees
+    // the end may invite again while no worker is free.
+    assert_eq!(background.invite(&work, 1), 0, "none is free");
+    drop(let_go);
+    begun
+        .recv_timeout(PATIENCE)
+        .expect("the worker comes again");
+}
+
+#[test]
+fn invitations_that_wait_do_not_pile_up() {
+    let pool = JobPool::new(2);
+    let background = pool.background();
+    let gates = [Gate::shut(&background), Gate::shut(&background)];
+    let (work, begun, let_go) = held_work();
+    drop(let_go);
+    for _ in 0..100 {
+        assert_eq!(background.invite(&work, 63), 0);
+    }
+    assert_eq!(waiting(&background), 2, "one for each worker");
+    gates.into_iter().for_each(Gate::open);
+    idle(&background);
+    assert_eq!(begun.try_iter().count(), 2);
+}
+
+#[test]
+fn invitations_to_one_work_leave_room_for_those_to_another() {
+    let pool = JobPool::new(1);
+    let background = pool.background();
+    let gate = Gate::shut(&background);
+    let (one, one_begun, let_one_go) = held_work();
+    let (other, other_begun, let_other_go) = held_work();
+    drop((let_one_go, let_other_go));
+    assert_eq!(background.invite(&one, 1), 0);
+    assert_eq!(background.invite(&other, 1), 0);
+    gate.open();
+    idle(&background);
+    assert_eq!(one_begun.try_iter().count(), 1);
+    assert_eq!(other_begun.try_iter().count(), 1);
+}
+
+#[test]
 fn a_pool_of_no_workers_or_one_dropped_invites_nobody() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);

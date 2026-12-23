@@ -633,7 +633,7 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   When every clone is gone the run moves the world back, also when a system
   panics. None of this needs `unsafe`, or allocates once warm.
 - **Who runs what.** The threads take the systems of a wave from a list
-  behind a lock. The thread that runs the schedule asks free workers to help
+  behind a lock. The thread that runs the schedule asks workers to help
   (`Background::invite`, `core.md`, "Background jobs"), and takes systems
   too. It never waits for a worker that hasn't woken, or that is busy with a
   background job: it waits only for systems that others have begun.

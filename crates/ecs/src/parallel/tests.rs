@@ -533,6 +533,22 @@ fn systems_that_do_not_conflict_run_at_the_same_time() {
     assert_eq!(world.resource::<Store<1>>().0, 1);
 }
 
+#[test]
+fn a_worker_that_ends_one_wave_is_there_for_the_next() {
+    let mut world = World::new();
+    let mut schedule = Schedule::new();
+    for name in ["one", "two"] {
+        schedule.add_fixed_with(FixedStage::Gameplay, name, |w, _| meet(w, 2), meets());
+    }
+    // One worker, so each run needs the one that has just ended the last.
+    let pool = JobPool::new(1);
+    schedule.set_workers(Some(pool.background()));
+    for _ in 0..5000 {
+        world.insert_resource(Meeting::default());
+        schedule.run_fixed(&mut world, &TICK);
+    }
+}
+
 /// Each system that ran, and on which thread.
 #[derive(Default)]
 struct Ran(Mutex<Vec<(&'static str, ThreadId)>>);

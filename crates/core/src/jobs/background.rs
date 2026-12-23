@@ -96,9 +96,15 @@ impl Background {
         }
     }
 
-    /// Invites up to `most` of the pool's free workers to share in `work`, and
-    /// returns how many it invited, without waiting for them. `work` is called
-    /// once for each. A worker that is done early may make another's call.
+    /// Invites up to `most` of the pool's workers to share in `work`, and
+    /// returns how many of them were free and are woken for it, without
+    /// waiting for them. If fewer than `most` are free, the other invitations
+    /// wait for the first workers to end what they do. `work` is called once
+    /// for each invitation. A worker that is done early may make another's
+    /// call.
+    ///
+    /// No more invitations to the same work wait at a time than `most`, or than
+    /// the pool has workers, however often it is called.
     ///
     /// For work that threads take a piece of at a time from a list they
     /// share, as nadir-ecs's parallel schedule takes systems. The thread that
@@ -300,7 +306,7 @@ enum Waits {
 ///
 /// A job leaves it when a worker begins it, or its handle is waited on or
 /// dropped, so it holds no more jobs than there are handles. It holds no more
-/// invitations than there are workers, as each is made to one that is free.
+/// invitations to the same work than there are workers.
 pub(super) struct Backlog {
     waiting: Mutex<Waiting>,
     /// Whether each worker runs what waits here, or has been told to. Changed
@@ -366,15 +372,25 @@ impl Backlog {
         self.wake_one(&waiting);
     }
 
-    /// Invites up to `most` free workers to `work`, and wakes them.
+    /// Makes sure that `most` invitations to `work` wait, or one for each
+    /// worker if those are fewer, and wakes a free worker for each it adds.
+    /// Says how many it woke.
     fn invite(&self, work: &Arc<dyn Fn() + Send + Sync>, most: usize) -> usize {
         let mut waiting = self.lock();
-        let mut invited = 0;
-        while invited < most && self.wake_one(&waiting) {
+        // A worker may already be on its way for these.
+        let already = waiting
+            .jobs
+            .iter()
+            .filter(|waits| matches!(waits, Waits::Invitation(other) if Arc::ptr_eq(other, work)))
+            .count();
+        let mut woken = 0;
+        for _ in already..most.min(waiting.workers.len()) {
+            // Added even if no worker is free: one that has just ended its
+            // share still counts as busy until it finds that nothing waits.
             waiting.jobs.push_back(Waits::Invitation(Arc::clone(work)));
-            invited += 1;
+            woken += usize::from(self.wake_one(&waiting));
         }
-        invited
+        woken
     }
 
     /// Wakes a worker that is free to run what waits here, which it reads
