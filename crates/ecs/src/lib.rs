@@ -15,10 +15,10 @@
 //! Entity-component system for the Nadir engine: generational entities,
 //! sparse-set storage, resources, events, commands and the schedule.
 //!
-//! It is small, safe and single-threaded (ADR-0006): components sit in a
-//! [`SparseSet`] per type, behind a `RefCell`, in the [`World`]; systems
-//! are plain functions that borrow what they need; structural changes go
-//! through [`Commands`]; and the [`Schedule`] runs the systems in stage
+//! It is small and safe: components sit in a [`SparseSet`] per type,
+//! borrowed at run time, in the [`World`]; systems are plain functions that
+//! borrow what they need; structural changes go through [`Commands`]; and
+//! the [`Schedule`] runs the systems one at a time (ADR-0006), in stage
 //! order, then in the order they were added. `docs/subsystems/ecs.md` has
 //! the design.
 //!
@@ -36,8 +36,9 @@
 //!   generation. [`World::spawn`] and [`Commands::spawn`] make one;
 //!   [`World::is_alive`], [`World::despawn`] and [`World::entity_count`]
 //!   ask about them and end them.
-//! - **Components.** Any `'static` type that implements the marker trait
-//!   [`Component`], registered with [`World::register`]. [`World::read`]
+//! - **Components.** Any type that is `Send`, `Sync` and `'static` and
+//!   implements the marker trait [`Component`], registered with
+//!   [`World::register`]. [`World::read`]
 //!   and [`World::write`] borrow one type's [`SparseSet`], as [`Read`] and
 //!   [`Write`]; [`SparseSet::get`], [`SparseSet::get_mut`],
 //!   [`SparseSet::iter`] and [`SparseSet::iter_mut`] reach the components.
@@ -46,7 +47,8 @@
 //!   two types, read-only; [`for_each_mut_with`] changes one type and
 //!   reads another. Otherwise drive a loop from the set you change and look
 //!   the others up with [`SparseSet::get`].
-//! - **Resources.** One value per type: [`World::insert_resource`],
+//! - **Resources.** One value per type, `Send`, `Sync` and `'static`:
+//!   [`World::insert_resource`],
 //!   [`World::resource`] ([`Res`]), [`World::resource_mut`] ([`ResMut`]) and
 //!   [`World::contains_resource`].
 //! - **Events.** [`World::add_event`] adds the resource [`Events<T>`];
@@ -189,8 +191,11 @@
 //!   have grown to, and freed entity slots are reused, so a steady pattern
 //!   of spawns, despawns, commands and events allocates nothing once the
 //!   buffers have grown.
-//! - **Threading.** None: a [`World`] is neither `Send` nor `Sync`, and the
-//!   name of the running system is kept per thread.
+//! - **Threading.** The schedule runs every system on the thread that calls
+//!   it. A [`World`] is `Send` and `Sync`, so threads can share one: a borrow
+//!   that conflicts with another thread's panics, and never waits. Queue
+//!   commands from one thread at a time. The name of the running system is
+//!   kept per thread.
 //! - **Profiling.** Each system runs inside `nadir_core::profile_scope!`
 //!   under its name, which records only with `nadir-core`'s `profile`
 //!   feature.
@@ -199,6 +204,7 @@ mod commands;
 mod entity;
 mod events;
 mod join;
+mod lock;
 mod schedule;
 mod sparse;
 mod system;
@@ -215,9 +221,10 @@ pub use commands::{Commands, EntityCommands};
 pub use entity::Entity;
 pub use events::Events;
 pub use join::{Join2, for_each_mut_with, join2};
+pub use lock::{Res, ResMut};
 pub use schedule::{
     FixedStage, FixedSystem, FrameStage, FrameSystem, RunCondition, Schedule, Stage, SystemInfo,
     run_system,
 };
 pub use sparse::SparseSet;
-pub use world::{Component, EntityMut, Read, Res, ResMut, World, Write};
+pub use world::{Component, EntityMut, Read, World, Write};

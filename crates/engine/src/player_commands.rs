@@ -39,7 +39,7 @@ use nadir_ecs::World;
 /// needs, little endian, and nothing that differs from run to run, such as
 /// an address or an [`Entity`](nadir_ecs::Entity), whose generation a
 /// replay need not give the same. Name things by the game's own ids.
-pub trait PlayerCommand: Sized + 'static {
+pub trait PlayerCommand: Sized + Send + Sync + 'static {
     /// Writes this command's bytes at the end of `out`.
     fn encode(&self, out: &mut Vec<u8>);
 

@@ -68,7 +68,7 @@ use nadir_scene::{
 ///     }
 /// }
 /// ```
-pub trait TimerKey: FromValue + Clone + PartialEq {
+pub trait TimerKey: FromValue + Clone + PartialEq + Send + Sync {
     /// The entity the timer is for, if any: `None` by default, for a timer
     /// of no entity.
     ///
@@ -479,7 +479,7 @@ fn next_due(due: u64, period: NonZeroU64, tick: u64) -> Option<u64> {
 
 /// The timers of one key type, behind [`Timers`]' list of them, which holds
 /// every type's.
-trait Queue {
+trait Queue: Send + Sync {
     /// The key type's name, which names its timers in a save.
     fn name(&self) -> &'static str;
 

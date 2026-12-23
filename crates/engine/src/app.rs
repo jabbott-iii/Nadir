@@ -1050,9 +1050,10 @@ impl App {
         self.mixer.take()
     }
 
-    /// Adds `resource`, or replaces the one of its type.
+    /// Adds `resource`, or replaces the one of its type. It is `Send` and
+    /// `Sync`, as threads can share the world (`World::insert_resource`).
     #[must_use]
-    pub fn insert_resource<R: 'static>(mut self, resource: R) -> Self {
+    pub fn insert_resource<R: Send + Sync + 'static>(mut self, resource: R) -> Self {
         self.world.insert_resource(resource);
         self
     }
@@ -1060,7 +1061,7 @@ impl App {
     /// Adds the event type `T`: the resource `Events<T>`, which the
     /// schedule clears (`World::add_event`).
     #[must_use]
-    pub fn add_event<T: Clone + 'static>(mut self) -> Self {
+    pub fn add_event<T: Clone + Send + Sync + 'static>(mut self) -> Self {
         self.world.add_event::<T>();
         self
     }
@@ -1175,7 +1176,7 @@ impl App {
     /// same type again replaces its bindings. Adding actions while a replay
     /// plays panics: [`App::play_replay`] comes after `add_actions`.
     #[must_use]
-    pub fn add_actions<A: ActionSet>(mut self, map: ActionMap<A>) -> Self {
+    pub fn add_actions<A: ActionSet + Send + Sync>(mut self, map: ActionMap<A>) -> Self {
         let set = type_name::<A>();
         if let Some(existing) = self.actions.set {
             assert!(
@@ -2360,7 +2361,7 @@ fn fatal(title: &str, error: Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::sync::Arc;
     use std::thread;
 
     use nadir_core::time::{Frame, Tick};
@@ -2370,6 +2371,7 @@ mod tests {
     use nadir_platform::GamepadId;
 
     use super::*;
+    use crate::sync_cells::{SyncCell, SyncRefCell};
 
     /// One tick's length, as a frame: it runs one tick.
     const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -2383,16 +2385,16 @@ mod tests {
     /// resource, so that it outlives an app that the loop consumed.
     #[derive(Default)]
     struct Log {
-        ticks: Cell<u64>,
-        frames: Cell<u64>,
-        seen: RefCell<Vec<String>>,
-        values: RefCell<Vec<f32>>,
+        ticks: SyncCell<u64>,
+        frames: SyncCell<u64>,
+        seen: SyncRefCell<Vec<String>>,
+        values: SyncRefCell<Vec<f32>>,
     }
 
-    type Shared = Rc<Log>;
+    type Shared = Arc<Log>;
 
     fn shared() -> Shared {
-        Rc::default()
+        Arc::default()
     }
 
     fn count_ticks(world: &World, _: &Tick) {
@@ -2408,7 +2410,7 @@ mod tests {
     /// An app whose systems count ticks and frames into `log`.
     fn counting_app(log: &Shared) -> App {
         app()
-            .insert_resource(Rc::clone(log))
+            .insert_resource(Arc::clone(log))
             .add_fixed_system(FixedStage::Gameplay, "count_ticks", count_ticks)
             .add_frame_system(FrameStage::Ui, "count_frames", count_frames)
     }
@@ -2658,7 +2660,7 @@ mod tests {
     fn a_frame_runs_its_ticks_and_then_its_frame_stages_in_order() {
         let log = shared();
         let mut app = app()
-            .insert_resource(Rc::clone(&log))
+            .insert_resource(Arc::clone(&log))
             .add_fixed_system(FixedStage::Gameplay, "a", |world, tick| {
                 note(world, format!("a tick {}", tick.index));
             })
@@ -2690,7 +2692,7 @@ mod tests {
     fn systems_get_the_tick_length_and_the_frame_time() {
         let log = shared();
         let mut app = app()
-            .insert_resource(Rc::clone(&log))
+            .insert_resource(Arc::clone(&log))
             .add_fixed_system(FixedStage::Gameplay, "tick", |world, tick| {
                 let log = world.resource::<Shared>();
                 log.values.borrow_mut().push(tick.dt);
@@ -2710,7 +2712,7 @@ mod tests {
     fn tick_stats_count_this_frames_ticks_for_its_frame_stages() {
         let log = shared();
         let mut app = app()
-            .insert_resource(Rc::clone(&log))
+            .insert_resource(Arc::clone(&log))
             .add_fixed_system(FixedStage::Gameplay, "slow", |_, tick| {
                 if tick.index == 1 {
                     thread::sleep(3 * MS);
@@ -2934,19 +2936,19 @@ mod tests {
     #[derive(Default)]
     struct Hitch {
         /// Each frame's ticks and `dt`.
-        frames: RefCell<Vec<(u32, f32)>>,
-        ticks_this_frame: Cell<u32>,
-        stalled: Cell<bool>,
-        frames_since_stall: Cell<u32>,
+        frames: SyncRefCell<Vec<(u32, f32)>>,
+        ticks_this_frame: SyncCell<u32>,
+        stalled: SyncCell<bool>,
+        frames_since_stall: SyncCell<u32>,
     }
 
     #[test]
     fn a_real_hitch_of_one_second_is_clamped_and_does_not_spiral() {
-        let hitch: Rc<Hitch> = Rc::default();
+        let hitch: Arc<Hitch> = Arc::default();
         let app = app()
-            .insert_resource(Rc::clone(&hitch))
+            .insert_resource(Arc::clone(&hitch))
             .add_fixed_system(FixedStage::Gameplay, "stall_once", |world, tick| {
-                let hitch = world.resource::<Rc<Hitch>>();
+                let hitch = world.resource::<Arc<Hitch>>();
                 hitch.ticks_this_frame.set(hitch.ticks_this_frame.get() + 1);
                 // The hitch: the third tick takes a second.
                 if tick.index == 2 {
@@ -2955,7 +2957,7 @@ mod tests {
                 }
             })
             .add_frame_system(FrameStage::Ui, "record", |world, frame| {
-                let hitch = world.resource::<Rc<Hitch>>();
+                let hitch = world.resource::<Arc<Hitch>>();
                 let ticks = hitch.ticks_this_frame.take();
                 hitch.frames.borrow_mut().push((ticks, frame.dt));
                 if hitch.stalled.get() {
@@ -2969,7 +2971,7 @@ mod tests {
         // never comes, give up after ten seconds of frames, so that a bug
         // fails this test and does not hang it.
         let start = Instant::now();
-        let script = Rc::clone(&hitch);
+        let script = Arc::clone(&hitch);
         app.run_loop(
             &mut Script::closing_when(move |pumps| {
                 script.frames_since_stall.get() > 6 || pumps > 600
@@ -3047,7 +3049,7 @@ mod tests {
         map.bind(Act::Move, 0, wasd).expect("fits");
         let mut app = app()
             .add_actions(map)
-            .insert_resource(Rc::clone(log))
+            .insert_resource(Arc::clone(log))
             .add_fixed_system(FixedStage::Gameplay, "steer", |world, _| {
                 let direction = world.resource::<ActionState<Act>>().axis2(Act::Move);
                 let mover = world.resource::<Mover>().0;
@@ -3125,7 +3127,7 @@ mod tests {
     #[test]
     fn a_frame_system_reads_the_frame_s_window_events_and_only_them() {
         let log = shared();
-        let mut app = app().insert_resource(Rc::clone(&log)).add_frame_system(
+        let mut app = app().insert_resource(Arc::clone(&log)).add_frame_system(
             FrameStage::Ui,
             "ui",
             |world, _| {
@@ -3249,7 +3251,7 @@ mod tests {
     #[test]
     fn the_loop_polls_the_pads_beside_the_window() {
         let log = shared();
-        let mut app = app().insert_resource(Rc::clone(&log)).add_frame_system(
+        let mut app = app().insert_resource(Arc::clone(&log)).add_frame_system(
             FrameStage::Ui,
             "device",
             |world, _| {
@@ -3317,7 +3319,7 @@ mod tests {
     #[test]
     fn the_loop_keeps_each_pads_family() {
         let log = shared();
-        let mut app = app().insert_resource(Rc::clone(&log)).add_frame_system(
+        let mut app = app().insert_resource(Arc::clone(&log)).add_frame_system(
             FrameStage::Ui,
             "families",
             |world, _| {
@@ -3417,7 +3419,7 @@ mod tests {
         // UI scale and quits.
         let log = shared();
         let mut app = app()
-            .insert_resource(Rc::clone(&log))
+            .insert_resource(Arc::clone(&log))
             .insert_resource(FrameCount(0))
             .insert_resource(SettingsPath(path.clone()))
             .add_frame_system(FrameStage::Ui, "settings", |world, _| {
@@ -3453,7 +3455,7 @@ mod tests {
     #[test]
     fn the_wheel_moves_on_each_tick_without_an_action_set() {
         let log = shared();
-        let mut app = app().insert_resource(Rc::clone(&log)).add_fixed_system(
+        let mut app = app().insert_resource(Arc::clone(&log)).add_fixed_system(
             FixedStage::Input,
             "zoom",
             |world, _| {
@@ -3760,7 +3762,7 @@ mod tests {
 
     /// The slot the live "UI" picks in each tick, which the test sets: it
     /// stands for a click of the pointer, which replays do not hold.
-    struct Picking(Cell<Option<u8>>);
+    struct Picking(SyncCell<Option<u8>>);
 
     /// A recording of commands, a resource.
     struct CommandRecorder(InputRecorder<Act>, Vec<u8>);
@@ -3771,7 +3773,7 @@ mod tests {
     fn picking_app(log: &Shared) -> App {
         moving_app(log)
             .add_player_commands::<Pick>()
-            .insert_resource(Picking(Cell::new(None)))
+            .insert_resource(Picking(SyncCell::new(None)))
             .add_fixed_system(FixedStage::Input, "ui", |world, _| {
                 if let Some(slot) = world.resource::<Picking>().0.get() {
                     world
@@ -4018,7 +4020,7 @@ mod tests {
     #[test]
     fn the_render_frame_is_emptied_before_each_frame() {
         let log = shared();
-        let mut app = app().insert_resource(Rc::clone(&log)).add_frame_system(
+        let mut app = app().insert_resource(Arc::clone(&log)).add_frame_system(
             FrameStage::Camera,
             "draw",
             |world, _| {
@@ -4218,7 +4220,7 @@ mod tests {
                 assets,
                 ..Config::default()
             })
-            .insert_resource(Rc::clone(log))
+            .insert_resource(Arc::clone(log))
             .add_fixed_system(FixedStage::Gameplay, "count_ticks", count_ticks)
             .add_frame_system(FrameStage::Camera, "look", |world, _| {
                 let mut frame = world.resource_mut::<RenderFrame>();
@@ -4573,7 +4575,7 @@ mod tests {
             reloads: Reloads,
         }
 
-        type SharedSeen = Rc<RefCell<Seen>>;
+        type SharedSeen = Arc<SyncRefCell<Seen>>;
 
         /// The game's handles, which `look` reads.
         struct Game {
@@ -4825,13 +4827,13 @@ mod tests {
             write_kbj(&assets.join("data/prefabs/rock.kbj"), &rock("rock", 1));
             write_kbj(&assets.join("levels/yard.klvl"), &yard(0, "rock"));
 
-            let seen = Rc::new(RefCell::new(Seen::default()));
+            let seen = Arc::new(SyncRefCell::new(Seen::default()));
             let mut app = App::new(Config {
                 assets: assets.clone(),
                 virtual_resolution: UVec2::new(32, 18),
                 ..Config::default()
             })
-            .insert_resource(Rc::clone(&seen))
+            .insert_resource(Arc::clone(&seen))
             .add_frame_system(FrameStage::Ui, "look", look);
             app.shader_dir = files.shaders.clone();
             // The game adds the atlas's clips, as the sandbox does, and
@@ -4867,7 +4869,7 @@ mod tests {
             let renderer = Renderer::new(&mut device, &config).expect("a renderer");
             let mut window = Editing {
                 gl: Some(gl),
-                seen: Rc::clone(&seen),
+                seen: Arc::clone(&seen),
                 files,
                 first: None,
                 step: 0,
@@ -4973,7 +4975,7 @@ mod tests {
             reloading: bool,
         }
 
-        type SharedSeen = Rc<RefCell<Seen>>;
+        type SharedSeen = Arc<SyncRefCell<Seen>>;
 
         /// The window: an offscreen context, if there is one. It notes the
         /// thread's heap use as each pump starts, and closes after the
@@ -5207,7 +5209,7 @@ mod tests {
                 frame_rate_limit: Some(500),
                 ..Config::default()
             })
-            .insert_resource(Rc::clone(seen))
+            .insert_resource(Arc::clone(seen))
             .add_fixed_system(FixedStage::Gameplay, "walk", walk)
             .add_frame_system(FrameStage::Camera, "move_camera", move_camera)
             .add_frame_system(FrameStage::Ui, "trace", trace)
@@ -5292,7 +5294,7 @@ mod tests {
             fs::create_dir_all(&assets).expect("make the asset folder");
             write_texture(&assets.join("walker.qoi"), 8, [200, 120, 60, 255]);
             write_texture(&assets.join("ground.qoi"), 32, [90, 140, 70, 255]);
-            let seen = Rc::new(RefCell::new(Seen {
+            let seen = Arc::new(SyncRefCell::new(Seen {
                 frames: Vec::with_capacity(WARM_UP + COUNTED),
                 ticks: 0,
                 reloading: false,

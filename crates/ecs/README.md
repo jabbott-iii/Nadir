@@ -2,7 +2,7 @@
 
 An entity-component system: generational entities, components in sparse
 sets, resources, events, deferred commands and a schedule of systems in
-stages. It is small, single-threaded and has no `unsafe` code.
+stages. It is small and has no `unsafe` code.
 
 It is part of [Nadir](https://github.com/jabbott-iii/Nadir), a 2D engine for
 top-down games on Windows, macOS and Linux, written in Rust with no
@@ -22,11 +22,15 @@ Built today:
   iterate two types together;
 - resources, events by tick and by frame, and commands for spawning,
   despawning, adding and removing components;
+- a world that threads can share: it is `Send` and `Sync`, and so is
+  everything in it;
 - a schedule that runs systems once a fixed tick and once a frame, in
   stages, with optional run conditions.
 
-By design there is no parallelism and no automatic ordering of systems:
-they run in stage order, then in the order they were added.
+By design there is no automatic ordering of systems: they run one at a
+time, in stage order, then in the order they were added. A schedule that
+runs systems at the same time, when the data they declare doesn't overlap,
+is planned.
 
 ## Usage
 
@@ -111,7 +115,12 @@ assert_eq!(world.resource::<Events<Died>>().tick_events(), &[Died(slime)]);
 
 Borrowing a component type or a resource that is already borrowed mutably
 panics, with a message that names the type and the running system. So does
-using a component type that is not registered.
+using a component type that is not registered. A borrow never waits, for
+another thread's borrows either.
+
+Components, resources and events must be `Send` and `Sync`. One that holds
+an `Rc` or a `Cell` doesn't compile: hold an `Arc`, an atomic or a `Mutex`
+instead.
 
 ## Documentation
 

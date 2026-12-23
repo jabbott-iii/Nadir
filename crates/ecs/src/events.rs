@@ -84,7 +84,7 @@ impl World {
     /// Adds the event type `T`: the resource [`Events<T>`], which the
     /// schedule clears. An `Events<T>` already inserted is kept. Adding the
     /// type again does nothing.
-    pub fn add_event<T: Clone + 'static>(&mut self) {
+    pub fn add_event<T: Clone + Send + Sync + 'static>(&mut self) {
         let type_id = TypeId::of::<Events<T>>();
         if self.events.iter().any(|clears| clears.type_id == type_id) {
             return;

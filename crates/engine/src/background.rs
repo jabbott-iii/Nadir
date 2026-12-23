@@ -21,6 +21,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::mem;
+use std::sync::{Mutex, PoisonError};
 
 use nadir_core::jobs::{Background, BackgroundJob};
 use nadir_core::log::debug;
@@ -166,7 +167,19 @@ struct Started {
     name: &'static str,
     /// The tick it lands on, by [`Jobs::tick`].
     due: u64,
-    job: Box<dyn Job>,
+    /// In a mutex only so that [`Jobs`] is `Sync`, as a job's result need
+    /// not be: it is reached through `&mut`, and never locked.
+    job: Mutex<Box<dyn Job>>,
+}
+
+impl Started {
+    fn job(&mut self) -> &mut dyn Job {
+        // Nothing panics while holding it, since it is never locked.
+        self.job
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+    }
 }
 
 /// A [`Held`] of any type.
@@ -235,7 +248,7 @@ impl Jobs {
             id,
             name,
             due,
-            job: Box::new(Held::UnderWay(job)),
+            job: Mutex::new(Box::new(Held::UnderWay(job))),
         };
         self.under_way.insert(place, started);
         JobId {
@@ -248,11 +261,18 @@ impl Jobs {
     /// `None` before then, once it is taken, and from the next tick on.
     pub fn take<T: Send + 'static>(&mut self, id: JobId<T>) -> Option<T> {
         // The type is checked too, for an id of another app's.
-        let place = self.landed.iter().position(|landed| {
-            let job: &dyn Any = landed.job.as_ref();
-            landed.id == id.id && job.is::<Held<T>>()
+        let place = self.landed.iter_mut().position(|landed| {
+            landed.id == id.id && {
+                let job: &dyn Any = landed.job();
+                job.is::<Held<T>>()
+            }
         })?;
-        let job: Box<dyn Any> = self.landed.swap_remove(place).job;
+        let job: Box<dyn Any> = self
+            .landed
+            .swap_remove(place)
+            .job
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         match job.downcast().map(|held| *held) {
             Ok(Held::Landed(result)) => Some(result),
             _ => None,
@@ -292,7 +312,7 @@ impl Jobs {
         let due = self.under_way.partition_point(|job| job.due <= self.tick);
         self.landed.extend(self.under_way.drain(..due));
         for landed in &mut self.landed {
-            landed.job.land();
+            landed.job().land();
         }
     }
 }

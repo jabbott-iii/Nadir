@@ -533,7 +533,7 @@ click, a drop or a text field asks for a command of its own type, and
 replays record the commands (the user's choice, 2026-12-21):
 
 ```rust
-pub trait PlayerCommand: Sized + 'static {
+pub trait PlayerCommand: Sized + Send + Sync + 'static {
     fn encode(&self, out: &mut Vec<u8>);
     fn decode(bytes: &[u8]) -> Option<Self>;
 }

@@ -629,6 +629,10 @@
 //!   on the audio output's thread, which [`Audio`](audio::Audio)'s commands
 //!   reach through a queue. Call [`App::run`] on the main thread: macOS
 //!   opens windows only there.
+//! - **What a world holds.** Components, resources, events, timer keys,
+//!   player commands and action sets are `Send` and `Sync`, so that threads
+//!   can share the world. One that holds an `Rc` or a `Cell` doesn't
+//!   compile: hold an `Arc`, an atomic or a `Mutex` instead.
 //! - **Borrows.** Storages and resources are borrowed at run time. A system
 //!   that borrows one mutably while it is borrowed panics, with the
 //!   system's name and the type.
@@ -740,6 +744,8 @@ mod settings;
 mod sound;
 mod states;
 mod steering;
+#[cfg(test)]
+mod sync_cells;
 mod tick_stats;
 mod timers;
 mod trails;

@@ -124,11 +124,7 @@ impl EntityCommands<'_> {
 }
 
 fn insert<T: Component>(world: &World, entity: Entity, value: T) {
-    world
-        .storage::<T>()
-        .pending
-        .borrow_mut()
-        .push_back((entity, value));
+    world.queue_value(entity, value);
     world.queue(Op::Insert(TypeId::of::<T>()));
 }
 

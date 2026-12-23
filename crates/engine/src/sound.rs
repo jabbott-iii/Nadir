@@ -463,6 +463,23 @@ mod tests {
             .collect()
     }
 
+    /// An entity's emitter, borrowed to change.
+    struct EmitterMut<'a>(nadir_ecs::Write<'a, AudioEmitter>, Entity);
+
+    impl std::ops::Deref for EmitterMut<'_> {
+        type Target = AudioEmitter;
+
+        fn deref(&self) -> &AudioEmitter {
+            self.0.get(self.1).expect("an emitter")
+        }
+    }
+
+    impl std::ops::DerefMut for EmitterMut<'_> {
+        fn deref_mut(&mut self) -> &mut AudioEmitter {
+            self.0.get_mut(self.1).expect("an emitter")
+        }
+    }
+
     /// A game whose mixer the test renders, a frame of sound after each
     /// frame, offline, and whose assets are files in memory.
     struct Game {
@@ -533,10 +550,8 @@ mod tests {
                 .position = position;
         }
 
-        fn emitter(&self, entity: Entity) -> std::cell::RefMut<'_, AudioEmitter> {
-            std::cell::RefMut::map(self.app.world().write::<AudioEmitter>(), |emitters| {
-                emitters.get_mut(entity).expect("an emitter")
-            })
+        fn emitter(&self, entity: Entity) -> EmitterMut<'_> {
+            EmitterMut(self.app.world().write::<AudioEmitter>(), entity)
         }
 
         /// Runs a frame `elapsed` after the last, then renders a frame of

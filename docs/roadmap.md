@@ -9664,12 +9664,91 @@ one, and both give the same world hash (ADR-0128).
     counted in a note.
   - Verify: `cargo test -p nadir_engine --all-features`; `cargo xtask ci`
 
-- [ ] **M22.4 — ecs: a world that threads can share**
+- [x] **M22.8 — assets and debug: types that threads can share**
+  - Note (2026-12-22): split from M22.4, which needed changes in seven
+    crates, as its `Do` line asks past three (the user's choice). It is
+    done first, as M22.4's bounds fail to compile without it.
+  - Note (2026-12-22): 2 new tests, and one that checked `Assets` alone
+    now checks a type whose `Decoded` holds a `Cell`, and `AssetServer`.
+    No other test changed. No asset type or text metrics in the workspace
+    needed a change for the new bounds.
+  - Depends: —
+  - Do:
+    - nadir-assets: `Asset` asks for `Sync` beside `Send`, a break, so that
+      `AssetServer` is `Send + Sync`. `Asset::Decoded` stays `Send` alone:
+      what waits to be finalized is kept in a `Mutex`, reached through
+      `&mut`, as the workers' channel is.
+    - nadir-debug: `TextMetrics` asks for `Send + Sync`, a break, and
+      `FontMetrics` keeps its buffer in a `Mutex` in place of a `RefCell`,
+      so that `DebugUi` is `Send + Sync`.
+  - Accept: `AssetServer`, `Assets` of a type whose `Decoded` is not
+    `Sync`, `DebugUi` and `FontMetrics` are `Send + Sync`, checked when the
+    tests compile; every test passes as it is.
+  - Verify: `cargo test -p nadir-assets`; `cargo test -p nadir-debug`;
+    `cargo xtask ci`
+
+- [x] **M22.9 — studio, sandbox and fleet: resources that threads can share**
+  - Note (2026-12-22): split from M22.4 (the user's choice), as M22.8 was.
+  - Note (2026-12-22): each `Recording` is an `Arc` of a `Mutex`, and the
+    studio's receivers are in an `Inbox`, a `Receiver` in a `Mutex`, which
+    only the thread that draws the studio takes from. 5 new tests. Two lines
+    of a sandbox test that reached through the `Rc` call the new
+    `Recording::session` instead; its assertions are as they were.
+  - Depends: M22.8
+  - Do: the resources these programs keep in their worlds made `Send +
+    Sync`: the sandbox's and the fleet's `Recording`, an `Rc` of a
+    `RefCell`, and the studio's `Studio`, which holds the receivers of the
+    threads that read the cook's report, the demo's output and saved
+    sessions.
+  - Accept: each of the three is `Send + Sync`, checked when the tests
+    compile; every test passes as it is.
+  - Verify: `cargo test -p nadir-studio`; `cargo test -p sandbox`;
+    `cargo test -p fleet`; `cargo xtask ci`
+
+- [x] **M22.4 — ecs: a world that threads can share**
   - Note (2026-12-19): the user's request (ADR-0128).
   - Note (from M22.3): the facade's `Jobs` holds results of types that are
     only `Send`, so it is not `Sync`. Either it keeps them behind a
     `Mutex`, or `Jobs::spawn` asks that a result be `Sync` too, a break.
-  - Depends: —
+  - Note (2026-12-22, the user's choices): ADR-0128's storage design is
+    accepted, with what it costs commands that spawn and despawn. A
+    resource that can't be `Send + Sync` isn't allowed, and there is no
+    store of the main thread's until a game needs one: in a trial, nothing
+    in the engine, either game or the studio did. The engine's tests that
+    share an `Rc` or a `Cell` with an app get an `Arc`, a lock or an atomic
+    in its place, their assertions as they were. What the other crates
+    need moved to M22.8 and M22.9.
+  - Note (2026-12-22): built as `ecs.md` ("A world threads can share")
+    describes. `Res` and `ResMut` are types of nadir-ecs's own in place of
+    aliases of `std::cell`'s, so a game that named `Ref` or `RefMut` for a
+    borrow, or called `Ref::map` on one, changes. `App::add_actions` asks
+    that the action set be `Send + Sync`; nadir-input's `ActionSet` is as
+    it was. `Jobs` keeps each result in a `Mutex` that is never locked, so
+    `Jobs::spawn` asks no more of a result than before.
+  - Note (2026-12-22): medians on an i7-11800H (8 cores, 16 threads),
+    x86_64 Linux, of runs of the build before and the build after in turn.
+    Another project's tests kept about one CPU busy, but not during the
+    tick's:
+
+    | Benchmark | Before | After |
+    | :- | :- | :- |
+    | `ecs_join2_5k` | 9.3 µs | 9.1 µs |
+    | `ecs_join3_5k` | 13.6 µs | 14.5 µs (+7%) |
+    | `ecs_spawn_despawn` | 7.3 µs | 13.6 µs (+87%) |
+    | `facade_tick_5k` | 2.75 ms | 2.7 ms |
+    | `facade_frame_10k` | 410 µs | 401 µs |
+
+    Such a tick takes about 100 locks, which add less than its runs differ:
+    2.6 to 3.1 ms before, and 2.6 to 2.8 ms after.
+    `cargo xtask bench` flags `ecs_spawn_despawn`, `facade_tick_5k` and
+    `facade_frame_10k` as slower than `bench/baseline.json`; the last two
+    were as slow before the change.
+  - Note (2026-12-22): 10 new tests: the lock's (4), the world's (4), a doc
+    test that a resource holding an `Rc` doesn't compile, and the facade's
+    that `Jobs` is `Sync`. Of 13 bugs planted by hand in a copy of the
+    workspace, M22.9's `Inbox` included, the tests catch 13. One was missed
+    at first: a second `insert_resource` that didn't replace the first.
+  - Depends: M22.8, M22.9
   - Decide first: accept ADR-0128's storage design: storages,
     resources, the entity allocator and the command queue behind
     `std::sync` locks in place of `RefCell`, taken without waiting, so
@@ -9694,6 +9773,12 @@ one, and both give the same world hash (ADR-0128).
 
 - [ ] **M22.5 — ecs: declared access and the parallel schedule**
   - Note (2026-12-19): the user's request (ADR-0128).
+  - Note (from M22.4): the commands' queue and each type's queued inserts
+    are behind locks, which make spawning and despawning through commands
+    take 1.8 times as long. A buffer of each system's own needs no lock
+    while the system runs, which could win that back. A push that meets
+    another thread's panics, but two that miss each other don't, so the
+    buffers, not the locks, must keep the order.
   - Depends: M22.1, M22.4
   - Decide first: how the world reaches the workers with no `unsafe`
     and no allocation a tick: kept in an `Arc` the schedule lends the
@@ -10733,3 +10818,4 @@ complete for them.
 | A determinism lint (clippy `disallowed-methods` or `xtask`): std `HashMap::new`/`HashSet::new`, `Instant::now`, `sin`/`cos`/`atan2` in tick systems; and `FxLikeHasher`'s rustdoc saying its order holds on one target only (ADR-0025) | A determinism regression that slipped past review, or CI disagreeing with the stored hashes |
 | Coverage guidance for the fuzzer, written in-house: the smoke fuzzer keeps no inputs for the code they reach, so it gets deep into a format only through its seeds, the checksums its targets repair, and chance. On stable Rust, the counters of `-C instrument-coverage`, or the callbacks of LLVM's SanitizerCoverage, are reached only through linker symbols and `unsafe`, whose home is the user's decision; about 2 to 4 weeks. `cargo fuzz`, policy item 29, was rejected on 2026-12-07 (ADR-0099) | A parser bug that the nightly runs could have found reaches a player, or is found by hand or by review |
 | Reflecting `ParticleEmitter`, so that prefabs and levels can give an entity its particle effects: M15.3 adds it in code alone (ADR-0123) | A game needs emitters in its prefabs or levels, as the fleet's ships might once their engines leave trails (M15.7) |
+| A store in the world for resources that must stay on the main thread, such as one holding an OS handle or an `Rc`, read only by systems that run there: a resource is `Send + Sync`, and inserting another kind doesn't compile (M22.4, ADR-0128) | A game has a resource that it can neither make `Send + Sync`, as with a `Mutex`, nor keep in a `thread_local!` of its own |

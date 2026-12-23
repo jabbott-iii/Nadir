@@ -13232,8 +13232,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   accepted the background jobs' design (M22.3): they run on the pool's own
   workers, a job's ticks stand still while the game is paused, a result not
   taken in the tick it lands on is dropped, and frame systems get no result
-  sooner until a game asks. The rest of the design that the decision lists
-  as proposed is proposed until M22.4 and M22.5 ask the user to accept it.
+  sooner until a game asks. On 2026-12-22 the user accepted the design of
+  a world threads can share too (M22.4, split into M22.8, M22.9 and M22.4),
+  with no store for a resource that can't be thread-safe until a game needs
+  one: inserting such a resource doesn't compile. Measured in M22.4 on an
+  i7-11800H, the locks change a tick of 5,000 entities by less than its
+  runs differ, and make spawning and despawning 100 entities through
+  commands take 13.6 µs in place of 7.3 µs, a cost the user accepted. The
+  rest of the design that the decision lists as proposed is proposed until
+  M22.5 asks the user to accept it.
 - **Date:** 2026-12-19
 - **Context:**
   - ADR-0006 runs the simulation on one thread: a sparse-set entity

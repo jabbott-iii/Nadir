@@ -475,7 +475,9 @@ log file.
 ### The world, systems and stages
 
 The game's state is a `World` (`nadir::ecs`): entities, their components,
-and resources, which are values of any type, one of each.
+and resources, which are values of any type, one of each. All of them are
+`Send` and `Sync`: one that holds an `Rc` or a `Cell` doesn't compile, so
+hold an `Arc`, an atomic or a `Mutex` instead.
 
 - A component is a type with `impl Component for MyType {}`, registered
   with `app.world_mut().register::<MyType>()` before use. A reflected one,

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use nadir_core::time::Tick;
@@ -22,12 +21,13 @@ use nadir_ecs::FixedStage;
 use nadir_input::{ActionKind, ActionMap, Binding};
 
 use super::*;
+use crate::sync_cells::SyncRefCell;
 use crate::{App, Config, WindowSize};
 
 const TICK: Duration = Duration::from_nanos(16_666_667);
 
 /// What each tick saw of the events since the last.
-type Seen = Rc<RefCell<Vec<Vec<UiEvent>>>>;
+type Seen = Arc<SyncRefCell<Vec<Vec<UiEvent>>>>;
 
 fn watch(world: &World, _: &Tick) {
     let events = world.resource::<TickUiEvents>().events().to_vec();
@@ -42,7 +42,7 @@ fn text(character: char) -> Event {
 fn a_tick_sees_the_events_of_every_frame_since_the_last_tick_once() {
     let seen = Seen::default();
     let mut app = App::new(Config::default())
-        .insert_resource(Rc::clone(&seen))
+        .insert_resource(Arc::clone(&seen))
         .add_fixed_system(FixedStage::Input, "watch", watch);
     // Two frames with no tick, then one with a tick.
     app.update(Duration::ZERO, &[text('a')]);

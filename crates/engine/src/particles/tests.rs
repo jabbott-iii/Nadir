@@ -159,7 +159,7 @@ fn pop(world: &World, tick: &Tick) {
 }
 
 /// The app's particles.
-fn particles(app: &App) -> std::cell::Ref<'_, Particles> {
+fn particles(app: &App) -> nadir_ecs::Res<'_, Particles> {
     app.world().resource::<Particles>()
 }
 

@@ -301,6 +301,16 @@ fn an_id_can_go_in_a_component_and_is_its_job_s_alone() {
 }
 
 #[test]
+fn threads_can_share_the_jobs_even_when_a_result_is_one_thread_s_at_a_time() {
+    fn shared<T: Send + Sync>() {}
+    shared::<Jobs>();
+    let mut app = app(0);
+    let id = spawn(&app, |()| Cell::new(7), 1);
+    tick(&mut app);
+    assert_eq!(take(&app, id).map(|result| result.get()), Some(7));
+}
+
+#[test]
 fn an_id_of_another_app_s_job_takes_nothing_of_another_type() {
     let (mut mine, theirs) = (app(0), app(0));
     let number = spawn(&mine, |()| 1_u8, 1);

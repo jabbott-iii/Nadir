@@ -302,18 +302,19 @@ classDiagram
 
 The `World` keeps the live entities in a `GenArena`, one sparse set per
 registered component type, and resources by type. Each storage and resource
-sits in a `RefCell`, so systems that take the `World` by shared reference
-can borrow several at once. A clashing borrow panics with the system's
-name. Events are resources too, which the schedule clears.
+sits in a `Lock`, an `RwLock` that is never waited for, so systems that take
+the `World` by shared reference can borrow several at once, and threads can
+share the `World`. A clashing borrow panics with the system's name. Events
+are resources too, which the schedule clears.
 
 ```mermaid
 classDiagram
     direction TB
     class World {
-        -entities RefCell~GenArena~
+        -entities Lock~GenArena~
         -storages FastHashMap
         -resources FastHashMap
-        -commands RefCell~Vec~Op~~
+        -commands Lock~Vec~Op~~
         -events Vec~EventClears~
         +new() World
         +register~T~()
@@ -343,8 +344,8 @@ classDiagram
         -apply_insert(entities)
     }
     class Storage~T~ {
-        -set RefCell~SparseSet~T~~
-        -pending RefCell~VecDeque~
+        -set Lock~SparseSet~T~~
+        -pending Lock~VecDeque~
     }
     class SparseSet~T~ {
         -sparse Vec~u32~

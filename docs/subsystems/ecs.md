@@ -1,7 +1,8 @@
 # Subsystem: `nadir-ecs`
 
-A small, safe, single-threaded entity-component system. It uses sparse-set
-storage and has no `unsafe`. See ADR-0006.
+A small, safe entity-component system. It uses sparse-set storage and has no
+`unsafe`. Its schedule runs systems one at a time (ADR-0006), and threads can
+share its world (ADR-0128).
 
 ## Why ECS, and why this one
 
@@ -60,22 +61,23 @@ impl<T> SparseSet<T> {
 
 ```rust
 pub struct World {
-    entities: RefCell<GenArena<()>>,                               // free list; commands reserve through &World
-    storages: FastHashMap<TypeId, Box<dyn ErasedStorage>>,          // RefCell<SparseSet<T>> + queued inserts inside
-    resources: FastHashMap<TypeId, RefCell<Box<dyn Any>>>,
-    commands: RefCell<Vec<Op>>,                                    // queued structural changes
+    entities: Lock<GenArena<()>>,                                  // free list; commands reserve through &World
+    storages: FastHashMap<TypeId, Box<dyn ErasedStorage>>,          // Lock<SparseSet<T>> + queued inserts inside
+    resources: FastHashMap<TypeId, Box<dyn Any + Send + Sync>>,     // a Lock<R> each
+    commands: Lock<Vec<Op>>,                                       // queued structural changes
     events: Vec<EventClears>,                                      // how to clear each event type
 }
+struct Lock<T>(RwLock<T>);     // std's, never waited for: "A world threads can share"
 // The storage of each type knows its name and how to remove an entity. The
 // reflection hooks live in nadir-scene's TypeRegistry (M4.2), not here.
 
 impl World {
     pub fn register<T: Component>(&mut self);
-    pub fn read<T: Component>(&self) -> Read<'_, T>;      // Ref<SparseSet<T>>
-    pub fn write<T: Component>(&self) -> Write<'_, T>;    // RefMut<SparseSet<T>>
+    pub fn read<T: Component>(&self) -> Read<'_, T>;      // Res<SparseSet<T>>
+    pub fn write<T: Component>(&self) -> Write<'_, T>;    // ResMut<SparseSet<T>>
     pub fn resource<R: 'static>(&self) -> Res<'_, R>;
     pub fn resource_mut<R: 'static>(&self) -> ResMut<'_, R>;
-    pub fn insert_resource<R: 'static>(&mut self, r: R);
+    pub fn insert_resource<R: Send + Sync + 'static>(&mut self, r: R);
     pub fn commands(&self) -> Commands<'_>;
     pub fn is_alive(&self, e: Entity) -> bool;
     pub fn apply_commands(&mut self);
@@ -85,20 +87,22 @@ impl World {
 }
 ```
 
-- **`Component`** is a marker trait (`'static`), implemented explicitly:
+- **`Component`** is a marker trait (`Send + Sync + 'static`), implemented explicitly:
   `impl Component for Health {}`. The facade defines the components
   (ADR-0014), so it can implement it for each. Types must be registered
   before use. Reading an unregistered type panics with the type name and a
   hint.
-- `Read`, `Write`, `Res` and `ResMut` are type aliases of `Ref<SparseSet<T>>`,
-  `RefMut<SparseSet<T>>`, `Ref<R>` and `RefMut<R>`. The facade's `App` holds
-  the game's `World` (ADR-0022).
+- `Res` and `ResMut` are the borrows of a resource, which end when they are
+  dropped; `Read` and `Write` are aliases of `Res<SparseSet<T>>` and
+  `ResMut<SparseSet<T>>`. The facade's `App` holds the game's `World`
+  (ADR-0022).
 - The world also has `is_registered`, `contains_resource` and
   `entity_count`; `spawn()` returns an `EntityMut` with `with(component)`
   and `id()`. `entities_into(&mut Vec<Entity>)` (M7.4, ADR-0062) empties
   the buffer and puts every entity alive in it, by slot number, keeping its
   allocation and holding no borrow after: the inspector's list.
-- **Runtime borrow checking:** storages and resources sit behind `RefCell`.
+- **Runtime borrow checking:** storages and resources sit behind locks that
+  are never waited for, which behave as a `RefCell` does.
   A conflicting borrow in the same system panics, and the message includes
   the component type name and the current system name, which the schedule
   sets in a thread-local. Tests run every system at least once, so conflicts
@@ -130,7 +134,7 @@ Helpers cover the common shapes:
 - `for_each_mut_with(&mut a, &b, |e, a, b| ...)`: one mutable, one read-only.
 
 If two components must both be mutable, iterate one mutably and call
-`get_mut` on the other inside the body; each lives in its own `RefMut`.
+`get_mut` on the other inside the body; each lives in its own `Write`.
 
 ## Commands (deferred structural changes)
 
@@ -306,7 +310,7 @@ respawn or an entry that expires, without counting ticks themselves, and
 the schedule survives a save.
 
 ```rust
-pub trait TimerKey: FromValue + Clone + PartialEq {
+pub trait TimerKey: FromValue + Clone + PartialEq + Send + Sync {
     fn entity(&self) -> Option<Entity> { None } // the entity the timer is for
 }
 pub struct TimerFired<K> { pub key: K, pub tick: u64 } // an event per key type
@@ -422,8 +426,9 @@ Not built: M18.4 will build them (ADR-0104), from
 
 The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), the
 facade's heavy loops use it (M22.2, "The pool in the facade" below), and
-its workers run background jobs (M22.3, "Background jobs" below). The
-rest of this section is not built. ADR-0128 plans threads for the
+its workers run background jobs (M22.3, "Background jobs" below); and the
+world is one that threads can share (M22.4, "A world threads can share"
+below). The parallel schedule is not built. ADR-0128 plans threads for the
 simulation, in two forms a game chooses between: the single-threaded
 schedule described above, the default, whose systems may use a job pool and
 background jobs; or a parallel schedule, which runs systems at the same time
@@ -526,16 +531,41 @@ impl Jobs { // a resource of every app
 
 ### A world threads can share (M22.4)
 
-- Storages, resources, the entity allocator and the command queue move
-  from `RefCell` to `std::sync` locks, taken without waiting
-  (`try_read`, `try_write`), so that a conflicting borrow still panics,
-  naming the system and the type, as it does today.
-- `Component` and resources must be `Send + Sync`. Whether a resource
-  that can't be, such as one holding an OS handle or an `Rc`, goes in a
-  store of the main thread's, read only by systems that run there, is
-  M22.4's question.
-- One world serves both schedules, so the serial schedule takes a lock
-  where it now counts a `RefCell` borrow; M22.4 measures the cost.
+Built in M22.4 as described here (ADR-0128, the shared world's design,
+which the user accepted on 2026-12-22). `World` is `Send + Sync`, with no
+`unsafe`. Nothing shares one between threads yet: M22.5's schedule will.
+
+- **Locks that never wait.** Each storage and resource, the entity
+  allocator, the command queue and each type's queued inserts sit in a
+  `Lock`, a `std::sync::RwLock` taken only by `try_read` and `try_write`.
+  A conflicting borrow panics at once, naming the system and the type, as
+  a `RefCell`'s did, whichever thread holds the other. Waiting would hide
+  the conflict, or hang the thread when it holds the other borrow itself.
+- **After a panic.** Std's locks refuse a value whose writer panicked
+  ("poisoning"). A `Lock` gives it as the panic left it, as a `RefCell`
+  did, so a test that catches a system's panic can still read the world.
+- **What fits in a world.** Components, resources, events, timer keys
+  (`TimerKey`), player commands (`PlayerCommand`) and the action sets given
+  to `App::add_actions` are `Send + Sync`. One that holds an `Rc`, a `Cell`
+  or a `RefCell` doesn't compile: it holds an `Arc`, an atomic or a `Mutex`
+  instead. A `Mutex` also makes a value that is only `Send` `Sync`, such as
+  a channel's receiver.
+- **What doesn't.** A value that must stay on one thread, such as some OS
+  handles, can't be a resource. The game keeps it in a `thread_local!` of
+  its own. The world has no store for such values until a game needs one
+  (the user's choice, 2026-12-22; the roadmap's backlog).
+- **Commands from two threads.** `World::commands` works through `&World`,
+  so two threads could queue at once. Their order, and the ids of what they
+  spawn, would depend on which came first, so a push that meets another
+  thread's panics. The check is no guarantee: two pushes that miss each
+  other by a moment both succeed. M22.5 gives each system a buffer of its
+  own.
+- **The cost.** One world serves both schedules, so the serial one takes a
+  lock where it counted a `RefCell` borrow. A borrow is taken once for a
+  whole loop, so loops and ticks cost about the same as before. A spawn, a
+  despawn or a remove queued through commands takes one lock and an insert
+  two, and spawning and despawning that way takes about 1.8 times as long
+  (M22.4's notes in the roadmap have the numbers).
 
 ### The parallel schedule (M22.5, M22.6)
 
@@ -585,7 +615,13 @@ impl Jobs { // a resource of every app
   `BTreeMap` reference model.
 - Generation safety: a stale `Entity` never reads the new occupant's data.
 - Borrow-conflict test: two `write::<T>()` calls in one system panic with a
-  message naming the system and the type.
+  message naming the system and the type, and a conflict with another
+  thread's borrow panics too, without waiting.
+- Sharing: `World` is `Send + Sync`, checked when the tests compile, and a
+  resource that holds an `Rc` doesn't compile (a doc test of
+  `World::insert_resource`). Two threads read one world at once; a spawn or
+  a command that meets another thread's panics; and a value whose writer
+  panicked can still be borrowed.
 - Event buffers: tick versus frame visibility across multiple ticks per
   frame.
 - Benchmark: join over 5k entities with 2 and 3 components; spawn/despawn
