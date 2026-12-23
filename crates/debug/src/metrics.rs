@@ -14,13 +14,14 @@
 
 //! How wide a text is, and where a caret goes in it.
 
-use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 
 use nadir_render::{Font, PlacedGlyph, TextLayout};
 
 /// The measures of the debug UI's font, in UI units (a UI unit is a pixel
-/// of the font).
-pub trait TextMetrics {
+/// of the font). `Send` and `Sync`, so that a [`DebugUi`](crate::DebugUi)
+/// is too, and can be a resource of an ECS world that threads share.
+pub trait TextMetrics: Send + Sync {
     /// The height of a line.
     fn line_height(&self) -> f32;
 
@@ -51,7 +52,7 @@ pub(crate) fn caret_in(glyphs: impl IntoIterator<Item = (usize, f32, f32)>, byte
 pub struct FontMetrics {
     font: Font,
     /// The last text laid out, reused.
-    placed: RefCell<Vec<PlacedGlyph>>,
+    placed: Mutex<Vec<PlacedGlyph>>,
 }
 
 impl FontMetrics {
@@ -59,7 +60,7 @@ impl FontMetrics {
     pub fn new(font: Font) -> Self {
         Self {
             font,
-            placed: RefCell::new(Vec::new()),
+            placed: Mutex::new(Vec::new()),
         }
     }
 
@@ -77,7 +78,8 @@ impl TextMetrics for FontMetrics {
     fn caret_x(&self, text: &str, byte: usize) -> f32 {
         let mut layout = TextLayout::new();
         layout.markup = false;
-        let mut placed = self.placed.borrow_mut();
+        // A panic while it is held leaves glyphs that are cleared here.
+        let mut placed = self.placed.lock().unwrap_or_else(PoisonError::into_inner);
         placed.clear();
         self.font.layout(text, &layout, &mut placed);
         // A glyph's rectangle is at the pen plus its offset.

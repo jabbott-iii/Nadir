@@ -35,7 +35,10 @@ use crate::AssetError;
 /// it on the main thread. A reload
 /// ([`AssetServer::reload`](crate::AssetServer::reload)) makes a new value
 /// the same way, and releases the one it replaces.
-pub trait Asset: Sized + Send + 'static {
+///
+/// An asset is `Send` and `Sync`, so that threads can share the server that
+/// keeps it. What it was decoded to need not be `Sync`.
+pub trait Asset: Sized + Send + Sync + 'static {
     /// What [`Asset::decode`] makes.
     type Decoded: Send + 'static;
 

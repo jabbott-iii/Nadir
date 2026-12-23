@@ -51,7 +51,25 @@ pub enum LoadState {
 
 /// What reading and decoding a file made, with the place among the
 /// workers' reads that it holds until it is made or dropped (ADR-0103).
-pub(crate) type Read<T> = (Result<<T as Asset>::Decoded, AssetError>, Permit);
+pub(crate) type Read<T> = (Result<Waiting<T>, AssetError>, Permit);
+
+/// What an asset was decoded to, until it is finalized. In a mutex only so
+/// that [`Assets`] stays `Sync`, as [`Asset::Decoded`] need not be: it is
+/// never locked.
+pub(crate) struct Waiting<T: Asset>(Mutex<T::Decoded>);
+
+impl<T: Asset> Waiting<T> {
+    pub(crate) fn new(decoded: T::Decoded) -> Self {
+        Self(Mutex::new(decoded))
+    }
+
+    /// Makes the asset.
+    fn finalize(self, ctx: &mut FinalizeCtx<'_>) -> Result<T, AssetError> {
+        // Nothing panics while holding it, since it is never locked.
+        let decoded = self.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        T::finalize(decoded, ctx)
+    }
+}
 
 /// What a worker sends back: the asset, which of its reads this was, and
 /// what reading and decoding its file made.
@@ -492,7 +510,7 @@ fn swap<T: Asset>(entry: &mut Entry<T>, ctx: &mut FinalizeCtx<'_>) -> bool {
     let Some((result, permit)) = entry.reloaded.take() else {
         return false;
     };
-    let made = result.and_then(|decoded| T::finalize(decoded, ctx));
+    let made = result.and_then(|decoded| decoded.finalize(ctx));
     // What was decoded is made, or dropped: its place is free.
     drop(permit);
     match made {
@@ -538,7 +556,7 @@ fn swap<T: Asset>(entry: &mut Entry<T>, ctx: &mut FinalizeCtx<'_>) -> bool {
 fn finalize<T: Asset>(entry: &mut Entry<T>, ctx: &mut FinalizeCtx<'_>, on_failure: OnFailure) {
     let result = match mem::replace(&mut entry.slot, Slot::Finalizing) {
         Slot::Pending((result, permit)) => {
-            let made = result.and_then(|decoded| T::finalize(decoded, ctx));
+            let made = result.and_then(|decoded| decoded.finalize(ctx));
             // What was decoded is made, or dropped: its place is free.
             drop(permit);
             made
@@ -595,6 +613,41 @@ mod tests {
     fn the_assets_of_a_type_can_be_shared_between_threads() {
         fn shared<A: Send + Sync>() {}
         shared::<Assets<Nothing>>();
+        shared::<Assets<Counted>>();
+        shared::<crate::AssetServer>();
+    }
+
+    /// An asset whose decoded data one thread at a time may hold.
+    struct Counted(u32);
+
+    impl Asset for Counted {
+        type Decoded = std::cell::Cell<u32>;
+        const EXTENSIONS: &'static [&'static str] = &["c"];
+
+        fn decode(bytes: &[u8], _: &DecodeCtx<'_>) -> Result<Self::Decoded, AssetError> {
+            Ok(std::cell::Cell::new(u32::from(bytes[0])))
+        }
+
+        fn finalize(count: Self::Decoded, _: &mut FinalizeCtx<'_>) -> Result<Self, AssetError> {
+            Ok(Self(count.get()))
+        }
+    }
+
+    /// A source whose every file is one byte, 7.
+    struct Sevens;
+
+    impl crate::Source for Sevens {
+        fn read(&self, _: &crate::AssetPath) -> Result<Vec<u8>, AssetError> {
+            Ok(vec![7])
+        }
+    }
+
+    #[test]
+    fn decoded_data_that_threads_cannot_share_reaches_its_asset() {
+        let mut server = crate::AssetServer::with_source(Sevens, OnFailure::Nothing);
+        let handle = server.load::<Counted>("a.c");
+        server.finish_all_loads(&mut FinalizeCtx::new());
+        assert_eq!(server.get(handle).map(|counted| counted.0), Some(7));
     }
 
     /// A number, whose releases are counted in the context's `u32`.
@@ -621,7 +674,7 @@ mod tests {
 
     /// A read of `n`, which holds no place among the workers' reads.
     fn decoded(n: u32) -> Read<Number> {
-        (Ok(n), Permit::free())
+        (Ok(Waiting::new(n)), Permit::free())
     }
 
     /// Finishes with no budget, and returns how many were released.

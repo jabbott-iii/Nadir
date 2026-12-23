@@ -130,6 +130,13 @@ fn button_frames(script: &[&dyn Fn(&mut Harness)]) -> Vec<Response> {
 }
 
 #[test]
+fn the_ui_and_a_fonts_measures_can_be_shared_between_threads() {
+    fn shared<T: Send + Sync>() {}
+    shared::<DebugUi>();
+    shared::<crate::FontMetrics>();
+}
+
+#[test]
 fn a_button_clicks_on_release_only_when_the_press_started_on_it() {
     // The button `Go` is 20 wide: (2, 14) to (22, 26).
     let on = row(0, 10.0);

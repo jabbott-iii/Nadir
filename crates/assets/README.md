@@ -25,7 +25,8 @@ Built:
   thread that stops finishing holds at most that many decoded assets.
 - The `Asset` trait, which any type implements to be loaded: `decode` runs
   on a worker, `finalize` on the main thread, with the resources it needs,
-  such as the GPU device, in a `FinalizeCtx`.
+  such as the GPU device, in a `FinalizeCtx`. An asset is `Send` and
+  `Sync`, so that threads can share the `AssetServer` that keeps it.
 - `Handle<T>`, a plain id with no reference count, and `Assets<T>`, the
   assets of one type.
 - Scopes: an asset loaded in `Scope::Global`, `Scope::Level` or

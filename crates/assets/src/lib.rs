@@ -267,6 +267,8 @@
 //!   for a load, the workers read past it.
 //! - A [`Source`] is `Send + Sync`: the workers call it from several
 //!   threads at once.
+//! - An [`AssetServer`] is `Send + Sync`, so an [`Asset`] is too: threads
+//!   may read the assets they share. [`Asset::Decoded`] need only be `Send`.
 //! - A panic while a file is read or decoded fails that asset alone.
 //! - Dropping the server drops the jobs still queued, and waits for those
 //!   running.

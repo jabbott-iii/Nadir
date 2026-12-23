@@ -1771,7 +1771,7 @@ impl AssetServer {
     pub fn drain_swapped<T: Asset>(&mut self) -> impl Iterator<Item = Handle<T>> + '_; // M5.16: the handles a reload swapped
 }
 
-pub trait Asset: Sized + Send + 'static {
+pub trait Asset: Sized + Send + Sync + 'static {                  // Sync since M22.8: threads may share the server
     type Decoded: Send + 'static;                                  // made on a worker
     const EXTENSIONS: &'static [&'static str];
     fn decode(bytes: &[u8], ctx: &DecodeCtx<'_>) -> Result<Self::Decoded, AssetError>;

@@ -51,7 +51,7 @@ trace's JSON and the inspector (M7.3, M7.4).
 
 ```rust
 pub struct DebugInput;   // pointer_moved, button, wheel, key(key, pressed, repeat), text, focus_lost, clear
-pub trait TextMetrics { fn line_height(&self) -> f32; fn caret_x(&self, text: &str, byte: usize) -> f32; }
+pub trait TextMetrics: Send + Sync { fn line_height(&self) -> f32; fn caret_x(&self, text: &str, byte: usize) -> f32; }
 pub struct FontMetrics;  // FontMetrics::new(font: Font): TextMetrics of a copy of the font
 pub struct DebugUi;      // new(font, metrics, white), set_font, style, style_mut, frame,
                          // wants_mouse, is_over (M7.10), wants_keyboard, places,

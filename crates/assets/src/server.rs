@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use nadir_codec::Limits;
 use nadir_core::{FastHashMap, Handle};
 
-use crate::assets::{self, Assets, Budget, Decoded, Slot};
+use crate::assets::{self, Assets, Budget, Decoded, Slot, Waiting};
 use crate::watch::{self, Watch};
 use crate::workers::{Gate, Permit, Workers};
 use crate::{Asset, AssetError, AssetPath, DecodeCtx, FinalizeCtx, LoadState, LooseSource, Source};
@@ -58,7 +58,7 @@ pub enum Scope {
 }
 
 /// The assets of each type, as [`Assets`] boxed and typed away.
-trait Storage: Any {
+trait Storage: Any + Send + Sync {
     fn finish(&mut self, ctx: &mut FinalizeCtx<'_>, on_failure: OnFailure, budget: &mut Budget);
     fn wait(&mut self, gate: &Gate);
     fn unload(&mut self, scope: Scope) -> usize;
@@ -233,13 +233,13 @@ fn read_and_decode<T: Asset>(
     path: &AssetPath,
     limits: Limits,
     watch: Option<&watch::Shared>,
-) -> Result<T::Decoded, AssetError> {
+) -> Result<Waiting<T>, AssetError> {
     panic::catch_unwind(AssertUnwindSafe(|| {
         if let Some(watch) = watch {
             watch.before_read(path, source);
         }
         let bytes = source.read(path)?;
-        T::decode(&bytes, &DecodeCtx::new(path.as_str(), limits))
+        T::decode(&bytes, &DecodeCtx::new(path.as_str(), limits)).map(Waiting::new)
     }))
     .unwrap_or_else(|_| {
         Err(AssetError::Invalid(
