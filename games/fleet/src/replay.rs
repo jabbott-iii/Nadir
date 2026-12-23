@@ -24,12 +24,11 @@
 //! (`flight.rs`). A recording logs when its window is closed; after a
 //! failed write, it logs how many ticks reached its file.
 
-use std::cell::RefCell;
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use nadir::input::{InputPlayer, InputRecorder};
@@ -44,9 +43,10 @@ use crate::refit::Order;
 pub(crate) const TICK: Duration = Duration::from_nanos(16_666_667);
 
 /// What `--record` shares between the game, which records each tick, and
-/// `main`, which reports when the run is over.
+/// `main`, which reports when the run is over. Behind a lock, not in a
+/// `RefCell`, as the world's resources are `Send` and `Sync`.
 #[derive(Clone)]
-pub(crate) struct Recording(Rc<RefCell<Session>>);
+pub(crate) struct Recording(Arc<Mutex<Session>>);
 
 /// A recording's state.
 struct Session {
@@ -78,7 +78,7 @@ pub(crate) fn record(app: App, path: &Path) -> Result<(App, Recording), Box<dyn 
     let mut file = File::create(path).map_err(cannot)?;
     let recorder = InputRecorder::with_commands()?;
     file.write_all(recorder.bytes()).map_err(cannot)?;
-    let recording = Recording(Rc::new(RefCell::new(Session {
+    let recording = Recording(Arc::new(Mutex::new(Session {
         written: recorder.bytes().len(),
         recorder,
         orders: Vec::new(),
@@ -101,7 +101,7 @@ fn record_input(world: &World, _tick: &Tick) {
     let state = world.resource::<ActionState<Act>>();
     let sent = world.resource::<PlayerCommands<Order>>();
     let recording = world.resource::<Recording>();
-    let mut session = recording.0.borrow_mut();
+    let mut session = recording.session();
     let Session {
         recorder,
         orders,
@@ -138,14 +138,19 @@ fn hash_recording(world: &World, _frame: &Frame) {
         return;
     }
     let hash = world_hash(world);
-    world.resource::<Recording>().0.borrow_mut().hash = hash;
+    world.resource::<Recording>().session().hash = hash;
 }
 
 impl Recording {
+    fn session(&self) -> MutexGuard<'_, Session> {
+        // What was recorded before a panic is still the recording.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Logs the ticks recorded, and the world's hash after them; or, if
     /// the file was lost, how many ticks reached it.
     pub(crate) fn report(&self) {
-        let session = self.0.borrow();
+        let session = self.session();
         if session.file.is_some() {
             info!(
                 "recorded {} ticks into {}; world hash {:016x}",
@@ -167,7 +172,7 @@ impl Recording {
     /// frame's ticks.
     #[cfg(test)]
     fn counts(&self) -> (u64, u64, u64) {
-        let session = self.0.borrow();
+        let session = self.session();
         (session.ticks, session.ticks_written, session.hash)
     }
 }
@@ -312,6 +317,12 @@ mod tests {
                 .entities()
                 .iter()
                 .any(|&raider| integrity.get(raider).is_some_and(|it| it.points < it.max))
+    }
+
+    #[test]
+    fn a_recording_can_be_shared_between_threads() {
+        fn shared<T: Send + Sync>() {}
+        shared::<Recording>();
     }
 
     #[test]

@@ -33,6 +33,7 @@ use nadir_codec::Limits;
 use nadir_codec::diagnostics::{self, Control};
 
 use super::session::{Event, Refusal};
+use crate::inbox::{Inbox, inbox};
 
 /// The most lines or events each channel from a reader holds.
 pub(crate) const CHANNEL: usize = 1024;
@@ -105,15 +106,15 @@ impl<C> Drop for Process<C> {
 /// The channels to Cargo's readers: its standard output's lines, and its
 /// standard error's.
 pub(crate) struct Tool {
-    pub(crate) out: Receiver<String>,
-    pub(crate) err: Receiver<String>,
+    pub(crate) out: Inbox<String>,
+    pub(crate) err: Inbox<String>,
 }
 
 /// The channels to the demo's threads: its records, its standard error's
 /// lines, and the settings to write to it.
 pub(crate) struct Pipes {
-    pub(crate) events: Receiver<Event>,
-    pub(crate) err: Receiver<String>,
+    pub(crate) events: Inbox<Event>,
+    pub(crate) err: Inbox<String>,
     pub(crate) controls: SyncSender<Control>,
 }
 
@@ -138,8 +139,8 @@ pub(crate) fn start_tool(command: &mut Command) -> io::Result<Process<Tool>> {
         .stderr
         .take()
         .expect("Cargo's standard error is piped");
-    let (out_to, out) = mpsc::sync_channel(CHANNEL);
-    let (err_to, err) = mpsc::sync_channel(CHANNEL);
+    let (out_to, out) = inbox(CHANNEL);
+    let (err_to, err) = inbox(CHANNEL);
     let mut process = Process {
         child,
         channels: Some(Tool { out, err }),
@@ -192,8 +193,8 @@ pub(crate) fn start_demo(
         .stderr
         .take()
         .expect("the demo's standard error is piped");
-    let (events_to, events) = mpsc::sync_channel(CHANNEL);
-    let (err_to, err) = mpsc::sync_channel(CHANNEL);
+    let (events_to, events) = inbox(CHANNEL);
+    let (err_to, err) = inbox(CHANNEL);
     let (controls, controls_from) = mpsc::sync_channel(CONTROLS);
     let mut process = Process {
         child,
@@ -235,8 +236,8 @@ pub(crate) fn start_demo(
 
 /// Starts a thread that reads the session's file `file` as a demo's
 /// output, without saving it again; the channel of its events.
-pub(crate) fn read_session(file: File) -> io::Result<(Receiver<Event>, JoinHandle<()>)> {
-    let (events_to, events) = mpsc::sync_channel(CHANNEL);
+pub(crate) fn read_session(file: File) -> io::Result<(Inbox<Event>, JoinHandle<()>)> {
+    let (events_to, events) = inbox(CHANNEL);
     let thread = spawn("session reader", move || {
         read_records(BufReader::new(file), &events_to, None);
     })?;

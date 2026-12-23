@@ -42,7 +42,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
-use std::sync::mpsc::{Receiver, TryRecvError, TrySendError};
+use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::thread::JoinHandle;
 use std::time::SystemTime;
 
@@ -54,6 +54,7 @@ use self::pipes::{Pipes, Process, Tool};
 use self::program::{Message, Package, Source};
 use self::session::{Change, Event, Filter, LEVELS, Session};
 use crate::cook::Light;
+use crate::inbox::Inbox;
 use crate::project::Project;
 
 /// The environment variable that names the folder a demo build reads its
@@ -237,7 +238,7 @@ pub(crate) struct Opened {
     /// Its file's name.
     pub(crate) name: String,
     pub(crate) session: Session,
-    reader: Option<(Receiver<Event>, JoinHandle<()>)>,
+    reader: Option<(Inbox<Event>, JoinHandle<()>)>,
 }
 
 impl Opened {
@@ -790,7 +791,7 @@ fn take_tool(tool: &Tool, errors: &mut VecDeque<String>, out: impl FnMut(String)
 
 /// Takes at most [`EVENTS_A_FRAME`] lines from `lines` into `each`; whether
 /// the thread sending them has ended, and all it sent is taken.
-fn take_lines(lines: &Receiver<String>, mut each: impl FnMut(String)) -> bool {
+fn take_lines(lines: &Inbox<String>, mut each: impl FnMut(String)) -> bool {
     for _ in 0..EVENTS_A_FRAME {
         match lines.try_recv() {
             Ok(line) => each(line),

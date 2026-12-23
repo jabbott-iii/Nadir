@@ -16,6 +16,7 @@
 //! studio shows it, and the real cook, run on a project of its own.
 
 use std::io::Cursor;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use nadir_codec::atlas;

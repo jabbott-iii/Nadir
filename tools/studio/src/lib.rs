@@ -75,6 +75,7 @@ mod files;
 #[cfg(test)]
 mod golden;
 mod import;
+mod inbox;
 mod levels;
 mod preview;
 mod project;

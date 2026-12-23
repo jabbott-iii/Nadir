@@ -34,7 +34,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{SyncSender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::{env, str};
 
@@ -43,6 +43,7 @@ use nadir_codec::Limits;
 use nadir_codec::cook_report::{self, State};
 
 use crate::catalog::Catalog;
+use crate::inbox::{Inbox, inbox};
 use crate::project::{self, Project};
 use crate::references::{self, Problem};
 use crate::report::{Change, Event, Phase, Refusal, Report};
@@ -128,7 +129,7 @@ pub(crate) fn read_report(mut output: impl BufRead, events: &SyncSender<Event>) 
 /// A running cook: its process, and the thread that reads its report.
 struct Process {
     child: Child,
-    events: Option<Receiver<Event>>,
+    events: Option<Inbox<Event>>,
     reader: Option<JoinHandle<()>>,
 }
 
@@ -146,7 +147,7 @@ impl Process {
             .stdout
             .take()
             .expect("the cook's standard output is piped");
-        let (sender, events) = mpsc::sync_channel(CHANNEL);
+        let (sender, events) = inbox(CHANNEL);
         let reader = thread::Builder::new()
             .name("cook report".to_string())
             .spawn(move || read_report(BufReader::new(output), &sender));

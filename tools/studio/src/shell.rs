@@ -1966,6 +1966,12 @@ mod tests {
     }
 
     #[test]
+    fn the_studio_can_be_shared_between_threads() {
+        fn shared<T: Send + Sync>() {}
+        shared::<Studio>();
+    }
+
+    #[test]
     fn the_shell_is_laid_out_as_cargobay_s() {
         let layout = layout(Vec2::new(800.0, 480.0), &Saved::default(), Sizes::default());
         assert_eq!(
