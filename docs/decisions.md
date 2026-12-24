@@ -13244,7 +13244,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   in an `Arc`. The threads take systems from a list they share, for which
   `nadir_core::jobs` gets a method, `Background::invite`. As built, nadir-ecs's
   `SystemInfo` borrows its system's access, so it has a lifetime and one
-  more public field, a break for code that names or builds one.
+  more public field, a break for code that names or builds one. On
+  2026-12-24 the user chose a field of its own for a game's choice of
+  schedule (M22.6): `Config::schedule`, `ScheduleMode::Serial` by default,
+  beside `Config::threads`. As built, nadir-core's `ScopeRecord` also says
+  which thread recorded it. Each is one more public field, a break for code
+  that gives every field.
 - **Date:** 2026-12-19
 - **Context:**
   - ADR-0006 runs the simulation on one thread: a sparse-set entity

@@ -14,20 +14,20 @@
 
 //! The facade's benchmarks: a whole tick of the engine for 5,000 colliding
 //! entities, and for 5,000 that steer, each on one thread and with the job
-//! pool's workers; the first again with a long search in the background; a
-//! frame of 10,000 animated sprites; and a frame of 50,000
-//! sprites, most of them out of view and culled.
+//! pool's workers; the first again under the parallel schedule, and with a
+//! long search in the background; a frame of 10,000 animated sprites; and a
+//! frame of 50,000 sprites, most of them out of view and culled.
 
 use std::hint::black_box;
 use std::num::NonZeroU32;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use nadir::ecs::{Component, Events, FixedStage, FrameStage, World};
+use nadir::ecs::{Access, Component, Events, FixedStage, FrameStage, World};
 use nadir::{
     AnimationFinished, Animator, App, Clip, ClipFrame, Clips, Collider, Collisions, Config,
-    Dangers, Facing, Navigation, Playback, Sprite, Steering, TickStats, Transform, Velocity,
-    Workers,
+    Dangers, Facing, Navigation, Playback, ScheduleMode, Sprite, Steering, TickStats, Transform,
+    Velocity, Workers,
 };
 use nadir_collision::ColliderKind;
 use nadir_collision::{Danger, PathRequest, Shape, seek};
@@ -72,13 +72,16 @@ fn turn(world: &World, tick: &Tick) {
 
 /// The app of [`tick`]: `collision_slide_5k`'s crowd and walls as
 /// entities, a tenth of them triggers, with no sprites to draw.
-pub(super) fn crowd(threads: Workers) -> App {
+pub(super) fn crowd(threads: Workers, schedule: ScheduleMode) -> App {
     let (grid, bodies) = scene();
     let config = Config {
         threads,
+        schedule,
         ..Config::default()
     };
-    let mut app = App::new(config).add_fixed_system(FixedStage::Gameplay, "turn", turn);
+    let access = Access::new().reads::<Body>().writes::<Velocity>();
+    let mut app =
+        App::new(config).add_fixed_system_with(FixedStage::Gameplay, "turn", turn, access);
     let world = app.world_mut();
     world.register::<Body>();
     world.resource_mut::<Collisions>().set_grid(grid);
@@ -105,7 +108,7 @@ pub(super) fn crowd(threads: Workers) -> App {
 /// The M4 exit budget is 4 ms a tick for 5,000 entities on the min-spec
 /// machine.
 pub(crate) fn tick(bencher: &mut Bencher) {
-    ticks(bencher, crowd(Workers::Count(0)));
+    ticks(bencher, crowd(Workers::Count(0), ScheduleMode::Serial));
 }
 
 /// `facade_tick_5k_pool`: the same with a worker for each of the machine's
@@ -113,7 +116,15 @@ pub(crate) fn tick(bencher: &mut Bencher) {
 /// triggers are too few to share, and moving along walls and neighbors
 /// can't be split, so it shows what idle workers cost.
 pub(crate) fn tick_pool(bencher: &mut Bencher) {
-    ticks(bencher, crowd(Workers::Auto));
+    ticks(bencher, crowd(Workers::Auto, ScheduleMode::Serial));
+}
+
+/// `facade_tick_5k_parallel`: the same as `facade_tick_5k_pool` under the
+/// parallel schedule (M22.6, ADR-0128). The engine's heavy systems use one
+/// another's types, so they run one after another here too, and it shows
+/// what that schedule costs a tick it can't speed up.
+pub(crate) fn tick_parallel(bencher: &mut Bencher) {
+    ticks(bencher, crowd(Workers::Auto, ScheduleMode::Parallel));
 }
 
 /// How many ticks a search of [`searching`] takes to land: the benchmark's
@@ -140,7 +151,7 @@ fn maze_request() -> PathRequest {
 /// The app of [`tick_search`]: [`crowd`]'s, with a search under way in the
 /// background at every tick.
 fn searching(threads: Workers) -> App {
-    let app = crowd(threads)
+    let app = crowd(threads, ScheduleMode::Serial)
         .insert_resource(Navigation::in_background(SEARCH_TICKS))
         .add_fixed_system(FixedStage::Gameplay, "search", search);
     app.world()
@@ -401,7 +412,7 @@ mod tests {
 
     #[test]
     fn a_frame_of_the_benchmark_runs_one_tick_of_5k_colliders() {
-        let mut app = crowd(Workers::Count(0));
+        let mut app = crowd(Workers::Count(0), ScheduleMode::Serial);
         let before: Vec<Vec2> = app
             .world()
             .read::<Transform>()

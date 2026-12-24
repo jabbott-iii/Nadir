@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::{self, JoinHandle};
 
 use crate::log::warn;
+use crate::profile::WorkerRecords;
 
 mod background;
 
@@ -133,8 +134,12 @@ impl JobPool {
             let (queue, orders) = sync_channel(CHUNKS_EACH + 1);
             let finished = finished.clone();
             let jobs = Arc::clone(&backlog);
+            let records = WorkerRecords::new();
             let thread = thread::Builder::new().name(format!("nadir-jobs-{index}"));
-            let body = move || work(index, &orders, &finished, &jobs);
+            let body = move || {
+                records.record_here();
+                work(index, &orders, &finished, &jobs);
+            };
             match spawn(thread, Box::new(body)) {
                 Ok(thread) => {
                     queues.push(queue);

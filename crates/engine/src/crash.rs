@@ -28,8 +28,9 @@
 //!
 //! [`App::run`]: crate::App::run
 
+use std::any::Any;
 use std::backtrace::Backtrace;
-use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::env::{self, consts};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -38,7 +39,7 @@ use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError, TryLockError};
-use std::thread;
+use std::thread::{self, ThreadId};
 use std::time::SystemTime;
 
 use nadir_core::civil::DateTime;
@@ -108,10 +109,40 @@ static HOOK: Once = Once::new();
 /// [`MOST_REPORTS`] too ([`count_panic`]).
 static PANICS: AtomicU32 = AtomicU32::new(0);
 
-thread_local! {
-    /// The report of this thread's last panic: where it was written, or
-    /// why it was not.
-    static LAST_REPORT: RefCell<Option<Result<PathBuf, String>>> = const { RefCell::new(None) };
+/// The last [`MOST_REPORTS`] panics the hook took, on any thread, the latest
+/// last.
+static LAST_PANICS: Mutex<VecDeque<Reported>> = Mutex::new(VecDeque::new());
+
+/// A panic, and what came of its report.
+struct Reported {
+    /// The panic's message ([`message`]), in full.
+    message: String,
+    /// The thread that panicked.
+    thread: ThreadId,
+    /// Where its report was written, or why it was not.
+    report: Result<PathBuf, String>,
+}
+
+/// Keeps what came of the report of a panic with `message`.
+fn keep(message: &str, report: Result<PathBuf, String>) {
+    let mut last = last_panics();
+    if last.len() == MOST_REPORTS as usize {
+        last.pop_front();
+    }
+    last.push_back(Reported {
+        message: message.to_string(),
+        thread: thread::current().id(),
+        report,
+    });
+}
+
+fn last_panics() -> MutexGuard<'static, VecDeque<Reported>> {
+    LAST_PANICS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a panic said, if its payload is text.
+fn message(text: Option<&str>) -> &str {
+    text.unwrap_or("(a payload that is not text)")
 }
 
 /// What a report says besides the panic, and where it goes.
@@ -288,7 +319,12 @@ fn take_unseen(folder: &Path) -> Option<String> {
 /// Runs `run`, and returns what it returns. If it panics, the player is
 /// told with [`show_error_dialog`], once unwinding out of `run` has dropped
 /// what it held (the window, in `App::run`), that the game crashed and where
-/// this thread's last report is; then the panic unwinds on.
+/// the panic's report is; then the panic unwinds on.
+///
+/// The panic may have begun on another thread: the parallel schedule catches
+/// one in a system on a worker, and goes on with it on this thread, where no
+/// hook runs again. So the report is found by the panic's message, this
+/// thread's first.
 ///
 /// The dialog is not shown from the hook: that would show it for panics the
 /// engine survives, and on Windows a message box runs the thread's window
@@ -305,19 +341,28 @@ fn run_reporting_with<R>(show: fn(&str, &str), title: &str, run: impl FnOnce() -
     match panic::catch_unwind(AssertUnwindSafe(run)) {
         Ok(result) => result,
         Err(payload) => {
-            show(title, &panic_notice());
+            show(title, &panic_notice(payload.as_ref()));
             panic::resume_unwind(payload)
         }
     }
 }
 
-/// What [`run_reporting`] tells the player of a panic.
-fn panic_notice() -> String {
-    let last = LAST_REPORT
-        .try_with(|last| last.borrow().clone())
-        .ok()
-        .flatten();
-    match last {
+/// What [`run_reporting`] tells the player of the panic that carries
+/// `payload`: of the last one the hook took with its message, on this thread
+/// if there is one, or else on another.
+fn panic_notice(payload: &(dyn Any + Send)) -> String {
+    let text = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied());
+    let message = message(text);
+    let here = thread::current().id();
+    let last = last_panics();
+    let said = || last.iter().rev().filter(|panic| panic.message == message);
+    let reported = said()
+        .find(|panic| panic.thread == here)
+        .or_else(|| said().next());
+    match reported.map(|panic| &panic.report) {
         Some(Ok(path)) => format!("The game crashed. Its crash report is {}.", path.display()),
         Some(Err(why)) => format!("The game crashed, and its crash report was not written: {why}."),
         None => "The game crashed.".to_string(),
@@ -344,8 +389,7 @@ fn report(info: &PanicHookInfo<'_>) {
                  no later panic of the run gets one either"
             );
         }
-        // A thread that is ending has no locals left: it has nobody to tell.
-        let _ = LAST_REPORT.try_with(|last| *last.borrow_mut() = Some(Err(why)));
+        keep(message(info.payload_as_str()), Err(why));
         return;
     }
     let Some(context) = lock().clone() else {
@@ -366,8 +410,7 @@ fn report(info: &PanicHookInfo<'_>) {
             WithoutLog(&report)
         ),
     }
-    // A thread that is ending has no locals left: it has nobody to tell.
-    let _ = LAST_REPORT.try_with(|last| *last.borrow_mut() = Some(written));
+    keep(message(info.payload_as_str()), written);
 }
 
 /// How many panics `count` counted before this one, which it counts too, up
@@ -411,10 +454,7 @@ impl Report {
                 || "an unknown place".to_string(),
                 |location| location.to_string(),
             ),
-            message: info
-                .payload_as_str()
-                .unwrap_or("(a payload that is not text)")
-                .to_string(),
+            message: message(info.payload_as_str()).to_string(),
             // In full, as `RUST_BACKTRACE=full` prints it: every frame, each
             // with its address, which `cargo xtask symbolicate` looks up.
             backtrace: format!("{:#}", Backtrace::force_capture()),
@@ -737,10 +777,15 @@ mod tests {
     use std::env;
     use std::hint;
     use std::process::{self, Command};
+    use std::sync::Barrier;
     use std::time::{Duration, UNIX_EPOCH};
+
+    use nadir_core::Tick;
+    use nadir_ecs::{Access, FixedStage, World};
 
     use super::*;
     use crate::regular_file::tests::{make_fifo, within_a_while};
+    use crate::{App, ScheduleMode, Workers};
 
     /// Set in the child process of [`a_panic_writes_a_complete_report`]: the
     /// folder its reports go to.
@@ -766,6 +811,15 @@ mod tests {
     /// The full name of [`a_run_reports_its_first_panics_and_no_more`], for
     /// the child to run alone.
     const MOST_CHILD_TEST: &str = "crash::tests::a_run_reports_its_first_panics_and_no_more";
+
+    /// Set in the child process that
+    /// [`the_player_is_told_of_the_report_of_the_thread_that_panicked`]
+    /// starts, to the folder for its reports.
+    const TOLD_CHILD: &str = "NADIR_CRASH_TOLD_TEST_FOLDER";
+
+    /// That test, as the test binary names it.
+    const TOLD_CHILD_TEST: &str =
+        "crash::tests::the_player_is_told_of_the_report_of_the_thread_that_panicked";
 
     /// Windows's `STATUS_STACK_OVERFLOW`, the exit code of a process that a
     /// stack overflow ended (`ntstatus.h`).
@@ -1578,15 +1632,18 @@ mod tests {
             read(&folder.join("previous.txt")),
             "false\ntrue\ntrue\ntrue\ntrue\n"
         );
-        // The thread that panicked second is told of its own report.
-        let told = read(&folder.join("told.txt"));
-        assert_eq!(
-            told,
-            format!(
-                "The game crashed. Its crash report is {}.",
-                folder.join(names[1]).display()
-            )
-        );
+        // The thread that panicked second is told of its own report, and of
+        // the worker's for the worker's panic.
+        for (file, name) in [("told.txt", names[1]), ("told-worker.txt", names[0])] {
+            assert_eq!(
+                read(&folder.join(file)),
+                format!(
+                    "The game crashed. Its crash report is {}.",
+                    folder.join(name).display()
+                ),
+                "{file}"
+            );
+        }
         // The panic that ended the run: what it held dropped, then the
         // player was told of its report.
         let dropped = stderr.find("the guard dropped").expect("the guard's line");
@@ -1603,6 +1660,113 @@ mod tests {
             Some(names.iter().map(|name| folder.join(name)).collect())
         );
         fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
+
+    /// The hook is the whole process's, so it is set in a child process,
+    /// which runs this test alone with [`TOLD_CHILD`] set
+    /// ([`tell_in_child`]).
+    #[test]
+    fn the_player_is_told_of_the_report_of_the_thread_that_panicked() {
+        if let Some(folder) = env::var_os(TOLD_CHILD) {
+            tell_in_child(Path::new(&folder));
+            return;
+        }
+        let folder = test_folder("told");
+        let output = Command::new(env::current_exe().expect("the test binary"))
+            .args([
+                TOLD_CHILD_TEST,
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(TOLD_CHILD, &folder)
+            .env("RUST_LIB_BACKTRACE", "0")
+            .output()
+            .expect("run the child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+
+        let unseen = read(&folder.join(UNSEEN));
+        let names: Vec<&str> = unseen.lines().collect();
+        assert_eq!(names.len(), 4, "{unseen}");
+        let told = |title: &str, name: &str| {
+            let line = format!(
+                "{title}: The game crashed. Its crash report is {}.\n",
+                folder.join(name).display()
+            );
+            assert!(stderr.contains(&line), "{line:?} in:\n{stderr}");
+        };
+        // This thread said the same before, and another did after: it is told
+        // of its own last report.
+        told("The same", names[1]);
+        // A system on a worker panicked: of the worker's.
+        told("A system", names[3]);
+        let report = read(&folder.join(names[3]));
+        for expected in ["Thread:  nadir-jobs-0\n", ":\n  a system broke\n"] {
+            assert!(report.contains(expected), "{expected:?} in:\n{report}");
+        }
+        fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
+
+    /// What the child process of
+    /// [`the_player_is_told_of_the_report_of_the_thread_that_panicked`] does:
+    /// panics out of [`run_reporting_with`] here, after a panic with the same
+    /// words that was caught, and while another thread panics with them; then
+    /// out of an app's tick, in a system that a worker runs.
+    fn tell_in_child(folder: &Path) {
+        /// Where the systems wait for each other, so that a worker runs one.
+        struct Meeting(Barrier);
+        fn meet(world: &World, _: &Tick) {
+            world.resource::<Meeting>().0.wait();
+            let thread = thread::current();
+            let worker = thread
+                .name()
+                .is_some_and(|name| name.starts_with("nadir-jobs"));
+            assert!(!worker, "a system broke");
+        }
+        /// Panics on a thread of its own as it is dropped.
+        struct Echo;
+        impl Drop for Echo {
+            fn drop(&mut self) {
+                let echo = thread::spawn(|| panic!("the same words"));
+                assert!(echo.join().is_err());
+            }
+        }
+
+        log::set_stderr(false);
+        fs::create_dir_all(folder).expect("make the folder");
+        install_context(context(folder));
+        assert!(panic::catch_unwind(|| panic!("the same words")).is_err());
+        let same = panic::catch_unwind(|| {
+            run_reporting_with(tell, "The same", || {
+                let _echo = Echo;
+                panic!("the same words");
+            });
+        });
+        assert!(same.is_err());
+
+        let access = || Access::new().reads_resource::<Meeting>();
+        let mut app = App::new(Config {
+            threads: Workers::Count(1),
+            schedule: ScheduleMode::Parallel,
+            ..Config::default()
+        })
+        .insert_resource(Meeting(Barrier::new(2)))
+        .add_fixed_system_with(FixedStage::Gameplay, "one", meet, access())
+        .add_fixed_system_with(FixedStage::Gameplay, "two", meet, access());
+        let system = panic::catch_unwind(AssertUnwindSafe(|| {
+            run_reporting_with(tell, "A system", || {
+                app.update(Duration::from_millis(17), &[]);
+            });
+        }));
+        assert!(system.is_err());
+    }
+
+    /// Tells the player as `show_error_dialog` tells them on Linux, on one
+    /// line of stderr, with no message box or alert to wait on.
+    fn tell(title: &str, message: &str) {
+        let _ = writeln!(io::stderr(), "{title}: {message}");
     }
 
     /// The hook counts the panics of its process, so they are counted in a
@@ -1720,7 +1884,15 @@ mod tests {
         for n in 1..MOST_REPORTS + 2 {
             assert!(panic::catch_unwind(|| panic!("panic {n}")).is_err());
         }
-        fs::write(folder.join("told.out"), panic_notice()).expect("write the notice");
+        let last = format!("panic {}", MOST_REPORTS + 1);
+        fs::write(folder.join("told.out"), panic_notice(&last)).expect("write the notice");
+        // The last panics are kept, not the first: the last with a report is
+        // still told of.
+        let reported = panic_notice(&format!("panic {}", MOST_REPORTS - 1));
+        assert!(
+            reported.starts_with("The game crashed. Its crash report is "),
+            "{reported}"
+        );
         let hook: Vec<String> = log::tail(LOG_RECORDS)
             .into_iter()
             .filter(|record| record.contains("the game panicked"))
@@ -1883,18 +2055,22 @@ mod tests {
         );
         fs::write(folder.join("loaded.txt"), loaded).expect("write the load address");
         nadir_core::log::info!("before the panics");
-        // Nothing was told of on this thread yet.
-        assert_eq!(panic_notice(), "The game crashed.");
+        // No panic was reported yet.
+        assert_eq!(panic_notice(&"none yet"), "The game crashed.");
         let worker = thread::Builder::new()
             .name("worker".to_string())
             .spawn(|| panic!("a panic on a thread of its own"))
             .expect("start the thread");
-        assert!(worker.join().is_err());
-        // The worker's panic is not this thread's.
-        assert_eq!(panic_notice(), "The game crashed.");
-        let caught = panic::catch_unwind(|| panic!("a panic on the test's thread"));
-        assert!(caught.is_err());
-        fs::write(folder.join("told.txt"), panic_notice()).expect("write the notice");
+        let worker = worker.join().expect_err("the worker panicked");
+        // The worker's panic is not another's, such as this thread's.
+        assert_eq!(panic_notice(&"another"), "The game crashed.");
+        let caught = panic::catch_unwind(|| panic!("a panic on the test's {}", "thread"));
+        let caught = caught.expect_err("this thread panicked");
+        fs::write(folder.join("told.txt"), panic_notice(&*caught)).expect("write the notice");
+        // Going on with the worker's here, as the parallel schedule does,
+        // tells of the worker's report, though this thread has panicked since.
+        fs::write(folder.join("told-worker.txt"), panic_notice(&*worker))
+            .expect("write the notice");
 
         // With no folder, the report goes into the log, without the log's
         // records: the second holds no copy of the first.
@@ -1906,7 +2082,7 @@ mod tests {
             assert!(panic::catch_unwind(|| panic!("a panic with nowhere to go")).is_err());
         }
         assert_eq!(
-            panic_notice(),
+            panic_notice(&"a panic with nowhere to go"),
             "The game crashed, and its crash report was not written: no data folder."
         );
         let logged: Vec<String> = log::tail(LOG_RECORDS)
@@ -1940,11 +2116,6 @@ mod tests {
             fn drop(&mut self) {
                 let _ = writeln!(io::stderr(), "the guard dropped");
             }
-        }
-        // The player is told as `show_error_dialog` tells them on Linux, on
-        // one line of stderr, with no message box or alert to wait on.
-        fn tell(title: &str, message: &str) {
-            let _ = writeln!(io::stderr(), "{title}: {message}");
         }
         run_reporting_with(tell, "Test", || {
             let _guard = Guard;

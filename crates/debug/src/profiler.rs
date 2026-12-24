@@ -53,6 +53,15 @@ const TID: i64 = 1;
 /// The trace's track of the GPU's passes.
 const GPU_TID: i64 = 2;
 
+/// The trace's track of the records of `thread` ([`ScopeRecord::thread`]):
+/// the workers' come after the GPU's.
+fn track(thread: u32) -> i64 {
+    match thread {
+        0 => TID,
+        worker => GPU_TID + i64::from(worker),
+    }
+}
+
 /// When a frame started, and how long it took.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,8 +173,9 @@ pub struct ProfiledFrame<'a> {
     /// The GPU's time over its drawing, once read back: `None` until then,
     /// and for a frame not drawn or not timed.
     pub gpu: Option<GpuTiming>,
-    /// Its scopes, in the order they ended, so that a parent follows its
-    /// children.
+    /// Its scopes: the main thread's, then each worker's together
+    /// ([`ScopeRecord::thread`]). Each thread's are in the order they ended,
+    /// so that a parent follows its children.
     pub records: &'a [ScopeRecord],
     /// Its scopes not kept: those past [`PROFILER_RECORDS`].
     pub dropped: usize,
@@ -274,6 +284,7 @@ impl Profiler {
                 start: timing.start,
                 duration: Duration::ZERO,
                 depth: 0,
+                thread: 0,
             };
             self.records = vec![blank; PROFILER_RECORDS];
         }
@@ -389,7 +400,8 @@ impl Profiler {
     /// on one scale, 0 to 33 ms (the oldest on the left, a frame with no
     /// GPU time a gap), which say the frame under the pointer and select
     /// the one clicked, and the selected frame's GPU passes, and its scopes
-    /// as a tree, each with how long it took.
+    /// as a tree, each with how long it took. Each worker's scopes are under
+    /// a node of its own, `worker 1` and on.
     pub fn show(&mut self, ui: &mut Ui<'_>) -> ProfilerResponse {
         let mut response = ProfilerResponse::default();
         ui.horizontal(|ui| {
@@ -475,7 +487,18 @@ impl Profiler {
             None => ui.label("no GPU time"),
         }
         start_order(&self.records[slot.range()], &mut self.keys, &mut self.order);
-        tree(ui, &self.order);
+        for scopes in by_thread(&self.order) {
+            match scopes[0].thread {
+                0 => tree(ui, scopes),
+                worker => {
+                    let count = scopes.len();
+                    ui.tree_node(
+                        format_args!("worker {worker}: {count} scopes##worker {worker}"),
+                        |ui| tree(ui, scopes),
+                    );
+                }
+            }
+        }
         response
     }
 
@@ -483,8 +506,12 @@ impl Profiler {
     /// and `chrome://tracing` open: `{"traceEvents": [...]}`, a name for
     /// the thread, `main`, then for each frame a complete event
     /// (`"ph": "X"`) named `frame`, with its number and processor time as
-    /// arguments, and one for each of its scopes, in the order they
-    /// started, a parent before its children.
+    /// arguments, and one for each of the scopes that ended in it, in the
+    /// order they started, a parent before its children.
+    ///
+    /// Each worker whose scopes it holds has a track of its own, `worker 1`
+    /// and on ([`ScopeRecord::thread`]), with no `frame` events: a worker's
+    /// scope, such as a background job, may last for many frames.
     ///
     /// When a frame it holds has its GPU time, a second track, named
     /// `gpu`, holds for each such frame an event `frame`, with its number
@@ -521,11 +548,22 @@ impl Profiler {
         // An event for each frame timed, and for each of its passes.
         let timed = self.slots.iter().filter_map(|slot| slot.gpu);
         let timed: usize = timed.map(|gpu| 1 + gpu.passes().count()).sum();
-        let mut events = Vec::with_capacity(2 + self.slots.len() + self.records_held() + timed);
+        let mut workers: Vec<u32> = self
+            .frames()
+            .flat_map(|frame| by_thread(frame.records).map(|scopes| scopes[0].thread))
+            .filter(|&thread| thread != 0)
+            .collect();
+        workers.sort_unstable();
+        workers.dedup();
+        let named = 2 + workers.len();
+        let mut events = Vec::with_capacity(named + self.slots.len() + self.records_held() + timed);
         let (mut keys, mut ordered) = (Vec::new(), Vec::new());
         events.push(thread_name(TID, "main"));
         if timed > 0 {
             events.push(thread_name(GPU_TID, "gpu"));
+        }
+        for worker in workers {
+            events.push(thread_name(track(worker), &format!("worker {worker}")));
         }
         // When the GPU is done with the frames placed so far.
         let mut gpu_free: Option<Instant> = None;
@@ -541,7 +579,7 @@ impl Profiler {
             start_order(frame.records, &mut keys, &mut ordered);
             for record in &ordered {
                 let (ts, dur) = span(record.start, record.duration);
-                events.push(complete(TID, record.name, ts, dur, None));
+                events.push(complete(track(record.thread), record.name, ts, dur, None));
             }
             let Some(gpu) = frame.gpu else {
                 continue;
@@ -587,6 +625,12 @@ impl Profiler {
     }
 }
 
+/// The runs of `records` of one thread each, as the recorder gives them:
+/// each thread's together.
+fn by_thread(records: &[ScopeRecord]) -> impl Iterator<Item = &[ScopeRecord]> {
+    records.chunk_by(|one, next| one.thread == next.thread)
+}
+
 /// Shows `records`, sorted by when they started, as a tree: each a node
 /// whose children are the records after it that are deeper, up to the
 /// next one that is not; a record with no children a line.
@@ -619,8 +663,9 @@ fn tree(ui: &mut Ui<'_>, records: &[ScopeRecord]) {
 /// depth, and its own place there.
 type OrderKey = (u32, u32, u32);
 
-/// Puts `records`, in the order they ended, into `out` in the order they
-/// started: each parent before its children, siblings in their order.
+/// Puts `records`, each thread's in the order they ended, into `out` in the
+/// order they started: each parent before its children, siblings in their
+/// order. The threads stay in theirs.
 ///
 /// In the order they ended, a record follows its descendants, which are
 /// the run of deeper records just before it. So the record before a run is
@@ -632,19 +677,21 @@ type OrderKey = (u32, u32, u32);
 /// Windows), and no tie-break orders both a parent and a sibling right.
 /// `keys` is a buffer the calls reuse.
 fn start_order(records: &[ScopeRecord], keys: &mut Vec<OrderKey>, out: &mut Vec<ScopeRecord>) {
-    keys.clear();
-    for (index, record) in records.iter().enumerate() {
-        let mut first = index;
-        while first > 0 && records[first - 1].depth > record.depth {
-            // `first - 1` ends a child's run: step back over all of it.
-            first = keys[first - 1].0 as usize;
-        }
-        // A frame holds at most `PROFILER_RECORDS` records, so these fit.
-        keys.push((first as u32, record.depth, index as u32));
-    }
-    keys.sort_unstable();
     out.clear();
-    out.extend(keys.iter().map(|&(_, _, index)| records[index as usize]));
+    for records in by_thread(records) {
+        keys.clear();
+        for (index, record) in records.iter().enumerate() {
+            let mut first = index;
+            while first > 0 && records[first - 1].depth > record.depth {
+                // `first - 1` ends a child's run: step back over all of it.
+                first = keys[first - 1].0 as usize;
+            }
+            // A frame holds at most `PROFILER_RECORDS` records, so these fit.
+            keys.push((first as u32, record.depth, index as u32));
+        }
+        keys.sort_unstable();
+        out.extend(keys.iter().map(|&(_, _, index)| records[index as usize]));
+    }
 }
 
 fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
@@ -714,7 +761,14 @@ mod tests {
             start,
             duration,
             depth,
+            thread: 0,
         }
+    }
+
+    /// `records`, as the worker `thread` recorded them.
+    fn on(thread: u32, records: &[ScopeRecord]) -> Vec<ScopeRecord> {
+        let of = |&record: &ScopeRecord| ScopeRecord { thread, ..record };
+        records.iter().map(of).collect()
     }
 
     /// A frame at `start` of a tick with two systems, then a draw, as the
@@ -856,6 +910,37 @@ mod tests {
     }
 
     #[test]
+    fn each_threads_scopes_are_put_in_start_order_on_their_own() {
+        let at = Instant::now();
+        // Worker 1's first scope is deeper than the main thread's last, and
+        // worker 3's first than worker 1's: neither is a child of it.
+        let mut records = vec![record("main", at, US, 0)];
+        records.extend(on(
+            1,
+            &[record("orphan", at, US, 1), record("a", at, US, 0)],
+        ));
+        records.extend(on(
+            3,
+            &[
+                record("deep", at, US, 2),
+                record("child", at, US, 1),
+                record("b", at, US, 0),
+            ],
+        ));
+        assert_eq!(
+            started(&records),
+            [
+                ("main", 0),
+                ("a", 0),
+                ("orphan", 1),
+                ("b", 0),
+                ("child", 1),
+                ("deep", 2)
+            ]
+        );
+    }
+
+    #[test]
     fn a_paused_profiler_holds_its_frames_and_counts_on() {
         let mut profiler = Profiler::new();
         let start = Instant::now();
@@ -976,12 +1061,17 @@ mod tests {
             .expect("traceEvents is an array")
             .to_vec();
         let mut complete = Vec::new();
+        let mut named = Vec::new();
         for event in &list {
             let field = |key: &str| event.get(key).expect(key);
             assert_eq!(field("pid").as_i64(), Some(PID));
             let tid = field("tid").as_i64().expect("a track");
-            assert!(tid == TID || tid == GPU_TID, "{event:?}");
+            if field("ph").as_str() == Some("M") {
+                named.push(tid);
+            }
             if field("ph").as_str() == Some("X") {
+                // The tracks' names come first.
+                assert!(named.contains(&tid), "no name for the track: {event:?}");
                 let start = field("ts").as_i64().expect("ts is a whole number");
                 let dur = field("dur").as_i64().expect("dur is a whole number");
                 complete.push(Event {
@@ -1170,6 +1260,73 @@ mod tests {
             .map(|(name, depth)| (name.as_str(), *depth))
             .collect();
         assert_eq!(nested, expected);
+    }
+
+    #[test]
+    fn the_trace_has_a_track_for_each_worker_whose_scopes_it_holds() {
+        let mut profiler = Profiler::new();
+        let base = Instant::now();
+        let at = |micros: u32| base + micros * US;
+        // Worker 2 records in both frames, and worker 1 in the second alone,
+        // a job that began in the first.
+        let mut records = frame_records(base);
+        records.extend(on(
+            2,
+            &[
+                record("steer", at(130), 50 * US, 1),
+                record("movement", at(120), 90 * US, 0),
+            ],
+        ));
+        profiler.push(timing(base), &records);
+        let mut records = frame_records(at(16_000));
+        records.extend(on(1, &[record("search", at(300), 20 * MS, 0)]));
+        records.extend(on(2, &[record("movement", at(16_100), 80 * US, 0)]));
+        profiler.push(timing(at(16_000)), &records);
+        profiler.set_gpu(0, GpuTiming::new(at(600), 300 * US, 700 * US));
+
+        let (all, complete) = events(&profiler.trace_json());
+        let names: Vec<(i64, String)> = all
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter(|event| event.get("ph").and_then(Value::as_str) == Some("M"))
+            .map(|event| {
+                let name = event.get("args").and_then(|args| args.get("name"));
+                let name = name.and_then(Value::as_str).expect("a name");
+                let tid = event.get("tid").and_then(Value::as_i64);
+                (tid.expect("a track"), name.to_string())
+            })
+            .collect();
+        let named = |tid: i64, name: &str| (tid, name.to_string());
+        assert_eq!(
+            names,
+            [
+                named(1, "main"),
+                named(2, "gpu"),
+                named(3, "worker 1"),
+                named(4, "worker 2")
+            ]
+        );
+        let on_track = |tid: i64| -> Vec<(&str, i64, i64)> {
+            complete
+                .iter()
+                .filter(|event| event.tid == tid)
+                .map(|event| (event.name.as_str(), event.start, event.end))
+                .collect()
+        };
+        assert_eq!(on_track(3), [("search", 300, 20_300)]);
+        assert_eq!(
+            on_track(4),
+            [
+                ("movement", 120, 210),
+                ("steer", 130, 180),
+                ("movement", 16_100, 16_180)
+            ]
+        );
+        // The others are as they are without workers.
+        assert_eq!(on_track(1).len(), 2 + 2 * 4);
+        assert_eq!(on_track(2).len(), 3);
+        assert_eq!(complete.len(), 10 + 3 + 4);
     }
 
     #[test]

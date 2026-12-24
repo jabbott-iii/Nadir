@@ -382,7 +382,8 @@ pub struct Profiler;   // new, push(timing, records), len, is_empty, frames, fra
   so each system's scope is recorded (the schedule's), with the engine's:
   `nadir::tick` around each tick, `nadir::frame_stages`,
   `nadir::debug_ui`, and in `App::run` `nadir::render`, `nadir::present`
-  and `nadir::finish_loads`. Only the main thread's scopes are collected.
+  and `nadir::finish_loads`. The job pool's workers' scopes are collected
+  too (M22.6, below).
 - **The ring:** the last 300 frames, their records in one pool of 32,768,
   made at the first push; each frame's records are one run of the pool,
   and a frame that does not fit before the pool's end starts at its
@@ -477,6 +478,24 @@ The renderer's timers (M7.11) feed the profiler in development builds
 - **The graph's dots:** a frame with a GPU time between two without is
   a dot: `Ui::plot` draws a value with no finite one beside it as a dot,
   not only a plot's one value.
+
+### As built (M22.6): the workers in the profiler
+
+With workers (`Config::threads`), `profile::take_frame` gives the scopes that
+each recorded after the main thread's, with its number
+(`ScopeRecord::thread`): systems, under the parallel schedule, and any scope
+that a loop's function or a background job opens.
+
+- **The window:** below the main thread's tree, a node for each worker that
+  has scopes in the frame, `worker 1: 3 scopes`, closed at first, over its
+  scopes as a tree of their own.
+- **The trace:** a track for each worker that has scopes in the frames held,
+  named `worker 1` and on, `tid` 3 and on. It has no `frame` events: a
+  background job may last for many frames, and its scope is in the frame it
+  ends in.
+- `worker 1` is the thread named `nadir-jobs-0`.
+- A frame past the pool's 32,768 records drops the last workers' first, as
+  theirs come last.
 
 ### As built (M7.4): the inspector
 
@@ -883,8 +902,9 @@ nadir-debug's `Console::register(usage, help, command)`.
 
 ## Profiler
 
-- `nadir_core::profile_scope!` records into thread-local buffers.
-  `profile::take_frame` collects them at frame end.
+- `nadir_core::profile_scope!` records into a buffer for each thread.
+  `profile::take_frame` collects the main thread's and the job pool's
+  workers' at frame end (M22.6).
 - Ring buffer of the last 300 frames.
 - **Export format:** Chrome Trace Event JSON, which opens in Perfetto UI or
   `chrome://tracing`.

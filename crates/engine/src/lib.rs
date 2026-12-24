@@ -616,7 +616,10 @@
 //! # Using it well
 //!
 //! - **Threads.** The world, the systems, the window and the GPU all live
-//!   on the thread that runs the app, and systems run one at a time. A
+//!   on the thread that runs the app, and systems run one at a time, unless
+//!   [`Config::schedule`] chooses the parallel schedule: then the workers run
+//!   systems too, at the same time when the types they declare
+//!   ([`App::add_fixed_system_with`]) don't overlap. A
 //!   system may split a heavy loop across the workers of the resource
 //!   [`JobPool`](jobs::JobPool), with the same result for any number of
 //!   them. [`Config::threads`] sets how many there are, none by default,
@@ -740,6 +743,7 @@ mod reflected;
 mod regular_file;
 mod replay;
 mod saves;
+mod schedule;
 mod settings;
 mod sound;
 mod states;
@@ -792,6 +796,7 @@ pub use player_commands::{PlayerCommand, PlayerCommands};
 pub use reflected::{CollisionLayers, loading_context, reflect_context};
 pub use replay::{Replay, world_hash};
 pub use saves::{SaveEvent, SavedLevel, Saves};
+pub use schedule::ScheduleMode;
 pub use settings::UiSettings;
 pub use sound::AudioState;
 pub use steering::{Dangers, Steering};
@@ -812,7 +817,7 @@ pub mod prelude {
         Color, GamepadAxis, GamepadButton, IVec2, Key, MouseButton, Pcg32, Rect, UVec2, Vec2,
     };
     pub use nadir_ecs::{
-        Commands, Component, Entity, Events, FixedStage, FrameStage, Res, ResMut, World,
+        Access, Commands, Component, Entity, Events, FixedStage, FrameStage, Res, ResMut, World,
     };
     pub use nadir_input::{
         ActionKind, ActionMap, ActionSet, ActionState, AxisSign, Binding, Input, Stick,
@@ -829,7 +834,7 @@ pub mod prelude {
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter, Facing,
         GamepadFamily, Gamepads, Hull, JobId, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
         Particles, Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves,
-        Sprite, Steering, TickStats, TimerFired, TimerKey, Timers, Trail, Transform, TriggerEnter,
-        TriggerExit, Velocity, Volumes, Workers,
+        ScheduleMode, Sprite, Steering, TickStats, TimerFired, TimerKey, Timers, Trail, Transform,
+        TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
     };
 }

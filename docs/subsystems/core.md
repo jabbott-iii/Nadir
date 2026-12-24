@@ -15,7 +15,7 @@ OS calls, no dependencies.
 | `hash` | `fnv1a64`; `FxLikeHasher` with `FastHashMap` / `FastHashSet` aliases (deterministic, non-cryptographic); `crc32` (IEEE, table-driven), shared by `codec` (PNG chunks, pack integrity) and `cook` (the pack writer) |
 | `handle` | `GenIndex { index: u32, generation: NonZeroU32 }`, `GenArena<T>` (insert/remove/get/iter, free list), typed `Handle<T>` built on it |
 | `keys` | `Key` (physical keys, USB-HID-usage order), `MouseButton`, `GamepadButton`, `GamepadAxis` (standard layout, Xbox naming), `Modifiers`; each with `name` and `from_name`, its variant's name, case-sensitive, by which the settings file names it (M9.3, ADR-0077). Not built yet: `Modifiers` |
-| `profile` | `profile_scope!("name")`: compiles to nothing unless feature `profile` is on; when on, records begin/end with `Instant` into a thread-local buffer; `profile::take_frame(&mut out)` moves the calling thread's records into a reused `Vec` |
+| `profile` | `profile_scope!("name")`: compiles to nothing unless feature `profile` is on; when on, records begin/end with `Instant` into a thread-local buffer; `profile::take_frame(&mut out)` moves the calling thread's records, and those of the workers of the job pools it started (M22.6), into a reused `Vec`, each record with its thread's number |
 | `testing` | Property-test harness (`check`, `check_sized`), `assert_approx!` (not built yet). The golden comparison lives in `xtask` (ADR-0017) |
 | `cli` | Minimal argument parser for `xtask`, `cook` and the game binary (`--flag`, `--key value`, positional) |
 | `civil` | UTC date/time from `SystemTime` (days-to-civil conversion) for log lines and crash-file names |
@@ -93,9 +93,15 @@ impl JobPool {
   thread.
   Dropping the pool joins its workers.
 - **Profiling.** The pool records no scope of its own: the system's covers
-  the loop. `profile_scope!` in the function records into the buffer of
-  the thread it runs on, which nothing collects on a worker until M22.6
-  makes `profile::take_frame` gather the workers' records too.
+  the loop. `profile_scope!` in the function, a background job or shared
+  work records on the thread it runs on. `profile::take_frame` gathers a
+  worker's records for the thread that started its pool, and for no other
+  (M22.6). `ScopeRecord::thread` is 0 for that thread's own, 1 for the first
+  worker's and so on. A worker keeps its records behind a lock that only it
+  and that thread take. It has room for 1,024 from the start, so a warm frame
+  in which no worker records more allocates nothing, whichever worker runs
+  what. They can still be taken after the pool is dropped, until the thread
+  starts another.
 - **What it costs.** On an i7-11800H (8 cores, 16 threads; Linux), the
   5,000 moves of `collision_slide_5k` take 1.1 ms on one thread, the same
   as without the pool, and 0.25 ms with 15 workers (`jobs_map_5k`,

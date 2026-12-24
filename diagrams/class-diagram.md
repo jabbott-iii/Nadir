@@ -1844,8 +1844,8 @@ classDiagram
 
 Each fills a window of the debug UI. The facade copies the frame's numbers
 into a `Stats`, and pushes each frame, with the scopes core's
-`profile::take_frame` collected, into its `Profiler`, whose records share
-one pool.
+`profile::take_frame` collected from the main thread and the job pool's
+workers, into its `Profiler`, whose records share one pool.
 
 ```mermaid
 classDiagram
@@ -2514,6 +2514,8 @@ classDiagram
         +play_replay(replay) App
         +add_fixed_system(stage, name, system) App
         +add_frame_system(stage, name, system) App
+        +add_fixed_system_with(stage, name, system, access) App
+        +add_frame_system_with(stage, name, system, access) App
         +add_fixed_system_in(state, stage, name, system) App
         +add_frame_system_in(state, stage, name, system) App
         +on_enter(state, name, system) App
@@ -2543,6 +2545,13 @@ classDiagram
         +virtual_resolution UVec2
         +assets PathBuf
         +volumes Volumes
+        +threads Workers
+        +schedule ScheduleMode
+    }
+    class ScheduleMode {
+        <<enumeration>>
+        Serial
+        Parallel
     }
     class Volumes {
         +music u8
@@ -2603,6 +2612,7 @@ classDiagram
     class Mixer["audio::Mixer"]
     App *-- Config
     Config *-- Volumes
+    Config ..> ScheduleMode
     App "1" *-- "0..1" Mixer : until run, take_mixer or update
     App *-- World
     App *-- Schedule

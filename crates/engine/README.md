@@ -116,6 +116,9 @@ Built:
   the steering of a crowd and the searches of 1,000 triggers or more, and
   any loop a game's system splits across the `JobPool` resource, with the
   same result, bit for bit, for any number of them;
+- a parallel schedule, if the game chooses it (`Config::schedule`), which
+  runs systems on those workers at the same time when the types they declare
+  don't overlap, and gives the same world as running them one at a time;
 - background jobs, for work that takes longer than a tick: a system starts
   one through the `Jobs` resource, the workers run it, and its result lands
   on a tick fixed when it starts, so a replay matches on any machine; path
@@ -468,9 +471,10 @@ rather than running a burst of ticks to catch up. `Config` sets the window
 default, and `vsync`), the size of the image the world is drawn into
 (`virtual_resolution`, 480 × 270 by default), the folder the assets
 load from (`assets`), each sound bus's volume as the game starts
-(`volumes`), and the worker threads that share a tick's heaviest loops
-(`threads`, none by default). `studio` and `game` name the folders of the
-log file.
+(`volumes`), the worker threads that share a tick's heaviest loops
+(`threads`, none by default), and whether they also run systems at the same
+time (`schedule`, one at a time by default). `studio` and `game` name the
+folders of the log file.
 
 ### The world, systems and stages
 
@@ -523,6 +527,57 @@ So a game sets velocities in `Gameplay`, and reacts to the moves after the
 engine's, in `Movement` or `PostMovement`. Gameplay goes in tick systems,
 which run with a fixed step of 1/60 s; the camera and other things that
 only show go in frame systems.
+
+### Systems at the same time
+
+A game with several heavy systems can choose the parallel schedule. Each
+system then says which types it reads and writes, and those of a stage that
+don't conflict (neither writes a type the other uses) run at the same time,
+on the workers and the main thread. Those that conflict keep the order they
+were added in, so the world comes out the same as with one thread:
+
+```rust
+use nadir::prelude::*;
+
+struct Heat(f32);
+
+impl Component for Heat {}
+
+struct Hunger(f32);
+
+impl Component for Hunger {}
+
+fn cool(world: &World, tick: &Tick) {
+    for (_, heat) in world.write::<Heat>().iter_mut() {
+        heat.0 -= heat.0 * 0.1 * tick.dt;
+    }
+}
+
+fn starve(world: &World, tick: &Tick) {
+    for (_, hunger) in world.write::<Hunger>().iter_mut() {
+        hunger.0 += tick.dt;
+    }
+}
+
+let mut app = App::new(Config {
+    threads: Workers::Auto,
+    schedule: ScheduleMode::Parallel,
+    ..Config::default()
+})
+.add_fixed_system_with(FixedStage::Gameplay, "cool", cool, Access::new().writes::<Heat>())
+.add_fixed_system_with(FixedStage::Gameplay, "starve", starve, Access::new().writes::<Hunger>());
+let world = app.world_mut();
+world.register::<Heat>();
+world.register::<Hunger>();
+world.spawn().with(Heat(90.0)).with(Hunger(0.0));
+app.update(std::time::Duration::from_millis(17), &[]);
+```
+
+A system that borrows a type it didn't declare panics, with its name and the
+type's, under either schedule. One added with `add_fixed_system`, with no
+access, runs alone. A system that plays sounds declares that it writes
+`Audio`, though it borrows it with `resource`. Waking a worker takes tens of
+microseconds, so this pays off for systems that each take longer than that.
 
 ### Input actions
 

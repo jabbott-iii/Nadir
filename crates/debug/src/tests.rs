@@ -1606,6 +1606,7 @@ fn profiler() -> crate::Profiler {
         start,
         duration,
         depth,
+        thread: 0,
     };
     let mut profiler = crate::Profiler::new();
     let base = Instant::now();
@@ -1690,6 +1691,64 @@ fn the_profilers_graph_says_a_frame_and_a_click_shows_its_scopes_as_a_tree() {
     profiler.select(Some(99));
     harness.profiler(&mut profiler);
     assert!(harness.shows("Frame 99 is gone: click another."));
+}
+
+#[test]
+fn the_profiler_shows_each_workers_scopes_under_a_node_of_its_own() {
+    use std::time::{Duration, Instant};
+
+    use nadir_core::profile::ScopeRecord;
+
+    let ms = Duration::from_millis(1);
+    let base = Instant::now();
+    let record = |name, after: u32, length: u32, depth, thread| ScopeRecord {
+        name,
+        start: base + after * ms,
+        duration: length * ms,
+        depth,
+        thread,
+    };
+    let mut profiler = crate::Profiler::new();
+    // A worker that ran nothing, worker 2, is not shown.
+    let records = [
+        record("nadir::tick", 0, 5, 0, 0),
+        record("nadir::steering", 2, 1, 1, 1),
+        record("guards", 1, 3, 0, 1),
+        record("doors", 1, 2, 0, 3),
+    ];
+    let timing = crate::FrameTiming::new(base, 16 * ms, 6 * ms);
+    profiler.push(timing, &records);
+    profiler.select(Some(0));
+
+    let mut harness = Harness::new();
+    harness.profiler(&mut profiler);
+    let y = |harness: &Harness, text: &str| harness.text_at(text).map(|at| at.y).expect(text);
+    let (first, third) = ("worker 1: 2 scopes", "worker 3: 1 scopes");
+    assert!(y(&harness, "  nadir::tick 5.000 ms") < y(&harness, first));
+    assert!(y(&harness, first) < y(&harness, third));
+    assert!(!harness.shows("worker 2: 0 scopes"));
+    assert!(!harness.shows("guards 3.000 ms") && !harness.shows("  doors 2.000 ms"));
+
+    // Opened, a worker's node shows its own tree.
+    let at = harness.text_at(first).expect("the worker");
+    harness.click(at + Vec2::new(2.0, 2.0));
+    harness.profiler(&mut profiler);
+    harness.profiler(&mut profiler);
+    let guards = "guards 3.000 ms";
+    assert!(y(&harness, first) < y(&harness, guards) && y(&harness, guards) < y(&harness, third));
+    let at = harness.text_at(guards).expect("the system");
+    harness.click(at + Vec2::new(2.0, 2.0));
+    harness.profiler(&mut profiler);
+    harness.profiler(&mut profiler);
+    assert!(harness.shows("  nadir::steering 1.000 ms"));
+    assert!(!harness.shows("  doors 2.000 ms"));
+
+    // It stays open in a frame in which the worker ran less.
+    profiler.push(timing, &[record("nadir::triggers", 1, 4, 0, 1)]);
+    profiler.select(Some(1));
+    harness.profiler(&mut profiler);
+    assert!(harness.shows("worker 1: 1 scopes"));
+    assert!(harness.shows("  nadir::triggers 4.000 ms"));
 }
 
 #[test]

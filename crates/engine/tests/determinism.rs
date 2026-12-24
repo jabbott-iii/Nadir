@@ -31,6 +31,11 @@
 //! their own, so they differ from one pacing to another; the hashes,
 //! blessed before they were added, show that the world does not.
 //!
+//! The same replay reaches the same hashes under the parallel schedule
+//! ([`ScheduleMode::Parallel`], roadmap M22.6), with 1 worker and with 4. The
+//! game's systems declare the types they use, so some of a stage's run at
+//! the same time.
+//!
 //! The game's own systems use `+`, `-`, `*`, `/` and casts to integers; the
 //! engine's tick systems add `sqrt`, `floor`, `ceil`, `abs`, `min`, `max`
 //! and `clamp`, and nadir-core's `sin_cos`, built from them, to turn the
@@ -453,8 +458,9 @@ const START: IVec2 = IVec2::new(COLUMNS / 2, ROWS / 2);
 
 /// The game, set up: its grid, walkers and player, its systems, and the
 /// recorder and the hashes. With `reversed`, the walkers' colliders go in
-/// the other way round, which changes the order they move in.
-fn game(reversed: bool) -> App {
+/// the other way round, which changes the order they move in. With
+/// `workers`, it has that many, and the parallel schedule.
+fn game(reversed: bool, workers: Option<usize>) -> App {
     let mut map = ActionMap::<Act>::new().expect("a valid set");
     let wasd = Binding::KeyComposite2 {
         up: Key::W,
@@ -465,7 +471,15 @@ fn game(reversed: bool) -> App {
     map.bind(Act::Move, 0, wasd).expect("fits");
     map.bind(Act::Dash, 0, Binding::Key(Key::Space))
         .expect("fits");
-    let mut app = App::new(Config::default())
+    let config = match workers {
+        None => Config::default(),
+        Some(workers) => Config {
+            threads: Workers::Count(workers),
+            schedule: ScheduleMode::Parallel,
+            ..Config::default()
+        },
+    };
+    let mut app = App::new(config)
         .add_actions(map)
         .register_component::<Score>()
         .register_component::<Dashing>()
@@ -478,13 +492,74 @@ fn game(reversed: bool) -> App {
             each: each_type(),
         })
         .add_fixed_system(FixedStage::Input, "hash_tick", hash_tick)
-        .add_fixed_system(FixedStage::Input, "record", record)
-        .add_fixed_system(FixedStage::Gameplay, "steer", steer)
-        .add_fixed_system(FixedStage::Gameplay, "turn", turn)
-        .add_fixed_system(FixedStage::Gameplay, "spin", spin)
-        .add_fixed_system(FixedStage::Gameplay, "swing", swing)
-        .add_fixed_system(FixedStage::Gameplay, "drop_pickups", drop_pickups)
-        .add_fixed_system(FixedStage::PostMovement, "collect", collect)
+        .add_fixed_system_with(
+            FixedStage::Input,
+            "record",
+            record,
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .writes_resource::<Recorder>(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "steer",
+            steer,
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .reads::<Player>()
+                .writes::<Velocity>()
+                .writes::<Dashing>()
+                .writes::<Facing>()
+                .writes_resource::<Tally>(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "turn",
+            turn,
+            Access::new()
+                .reads::<Walker>()
+                .writes::<Velocity>()
+                .writes::<Facing>()
+                .writes_resource::<Dice>(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "spin",
+            spin,
+            Access::new().reads::<Walker>().writes::<Transform>(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "swing",
+            swing,
+            Access::new().writes::<Parent>(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "drop_pickups",
+            drop_pickups,
+            Access::new()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads_resource::<Collisions>()
+                .writes_resource::<Dice>()
+                .writes_resource::<Tally>()
+                .spawns(),
+        )
+        .add_fixed_system_with(
+            FixedStage::PostMovement,
+            "collect",
+            collect,
+            Access::new()
+                .reads_events::<TriggerEnter>()
+                .reads::<Pickup>()
+                .reads::<Transform>()
+                .reads::<Walker>()
+                .reads_resource::<Effects>()
+                .writes::<Score>()
+                .writes_resource::<Particles>()
+                .writes_resource::<Tally>(),
+        )
         .insert_resource(AssetServer::with_source(Assets, OnFailure::Nothing));
     let effects = {
         let world = app.world();
@@ -692,7 +767,7 @@ fn finish(app: &App, ticks: usize) -> Run {
 /// The game, live, with the scripted input, in frames of [`LIVE`]'s
 /// lengths, until [`TICKS`] ticks have run.
 fn live(reversed: bool) -> Run {
-    let mut app = game(reversed);
+    let mut app = game(reversed, None);
     let mut ticks = 0;
     let mut events = Vec::new();
     for frame in 0.. {
@@ -715,11 +790,11 @@ fn live(reversed: bool) -> Run {
 }
 
 /// The game, playing `replay` in frames of `pacing`'s lengths until it
-/// ends, the replay's ticks and no more.
-fn replayed(replay: &[u8], pacing: &[Duration]) -> Run {
+/// ends, the replay's ticks and no more. `workers` as [`game`] has them.
+fn replayed(replay: &[u8], pacing: &[Duration], workers: Option<usize>) -> Run {
     let bytes: &'static [u8] = Box::leak(replay.to_vec().into_boxed_slice());
     let player = InputPlayer::<Act>::new(bytes).expect("a replay of the test's actions");
-    let mut app = game(false).play_replay(player);
+    let mut app = game(false, workers).play_replay(player);
     for frame in 0..100_000 {
         if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
             break;
@@ -956,11 +1031,25 @@ fn assert_replays(replay: &[u8], lines: &[Line], what: &str) {
         (&SEVEN, "seven"),
         (&ODD, "mixed"),
     ] {
-        let played = replayed(replay, pacing);
+        let played = replayed(replay, pacing, None);
         assert_same_hashes(&played.lines, lines, &format!("{what} in frames of {name}"));
         straddled |= played.straddled;
     }
     assert!(straddled, "a frame ran live ticks after the replay's end");
+}
+
+#[test]
+fn the_parallel_schedule_reaches_the_stored_hash_after_every_tick() {
+    if blessing() {
+        return;
+    }
+    let (replay, lines) = stored();
+    for (workers, pacing) in [(1, &ODD[..]), (4, &ODD), (4, &SEVEN)] {
+        let played = replayed(&replay, pacing, Some(workers));
+        let what = format!("the replay with {workers} workers");
+        assert_same_hashes(&played.lines, &lines, &what);
+        assert_covered(&played);
+    }
 }
 
 #[test]

@@ -41,10 +41,10 @@ use crate::Navigation;
 /// - **Landing.** The result comes back that many ticks later, at the start
 ///   of the tick, before the game's first system: never sooner, even if it
 ///   is ready, and never later. If the job hasn't ended by then, the tick
-///   waits for it; if no worker has begun it, the thread that runs the app
-///   runs it there. So a slow machine gives the same world as a fast one,
-///   and a replay matches. With no workers, the default, every job runs in
-///   the tick it lands on, and that tick takes as long as the job does.
+///   waits for it; if no worker has begun it, the tick runs it there. So a
+///   slow machine gives the same world as a fast one, and a replay matches.
+///   With no workers, the default, every job runs in the tick it lands on,
+///   and that tick takes as long as the job does.
 /// - **Taking.** [`Jobs::take`] gives the result, in the tick it lands on.
 ///   A result not taken is dropped as the next tick starts, so a job whose
 ///   entity is gone leaves nothing behind. Take it in a tick system: a
@@ -225,8 +225,8 @@ impl Jobs {
     /// Give it as many ticks as the job takes on the slowest machine the game
     /// is for: the tick it lands on waits for whatever is left of it.
     ///
-    /// If the function panics, the tick it lands on panics, on the thread
-    /// that runs the app, with `name` and the panic's message.
+    /// If the function panics, the tick it lands on panics, with `name` and
+    /// the panic's message.
     pub fn spawn<I, T, F>(
         &mut self,
         name: &'static str,

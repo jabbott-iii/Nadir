@@ -77,8 +77,9 @@
 //!   (by place, with the Xbox pad's names) and [`GamepadAxis`]. The
 //!   platform layer turns OS events into these.
 //! - **Profiling**, in [`profile`]: [`profile_scope!`] times the rest of a
-//!   block, and [`profile::take_frame`] collects the calling thread's
-//!   [`profile::ScopeRecord`]s. Recording needs the `profile` feature.
+//!   block, and [`profile::take_frame`] collects the
+//!   [`profile::ScopeRecord`]s of the calling thread and of the workers it
+//!   started. Recording needs the `profile` feature.
 //! - **Worker threads**, in [`jobs`]: [`jobs::JobPool`] shares a heavy
 //!   loop over a slice between its threads and the one that calls, with the
 //!   same result for any number of threads. [`jobs::Background`] runs whole
@@ -265,10 +266,10 @@
 //!   new line reuses the oldest line's allocation. [`log::tail`] returns
 //!   new strings.
 //! - Profile scopes are recorded per thread. [`profile::take_frame`]
-//!   collects only the calling thread's, and each thread keeps at most
-//!   [`profile::MAX_RECORDS_PER_THREAD`] between calls. Collecting from
-//!   other threads is not built: the profiler (nadir-debug's, roadmap
-//!   M7.3) shows the main thread's.
+//!   collects the calling thread's, and those of the workers of each
+//!   [`jobs::JobPool`] that thread made. Each thread keeps at most
+//!   [`profile::MAX_RECORDS_PER_THREAD`] between calls. No other thread's
+//!   scopes are collected.
 //! - [`GenArena`] reuses freed slots before it grows, so a steady pattern
 //!   of inserts and removes does not allocate.
 //! - [`Handle`] is `Copy`, and `Send + Sync` whatever it refers to.

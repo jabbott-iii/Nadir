@@ -13,13 +13,15 @@
 // limitations under the License.
 
 //! That a warm tick allocates nothing on any thread when the engine's loops
-//! are shared by worker threads (roadmap M22.2, ADR-0128), counted by the
-//! allocation counter of the `dev` feature.
+//! are shared by worker threads, or when the parallel schedule runs systems
+//! on them (roadmap M22.2 and M22.6, ADR-0128), counted by the allocation
+//! counter of the `dev` feature.
 //!
 //! The counter is the whole process's, so this file has one test: another
 //! would allocate at the same time.
 #![cfg(feature = "dev")]
 
+use std::sync::Barrier;
 use std::thread;
 use std::time::Duration;
 
@@ -47,14 +49,59 @@ fn circle(world: &World, _: &Tick) {
     }
 }
 
+/// Where as many systems as there are threads wait for each other, so that
+/// each thread runs one of them every tick.
+struct Meeting(Barrier);
+
+/// How many scopes each of those systems records.
+struct Scopes(u32);
+
+/// Reads the ships beside the other systems, and waits for them.
+fn look(world: &World, _: &Tick) {
+    let transforms = world.read::<Transform>();
+    let ships = world.read::<Steering>();
+    assert!(ships.iter().all(|(ship, _)| transforms.contains(ship)));
+    for _ in 0..world.resource::<Scopes>().0 {
+        nadir_core::profile_scope!("look");
+    }
+    world.resource::<Meeting>().0.wait();
+}
+
+/// The names of the systems that meet: one for each thread.
+const LOOKS: [&str; 5] = ["look_0", "look_1", "look_2", "look_3", "look_4"];
+
 /// A field of zones, with ships that circle over it, in an app with
-/// `workers` workers.
-fn field(workers: usize) -> App {
+/// `workers` workers. Under the parallel schedule each thread runs a system
+/// of its own in every tick.
+fn field(workers: usize, schedule: ScheduleMode) -> App {
     let mut app = App::new(Config {
         threads: Workers::Count(workers),
+        schedule,
         ..Config::default()
     })
-    .add_fixed_system(FixedStage::Gameplay, "circle", circle);
+    .add_fixed_system_with(
+        FixedStage::Gameplay,
+        "circle",
+        circle,
+        Access::new().reads::<Transform>().writes::<Steering>(),
+    );
+    if schedule == ScheduleMode::Parallel {
+        app = app
+            .insert_resource(Meeting(Barrier::new(workers + 1)))
+            .insert_resource(Scopes(1));
+        for name in &LOOKS[..=workers] {
+            app = app.add_fixed_system_with(
+                FixedStage::Gameplay,
+                name,
+                look,
+                Access::new()
+                    .reads::<Transform>()
+                    .reads::<Steering>()
+                    .reads_resource::<Meeting>()
+                    .reads_resource::<Scopes>(),
+            );
+        }
+    }
     let world = app.world_mut();
     let place = |index: usize, across: usize, step: f32| {
         let (x, y) = (index % across, index / across);
@@ -81,8 +128,14 @@ fn field(workers: usize) -> App {
 
 #[test]
 fn a_warm_tick_with_workers_allocates_nothing_on_any_thread() {
-    for workers in [0, 1, 4] {
-        let mut app = field(workers);
+    for (workers, schedule) in [
+        (0, ScheduleMode::Serial),
+        (1, ScheduleMode::Serial),
+        (4, ScheduleMode::Serial),
+        (1, ScheduleMode::Parallel),
+        (4, ScheduleMode::Parallel),
+    ] {
+        let mut app = field(workers, schedule);
         // Until the lists have grown as far as the ships take them, with
         // pauses at first: a worker allocates the first time it waits for a
         // chunk. The zones fill every cell of the hash that the ships cross,
@@ -93,11 +146,18 @@ fn a_warm_tick_with_workers_allocates_nothing_on_any_thread() {
                 thread::sleep(Duration::from_millis(5));
             }
         }
+        if schedule == ScheduleMode::Parallel {
+            // More on each thread than it has recorded in a tick so far.
+            app.world_mut().resource_mut::<Scopes>().0 = 100;
+        }
         let start = process_alloc_counts();
         for _ in 0..60 {
             app.update(TICK, &[]);
         }
         let warm = process_alloc_counts().since(start);
-        assert_eq!(warm.allocations, 0, "{workers} workers: {warm:?}");
+        assert_eq!(
+            warm.allocations, 0,
+            "{workers} workers, {schedule:?}: {warm:?}"
+        );
     }
 }

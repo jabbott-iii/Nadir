@@ -9833,7 +9833,7 @@ one, and both give the same world hash (ADR-0128).
     serial schedule runs as before.
   - Verify: `cargo test -p nadir-ecs`; `cargo xtask ci`
 
-- [ ] **M22.6 — facade, core and debug: choosing the parallel schedule**
+- [x] **M22.6 — facade, core and debug: choosing the parallel schedule**
   - Note (2026-12-19): the user's request (ADR-0128).
   - Note (from M22.2): `Config::threads` is a `Workers`, which has no
     room for the schedule. Either it becomes a struct of both, a break, or
@@ -9849,6 +9849,25 @@ one, and both give the same world hash (ADR-0128).
     add a condition that reads the game's state, which the access must
     list. `profile_scope!` on a worker keeps records that nothing collects
     until this task.
+  - Note (2026-12-24, the user's choice): `ScheduleMode` gets a field of its
+    own, `Config::schedule`, beside `Config::threads`, so a `Workers` stays as
+    it is. The parallel schedule with no workers logs a warning and runs the
+    systems one at a time.
+  - Note (2026-12-24): built. Every `nadir::*` system declares its access but
+    `nadir::timers`, which sends events of key types only the game knows, and
+    so runs alone. `add_fixed_system_in_with` and `add_frame_system_in_with`
+    were added too, for a game's systems that run in one state. A record says
+    which thread made it, `ScopeRecord::thread`. A system's panic on a worker
+    goes on in the main thread, where the crash notice didn't find its report:
+    it now looks for the report by the panic's message, the main thread's own
+    first. Of 31 bugs planted by hand, the tests catch all, five of them after
+    new or stricter tests.
+  - Note (2026-12-24): `facade_tick_5k` takes 3.1 ms under the serial schedule
+    with no worker, 3.3 ms with 15, and 2.9 ms under the parallel one with 15
+    (medians of three runs each, taken in turns; i7-11800H, on a busy machine,
+    where the runs of one schedule differ by up to 0.9 ms). So the parallel
+    schedule neither slows this tick nor speeds it up: the engine's heavy
+    systems use one another's types.
   - Depends: M22.2, M22.5
   - Do: `Config::threads` chooses `ScheduleMode::Serial` (the default)
     or `ScheduleMode::Parallel`; the engine's `nadir::*` systems declare
@@ -9867,6 +9886,13 @@ one, and both give the same world hash (ADR-0128).
 
 - [ ] **M22.7 — sandbox and fleet: both schedules, the same replays**
   - Note (2026-12-19): the user's request (ADR-0128).
+  - Note (from M22.6): `Config::schedule` is the switch, and needs workers
+    from `Config::threads`. `App::add_fixed_system_in_with` and
+    `add_frame_system_in_with` add the read of `StateMachine` themselves. A
+    system that plays a sound declares that it writes `Audio`. An access shows
+    in the printed schedule, so the sandbox's test that lists its systems
+    changes with each one declared. The engine's heavy systems run one after
+    another, so what a battle's tick gains comes from the fleet's own.
   - Depends: M22.3, M22.6
   - Do: the sandbox's and the fleet's systems declare their access;
     both games take `--schedule serial|parallel`; their replay tests

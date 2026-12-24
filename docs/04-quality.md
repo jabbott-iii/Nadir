@@ -252,7 +252,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     byte, and must match a second live run in the same process;
   - for that replay, played in frames of one tick, of seven (whose last
     runs live ticks after the replay's end) and of other mixed lengths
-    (`App::play_replay`).
+    (`App::play_replay`);
+  - for that replay under the parallel schedule, with 1 worker and with 4
+    (M22.6). The game's systems declare the types they use, but for the one
+    that hashes the world, which runs alone.
 - The runs are headless: `App::update` with no window. Every frame stage
   runs, logs go to the standard error, and no asset load finishes.
 - `NADIR_BLESS=1 cargo test -p nadir_engine --test determinism` writes the
@@ -427,7 +430,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   1,000 rounds of two loops. The count is the whole process's, so the file
   has that one test. `crates/engine/tests/worker_allocations.rs` does the
   same for 60 warm ticks of an app whose steering and triggers the workers
-  share, with 0, 1 and 4 of them (M22.2). `crates/engine/tests/job_allocations.rs`
+  share, with 0, 1 and 4 of them (M22.2), and with 1 and 4 under the
+  parallel schedule, where every thread runs a system in each tick (M22.6).
+  `crates/engine/tests/job_allocations.rs`
   counts a background job's (M22.3): 0 in a tick that starts none, even as
   one runs or lands, and 3 to start one, or up to 5 on macOS.
 - `crates/audio/tests/allocations.rs` counts every `Mixer::render` of a
@@ -493,7 +498,8 @@ pub fn check_sized<T: std::fmt::Debug>(
   - a tick of the facade with 5,000 steering ships (`facade_steer_5k`), and
     that tick and `facade_tick_5k`'s with a worker for each core but one
     (`facade_steer_5k_pool`, `facade_tick_5k_pool`, M22.2, ADR-0128), whose
-    times depend on the machine's cores; and the second again while a
+    times depend on the machine's cores; and the second again under the
+    parallel schedule (`facade_tick_5k_parallel`, M22.6), and while a
     worker runs `astar_256`'s search in the background
     (`facade_tick_5k_search`, M22.3)
   - a tick of the facade with 100,000 timers waiting, about 77 firing in a

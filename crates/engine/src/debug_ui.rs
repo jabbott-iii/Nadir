@@ -2086,6 +2086,63 @@ mod tests {
     }
 
     #[test]
+    fn the_profiler_and_its_trace_show_the_systems_a_worker_ran() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        use nadir_ecs::{Access, FixedStage};
+
+        use crate::{ScheduleMode, Workers};
+
+        /// How many systems have come: they wait for each other, so that a
+        /// worker must run one of them.
+        struct Come(AtomicU32);
+
+        fn meet(world: &World) {
+            let come = &world.resource::<Come>().0;
+            come.fetch_add(1, Ordering::AcqRel);
+            let start = Instant::now();
+            while come.load(Ordering::Acquire) < 2 {
+                assert!(start.elapsed() < Duration::from_secs(30), "none came");
+                std::thread::yield_now();
+            }
+        }
+
+        let access = || Access::new().reads_resource::<Come>();
+        let mut app = App::new(crate::Config {
+            threads: Workers::Count(1),
+            schedule: ScheduleMode::Parallel,
+            ..crate::Config::default()
+        })
+        .insert_resource(Come(AtomicU32::new(0)))
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "one",
+            |world, _| meet(world),
+            access(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "other",
+            |world, _| meet(world),
+            access(),
+        );
+        app.update(TICK, &[]);
+        app.update(TICK, &[]);
+        let profiler = &app.debug_tools().profiler;
+        let frame = profiler.frame(0).expect("the first frame");
+        let ran = |thread: u32| -> Vec<&str> {
+            let on = frame.records.iter().filter(|it| it.thread == thread);
+            let met = |name: &&str| ["one", "other"].contains(name);
+            on.map(|record| record.name).filter(met).collect()
+        };
+        let mut both = [ran(0), ran(1)];
+        both.sort_unstable();
+        assert_eq!(both, [["one"], ["other"]], "each thread ran one");
+        let trace = profiler.trace_json();
+        assert!(trace.contains(r#""args":{"name":"worker 1"}"#), "{trace}");
+    }
+
+    #[test]
     fn a_trace_written_holds_each_frame_and_its_scopes_and_parses() {
         use nadir_codec::json::{self, Value};
         use nadir_core::profile::{self, ScopeRecord};
@@ -2462,11 +2519,11 @@ mod tests {
 
         enter(&mut app, "schedule");
         let systems = after(&mut app, "schedule");
+        // Still while paused (ADR-0067), and with the types it uses.
+        let movement = "nadir::movement (conditional) \
+                        [reads StateMachine, Collider, Hull, Velocity; writes Transform, Collisions]";
         assert!(
-            // Still while paused (ADR-0067).
-            systems
-                .iter()
-                .any(|line| line.ends_with("nadir::movement (conditional)")),
+            systems.iter().any(|line| line.ends_with(movement)),
             "{systems:?}"
         );
         assert!(

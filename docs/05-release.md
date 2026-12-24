@@ -412,7 +412,9 @@ M11.2. Until then the workflow publishes the engine's releases above.
   - A panic that ends `App::run` is shown, once unwinding has closed the
     window, in a native message box (`MessageBoxW` / `NSAlert` / stderr on
     Linux, `show_error_dialog`) pointing to the file, or saying why it has
-    none, then unwinds on. A
+    none, then unwinds on. A system's panic on a worker, under the parallel
+    schedule, ends `App::run` too, and the box points to the report written
+    on that worker (M22.6). A
     panic on another thread, such as an asset worker's or the audio
     thread's, which the engine survives, gets its report and no box.
   - A panic before `App::run`, in a game's setup, gets no report. With

@@ -31,9 +31,10 @@ Built:
 - each window's place, given and taken as data for saving;
 - a stats overlay of numbers the engine copies in, and a profiler of the
   last 300 frames: graphs of their processor time and of the GPU's time
-  over their drawing, a frame's scopes as a tree, and a Chrome trace of
-  them all, with a track of the GPU's passes, the world views' among them,
-  which Perfetto UI opens;
+  over their drawing, a frame's scopes as a tree, with one for each worker
+  thread's, and a Chrome trace of them all, with a track for each worker and
+  one of the GPU's passes, the world views' among them, which Perfetto UI
+  opens;
 - an inspector of a `nadir-ecs` world: its entities, a page at a time,
   filtered by number and component; the components of the one clicked,
   each field edited through `nadir-scene`'s reflection; components added

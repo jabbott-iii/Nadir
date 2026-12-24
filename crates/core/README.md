@@ -48,8 +48,8 @@ What is built:
 Not yet:
 
 - media keys, and the keys that only Japanese and Korean keyboards have;
-- collecting profile records from other threads: the profiler
-  (nadir-debug's, M7.3) shows the main thread's.
+- collecting profile records from threads other than the calling one and the
+  workers of its job pools.
 
 ## Usage
 
@@ -142,7 +142,8 @@ assert_eq!(job.wait(), 500_500);
 ## Features
 
 - `profile`: `profile_scope!` records how long each scope ran, and
-  `profile::take_frame` collects the records. Off by default, when the
+  `profile::take_frame` collects the records, those of the job pool's
+  workers included. Off by default, when the
   scopes compile to nothing. Cargo builds nadir-core once, with every
   feature that any crate in the build asks for, so this also times each
   system that nadir-ecs's schedule runs:

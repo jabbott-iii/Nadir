@@ -31,7 +31,9 @@ use nadir_core::log::{debug, error, info, warn};
 use nadir_core::profile::{self, ScopeRecord};
 use nadir_core::profile_scope;
 use nadir_core::time::{FixedClock, Frame, Stopwatch};
-use nadir_ecs::{Component, FixedStage, FixedSystem, FrameStage, FrameSystem, Schedule, World};
+use nadir_ecs::{
+    Access, Component, FixedStage, FixedSystem, FrameStage, FrameSystem, Schedule, World,
+};
 use nadir_gfx::{Device, PassTarget, RenderTargetId, TextureFormat};
 use nadir_input::{ActionKind, ActionMap, ActionSet, ActionState, Input, InputPlayer, UiEvents};
 use nadir_platform::{
@@ -52,8 +54,8 @@ use crate::sound::{AudioState, MixerOutput, Tracked};
 use crate::{
     AnimationFinished, Animator, AudioEmitter, AudioListener, Clips, Collider, CollisionLayers,
     Collisions, CurrentLevel, Error, Facing, Gamepads, LevelError, MusicArea, Parent, Player,
-    PrevTransform, Replay, SaveId, Sprite, TickStats, Transform, TriggerEnter, TriggerExit,
-    Velocity, crash, glue, log_file,
+    PrevTransform, Replay, SaveId, ScheduleMode, Sprite, TickStats, Transform, TriggerEnter,
+    TriggerExit, Velocity, crash, log_file,
 };
 
 /// How many times a second the simulation steps.
@@ -136,6 +138,11 @@ pub struct Config {
     /// in the resource [`JobPool`], which a game's own systems may use too.
     /// The simulation gives the same results with any number of them.
     pub threads: Workers,
+    /// Whether the systems of a stage run one after another, the default, or
+    /// at the same time, on the workers of [`threads`](Self::threads) too,
+    /// where the types they declare allow it
+    /// ([`App::add_fixed_system_with`]).
+    pub schedule: ScheduleMode,
 }
 
 impl Default for Config {
@@ -155,6 +162,7 @@ impl Default for Config {
             assets: PathBuf::from("assets"),
             volumes: Volumes::default(),
             threads: Workers::default(),
+            schedule: ScheduleMode::default(),
         }
     }
 }
@@ -592,8 +600,8 @@ impl EngineCore {
 ///
 /// Systems are functions of the world and the tick, or the frame, added to
 /// a stage with a name. They run in stage order, then in the order they
-/// were added (`docs/subsystems/ecs.md`). The engine adds its own first in
-/// their stages:
+/// were added (`docs/subsystems/ecs.md`), or as if they did
+/// ([`Config::schedule`]). The engine adds its own first in their stages:
 ///
 /// - `nadir::snapshot` (tick `Input`): copies each [`Transform`] into its
 ///   [`PrevTransform`], and gives one to every entity with a [`Sprite`] or
@@ -854,6 +862,17 @@ impl App {
         world.insert_resource(FrameStats::default());
         world.insert_resource(TickStats::default());
         let pool = JobPool::new(config.threads.count());
+        let mut schedule = crate::schedule::engine_systems();
+        match config.schedule {
+            ScheduleMode::Serial => {}
+            ScheduleMode::Parallel if pool.workers() == 0 => warn!(
+                "the parallel schedule has no worker threads, so the systems run one after \
+                 another: give the app some with `Config::threads`"
+            ),
+            ScheduleMode::Parallel => {
+                schedule.set_workers(Some(pool.background()));
+            }
+        }
         world.insert_resource(crate::Jobs::new(pool.background()));
         world.insert_resource(pool);
         world.insert_resource(Collisions::new());
@@ -931,92 +950,6 @@ impl App {
         world.register::<crate::Trail>();
         world.register::<crate::Steering>();
 
-        // Paused, the world stands still; loading, it is not drawn.
-        let still = crate::states::not_paused;
-        let hidden = crate::states::not_loading;
-        let mut schedule = Schedule::new();
-        schedule
-            .add_fixed(FixedStage::Input, "nadir::snapshot", glue::snapshot)
-            .add_fixed(FixedStage::Input, "nadir::saves", crate::saves::send_events)
-            .add_fixed_if(
-                FixedStage::Input,
-                "nadir::jobs",
-                crate::background::land,
-                still,
-            )
-            .add_fixed_if(
-                FixedStage::Input,
-                "nadir::trails",
-                crate::trails::record,
-                still,
-            )
-            .add_fixed_if(
-                FixedStage::Gameplay,
-                "nadir::timers",
-                crate::timers::fire,
-                still,
-            )
-            .add_fixed_if(
-                FixedStage::Movement,
-                "nadir::steering",
-                crate::steering::steering,
-                still,
-            )
-            .add_fixed_if(
-                FixedStage::Movement,
-                "nadir::movement",
-                glue::movement,
-                still,
-            )
-            .add_fixed_if(
-                FixedStage::PostMovement,
-                "nadir::parent_offsets",
-                glue::parent_offsets,
-                still,
-            )
-            .add_fixed_if(
-                FixedStage::PostMovement,
-                "nadir::triggers",
-                glue::triggers,
-                still,
-            )
-            .add_fixed_if(
-                FixedStage::PostMovement,
-                "nadir::navigation",
-                crate::navigation::navigation,
-                still,
-            )
-            .add_frame(FrameStage::Animate, "nadir::animate", glue::animate)
-            .add_frame(
-                FrameStage::Animate,
-                "nadir::particles",
-                crate::particles::particles,
-            )
-            .add_frame(FrameStage::Extract, "nadir::sound", crate::sound::sound)
-            .add_frame_if(
-                FrameStage::Extract,
-                "nadir::extract_sprites",
-                glue::extract_sprites,
-                hidden,
-            )
-            .add_frame_if(
-                FrameStage::Extract,
-                "nadir::extract_level",
-                crate::level::extract_level,
-                hidden,
-            )
-            .add_frame_if(
-                FrameStage::Extract,
-                "nadir::extract_particles",
-                crate::particles::extract_particles,
-                hidden,
-            )
-            .add_frame_if(
-                FrameStage::Extract,
-                "nadir::extract_trails",
-                crate::trails::extract_trails,
-                hidden,
-            );
         let volumes = config.volumes;
         #[cfg(feature = "diagnostics")]
         let diagnostics =
@@ -1306,6 +1239,29 @@ impl App {
         self
     }
 
+    /// Adds a system to a stage of each tick, as
+    /// [`App::add_fixed_system`] does, with the types it reads and writes.
+    /// Under [`ScheduleMode::Parallel`] it may run at the same time as the
+    /// stage's others, on any thread; one added without an access runs alone,
+    /// on the thread that runs the app.
+    ///
+    /// A borrow that `access` leaves out panics, under both schedules, and
+    /// names the system and the type. [`Access`] says what else to declare. Of
+    /// the engine's resources, [`Audio`](nadir_audio::Audio) alone changes
+    /// through a shared borrow: a system that plays a sound writes it. One that
+    /// splits a loop with the [`JobPool`] reads that.
+    #[must_use]
+    pub fn add_fixed_system_with(
+        mut self,
+        stage: FixedStage,
+        name: &'static str,
+        system: FixedSystem,
+        access: Access,
+    ) -> Self {
+        self.schedule.add_fixed_with(stage, name, system, access);
+        self
+    }
+
     /// Adds a system to a stage of each frame, after the stage's others.
     /// A frame's stages run after its ticks.
     #[must_use]
@@ -1316,6 +1272,21 @@ impl App {
         system: FrameSystem,
     ) -> Self {
         self.schedule.add_frame(stage, name, system);
+        self
+    }
+
+    /// Adds a system to a stage of each frame, as
+    /// [`App::add_frame_system`] does, with the types it reads and writes, as
+    /// [`App::add_fixed_system_with`] does for a tick's.
+    #[must_use]
+    pub fn add_frame_system_with(
+        mut self,
+        stage: FrameStage,
+        name: &'static str,
+        system: FrameSystem,
+        access: Access,
+    ) -> Self {
+        self.schedule.add_frame_with(stage, name, system, access);
         self
     }
 
@@ -1336,6 +1307,25 @@ impl App {
         self
     }
 
+    /// Adds a system to a stage of each tick, to run only while the game is
+    /// in a state of `state`, as [`App::add_fixed_system_in`] does, with the
+    /// types it reads and writes, as [`App::add_fixed_system_with`] does.
+    /// `access` need not name the [`StateMachine`], which this adds.
+    #[must_use]
+    pub fn add_fixed_system_in_with(
+        mut self,
+        state: StateKind,
+        stage: FixedStage,
+        name: &'static str,
+        system: FixedSystem,
+        access: Access,
+    ) -> Self {
+        let access = access.reads_resource::<StateMachine>();
+        self.schedule
+            .add_fixed_if_with(stage, name, system, state.condition(), access);
+        self
+    }
+
     /// Adds a system to a stage of each frame, as
     /// [`App::add_frame_system`] does, to run only while the game is in a
     /// state of `state` ([`StateMachine`]): a loading screen in
@@ -1351,6 +1341,25 @@ impl App {
     ) -> Self {
         self.schedule
             .add_frame_if(stage, name, system, state.condition());
+        self
+    }
+
+    /// Adds a system to a stage of each frame, to run only while the game is
+    /// in a state of `state`, as [`App::add_frame_system_in`] does, with the
+    /// types it reads and writes, as [`App::add_fixed_system_in_with`] does
+    /// for a tick's.
+    #[must_use]
+    pub fn add_frame_system_in_with(
+        mut self,
+        state: StateKind,
+        stage: FrameStage,
+        name: &'static str,
+        system: FrameSystem,
+        access: Access,
+    ) -> Self {
+        let access = access.reads_resource::<StateMachine>();
+        self.schedule
+            .add_frame_if_with(stage, name, system, state.condition(), access);
         self
     }
 
@@ -2446,6 +2455,7 @@ mod tests {
             assert_eq!(config.volumes.gain(bus), 1.0, "{bus:?}");
         }
         assert_eq!(config.threads, Workers::Count(0));
+        assert_eq!(config.schedule, ScheduleMode::Serial);
     }
 
     #[test]
@@ -2510,6 +2520,7 @@ mod tests {
                 ambience: 40,
             },
             threads: Workers::Count(2),
+            schedule: ScheduleMode::Parallel,
         };
         let expected = WindowConfig {
             title: "Sandbox".to_string(),
@@ -2543,28 +2554,28 @@ mod tests {
         assert_eq!(
             printed,
             [
-                "tick  Input: nadir::snapshot",
-                "tick  Input: nadir::saves",
-                "tick  Input: nadir::jobs (conditional)",
-                "tick  Input: nadir::trails (conditional)",
+                "tick  Input: nadir::snapshot [reads Transform, Sprite, Trail, Parent; writes PrevTransform]",
+                "tick  Input: nadir::saves [writes Saves, Events<SaveEvent>]",
+                "tick  Input: nadir::jobs (conditional) [reads StateMachine; writes Jobs, Navigation]",
+                "tick  Input: nadir::trails (conditional) [reads StateMachine, Transform; writes Trail]",
                 "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: walk (conditional)",
-                "tick  Movement: nadir::steering (conditional)",
-                "tick  Movement: nadir::movement (conditional)",
+                "tick  Movement: nadir::steering (conditional) [reads StateMachine, JobPool, Collisions, Dangers, Steering, Transform, Collider; writes Velocity, SteeringScratch]",
+                "tick  Movement: nadir::movement (conditional) [reads StateMachine, Collider, Hull, Velocity; writes Transform, Collisions]",
                 "tick  Movement: bounce",
-                "tick  PostMovement: nadir::parent_offsets (conditional)",
-                "tick  PostMovement: nadir::triggers (conditional)",
-                "tick  PostMovement: nadir::navigation (conditional)",
-                "frame Animate: nadir::animate",
-                "frame Animate: nadir::particles",
+                "tick  PostMovement: nadir::parent_offsets (conditional) [reads StateMachine, Parent; writes Transform]",
+                "tick  PostMovement: nadir::triggers (conditional) [reads StateMachine, JobPool, Transform; writes Collisions, Events<TriggerEnter>, Events<TriggerExit>]",
+                "tick  PostMovement: nadir::navigation (conditional) [reads StateMachine, Collisions; writes Navigation, Jobs]",
+                "frame Animate: nadir::animate [reads RenderFrame, Clips, Facing; writes AnimationClock, Animator, Sprite, Events<AnimationFinished>]",
+                "frame Animate: nadir::particles [reads RenderFrame, AssetServer, ParticleEmitter, Transform, PrevTransform, Parent; writes Particles]",
                 "frame Animate: react",
                 "frame Camera: follow",
                 "frame Ui: menu (conditional)",
-                "frame Extract: nadir::sound",
-                "frame Extract: nadir::extract_sprites (conditional)",
-                "frame Extract: nadir::extract_level (conditional)",
-                "frame Extract: nadir::extract_particles (conditional)",
-                "frame Extract: nadir::extract_trails (conditional)",
+                "frame Extract: nadir::sound [reads RenderFrame, AssetServer, Transform, PrevTransform, AudioListener, AudioEmitter, MusicArea; writes Audio, AudioState, Tracked]",
+                "frame Extract: nadir::extract_sprites (conditional) [reads StateMachine, Sprite, Transform, PrevTransform, Parent; writes Culling, RenderFrame]",
+                "frame Extract: nadir::extract_level (conditional) [reads StateMachine, CurrentLevel; writes RenderFrame]",
+                "frame Extract: nadir::extract_particles (conditional) [reads StateMachine, AssetServer, Clips, Culling; writes Particles, RenderFrame]",
+                "frame Extract: nadir::extract_trails (conditional) [reads StateMachine, Culling, Trail, Transform, PrevTransform, Parent; writes TrailPoints, RenderFrame]",
                 "frame Extract: draw_ground",
             ]
         );

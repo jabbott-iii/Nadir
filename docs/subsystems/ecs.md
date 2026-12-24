@@ -226,7 +226,8 @@ struct Entry<C> {
 - `Schedule::describe()` returns the ordered list, for the console and tests:
   `SystemInfo { stage, name, conditional, access }`, which displays as
   `tick  Gameplay: player_move`, or with its access as
-  `tick  Movement: move [reads Velocity; writes Position]`.
+  `tick  Movement: move [reads Velocity; writes Position]`. The engine's
+  systems show theirs since M22.6.
 
 ## Supporting patterns
 
@@ -437,13 +438,13 @@ The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), the
 facade's heavy loops use it (M22.2, "The pool in the facade" below), and
 its workers run background jobs (M22.3, "Background jobs" below); and the
 world is one that threads can share (M22.4, "A world threads can share"
-below). nadir-ecs has the parallel schedule (M22.5, "The parallel schedule"
-below), which a game can't choose yet (M22.6). ADR-0128 gives the simulation
-threads in two forms a game will choose between: the single-threaded
+below). nadir-ecs has the parallel schedule (M22.5), and a game chooses it
+(M22.6, "The parallel schedule" below). ADR-0128 gives the simulation
+threads in two forms that a game chooses between: the single-threaded
 schedule described above, the default, whose systems may use a job pool and
 background jobs; or the parallel schedule, which runs systems at the same time
 when their data does not overlap. Both give the same world with any number of
-workers.
+workers. The sandbox and the fleet don't choose it yet (M22.7).
 
 ### The pool in the facade (M22.2)
 
@@ -584,8 +585,9 @@ schedule shares one between threads.
 
 ### The parallel schedule (M22.5, M22.6)
 
-Built in nadir-ecs in M22.5 as described here (ADR-0128, whose design the
-user accepted on 2026-12-22). M22.6 will let a game choose it.
+Built in nadir-ecs in M22.5 (ADR-0128, whose design the user accepted on
+2026-12-22), and in the facade, the profiler and the engine's own systems in
+M22.6, as described here.
 
 ```rust
 let access = Access::new().reads::<Velocity>().writes::<Position>();
@@ -655,13 +657,49 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
 
   A wave takes as long as its longest system, so one heavy system is better
   added with no access and split with the pool.
-- **Choosing it (M22.6).** `Config::threads` will choose the schedule:
-  `ScheduleMode::Serial`, the default, or `ScheduleMode::Parallel`. The
-  engine's `nadir::*` systems will declare their access, and
-  `App::add_fixed_system_with` and `add_frame_system_with` will add a game's
-  with theirs. The profiler will gather the workers' scopes, and the trace
-  export will show a track per thread. The facade's determinism test and
-  both games' replays will run under both schedules (M22.6, M22.7).
+- **Choosing it (M22.6).** `Config::schedule` is `ScheduleMode::Serial`, the
+  default, or `ScheduleMode::Parallel`, and `Config::threads` says how many
+  workers there are. The parallel schedule with no workers logs a warning, and
+  the systems run one at a time.
+
+  ```rust
+  let app = App::new(Config {
+      threads: Workers::Auto,
+      schedule: ScheduleMode::Parallel,
+      ..Config::default()
+  })
+  .add_fixed_system_with(FixedStage::Gameplay, "aim", aim, access);
+  ```
+
+- **A game's systems.** `App::add_fixed_system_with` and
+  `App::add_frame_system_with` add a system with its access, and
+  `add_fixed_system_in_with` and `add_frame_system_in_with` one that runs only
+  in a state of the game. Those two add the `StateMachine`, which the condition
+  reads, to the access. A system added without an access runs alone. The
+  engine's `Audio` changes through a shared borrow, so a system that plays a
+  sound declares that it writes it.
+- **The engine's systems** each declare their access
+  (`crates/engine/src/schedule.rs`), but for `nadir::timers`. That one sends
+  events of key types that only the game knows, and runs alone, first in its
+  stage. The heavy ones use one another's types: `nadir::movement` reads the
+  velocities that `nadir::steering` writes, and `nadir::triggers` reads the
+  positions that `nadir::parent_offsets` writes. So they run one after another
+  under both schedules, and `nadir::steering` and `nadir::triggers` share
+  their loops with the pool under both. What the parallel schedule speeds up
+  is a game's own systems. `facade_tick_5k`, which has one light system of a
+  game's, takes 2.6 ms at best under the serial schedule, and 2.7 ms under the
+  parallel one with 15 workers. Its medians ran from 2.6 to 3.3 ms and from
+  2.7 to 3.6 ms, in three runs of each on a machine that other programs also
+  used (i7-11800H, December 24, 2026).
+- **What the tools show.** The profiler has a node, and its trace a track, for
+  each worker (`debug-tools.md`, "As built (M22.6)"). The log at the start and
+  the console's `schedule` list each system's access.
+- **A system's panic on a worker** goes on in the thread that runs the app,
+  where the panic hook does not run again. `App::run` finds the report that the
+  hook wrote on the worker by the panic's message, so the notice to the player
+  still names it. A report of the app's own thread with that message comes
+  first. If two systems panic at once with the same words, the notice may name
+  either's.
 
 ## Invariants
 
@@ -695,6 +733,11 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   schedules; each kind of borrow outside an access, under both schedules;
   panics, and the schedule and the world used after them; and a steady run
   whose buffers don't grow.
+- Choosing the schedule (M22.6), in the facade: two systems that wait for
+  each other run at the same time, however they are added; the determinism
+  test's replay reaches the stored hashes under the parallel schedule with 1
+  and 4 workers, and a crowd of 5,000 the serial schedule's; and a warm tick
+  in which every thread runs a system allocates nothing on any thread.
 - Event buffers: tick versus frame visibility across multiple ticks per
   frame.
 - Benchmark: join over 5k entities with 2 and 3 components; spawn/despawn
