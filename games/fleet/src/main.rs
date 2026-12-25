@@ -58,6 +58,10 @@
 //!
 //! - `--fps N`: at most `N` frames a second; 0 for no limit (default 60)
 //! - `--no-vsync`: do not wait for the display's refresh
+//! - `--schedule serial|parallel`: runs the systems one after another (the
+//!   default), or at the same time where they use different data, on a
+//!   worker thread for each core but one (ADR-0128). The battle goes the
+//!   same either way, so a replay recorded under one plays under the other
 //! - `--record FILE`: records the input, tick after tick, into a replay,
 //!   hashing the world each frame, which slows the frames (`replay.rs`)
 //! - `--replay FILE`: plays a replay in place of the keys, then lets them
@@ -98,6 +102,7 @@ use std::path::PathBuf;
 use nadir::cli::Args;
 use nadir::log::info;
 use nadir::prelude::*;
+use nadir::{PlayerCommands, VirtualResolution, WindowSize};
 
 use crate::art::Art;
 use crate::battle::{Battle, Next, Opening};
@@ -113,14 +118,7 @@ use crate::weapons::{Flame, Hit, Integrity, LAYERS, Reload, ShieldHit, Shot, Tur
 
 fn main() -> Result<(), Box<dyn Error>> {
     let options = Options::parse(Args::from_env())?;
-    let config = Config {
-        title: "Fleet".into(),
-        game: "Fleet".into(),
-        frame_rate_limit: Some(options.fps.unwrap_or(60)),
-        vsync: options.vsync,
-        assets: assets(),
-        ..Config::default()
-    };
+    let config = config(&options);
     if options.headless {
         info!("fleet: a replay with no window");
     } else {
@@ -170,11 +168,30 @@ fn assets() -> PathBuf {
 /// The workspace's cooked assets of the game.
 const COOKED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/cooked-fleet");
 
+/// The engine's configuration for `options`: the parallel schedule comes
+/// with a worker for each core but one, and the serial one with none.
+fn config(options: &Options) -> Config {
+    Config {
+        title: "Fleet".into(),
+        game: "Fleet".into(),
+        frame_rate_limit: Some(options.fps.unwrap_or(60)),
+        vsync: options.vsync,
+        assets: assets(),
+        threads: match options.schedule {
+            ScheduleMode::Serial => Workers::default(),
+            ScheduleMode::Parallel => Workers::Auto,
+        },
+        schedule: options.schedule,
+        ..Config::default()
+    }
+}
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     fps: Option<u32>,
     vsync: bool,
+    schedule: ScheduleMode,
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
     headless: bool,
@@ -190,6 +207,15 @@ impl Options {
     fn parse(mut args: Args) -> Result<Self, Box<dyn Error>> {
         let fps: Option<u32> = args.parsed("--fps")?;
         let vsync = !args.flag("--no-vsync");
+        let schedule = match args.value("--schedule")?.as_deref() {
+            None | Some("serial") => ScheduleMode::Serial,
+            Some("parallel") => ScheduleMode::Parallel,
+            Some(name) => {
+                return Err(
+                    format!("there is no schedule `{name}`: try `serial` or `parallel`").into(),
+                );
+            }
+        };
         let record = args.value("--record")?.map(PathBuf::from);
         let replay = args.value("--replay")?.map(PathBuf::from);
         let headless = args.flag("--headless");
@@ -208,6 +234,7 @@ impl Options {
         Ok(Self {
             fps,
             vsync,
+            schedule,
             record,
             replay,
             headless,
@@ -421,78 +448,313 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
         .on_enter(StateKind::InGame, "refit_closed", refit::closed)
         .on_enter(StateKind::Paused, "refit_opened", refit::opened);
     let app = battle_systems(app)
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::Paused,
             FixedStage::Gameplay,
             "refit_screen",
             refit::run_screen,
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .reads_resource::<Input>()
+                .reads_resource::<WindowSize>()
+                .reads_resource::<VirtualResolution>()
+                .reads_resource::<Art>()
+                .reads_resource::<Loadout>()
+                .writes_resource::<Look>()
+                .writes_resource::<Refit>()
+                .writes_resource::<PlayerCommands<Order>>(),
         )
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::Paused,
             FixedStage::PostMovement,
             "take_orders",
             refit::take_orders,
+            Access::new()
+                .reads_resource::<PlayerCommands<Order>>()
+                .reads_resource::<Art>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads::<Mount>()
+                .writes_resource::<Loadout>()
+                .writes_resource::<StateMachine>()
+                .writes_resource::<Timers>()
+                .spawns(),
         )
-        .add_frame_system(FrameStage::Camera, "follow_camera", battle::follow_camera)
-        .add_frame_system(FrameStage::Camera, "map_battle", hud::map_battle)
-        .add_frame_system(FrameStage::Ui, "follow_look", look::follow_look)
-        .add_frame_system(FrameStage::Ui, "draw_hud", hud::draw_hud)
-        .add_frame_system_in(
+        .add_frame_system_with(
+            FrameStage::Camera,
+            "follow_camera",
+            battle::follow_camera,
+            Access::new()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads::<PrevTransform>()
+                .writes_resource::<RenderFrame>(),
+        )
+        .add_frame_system_with(
+            FrameStage::Camera,
+            "map_battle",
+            hud::map_battle,
+            Access::new()
+                .reads_resource::<Art>()
+                .reads::<Raider>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads::<PrevTransform>()
+                .writes_resource::<RenderFrame>(),
+        )
+        .add_frame_system_with(
+            FrameStage::Ui,
+            "follow_look",
+            look::follow_look,
+            Access::new()
+                .reads_resource::<AssetServer>()
+                .writes_resource::<Look>(),
+        )
+        .add_frame_system_with(
+            FrameStage::Ui,
+            "draw_hud",
+            hud::draw_hud,
+            Access::new()
+                .reads_resource::<Art>()
+                .reads_resource::<Input>()
+                .reads_resource::<WindowSize>()
+                .reads_resource::<VirtualResolution>()
+                .reads::<Integrity>()
+                .reads::<Transform>()
+                .reads::<PrevTransform>()
+                .writes_resource::<Look>()
+                .writes_resource::<Hud>()
+                .writes_resource::<RenderFrame>(),
+        )
+        .add_frame_system_in_with(
             StateKind::Paused,
             FrameStage::Ui,
             "draw_refit_screen",
             refit::draw_screen,
+            Access::new()
+                .reads_resource::<Refit>()
+                .writes_resource::<RenderFrame>(),
         )
-        .add_frame_system(FrameStage::Extract, "draw_shields", shields::draw_shields)
-        .add_frame_system(FrameStage::Extract, "draw_beams", beam::draw_beams);
+        .add_frame_system_with(
+            FrameStage::Extract,
+            "draw_shields",
+            shields::draw_shields,
+            Access::new()
+                .reads_resource::<Art>()
+                .reads::<Shield>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads::<PrevTransform>()
+                .writes_resource::<RenderFrame>(),
+        )
+        .add_frame_system_with(
+            FrameStage::Extract,
+            "draw_beams",
+            beam::draw_beams,
+            Access::new()
+                .reads_resource::<Art>()
+                .reads::<Beam>()
+                .reads::<Transform>()
+                .reads::<PrevTransform>()
+                .writes_resource::<RenderFrame>(),
+        );
     #[cfg(feature = "dev")]
-    let app = app.add_debug_overlay(flight::HEADINGS).add_fixed_system(
-        FixedStage::PostMovement,
-        "draw_headings",
-        flight::draw_headings,
-    );
+    let app = app
+        .add_debug_overlay(flight::HEADINGS)
+        .add_fixed_system_with(
+            FixedStage::PostMovement,
+            "draw_headings",
+            flight::draw_headings,
+            Access::new()
+                .reads::<Transform>()
+                .reads::<Velocity>()
+                .reads::<Helm>()
+                .writes_resource::<nadir::DebugDraw>(),
+        );
     Ok(app)
 }
 
 /// A system that runs in the ticks.
 type TickSystem = fn(&World, &Tick);
 
-/// Adds the systems of the battle's ticks to `app`, in the order they run.
-/// They run while the game is `InGame` alone, so that the battle holds
-/// still behind the refit screen.
+/// Adds the systems of the battle's ticks to `app`, in the order they run,
+/// each with the types it reads and writes, so that the parallel schedule
+/// runs those that share none at the same time. They run while the game is
+/// `InGame` alone, so that the battle holds still behind the refit screen.
 fn battle_systems(app: App) -> App {
-    let systems: [(FixedStage, &'static str, TickSystem); 15] = [
-        (FixedStage::Gameplay, "open_refit", refit::open),
-        (FixedStage::Gameplay, "reload", weapons::reload),
-        (FixedStage::Gameplay, "recharge", shields::recharge),
-        (FixedStage::Gameplay, "cool_beams", beam::cool_beams),
-        (FixedStage::Gameplay, "fade_flashes", shields::fade_flashes),
-        (FixedStage::Gameplay, "steer_player", flight::steer_player),
+    let systems: [(FixedStage, &'static str, TickSystem, Access); 14] = [
+        (
+            FixedStage::Gameplay,
+            "open_refit",
+            refit::open,
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .writes_resource::<StateMachine>(),
+        ),
+        (
+            FixedStage::Gameplay,
+            "reload",
+            weapons::reload,
+            Access::new()
+                .reads_events::<TimerFired<Reload>>()
+                .writes::<Turret>(),
+        ),
+        (
+            FixedStage::Gameplay,
+            "recharge",
+            shields::recharge,
+            Access::new()
+                .reads_events::<TimerFired<Recharge>>()
+                .writes::<Shield>(),
+        ),
+        (
+            FixedStage::Gameplay,
+            "cool_beams",
+            beam::cool_beams,
+            Access::new()
+                .reads_events::<TimerFired<Cooled>>()
+                .writes::<Beam>(),
+        ),
+        (
+            FixedStage::Gameplay,
+            "fade_flashes",
+            shields::fade_flashes,
+            Access::new().writes::<Shield>(),
+        ),
+        (
+            FixedStage::Gameplay,
+            "steer_player",
+            flight::steer_player,
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .reads::<Player>()
+                .writes_resource::<Triggers>()
+                .writes::<Helm>(),
+        ),
         (
             FixedStage::Gameplay,
             "pilot_raiders",
             raiders::pilot_raiders,
+            Access::new()
+                .reads::<Player>()
+                .reads::<Flight>()
+                .reads::<Velocity>()
+                .writes::<Raider>()
+                .writes::<Transform>()
+                .writes::<Steering>()
+                .writes::<Helm>(),
         ),
-        (FixedStage::Gameplay, "fly", flight::fly),
-        (FixedStage::Gameplay, "burn_flames", weapons::burn_flames),
-        (FixedStage::PostMovement, "fly_shots", weapons::fly_shots),
-        (FixedStage::PostMovement, "fire_beam", beam::fire_beam),
-        (FixedStage::PostMovement, "take_hits", weapons::take_hits),
+        (
+            FixedStage::Gameplay,
+            "fly",
+            flight::fly,
+            Access::new()
+                .reads::<Helm>()
+                .reads::<Flight>()
+                .reads::<Steering>()
+                .writes::<Transform>()
+                .writes::<Velocity>(),
+        ),
+        (
+            FixedStage::Gameplay,
+            "burn_flames",
+            weapons::burn_flames,
+            Access::new()
+                .reads::<Flame>()
+                .reads::<Parent>()
+                .reads::<Helm>()
+                .writes::<Sprite>()
+                .writes::<Trail>(),
+        ),
+        (
+            FixedStage::PostMovement,
+            "fly_shots",
+            weapons::fly_shots,
+            Access::new()
+                .reads_resource::<Collisions>()
+                .reads::<Player>()
+                .reads::<Raider>()
+                .reads::<Shield>()
+                .writes::<Shot>()
+                .writes::<Transform>()
+                .sends_events::<Hit>()
+                .sends_events::<ShieldHit>(),
+        ),
+        (
+            FixedStage::PostMovement,
+            "fire_beam",
+            beam::fire_beam,
+            Access::new()
+                .reads_resource::<Collisions>()
+                .reads::<Player>()
+                .reads::<Raider>()
+                .reads::<Shield>()
+                .reads::<Helm>()
+                .reads::<Transform>()
+                .writes_resource::<Timers>()
+                .writes::<Beam>()
+                .sends_events::<Hit>()
+                .sends_events::<ShieldHit>(),
+        ),
+        (
+            FixedStage::PostMovement,
+            "take_hits",
+            weapons::take_hits,
+            Access::new()
+                .reads_events::<Hit>()
+                .reads_events::<ShieldHit>()
+                .reads_resource::<Art>()
+                .reads_resource::<AssetServer>()
+                .reads::<Transform>()
+                .reads::<Parent>()
+                .writes_resource::<Timers>()
+                .writes_resource::<Particles>()
+                .writes_resource::<Audio>()
+                .writes::<Shield>()
+                .writes::<Integrity>(),
+        ),
         (
             FixedStage::PostMovement,
             "break_formation",
             raiders::break_formation,
+            Access::new()
+                .reads_events::<Hit>()
+                .reads_events::<ShieldHit>()
+                .writes::<Raider>(),
         ),
         (
             FixedStage::PostMovement,
             "aim_and_fire",
             weapons::aim_and_fire,
+            Access::new()
+                .reads_resource::<Art>()
+                .reads_resource::<AssetServer>()
+                .reads::<Player>()
+                .reads::<Raider>()
+                .reads::<Transform>()
+                .reads::<Helm>()
+                .reads::<Velocity>()
+                .writes_resource::<Timers>()
+                .writes_resource::<Audio>()
+                .writes::<Turret>()
+                .writes::<Parent>()
+                .spawns(),
         ),
-        (FixedStage::Cleanup, "run_battle", battle::run_battle),
     ];
-    systems.into_iter().fold(app, |app, (stage, name, system)| {
-        app.add_fixed_system_in(StateKind::InGame, stage, name, system)
-    })
+    systems
+        .into_iter()
+        .fold(app, |app, (stage, name, system, access)| {
+            app.add_fixed_system_in_with(StateKind::InGame, stage, name, system, access)
+        })
+        // With no access, so it runs alone: it spawns ships of their
+        // prefabs, and `loading_context` reads a resource of the engine's
+        // own, which a game cannot declare.
+        .add_fixed_system_in(
+            StateKind::InGame,
+            FixedStage::Cleanup,
+            "run_battle",
+            battle::run_battle,
+        )
 }
 
 #[cfg(test)]
@@ -514,13 +776,27 @@ mod tests {
     use crate::shields::FLASH_TICKS;
     use crate::weapons::{FLAME_LAYER, SHIELD_LAYER, SHOT_LAYER, SPARK_LAYER, Side, Weapon};
 
+    /// Both schedules, for the tests of what must be the same under each.
+    pub(crate) const SCHEDULES: [ScheduleMode; 2] = [ScheduleMode::Serial, ScheduleMode::Parallel];
+
     /// The game, set up as `main` sets it, without a window, from the
     /// workspace's cooked assets, after its first frame, with no tick,
     /// which opens the battle.
     pub(crate) fn battle(opening: Opening) -> App {
+        battle_under(opening, ScheduleMode::Serial)
+    }
+
+    /// [`battle`], under `schedule`: the parallel one with four workers,
+    /// however many cores there are.
+    pub(crate) fn battle_under(opening: Opening, schedule: ScheduleMode) -> App {
         let mut app = game(
             App::new(Config {
                 assets: COOKED.into(),
+                threads: match schedule {
+                    ScheduleMode::Serial => Workers::Count(0),
+                    ScheduleMode::Parallel => Workers::Count(4),
+                },
+                schedule,
                 ..Config::default()
             }),
             opening,
@@ -591,6 +867,7 @@ mod tests {
             Options {
                 fps: None,
                 vsync: true,
+                schedule: ScheduleMode::Serial,
                 record: None,
                 replay: None,
                 headless: false,
@@ -604,6 +881,36 @@ mod tests {
         let parsed = options(&["--replay", "fight.nrpl", "--headless"]).expect("headless");
         assert_eq!(parsed.replay, Some(PathBuf::from("fight.nrpl")));
         assert!(parsed.headless);
+    }
+
+    #[test]
+    fn a_schedule_is_chosen_by_name_and_the_parallel_one_comes_with_workers() {
+        for (args, schedule, threads) in [
+            (&[][..], ScheduleMode::Serial, Workers::Count(0)),
+            (
+                &["--schedule", "serial"],
+                ScheduleMode::Serial,
+                Workers::Count(0),
+            ),
+            (
+                &["--schedule", "parallel"],
+                ScheduleMode::Parallel,
+                Workers::Auto,
+            ),
+        ] {
+            let options = options(args).expect("a schedule");
+            assert_eq!(options.schedule, schedule, "{args:?}");
+            let config = config(&options);
+            assert_eq!((config.schedule, config.threads), (schedule, threads));
+        }
+        assert_eq!(
+            options(&["--schedule", "both"]).expect_err("refused"),
+            "there is no schedule `both`: try `serial` or `parallel`"
+        );
+        assert_eq!(
+            options(&["--schedule"]).expect_err("refused"),
+            "option `--schedule` needs a value"
+        );
     }
 
     #[test]
@@ -627,6 +934,18 @@ mod tests {
         );
         assert_eq!(refused(&["fast"]), "unexpected argument `fast`");
         assert_eq!(refused(&["--fps"]), "option `--fps` needs a value");
+    }
+
+    #[test]
+    fn only_the_timers_and_the_waves_declare_no_access() {
+        let app = battle(Opening::Quiet);
+        let alone: Vec<_> = app
+            .schedule()
+            .describe()
+            .filter(|system| system.access.is_none())
+            .map(|system| system.name)
+            .collect();
+        assert_eq!(alone, ["nadir::timers", "run_battle"]);
     }
 
     #[test]
@@ -766,7 +1085,7 @@ mod tests {
     }
 
     /// The strips of this frame's `RenderFrame` on `layer`.
-    fn strips(app: &App, layer: u8) -> Vec<(StripDraw, Vec<StripVertex>)> {
+    pub(crate) fn strips(app: &App, layer: u8) -> Vec<(StripDraw, Vec<StripVertex>)> {
         let out = app.world().resource::<RenderFrame>();
         out.strips
             .iter()

@@ -237,13 +237,42 @@ pub(crate) fn add(app: App) -> Result<App, Box<dyn Error>> {
             message_ticks: 0,
         })
         .on_enter(StateKind::InGame, "start_play", start_play)
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::InGame,
             FixedStage::PostMovement,
             "play_field",
             play_field,
+            Access::new()
+                .reads_events::<SaveEvent>()
+                .reads_events::<TriggerEnter>()
+                .reads_resource::<AssetServer>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads::<Gem>()
+                .reads::<SavePoint>()
+                .reads::<Gate>()
+                .reads::<Guard>()
+                .reads::<PackMember>()
+                .writes_resource::<Play>()
+                .writes_resource::<Saves>()
+                .writes_resource::<Menus>()
+                .writes_resource::<StateMachine>()
+                .writes_resource::<Audio>()
+                .writes::<Collider>()
+                .writes::<Animator>(),
         )
-        .add_frame_system_in(StateKind::InGame, FrameStage::Ui, "draw_hud", draw_hud))
+        .add_frame_system_in_with(
+            StateKind::InGame,
+            FrameStage::Ui,
+            "draw_hud",
+            draw_hud,
+            Access::new()
+                .reads_resource::<Play>()
+                .reads_resource::<Menus>()
+                .reads_resource::<VirtualResolution>()
+                .reads::<Gem>()
+                .writes_resource::<RenderFrame>(),
+        ))
 }
 
 /// Spawns the person of their prefab at [`PLAYER_START`], with a save id

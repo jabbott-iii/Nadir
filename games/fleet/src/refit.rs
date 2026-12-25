@@ -411,7 +411,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::battle::{Opening, RESPAWN};
-    use crate::tests::{battle, children, key, player, run, wreck};
+    use crate::tests::{battle, battle_under, children, key, player, run, wreck};
     use crate::weapons::{Integrity, Shot, Turret};
 
     const PORT: Place = Place::Slot(Slot::PortWing);
@@ -471,7 +471,12 @@ pub(crate) mod tests {
     /// The battle that `opening` opens, in a window twice the UI's size,
     /// with its orders logged.
     pub(crate) fn windowed(opening: Opening) -> App {
-        let mut app = battle(opening)
+        windowed_under(opening, ScheduleMode::Serial)
+    }
+
+    /// [`windowed`], under `schedule`.
+    pub(crate) fn windowed_under(opening: Opening, schedule: ScheduleMode) -> App {
+        let mut app = battle_under(opening, schedule)
             .insert_resource(Sent(Vec::new()))
             .add_fixed_system(FixedStage::Cleanup, "log_orders", log_orders);
         *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(960, 540));

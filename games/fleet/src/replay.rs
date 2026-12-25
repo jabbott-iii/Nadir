@@ -90,7 +90,17 @@ pub(crate) fn record(app: App, path: &Path) -> Result<(App, Recording), Box<dyn 
     })));
     let app = app
         .insert_resource(recording.clone())
-        .add_fixed_system(FixedStage::Cleanup, "record_input", record_input)
+        .add_fixed_system_with(
+            FixedStage::Cleanup,
+            "record_input",
+            record_input,
+            // The recording changes through a shared borrow, behind its lock.
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .reads_resource::<PlayerCommands<Order>>()
+                .writes_resource::<Recording>(),
+        )
+        // With no access, so it runs alone: it reads the whole world.
         .add_frame_system(FrameStage::Ui, "hash_recording", hash_recording);
     Ok((app, recording))
 }
@@ -197,6 +207,7 @@ pub(crate) fn play(app: App, path: &Path) -> Result<App, Box<dyn Error>> {
     Ok(app
         .play_replay(player)
         .insert_resource(ReplayLogged(None))
+        // With no access, so it runs alone: it reads the whole world.
         .add_fixed_system(FixedStage::Input, "log_replay_end", log_replay_end))
 }
 
@@ -263,9 +274,9 @@ mod tests {
     use crate::battle::Opening;
     use crate::loadout::{Item, Loadout, Place, Slot};
     use crate::raiders::Raider;
-    use crate::refit::tests::{dragging, pixel, windowed};
-    use crate::tests::{battle, key};
-    use crate::weapons::Integrity;
+    use crate::refit::tests::{dragging, pixel, windowed_under};
+    use crate::tests::{SCHEDULES, battle, battle_under, key, strips};
+    use crate::weapons::{FLAME_LAYER, Integrity, SHIELD_LAYER, SHOT_LAYER};
 
     /// A file for a test's replay, which the test removes.
     fn replay_file(name: &str) -> PathBuf {
@@ -277,10 +288,11 @@ mod tests {
 
     /// Records ten seconds of a fight against the first wave: firing all
     /// along, ahead, then turning to port, then astern and to starboard,
-    /// with the beam held for a while.
+    /// with the beam held for a while; under `schedule`.
     /// Returns the world's hash before the first tick and after each.
-    fn record_a_fight(path: &Path) -> (Vec<u64>, Recording, App) {
-        let (mut app, recording) = record(battle(Opening::Battle), path).expect("a recording");
+    fn record_a_fight(path: &Path, schedule: ScheduleMode) -> (Vec<u64>, Recording, App) {
+        let battle = battle_under(Opening::Battle, schedule);
+        let (mut app, recording) = record(battle, path).expect("a recording");
         let script = [
             (0, Key::Space, true),
             (0, Key::W, true),
@@ -326,15 +338,12 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_fight_replays_to_the_same_world_whatever_the_frames() {
+    fn a_recorded_fight_replays_to_the_same_world_whatever_the_frames_and_the_schedule() {
         let path = replay_file("fight");
-        let (hashes, recording, live) = record_a_fight(&path);
+        let (hashes, recording, live) = record_a_fight(&path, ScheduleMode::Serial);
         assert!(raiders_were_hit(&live), "the fight landed shots");
         assert_eq!(recording.counts(), (600, 600, hashes[FIGHT]));
 
-        let mut app = play(battle(Opening::Battle), &path).expect("a replay");
-        fs::remove_file(&path).expect("remove the replay's file");
-        assert_eq!(app.world_hash(), hashes[0], "the same opening");
         let pacing = [
             Duration::from_nanos(25_000_000),
             Duration::ZERO,
@@ -343,37 +352,79 @@ mod tests {
             Duration::from_nanos(8_333_333),
             TICK,
         ];
-        let mut compared = 0;
-        for frame in 0..5_000 {
-            if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
-                break;
+        for schedule in SCHEDULES {
+            let mut app = play(battle_under(Opening::Battle, schedule), &path).expect("a replay");
+            assert_eq!(app.world_hash(), hashes[0], "the same opening");
+            let mut compared = 0;
+            for frame in 0..5_000 {
+                if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
+                    break;
+                }
+                app.update(pacing[frame % pacing.len()], &[]);
+                if let Replay::Playing { ticks } = *app.world().resource::<Replay>() {
+                    let ticks = usize::try_from(ticks).expect("a few");
+                    assert_eq!(
+                        app.world_hash(),
+                        hashes[ticks],
+                        "after tick {ticks}, {schedule:?}"
+                    );
+                    compared += 1;
+                }
             }
-            app.update(pacing[frame % pacing.len()], &[]);
-            if let Replay::Playing { ticks } = *app.world().resource::<Replay>() {
-                let ticks = usize::try_from(ticks).expect("a few");
-                assert_eq!(app.world_hash(), hashes[ticks], "after tick {ticks}");
-                compared += 1;
-            }
+            assert_eq!(
+                *app.world().resource::<Replay>(),
+                Replay::Ended { ticks: 600 }
+            );
+            assert!(compared > 150, "{compared} frames compared");
+            // The first live tick logs the replay's end, with the world as
+            // its last tick left it.
+            app.update(TICK, &[]);
+            let logged = app.world().resource::<ReplayLogged>().0;
+            assert_eq!(logged, Some((600, hashes[FIGHT])));
         }
-        assert_eq!(
-            *app.world().resource::<Replay>(),
-            Replay::Ended { ticks: 600 }
-        );
-        assert!(compared > 150, "{compared} frames compared");
-        // The first live tick logs the replay's end, with the world as its
-        // last tick left it.
-        app.update(TICK, &[]);
-        let logged = app.world().resource::<ReplayLogged>().0;
-        assert_eq!(logged, Some((600, hashes[FIGHT])));
+        fs::remove_file(&path).expect("remove the replay's file");
     }
 
     #[test]
-    fn a_headless_replay_reaches_the_recordings_world() {
-        let path = replay_file("headless");
-        let (hashes, _, _) = record_a_fight(&path);
-        let played = headless(play(battle(Opening::Battle), &path).expect("a replay"));
+    fn a_fight_recorded_under_either_schedule_replays_headless_under_the_other() {
+        let paths = ["headless-serial", "headless-parallel"].map(replay_file);
+        let [serial, parallel] = [0, 1].map(|k| {
+            let (hashes, recording, _) = record_a_fight(&paths[k], SCHEDULES[k]);
+            assert_eq!(recording.counts(), (600, 600, hashes[FIGHT]));
+            (hashes, fs::read(&paths[k]).expect("the replay's file"))
+        });
+        assert!(serial == parallel, "the same hashes and the same file");
+        for (path, schedule) in paths.iter().zip([SCHEDULES[1], SCHEDULES[0]]) {
+            let battle = battle_under(Opening::Battle, schedule);
+            let played = headless(play(battle, path).expect("a replay"));
+            fs::remove_file(path).expect("remove the replay's file");
+            assert_eq!(played.expect("played"), (600, serial.0[FIGHT]));
+        }
+    }
+
+    #[test]
+    fn a_fight_draws_the_same_frames_under_both_schedules() {
+        let path = replay_file("frames");
+        record_a_fight(&path, ScheduleMode::Serial);
+        let [mut serial, mut parallel] = SCHEDULES.map(|schedule| {
+            play(battle_under(Opening::Battle, schedule), &path).expect("a replay")
+        });
         fs::remove_file(&path).expect("remove the replay's file");
-        assert_eq!(played.expect("played"), (600, hashes[FIGHT]));
+        // The frames halve the ticks, so that every other one draws the
+        // ships between two.
+        let layers = [FLAME_LAYER, SHOT_LAYER, SHIELD_LAYER];
+        let mut seen = [false; 3];
+        for frame in 0..2 * FIGHT {
+            serial.update(TICK / 2, &[]);
+            parallel.update(TICK / 2, &[]);
+            let drawn = serial.world().resource::<RenderFrame>();
+            let same = *drawn == *parallel.world().resource::<RenderFrame>();
+            assert!(same, "frame {frame} differs");
+            for (layer, seen) in layers.into_iter().zip(&mut seen) {
+                *seen |= !strips(&serial, layer).is_empty();
+            }
+        }
+        assert_eq!(seen, [true; 3], "the trails, the beam and the shields");
     }
 
     /// Records a fight with a refit in its middle: a second and a half of
@@ -384,7 +435,8 @@ mod tests {
     /// Returns the world's hash and the loadout before the first tick and
     /// after each.
     fn record_a_refit(path: &Path) -> Vec<(u64, Loadout)> {
-        let (mut app, _recording) = record(windowed(Opening::Battle), path).expect("a recording");
+        let battle = windowed_under(Opening::Battle, ScheduleMode::Serial);
+        let (mut app, _recording) = record(battle, path).expect("a recording");
         let now = |app: &App| (app.world_hash(), *app.world().resource::<Loadout>());
         let mut seen = vec![now(&app)];
         let mut frame = |app: &mut App, events: &[Event]| {
@@ -455,30 +507,35 @@ mod tests {
         assert_eq!(last.at(Place::Slot(Slot::Nose)), Some(Item::Cutter));
         assert_eq!(last.at(Place::Cell(5)), Some(Item::Ore), "put back");
 
-        // Played in a window, over live input that drags other things: the
-        // pointer over the hold, its button going down and up, and keys.
-        let mut app = play(windowed(Opening::Battle), &path).expect("a replay");
-        assert_eq!(app.world_hash(), seen[0].0, "the same opening");
-        for (tick, &(hash, loadout)) in seen.iter().enumerate().skip(1) {
-            let at = Vec2::new(480.0 + (tick % 24) as f32 * 10.0, 200.0);
-            let live = [
-                Event::MouseMoved(at),
-                Event::MouseButton {
-                    button: MouseButton::Left,
-                    pressed: tick % 8 < 4,
-                },
-                key(Key::Enter, tick % 6 < 3),
-                key(Key::Right, tick % 10 < 5),
-            ];
-            app.update(TICK, &live);
-            assert_eq!(*app.world().resource::<Loadout>(), loadout, "tick {tick}");
-            assert_eq!(app.world_hash(), hash, "after tick {tick}");
+        for schedule in SCHEDULES {
+            // Played in a window, over live input that drags other things:
+            // the pointer over the hold, its button going down and up, and
+            // keys.
+            let mut app = play(windowed_under(Opening::Battle, schedule), &path).expect("a replay");
+            assert_eq!(app.world_hash(), seen[0].0, "the same opening");
+            for (tick, &(hash, loadout)) in seen.iter().enumerate().skip(1) {
+                let at = Vec2::new(480.0 + (tick % 24) as f32 * 10.0, 200.0);
+                let live = [
+                    Event::MouseMoved(at),
+                    Event::MouseButton {
+                        button: MouseButton::Left,
+                        pressed: tick % 8 < 4,
+                    },
+                    key(Key::Enter, tick % 6 < 3),
+                    key(Key::Right, tick % 10 < 5),
+                ];
+                app.update(TICK, &live);
+                let after = format!("after tick {tick}, {schedule:?}");
+                assert_eq!(*app.world().resource::<Loadout>(), loadout, "{after}");
+                assert_eq!(app.world_hash(), hash, "{after}");
+            }
+            // And with no window, as `--headless` plays it.
+            let battle = battle_under(Opening::Battle, schedule);
+            let played = headless(play(battle, &path).expect("a replay"));
+            let ticks = seen.len() as u64 - 1;
+            assert_eq!(played.expect("played"), (ticks, seen[seen.len() - 1].0));
         }
-        // And with no window, as `--headless` plays it.
-        let played = headless(play(battle(Opening::Battle), &path).expect("a replay"));
         fs::remove_file(&path).expect("remove the replay's file");
-        let ticks = seen.len() as u64 - 1;
-        assert_eq!(played.expect("played"), (ticks, seen[seen.len() - 1].0));
     }
 
     #[test]

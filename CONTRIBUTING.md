@@ -157,6 +157,12 @@ cooks its assets, `games/fleet/assets/`, into `target/cooked-fleet`
 (ADR-0120); with `--features dev`, F1 and F4 work as in the sandbox, and
 F4's window has the overlay `headings`.
 
+Both games take `-- --schedule parallel`, which runs their systems on
+worker threads, at the same time where they use different data
+(ADR-0128). A game plays the same either way, and a replay recorded under
+one schedule plays under the other. A system you add to a game declares
+the types it reads and writes, as the ones beside it do.
+
 ## Commands
 
 Every check and tool is a `cargo xtask` command, the same on Linux,

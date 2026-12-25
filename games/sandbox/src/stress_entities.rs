@@ -30,7 +30,9 @@
 
 use nadir::prelude::*;
 
-use crate::stress::{PLAYER_TINT, Pace, Walker, facing, heading, stagger, turn_crowd, unit};
+use crate::stress::{
+    PLAYER_TINT, Pace, Walker, facing, heading, stagger, turn_crowd, turn_crowd_access, unit,
+};
 use crate::{Ground, Sprites, map, spawn_player};
 
 /// How many people jostle.
@@ -97,10 +99,35 @@ pub(crate) fn add(app: App, sprites: &Sprites) -> App {
             tiles: walls,
             outside: Color::rgb(70, 60, 50),
         })
-        .add_fixed_system(FixedStage::Gameplay, "turn_crowd", turn_crowd)
-        .add_fixed_system(FixedStage::Movement, "face_crowd", face_crowd)
-        .add_frame_system(FrameStage::Camera, "follow_camera", crate::follow_camera)
-        .add_frame_system(FrameStage::Extract, "draw_tiles", crate::draw_tiles)
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "turn_crowd",
+            turn_crowd,
+            turn_crowd_access(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Movement,
+            "face_crowd",
+            face_crowd,
+            Access::new()
+                .reads::<Walker>()
+                .reads::<Velocity>()
+                .writes::<Facing>(),
+        )
+        .add_frame_system_with(
+            FrameStage::Camera,
+            "follow_camera",
+            crate::follow_camera,
+            crate::follow_camera_access(),
+        )
+        .add_frame_system_with(
+            FrameStage::Extract,
+            "draw_tiles",
+            crate::draw_tiles,
+            Access::new()
+                .reads_resource::<Ground>()
+                .writes_resource::<RenderFrame>(),
+        )
 }
 
 /// The walls of `grid`, as a tile layer of stone from `set`. The floor

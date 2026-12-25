@@ -85,7 +85,16 @@ pub(crate) fn record(app: App, path: &Path) -> Result<(App, Recording), Box<dyn 
     })));
     let app = app
         .insert_resource(recording.clone())
-        .add_fixed_system(FixedStage::Input, "record_input", record_input)
+        .add_fixed_system_with(
+            FixedStage::Input,
+            "record_input",
+            record_input,
+            // The recording changes through a shared borrow, behind its lock.
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .writes_resource::<Recording>(),
+        )
+        // With no access, so it runs alone: it reads the whole world.
         .add_frame_system(FrameStage::Ui, "hash_recording", hash_recording);
     Ok((app, recording))
 }
@@ -191,6 +200,7 @@ pub(crate) fn play(app: App, path: &Path) -> Result<App, Box<dyn Error>> {
     Ok(app
         .play_replay(player)
         .insert_resource(ReplayLogged(None))
+        // With no access, so it runs alone: it reads the whole world.
         .add_fixed_system(FixedStage::Input, "log_replay_end", log_replay_end))
 }
 
@@ -256,7 +266,7 @@ mod tests {
 
     use super::*;
     use crate::Scene;
-    use crate::tests::scene;
+    use crate::tests::{SCHEDULES, put, scene, scene_under};
 
     fn key(key: Key, pressed: bool) -> nadir::Event {
         nadir::Event::Key {
@@ -279,10 +289,11 @@ mod tests {
         std::env::temp_dir().join(format!("nadir-sandbox-{name}-{}.nrpl", process::id()))
     }
 
-    /// Records a walk in the field: 120 ticks, a frame each. Returns the
-    /// world's hash before the first tick and after each.
-    fn record_a_walk(path: &Path) -> (Vec<u64>, Recording) {
-        let (mut app, recording) = record(scene(Scene::Field), path).expect("a recording");
+    /// Records a walk in the field, under `schedule`: 120 ticks, a frame
+    /// each. Returns the world's hash before the first tick and after each.
+    fn record_a_walk(path: &Path, schedule: ScheduleMode) -> (Vec<u64>, Recording) {
+        let field = scene_under(Scene::Field, schedule);
+        let (mut app, recording) = record(field, path).expect("a recording");
         // D, then W too, then A in place of D, then W alone.
         let script = [
             (0, Key::D, true),
@@ -311,17 +322,15 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_walk_replays_to_the_same_world_whatever_the_frames() {
+    fn a_recorded_walk_replays_to_the_same_world_whatever_the_frames_and_the_schedule() {
         let path = replay_file("walk");
-        let (hashes, recording) = record_a_walk(&path);
+        let (hashes, recording) = record_a_walk(&path, ScheduleMode::Serial);
         let written = fs::read(&path).expect("the replay's file");
         assert_eq!(written, recording.bytes(), "written as the ticks came");
         assert_ne!(hashes[0], hashes[120], "the person moved");
         // What the recording logs at its end.
         assert_eq!(recording.counts(), (120, 120, hashes[120]));
 
-        let mut app = play(scene(Scene::Field), &path).expect("a replay");
-        fs::remove_file(&path).expect("remove the replay's file");
         let pacing = [
             Duration::from_nanos(25_000_000),
             Duration::ZERO,
@@ -330,37 +339,90 @@ mod tests {
             Duration::from_nanos(8_333_333),
             TICK,
         ];
-        let mut compared = 0;
-        for frame in 0..1_000 {
-            if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
-                break;
+        for schedule in SCHEDULES {
+            let mut app = play(scene_under(Scene::Field, schedule), &path).expect("a replay");
+            let mut compared = 0;
+            for frame in 0..1_000 {
+                if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
+                    break;
+                }
+                app.update(pacing[frame % pacing.len()], &[]);
+                if let Replay::Playing { ticks } = *app.world().resource::<Replay>() {
+                    let ticks = usize::try_from(ticks).expect("a few");
+                    assert_eq!(
+                        app.world_hash(),
+                        hashes[ticks],
+                        "after tick {ticks}, {schedule:?}"
+                    );
+                    compared += 1;
+                }
             }
-            app.update(pacing[frame % pacing.len()], &[]);
-            if let Replay::Playing { ticks } = *app.world().resource::<Replay>() {
-                let ticks = usize::try_from(ticks).expect("a few");
-                assert_eq!(app.world_hash(), hashes[ticks], "after tick {ticks}");
-                compared += 1;
+            assert_eq!(
+                *app.world().resource::<Replay>(),
+                Replay::Ended { ticks: 120 }
+            );
+            assert!(compared > 30, "{compared} frames compared");
+            // The first live tick logs the replay's end, with the world as
+            // its last tick left it, once; D held since changes nothing
+            // logged.
+            app.update(TICK, &[key(Key::D, true)]);
+            for _ in 0..10 {
+                app.update(TICK, &[]);
+            }
+            let logged = app.world().resource::<ReplayLogged>().0;
+            assert_eq!(logged, Some((120, hashes[120])));
+        }
+        fs::remove_file(&path).expect("remove the replay's file");
+    }
+
+    #[test]
+    fn a_walk_recorded_under_either_schedule_replays_headless_under_the_other() {
+        let paths = ["headless-serial", "headless-parallel"].map(replay_file);
+        let [serial, parallel] = [0, 1].map(|k| {
+            let (hashes, recording) = record_a_walk(&paths[k], SCHEDULES[k]);
+            assert_eq!(recording.counts(), (120, 120, hashes[120]));
+            (hashes, fs::read(&paths[k]).expect("the replay's file"))
+        });
+        assert!(serial == parallel, "the same hashes and the same file");
+        for (path, schedule) in paths.iter().zip([SCHEDULES[1], SCHEDULES[0]]) {
+            let field = scene_under(Scene::Field, schedule);
+            let played = headless(play(field, path).expect("a replay"));
+            fs::remove_file(path).expect("remove the replay's file");
+            assert_eq!(played.expect("played"), (120, serial.0[120]));
+        }
+    }
+
+    /// The field with the person in the south, where the pack hunts them
+    /// down, and each stress scene, a second of each.
+    #[test]
+    fn every_scene_goes_and_looks_the_same_under_both_schedules() {
+        for name in [Scene::Field, Scene::StressSprites, Scene::StressEntities] {
+            let [mut serial, mut parallel] = SCHEDULES.map(|schedule| {
+                let mut app = scene_under(name, schedule);
+                if name == Scene::Field {
+                    put(&mut app, Vec2::new(240.0, 680.0));
+                }
+                app
+            });
+            for frame in 0..60 {
+                let events = [key(Key::S, frame < 30)];
+                serial.update(TICK, &events);
+                parallel.update(TICK, &events);
+                let drawn = serial.world().resource::<RenderFrame>();
+                let same = *drawn == *parallel.world().resource::<RenderFrame>();
+                assert!(same, "{name:?}: frame {frame} differs");
+                if frame % 10 == 9 {
+                    let hash = serial.world_hash();
+                    assert_eq!(parallel.world_hash(), hash, "{name:?}: after tick {frame}");
+                }
             }
         }
-        assert_eq!(
-            *app.world().resource::<Replay>(),
-            Replay::Ended { ticks: 120 }
-        );
-        assert!(compared > 30, "{compared} frames compared");
-        // The first live tick logs the replay's end, with the world as its
-        // last tick left it, once; D held since changes nothing logged.
-        app.update(TICK, &[key(Key::D, true)]);
-        for _ in 0..10 {
-            app.update(TICK, &[]);
-        }
-        let logged = app.world().resource::<ReplayLogged>().0;
-        assert_eq!(logged, Some((120, hashes[120])));
     }
 
     #[test]
     fn a_headless_replay_plays_to_its_end_and_fails_on_a_damaged_tick() {
         let path = replay_file("headless");
-        let (hashes, _) = record_a_walk(&path);
+        let (hashes, _) = record_a_walk(&path, ScheduleMode::Serial);
         let mut app = play(scene(Scene::Field), &path).expect("a replay");
         // Played as `headless` plays it, to compare the world after.
         while matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {

@@ -313,7 +313,7 @@ before the game's, one at a time. The commands they queued apply once,
 after the last stage. A game that chooses the parallel schedule
 (`Config::schedule`) has the job pool's workers run systems of a stage at the
 same time as the main thread, where the types they declare allow it; the
-sandbox doesn't.
+sandbox does so with `--schedule parallel`, and not by default.
 
 ```mermaid
 sequenceDiagram

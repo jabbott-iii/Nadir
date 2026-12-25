@@ -120,15 +120,42 @@ pub(crate) fn add(app: App, sprites: &Sprites) -> App {
     world.apply_commands();
     app.insert_resource(Pace(1.0))
         .insert_resource(gait)
-        .add_fixed_system(FixedStage::Gameplay, "turn_crowd", turn_crowd)
-        .add_fixed_system(FixedStage::Movement, "bounce_crowd", bounce_crowd)
-        .add_fixed_system(
+        .add_fixed_system_with(
+            FixedStage::Gameplay,
+            "turn_crowd",
+            turn_crowd,
+            turn_crowd_access(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Movement,
+            "bounce_crowd",
+            bounce_crowd,
+            Access::new()
+                .reads::<Walker>()
+                .writes::<Transform>()
+                .writes::<Velocity>()
+                .writes::<Facing>(),
+        )
+        .add_fixed_system_with(
             FixedStage::Movement,
             "keep_player_in_view",
             keep_player_in_view,
+            Access::new().reads::<Player>().writes::<Transform>(),
         )
-        .add_frame_system(FrameStage::Camera, "fix_camera", fix_camera)
-        .add_frame_system(FrameStage::Extract, "draw_grass", draw_grass)
+        .add_frame_system_with(
+            FrameStage::Camera,
+            "fix_camera",
+            fix_camera,
+            Access::new().writes_resource::<RenderFrame>(),
+        )
+        .add_frame_system_with(
+            FrameStage::Extract,
+            "draw_grass",
+            draw_grass,
+            Access::new()
+                .reads_resource::<Sprites>()
+                .writes_resource::<RenderFrame>(),
+        )
 }
 
 /// The clear color, and grass in 32-pixel tiles over the view, under
@@ -225,6 +252,14 @@ pub(crate) fn turn_crowd(world: &World, tick: &Tick) {
             velocity.0 = heading(index, turn + 1) * pace;
         }
     }
+}
+
+/// What [`turn_crowd`] reads and writes.
+pub(crate) fn turn_crowd_access() -> Access {
+    Access::new()
+        .reads_resource::<Pace>()
+        .reads::<Walker>()
+        .writes::<Velocity>()
 }
 
 /// After the engine has moved them: turns back each walker that left the

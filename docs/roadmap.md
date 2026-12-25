@@ -9893,6 +9893,43 @@ one, and both give the same world hash (ADR-0128).
     in the printed schedule, so the sandbox's test that lists its systems
     changes with each one declared. The engine's heavy systems run one after
     another, so what a battle's tick gains comes from the fleet's own.
+  - Note (2026-12-24): built. `--schedule parallel` comes with
+    `Workers::Auto`, and serial stays the default in both games. Every
+    system declares its access but the few that must run alone, which
+    `ecs.md` lists ("The parallel schedule"). One could declare its access
+    if the facade let it: the fleet's `run_battle`, whose `loading_context`
+    reads a resource that only the facade can name. It is alone in its stage,
+    so it holds nothing up today.
+  - Note (2026-12-24): a throwaway build that recorded every borrow of both
+    games' tests found each access exact, but for `Audio`, which changes
+    through a shared borrow and is declared as written, and for the settings
+    and quit that one of the sandbox's two menu states uses and the other
+    doesn't. Line coverage shows no borrow in either game's systems that the
+    tests don't reach. The tests catch all 18 bugs planted by hand, nine in
+    each game.
+  - Note (2026-12-24, measured): a tick of the fleet's battle, four ships,
+    takes 43 to 73 µs under the serial schedule, and 82 to 274 µs under the
+    parallel one with 3 or 15 workers (medians of 1,800 ticks, 4 ms apart,
+    six runs of each, taken in turns with no window; i7-11800H, on a busy
+    machine). Its 95th percentile is 67 to 92 µs, against 119 µs to 1.8 ms.
+    With ticks 15 ms apart, nearer a game's, the medians of three shorter
+    runs are 75 to 107 µs, against 62 to 294 µs. So the parallel schedule
+    makes this tick slower, though still far under the 16.7 ms it has. Of the
+    battle's 14 systems with an access, 11 ran on a worker in 29 to 63% of
+    their runs, with 15 workers.
+  - Note (2026-12-24): Linux check of `cargo run -p fleet -- --schedule
+    parallel --record`, a release build in this XWayland session, driven by
+    `XSendEvent` from a script, not played by a person, with Mesa forced,
+    the config and data folders in a scratch folder and
+    `NADIR_ALSA_DEVICE=null`, and the window captured. The ship flew, turned
+    and fired its turrets and beam; the shield, trail, stars and map drew;
+    the battle held still behind the refit screen, where a heavy cannon went
+    onto the port wing by the keys. The recording, of 1,551 ticks, replays
+    with no window to the same hash under both schedules.
+  - ⏳ needs a person: `cargo run -p fleet -- --schedule parallel`, played,
+    looks and plays as it does without the option.
+  - ⏳ needs Windows and macOS: both games' replay tests there, which CI's
+    `cargo xtask ci` runs on a push.
   - Depends: M22.3, M22.6
   - Do: the sandbox's and the fleet's systems declare their access;
     both games take `--schedule serial|parallel`; their replay tests

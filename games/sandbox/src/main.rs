@@ -55,6 +55,10 @@
 //!
 //! - `--fps N`: at most `N` frames a second; 0 for no limit (default 60)
 //! - `--no-vsync`: do not wait for the display's refresh
+//! - `--schedule serial|parallel`: runs the systems one after another (the
+//!   default), or at the same time where they use different data, on a
+//!   worker thread for each core but one (ADR-0128). The game goes the same
+//!   either way, so a replay recorded under one plays under the other
 //! - `--scene NAME`: `field` (the default); `stress-sprites`, where 10,000
 //!   people walk about in view on a lawn of grass sprites (`stress.rs`); or
 //!   `stress-entities`, where 5,000 people jostle in a maze of walls
@@ -153,14 +157,7 @@ use nadir::prelude::*;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let options = Options::parse(Args::from_env())?;
-    let config = Config {
-        title: "Sandbox".into(),
-        game: "Sandbox".into(),
-        frame_rate_limit: Some(options.fps.unwrap_or(60)),
-        vsync: options.vsync,
-        assets: assets(),
-        ..Config::default()
-    };
+    let config = config(&options);
     if options.headless {
         info!(
             "sandbox: scene {}, a replay with no window",
@@ -189,6 +186,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Start::Playing
     };
     let mut app = game(App::new(config), options.scene, start)?;
+    // With no access, so that they go down on the thread that runs the app.
     if options.debug_panic {
         app = app.add_fixed_system(FixedStage::Gameplay, "debug_panic", debug_panic);
     }
@@ -234,11 +232,30 @@ fn assets() -> PathBuf {
 /// The workspace's cooked assets.
 const COOKED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/cooked");
 
+/// The engine's configuration for `options`: the parallel schedule comes
+/// with a worker for each core but one, and the serial one with none.
+fn config(options: &Options) -> Config {
+    Config {
+        title: "Sandbox".into(),
+        game: "Sandbox".into(),
+        frame_rate_limit: Some(options.fps.unwrap_or(60)),
+        vsync: options.vsync,
+        assets: assets(),
+        threads: match options.schedule {
+            ScheduleMode::Serial => Workers::default(),
+            ScheduleMode::Parallel => Workers::Auto,
+        },
+        schedule: options.schedule,
+        ..Config::default()
+    }
+}
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     fps: Option<u32>,
     vsync: bool,
+    schedule: ScheduleMode,
     scene: Scene,
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
@@ -258,6 +275,15 @@ impl Options {
     fn parse(mut args: Args) -> Result<Self, Box<dyn Error>> {
         let fps: Option<u32> = args.parsed("--fps")?;
         let vsync = !args.flag("--no-vsync");
+        let schedule = match args.value("--schedule")?.as_deref() {
+            None | Some("serial") => ScheduleMode::Serial,
+            Some("parallel") => ScheduleMode::Parallel,
+            Some(name) => {
+                return Err(
+                    format!("there is no schedule `{name}`: try `serial` or `parallel`").into(),
+                );
+            }
+        };
         let scene = match args.value("--scene")? {
             None => Scene::Field,
             Some(name) => Scene::from_name(&name).ok_or_else(|| {
@@ -317,6 +343,7 @@ impl Options {
         Ok(Self {
             fps,
             vsync,
+            schedule,
             scene,
             record,
             replay,
@@ -711,14 +738,40 @@ fn game(app: App, scene: Scene, start: Start) -> Result<App, Box<dyn Error>> {
             phase: 0,
             steps: 0,
         })
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::InGame,
             FixedStage::Gameplay,
             "move_player",
             move_player,
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .reads_resource::<level::Play>()
+                .reads_resource::<Gait>()
+                .reads::<Player>()
+                .writes::<Velocity>()
+                .writes::<Facing>()
+                .writes::<Animator>(),
         )
-        .add_fixed_system(FixedStage::Cleanup, "count_ticks", count_ticks)
-        .add_fixed_system(FixedStage::Cleanup, "footsteps", footsteps)
+        .add_fixed_system_with(
+            FixedStage::Cleanup,
+            "count_ticks",
+            count_ticks,
+            Access::new().writes_resource::<Report>(),
+        )
+        .add_fixed_system_with(
+            FixedStage::Cleanup,
+            "footsteps",
+            footsteps,
+            Access::new()
+                .reads_resource::<AssetServer>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads::<PrevTransform>()
+                .writes_resource::<Footsteps>()
+                .writes_resource::<Audio>(),
+        )
+        // With no access, so that it runs on the thread that runs the app,
+        // whose allocations it counts under `dev`.
         .add_frame_system(FrameStage::Ui, "report", report);
     #[cfg(feature = "dev")]
     let app = app
@@ -845,25 +898,59 @@ fn field(app: App, sprites: &Sprites, start: Start) -> Result<App, Box<dyn Error
         .on_enter(StateKind::InGame, "spawn_field", spawn_field)
         .on_enter(StateKind::MainMenu, "clear_field", clear_field)
         .on_enter(StateKind::Loading, "clear_field", clear_field)
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::InGame,
             FixedStage::Gameplay,
             "nav_grid",
             enemies::nav_grid,
+            Access::new()
+                .reads_resource::<Collisions>()
+                .reads::<Transform>()
+                .reads::<Velocity>()
+                .reads::<Collider>()
+                .writes_resource::<enemies::NavGrid>()
+                .writes_resource::<Navigation>(),
         )
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::InGame,
             FixedStage::Gameplay,
             "guards",
             enemies::guards,
+            Access::new()
+                .reads_resource::<Collisions>()
+                .reads_resource::<enemies::NavGrid>()
+                .reads_resource::<Gait>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .writes_resource::<Navigation>()
+                .writes::<enemies::Guard>()
+                .writes::<Velocity>()
+                .writes::<Facing>()
+                .writes::<Animator>(),
         )
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::InGame,
             FixedStage::Gameplay,
             "pack",
             enemies::pack,
+            Access::new()
+                .reads_resource::<enemies::NavGrid>()
+                .reads_resource::<Gait>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .reads::<enemies::PackMember>()
+                .writes_resource::<enemies::Pack>()
+                .writes::<Velocity>()
+                .writes::<Collider>()
+                .writes::<Facing>()
+                .writes::<Animator>(),
         )
-        .add_frame_system(FrameStage::Camera, "follow_camera", follow_camera);
+        .add_frame_system_with(
+            FrameStage::Camera,
+            "follow_camera",
+            follow_camera,
+            follow_camera_access(),
+        );
     menus::add(app)
 }
 
@@ -1084,6 +1171,15 @@ fn follow_camera(world: &World, frame: &Frame) {
     if let Some(position) = player.and_then(|player| drawn_position(world, player, frame.alpha)) {
         world.resource_mut::<RenderFrame>().camera.position = position;
     }
+}
+
+/// What [`follow_camera`] reads and writes.
+fn follow_camera_access() -> Access {
+    Access::new()
+        .reads::<Player>()
+        .reads::<Transform>()
+        .reads::<PrevTransform>()
+        .writes_resource::<RenderFrame>()
 }
 
 /// The scene's tile layer, under everything, and its clear color around it.
@@ -1359,9 +1455,23 @@ mod tests {
     /// its loading, as a recording starts it ([`Start::Playing`]), after
     /// the frames with no tick that load it ([`in_game`]).
     pub(crate) fn scene(scene: Scene) -> App {
+        scene_under(scene, ScheduleMode::Serial)
+    }
+
+    /// Both schedules, for the tests of what must be the same under each.
+    pub(crate) const SCHEDULES: [ScheduleMode; 2] = [ScheduleMode::Serial, ScheduleMode::Parallel];
+
+    /// [`scene`], under `schedule`: the parallel one with four workers,
+    /// however many cores there are.
+    pub(crate) fn scene_under(scene: Scene, schedule: ScheduleMode) -> App {
         let mut app = game(
             App::new(Config {
                 assets: COOKED.into(),
+                threads: match schedule {
+                    ScheduleMode::Serial => Workers::Count(0),
+                    ScheduleMode::Parallel => Workers::Count(4),
+                },
+                schedule,
                 ..Config::default()
             }),
             scene,
@@ -1537,6 +1647,7 @@ mod tests {
         let plain = Options {
             fps: None,
             vsync: true,
+            schedule: ScheduleMode::Serial,
             scene: Scene::Field,
             record: None,
             replay: None,
@@ -1554,6 +1665,7 @@ mod tests {
                 scene: Scene::StressSprites,
                 fps: None,
                 vsync: true,
+                schedule: ScheduleMode::Serial,
                 replay: None,
                 headless: false,
                 capture: None,
@@ -1597,6 +1709,36 @@ mod tests {
             let error = options(args).expect_err("refused");
             assert!(error.contains(why), "{args:?}: {error}");
         }
+    }
+
+    #[test]
+    fn a_schedule_is_chosen_by_name_and_the_parallel_one_comes_with_workers() {
+        for (args, schedule, threads) in [
+            (&[][..], ScheduleMode::Serial, Workers::Count(0)),
+            (
+                &["--schedule", "serial"],
+                ScheduleMode::Serial,
+                Workers::Count(0),
+            ),
+            (
+                &["--schedule", "parallel"],
+                ScheduleMode::Parallel,
+                Workers::Auto,
+            ),
+        ] {
+            let options = options(args).expect("a schedule");
+            assert_eq!(options.schedule, schedule, "{args:?}");
+            let config = config(&options);
+            assert_eq!((config.schedule, config.threads), (schedule, threads));
+        }
+        assert_eq!(
+            options(&["--schedule", "both"]).expect_err("refused"),
+            "there is no schedule `both`: try `serial` or `parallel`"
+        );
+        assert_eq!(
+            options(&["--schedule"]).expect_err("refused"),
+            "option `--schedule` needs a value"
+        );
     }
 
     #[test]
@@ -1705,31 +1847,31 @@ mod tests {
                 "tick  Input: nadir::jobs (conditional) [reads StateMachine; writes Jobs, Navigation]",
                 "tick  Input: nadir::trails (conditional) [reads StateMachine, Transform; writes Trail]",
                 "tick  Gameplay: nadir::timers (conditional)",
-                "tick  Gameplay: move_player (conditional)",
-                "tick  Gameplay: nav_grid (conditional)",
-                "tick  Gameplay: guards (conditional)",
-                "tick  Gameplay: pack (conditional)",
-                "tick  Gameplay: main_menu (conditional)",
-                "tick  Gameplay: pause_menu (conditional)",
-                "tick  Gameplay: pause (conditional)",
+                "tick  Gameplay: move_player (conditional) [reads ActionState<Act>, Play, Gait, Player, StateMachine; writes Velocity, Facing, Animator]",
+                "tick  Gameplay: nav_grid (conditional) [reads Collisions, Transform, Velocity, Collider, StateMachine; writes NavGrid, Navigation]",
+                "tick  Gameplay: guards (conditional) [reads Collisions, NavGrid, Gait, Player, Transform, StateMachine; writes Navigation, Guard, Velocity, Facing, Animator]",
+                "tick  Gameplay: pack (conditional) [reads NavGrid, Gait, Player, Transform, PackMember, StateMachine; writes Pack, Velocity, Collider, Facing, Animator]",
+                "tick  Gameplay: main_menu (conditional) [reads ActionState<Act>, WindowSize, VirtualResolution, Gamepads, AssetServer, Events<SaveEvent>; writes Menus, StateMachine, Input, ActionMap<Act>, Saves, DisplaySettings, Volumes, Quit]",
+                "tick  Gameplay: pause_menu (conditional) [reads ActionState<Act>, WindowSize, VirtualResolution, Gamepads, AssetServer, Events<SaveEvent>; writes Menus, StateMachine, Input, ActionMap<Act>, Saves, DisplaySettings, Volumes, Quit]",
+                "tick  Gameplay: pause (conditional) [reads ActionState<Act>, Input, WindowSize, VirtualResolution; writes Menus, StateMachine]",
                 "tick  Movement: nadir::steering (conditional) [reads StateMachine, JobPool, Collisions, Dangers, Steering, Transform, Collider; writes Velocity, SteeringScratch]",
                 "tick  Movement: nadir::movement (conditional) [reads StateMachine, Collider, Hull, Velocity; writes Transform, Collisions]",
                 "tick  PostMovement: nadir::parent_offsets (conditional) [reads StateMachine, Parent; writes Transform]",
                 "tick  PostMovement: nadir::triggers (conditional) [reads StateMachine, JobPool, Transform; writes Collisions, Events<TriggerEnter>, Events<TriggerExit>]",
                 "tick  PostMovement: nadir::navigation (conditional) [reads StateMachine, Collisions; writes Navigation, Jobs]",
-                "tick  PostMovement: play_field (conditional)",
-                "tick  Cleanup: count_ticks",
-                "tick  Cleanup: footsteps",
+                "tick  PostMovement: play_field (conditional) [reads Events<SaveEvent>, Events<TriggerEnter>, AssetServer, Player, Transform, Gem, SavePoint, Gate, Guard, PackMember; writes Play, Saves, Menus, StateMachine, Audio, Collider, Animator]",
+                "tick  Cleanup: count_ticks [writes Report]",
+                "tick  Cleanup: footsteps [reads AssetServer, Player, Transform, PrevTransform; writes Footsteps, Audio]",
                 "frame Animate: nadir::animate [reads RenderFrame, Clips, Facing; writes AnimationClock, Animator, Sprite, Events<AnimationFinished>]",
                 "frame Animate: nadir::particles [reads RenderFrame, AssetServer, ParticleEmitter, Transform, PrevTransform, Parent; writes Particles]",
-                "frame Camera: follow_camera",
+                "frame Camera: follow_camera [reads Player, Transform, PrevTransform; writes RenderFrame]",
                 "frame Ui: report",
-                "frame Ui: draw_hud (conditional)",
-                "frame Ui: menu_look",
-                "frame Ui: draw_main_menu (conditional)",
-                "frame Ui: draw_pause_menu (conditional)",
-                "frame Ui: draw_pause_button (conditional)",
-                "frame Ui: loading_screen (conditional)",
+                "frame Ui: draw_hud (conditional) [reads Play, Menus, VirtualResolution, Gem, StateMachine; writes RenderFrame]",
+                "frame Ui: menu_look [reads AssetServer; writes Menus]",
+                "frame Ui: draw_main_menu (conditional) [reads Menus, StateMachine; writes RenderFrame]",
+                "frame Ui: draw_pause_menu (conditional) [reads Menus, StateMachine; writes RenderFrame]",
+                "frame Ui: draw_pause_button (conditional) [reads Menus, StateMachine; writes RenderFrame]",
+                "frame Ui: loading_screen (conditional) [reads Menus, VirtualResolution, StateMachine; writes RenderFrame]",
                 "frame Extract: nadir::sound [reads RenderFrame, AssetServer, Transform, PrevTransform, AudioListener, AudioEmitter, MusicArea; writes Audio, AudioState, Tracked]",
                 "frame Extract: nadir::extract_sprites (conditional) [reads StateMachine, Sprite, Transform, PrevTransform, Parent; writes Culling, RenderFrame]",
                 "frame Extract: nadir::extract_level (conditional) [reads StateMachine, CurrentLevel; writes RenderFrame]",
@@ -1737,6 +1879,20 @@ mod tests {
                 "frame Extract: nadir::extract_trails (conditional) [reads StateMachine, Culling, Trail, Transform, PrevTransform, Parent; writes TrailPoints, RenderFrame]",
             ]
         );
+    }
+
+    #[test]
+    fn only_the_timers_and_the_report_declare_no_access_in_every_scene() {
+        for name in [Scene::Field, Scene::StressSprites, Scene::StressEntities] {
+            let app = scene(name);
+            let alone: Vec<_> = app
+                .schedule()
+                .describe()
+                .filter(|system| system.access.is_none())
+                .map(|system| system.name)
+                .collect();
+            assert_eq!(alone, ["nadir::timers", "report"], "{name:?}");
+        }
     }
 
     #[test]

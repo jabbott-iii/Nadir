@@ -432,7 +432,7 @@ Not built: M18.4 will build them (ADR-0104), from
   grid do per group, as a world has one of each today.
 - Groups will be saved, so a save made in a battle loads into the battle.
 
-## Threads (M22, built in part)
+## Threads (M22)
 
 The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), the
 facade's heavy loops use it (M22.2, "The pool in the facade" below), and
@@ -444,7 +444,7 @@ threads in two forms that a game chooses between: the single-threaded
 schedule described above, the default, whose systems may use a job pool and
 background jobs; or the parallel schedule, which runs systems at the same time
 when their data does not overlap. Both give the same world with any number of
-workers. The sandbox and the fleet don't choose it yet (M22.7).
+workers. The sandbox and the fleet run under either (M22.7).
 
 ### The pool in the facade (M22.2)
 
@@ -691,6 +691,26 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   parallel one with 15 workers. Its medians ran from 2.6 to 3.3 ms and from
   2.7 to 3.6 ms, in three runs of each on a machine that other programs also
   used (i7-11800H, December 24, 2026).
+- **The sandbox and the fleet (M22.7)** take `--schedule serial|parallel`:
+  serial by default, and parallel with a worker for each core but one. Their
+  systems declare their access, but for these, which run alone:
+  - the fleet's `run_battle`, which spawns ships of their prefabs:
+    `loading_context` reads a resource that the facade keeps to itself, so a
+    game can't declare it;
+  - the sandbox's `report`, which counts the main thread's allocations under
+    `dev`;
+  - in both games, the systems that hash the world for a recording or a
+    replay, which read every type;
+  - the sandbox's `debug_panic` and `debug_crash`, which go down on the
+    thread that runs the app.
+- **A light tick is slower under the parallel schedule.** A tick of the
+  fleet's battle, of four ships, takes 43 to 73 µs under the serial schedule,
+  and 82 to 274 µs under the parallel one with 3 or 15 workers. These are the
+  medians of runs of 1,800 ticks taken in turns, six of each, on an i7-11800H
+  that other programs kept busy (December 24, 2026). The game's systems take 0.2 to 6 µs each,
+  less than waking a worker does, and a wave waits for a worker that the OS
+  stops in the middle of a system. So both games keep the serial schedule by
+  default.
 - **What the tools show.** The profiler has a node, and its trace a track, for
   each worker (`debug-tools.md`, "As built (M22.6)"). The log at the start and
   the console's `schedule` list each system's access.
@@ -738,6 +758,12 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   test's replay reaches the stored hashes under the parallel schedule with 1
   and 4 workers, and a crowd of 5,000 the serial schedule's; and a warm tick
   in which every thread runs a system allocates nothing on any thread.
+- Both schedules in the games (M22.7), the parallel one with 4 workers: a
+  fight and a refit of the fleet's, and a walk of the sandbox's, replay to
+  the recording's world hashes; a recording made under either
+  schedule is the same file, and plays to its end under the other; the fight
+  and a second of each of the sandbox's scenes draw the same frames; and
+  only the systems named above declare no access.
 - Event buffers: tick versus frame visibility across multiple ticks per
   frame.
 - Benchmark: join over 5k entities with 2 and 3 components; spawn/despawn

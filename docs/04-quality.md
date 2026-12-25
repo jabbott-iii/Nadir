@@ -256,6 +256,10 @@ pub fn check_sized<T: std::fmt::Debug>(
   - for that replay under the parallel schedule, with 1 worker and with 4
     (M22.6). The game's systems declare the types they use, but for the one
     that hashes the world, which runs alone.
+- Both games' replay tests run under both schedules too (M22.7): a replay
+  recorded under either gives the same world hashes under the other, with 4
+  workers. The tests record what they play, so no hash is compared between
+  two systems.
 - The runs are headless: `App::update` with no window. Every frame stage
   runs, logs go to the standard error, and no asset load finishes.
 - `NADIR_BLESS=1 cargo test -p nadir_engine --test determinism` writes the

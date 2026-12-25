@@ -57,7 +57,7 @@ use nadir::menu::{Menu, MenuActions, MenuInput, MenuPage, MenuStyle};
 use nadir::prelude::*;
 use nadir::render::{Align, Font, TextDraw, UiScale, UiView};
 use nadir::ui::UiStyle;
-use nadir::{DisplaySettings, Quit, UiTheme};
+use nadir::{DisplaySettings, Quit, UiTheme, VirtualResolution, WindowSize};
 
 use crate::controls::{self, Placed, ROWS};
 use crate::{Act, FIELD_LEVEL, level};
@@ -200,44 +200,95 @@ pub(crate) fn add(app: App) -> Result<App, Box<dyn Error>> {
         .on_enter(StateKind::Boot, "to_main_menu", to_main_menu)
         .on_enter(StateKind::MainMenu, "open_main_menu", open_main_menu)
         .on_enter(StateKind::Paused, "open_pause_menu", open_pause_menu)
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::MainMenu,
             FixedStage::Gameplay,
             "main_menu",
             run_menus,
+            run_menus_access(),
         )
-        .add_fixed_system_in(
+        .add_fixed_system_in_with(
             StateKind::Paused,
             FixedStage::Gameplay,
             "pause_menu",
             run_menus,
+            run_menus_access(),
         )
-        .add_fixed_system_in(StateKind::InGame, FixedStage::Gameplay, "pause", pause)
-        .add_frame_system(FrameStage::Ui, "menu_look", follow_theme)
-        .add_frame_system_in(
+        .add_fixed_system_in_with(
+            StateKind::InGame,
+            FixedStage::Gameplay,
+            "pause",
+            pause,
+            Access::new()
+                .reads_resource::<ActionState<Act>>()
+                .reads_resource::<Input>()
+                .reads_resource::<WindowSize>()
+                .reads_resource::<VirtualResolution>()
+                .writes_resource::<Menus>()
+                .writes_resource::<StateMachine>(),
+        )
+        .add_frame_system_with(
+            FrameStage::Ui,
+            "menu_look",
+            follow_theme,
+            Access::new()
+                .reads_resource::<AssetServer>()
+                .writes_resource::<Menus>(),
+        )
+        .add_frame_system_in_with(
             StateKind::MainMenu,
             FrameStage::Ui,
             "draw_main_menu",
             draw_menus,
+            draw_access(),
         )
-        .add_frame_system_in(
+        .add_frame_system_in_with(
             StateKind::Paused,
             FrameStage::Ui,
             "draw_pause_menu",
             draw_menus,
+            draw_access(),
         )
-        .add_frame_system_in(
+        .add_frame_system_in_with(
             StateKind::InGame,
             FrameStage::Ui,
             "draw_pause_button",
             draw_pause_button,
+            draw_access(),
         )
-        .add_frame_system_in(
+        .add_frame_system_in_with(
             StateKind::Loading,
             FrameStage::Ui,
             "loading_screen",
             loading_screen,
+            draw_access().reads_resource::<VirtualResolution>(),
         ))
+}
+
+/// What [`run_menus`] reads and writes, on whichever page.
+fn run_menus_access() -> Access {
+    Access::new()
+        .reads_resource::<ActionState<Act>>()
+        .reads_resource::<WindowSize>()
+        .reads_resource::<VirtualResolution>()
+        .reads_resource::<Gamepads>()
+        .reads_resource::<AssetServer>()
+        .reads_events::<SaveEvent>()
+        .writes_resource::<Menus>()
+        .writes_resource::<StateMachine>()
+        .writes_resource::<Input>()
+        .writes_resource::<ActionMap<Act>>()
+        .writes_resource::<Saves>()
+        .writes_resource::<DisplaySettings>()
+        .writes_resource::<Volumes>()
+        .writes_resource::<Quit>()
+}
+
+/// What each system that draws the menus reads and writes.
+fn draw_access() -> Access {
+    Access::new()
+        .reads_resource::<Menus>()
+        .writes_resource::<RenderFrame>()
 }
 
 impl Menus {
@@ -742,7 +793,7 @@ fn loading_screen(world: &World, _frame: &Frame) {
     let mut out = world.resource_mut::<RenderFrame>();
     out.clear = style.colors.backdrop;
     out.ui.set_view(UiView::new(UiScale::Pixel(1)));
-    let size = world.resource::<nadir::VirtualResolution>().0.as_vec2();
+    let size = world.resource::<VirtualResolution>().0.as_vec2();
     let mut text = TextDraw::new(style.font, size * 0.5);
     text.pivot = Vec2::splat(0.5);
     text.color = style.colors.dim;
