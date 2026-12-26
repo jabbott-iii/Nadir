@@ -40,7 +40,8 @@ branches".
   1920 × 1080, 10,000 sprites in 30 draw calls or fewer, 5,000 entities with collision in 4 ms a
   tick or less, and the rest), on a min-spec machine not named yet (roadmap M11.5 records one).
   `cargo xtask bench` runs `bench/` and compares the medians with `bench/baseline.json`, flagging
-  a slowdown above 10% without failing; `cargo xtask soak --audio` fails on an underrun; and the
+  a slowdown above 10% without failing, and fails if a median is over its benchmark's limit, which
+  only the storm of loads has (4 ms, ADR-0133); `cargo xtask soak --audio` fails on an underrun; and the
   `dev` allocation counter's tests fail a steady frame that allocates.
 - **Security checks:** `cargo xtask fuzz-smoke` over every parser, with its seeds in
   `fuzz/corpus/<target>/`, for 30 s a target in CI; `cargo xtask deps` (no package from outside

@@ -31,6 +31,7 @@ dependencies = [
 name = "nadir-bench"
 version = "0.5.0"
 dependencies = [
+ "nadir-assets",
  "nadir-audio",
  "nadir-codec",
  "nadir-collision",

@@ -20,7 +20,8 @@
 //! `target/bench/latest.json`. If `bench/baseline.json` exists, each median
 //! is compared with it, and a slowdown of more than 10% is flagged. To
 //! record a baseline, copy `latest.json` there after a run of every
-//! benchmark: a filtered run writes only what it ran.
+//! benchmark: a filtered run writes only what it ran. A benchmark can also
+//! have a limit, and a median over it fails the run (ADR-0133).
 //!
 //! Each benchmark runs in one of two builds. The `diagnostics_*`
 //! benchmarks need the crate's `diagnostics` feature, whose counting
@@ -46,7 +47,7 @@ use std::process::ExitCode;
 
 use nadir_core::cli::Args;
 
-use crate::benches::{Benchmark, Run};
+use crate::benches::Benchmark;
 use crate::error::BenchError;
 use crate::harness::{Bencher, Config};
 use crate::report::{Baseline, Change, Entry};
@@ -111,7 +112,8 @@ const OTHER_BUILD: &str = if cfg!(feature = "diagnostics") {
 
 /// Runs this build's benchmarks whose name contains the filter in `args`
 /// (all of them without one), prints a line for each, and writes the
-/// report, or, given `--append`, adds their results to the report there.
+/// report, or, given `--append`, adds their results to the report there. Then
+/// fails if a median was over its benchmark's limit.
 fn run(
     mut args: Args,
     benchmarks: &[Benchmark],
@@ -139,14 +141,15 @@ fn run(
     }
     let baseline = baseline.unwrap_or_default();
 
-    let here: Vec<(&str, Run)> = chosen
+    let here: Vec<_> = chosen
         .iter()
-        .filter_map(|benchmark| Some((benchmark.name, benchmark.run?)))
+        .filter_map(|benchmark| Some((benchmark.name, benchmark.run?, benchmark.limit)))
         .collect();
-    let name_width = here.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    let name_width = here.iter().map(|(name, ..)| name.len()).max().unwrap_or(0);
     let mut entries = Vec::with_capacity(here.len());
     let mut slower = 0;
-    for (name, run) in here {
+    let mut over = Vec::new();
+    for (name, run, limit) in here {
         let mut bencher = Bencher::new(config);
         run(&mut bencher);
         let Some(measurement) = bencher.finish() else {
@@ -155,6 +158,15 @@ fn run(
         let entry = Entry::new(name, &measurement);
         let change = baseline.compare(&entry.name, entry.median_ns);
         slower += usize::from(matches!(change, Change::Slower(_)));
+        if let Some(limit) = limit.map(|limit| limit.as_secs_f64() * 1e9)
+            && entry.median_ns > limit
+        {
+            over.push(format!(
+                "`{name}` took {:.3} ms at the median, over its limit of {:.3} ms",
+                entry.median_ns / 1e6,
+                limit / 1e6
+            ));
+        }
         writeln!(out, "{}", report::line(&entry, change, name_width)).map_err(output)?;
         // A slow benchmark's line should not wait for the next one.
         out.flush().map_err(output)?;
@@ -185,7 +197,11 @@ fn run(
         )
         .map_err(output)?;
     }
-    Ok(())
+    if over.is_empty() {
+        Ok(())
+    } else {
+        Err(BenchError::OverLimit(over))
+    }
 }
 
 /// Picks the benchmarks to run, in this build or the other: those whose
@@ -291,14 +307,17 @@ mod tests {
         Benchmark {
             name: "add",
             run: Some(add),
+            limit: None,
         },
         Benchmark {
             name: "sleep_2ms",
             run: Some(sleep),
+            limit: None,
         },
         Benchmark {
             name: "add_again",
             run: Some(add),
+            limit: None,
         },
     ];
 
@@ -307,10 +326,12 @@ mod tests {
         Benchmark {
             name: "add",
             run: Some(add),
+            limit: None,
         },
         Benchmark {
             name: "elsewhere",
             run: None,
+            limit: None,
         },
     ];
 
@@ -611,6 +632,7 @@ mod tests {
         let benchmarks = [Benchmark {
             name: "forgetful",
             run: Some(forgetful),
+            limit: None,
         }];
         let mut out = Vec::new();
         let error = run(
@@ -625,6 +647,42 @@ mod tests {
             error.to_string(),
             "benchmark `forgetful` did not time anything"
         );
+    }
+
+    /// Reports 2 ms, whatever the machine.
+    fn two_ms(bencher: &mut Bencher) {
+        bencher.iter_reported(|| Duration::from_millis(2));
+    }
+
+    #[test]
+    fn a_median_over_its_limit_fails_the_run_once_the_report_is_written() {
+        let held_to = |name, limit| Benchmark {
+            name,
+            run: Some(two_ms),
+            limit: Some(Duration::from_micros(limit)),
+        };
+        let files = files("limit");
+        // A median at its limit keeps to it.
+        let within = [held_to("at", 2_000), held_to("under", 2_001)];
+        run_these(&within, &[], &files).unwrap();
+        assert_eq!(reported(&files.latest), ["at", "under"]);
+
+        let over = [
+            held_to("over", 1_999),
+            held_to("at", 2_000),
+            held_to("far_over", 500),
+        ];
+        let error = run_these(&over, &[], &files).unwrap_err();
+        assert!(
+            matches!(&error, BenchError::OverLimit(benchmarks) if benchmarks.len() == 2),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "`over` took 2.000 ms at the median, over its limit of 1.999 ms; \
+             `far_over` took 2.000 ms at the median, over its limit of 0.500 ms"
+        );
+        assert_eq!(reported(&files.latest), ["over", "at", "far_over"]);
     }
 
     #[test]

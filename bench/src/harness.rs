@@ -77,7 +77,8 @@ pub(crate) struct Measurement {
     /// How many times the work ran in each sample.
     pub(crate) iterations: u64,
     /// The time one iteration took in each sample, in nanoseconds: the
-    /// sample's time divided by `iterations`.
+    /// sample's time divided by `iterations`, or the time it reported
+    /// ([`Bencher::iter_reported`]).
     pub(crate) samples_ns: Vec<f64>,
 }
 
@@ -125,7 +126,23 @@ impl Bencher {
         });
     }
 
-    /// The measurement, if the benchmark called [`Bencher::iter`].
+    /// Warms `work` up, then records what each of its runs reports: for
+    /// work whose number is not its whole time, such as the longest frame of
+    /// many. A sample is one run. A benchmark calls this or
+    /// [`Bencher::iter`] once, after its setup.
+    pub(crate) fn iter_reported(&mut self, mut work: impl FnMut() -> Duration) {
+        self.warm_up(&mut work);
+        let samples_ns = (0..self.config.samples.max(1))
+            .map(|_| work().as_secs_f64() * 1e9)
+            .collect();
+        self.measurement = Some(Measurement {
+            iterations: 1,
+            samples_ns,
+        });
+    }
+
+    /// The measurement, if the benchmark called [`Bencher::iter`] or
+    /// [`Bencher::iter_reported`].
     pub(crate) fn finish(self) -> Option<Measurement> {
         self.measurement
     }
@@ -288,6 +305,29 @@ mod tests {
         assert!(measurement.median_ns() <= measurement.p95_ns());
         // Every sample ran the work `iterations` times, after the warm-up.
         assert!(calls.get() > 7 * measurement.iterations);
+    }
+
+    #[test]
+    fn iter_reported_records_what_each_run_after_the_warm_up_reports() {
+        let config = Config {
+            warm_up: Duration::ZERO,
+            samples: 3,
+            sample_time: Duration::from_secs(1),
+        };
+        let mut calls = 0;
+        let mut bencher = Bencher::new(config);
+        bencher.iter_reported(|| {
+            calls += 1;
+            Duration::from_millis(calls)
+        });
+        // The warm-up is the first run.
+        assert_eq!(
+            bencher.finish(),
+            Some(Measurement {
+                iterations: 1,
+                samples_ns: vec![2e6, 3e6, 4e6],
+            })
+        );
     }
 
     #[test]

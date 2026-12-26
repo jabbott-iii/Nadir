@@ -48,6 +48,9 @@ pub(crate) enum BenchError {
     /// A benchmark returned without timing anything. The name is the
     /// benchmark's.
     Untimed(String),
+    /// The medians of some benchmarks were over their limits: what to say of
+    /// each.
+    OverLimit(Vec<String>),
     /// Writing to standard output failed.
     Output(io::Error),
 }
@@ -70,6 +73,7 @@ impl fmt::Display for BenchError {
                 )
             }
             Self::Untimed(name) => write!(f, "benchmark `{name}` did not time anything"),
+            Self::OverLimit(benchmarks) => f.write_str(&benchmarks.join("; ")),
             Self::Output(source) => write!(f, "cannot write to standard output: {source}"),
         }
     }
@@ -81,7 +85,7 @@ impl std::error::Error for BenchError {
             Self::Read { source, .. } | Self::Write { source, .. } | Self::Output(source) => {
                 Some(source)
             }
-            Self::Usage(_) | Self::Report { .. } | Self::Untimed(_) => None,
+            Self::Usage(_) | Self::Report { .. } | Self::Untimed(_) | Self::OverLimit(_) => None,
         }
     }
 }

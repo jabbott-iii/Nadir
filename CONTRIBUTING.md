@@ -182,7 +182,7 @@ Windows and macOS, and the same commands CI runs:
 | `cargo xtask features` | Fails if `docs/features.jsonc` does not match the roadmap's ticks |
 | `cargo xtask golden [--bless]` | Draws the golden scenes offscreen and compares them with `tests/golden/` |
 | `cargo xtask fuzz-smoke [--secs N] [--target T]` | Runs the mutation fuzzer over every parser, or one |
-| `cargo xtask bench [filter]` | Runs the benchmarks in release, against the recorded baseline |
+| `cargo xtask bench [filter]` | Runs the benchmarks in release, against the recorded baseline and the limit that one of them has |
 | `cargo xtask soak --audio [--minutes N] [--silent]` | Plays 32 random voices and music through the audio device for `N` minutes (10), and reports underruns, the mix's time and the memory; `--silent` mixes but plays nothing |
 | `cargo xtask cook [--game sandbox\|fleet] [--force] [--watch]` | Cooks `assets/` into `target/cooked/`, `games/fleet/assets/` into `target/cooked-fleet/` and the studio's fonts into `target/cooked-studio/`, or one game's alone; `--watch` again whenever they change, until stopped |
 | `cargo xtask site [--out DIR]` | Builds the site into `target/site`: its home page, Features, Demos and Plans, Instructions, Architecture with every diagram, the sitemap (needs EGL and GStreamer) |

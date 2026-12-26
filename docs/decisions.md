@@ -1841,7 +1841,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0030 — The asset server decodes on its own workers and finalizes within a frame budget; an asset stays while any scope it was loaded in holds it; offscreen frames wait for their loads
 
-- **Status:** Proposed; its rule that one storm run of three must keep to the limit is superseded by ADR-0034; `LooseSource` stays in every build, beside the `PackSource` that release builds read (ADR-0041)
+- **Status:** Proposed; how its 4 ms criterion is checked is superseded by ADR-0133, and before that by ADR-0034; `LooseSource` stays in every build, beside the `PackSource` that release builds read (ADR-0041)
 - **Date:** 2026-10-31
 - **Context:**
   - M5.3 moves reading and decoding off the main thread. The architecture
@@ -2327,14 +2327,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0034 — The storm test runs the storm up to five times, 2 s apart; one run must keep to the limit
 
-- **Status:** Accepted; its condition to revisit came on 2026-11-21, when
-  all five runs went over the limit on `windows-latest` alone (CI run
-  44858165058, slowest finishes 4.1 to 19.2 ms, with no change to assets,
-  core, or codec since the last run that passed), and the user chose to
-  keep the test as it is: it had passed in the 10 Windows runs before, and
-  each remedy costs more (the benchmarks would take the 4 ms check out of
-  `cargo test`, and timing CPU needs assets to depend on platform). The
-  next such failure brings it up again.
+- **Status:** Superseded by ADR-0133
 - **Date:** 2026-11-01
 - **Context:**
   - ADR-0030 holds every frame's finish in the storm test
@@ -13831,3 +13824,76 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** a game needs a fifth view, or icons in place in the
   world that the main camera hides; or the profiler shows views taking
   more than 2 ms of a frame on the min-spec machine.
+
+## ADR-0133 — The 4 ms limit on a storm of loads is checked by a benchmark that fails over its limit, not by `cargo test`
+
+- **Status:** Accepted: the user chose it on 2026-12-26.
+- **Date:** 2026-12-26
+- **Context:**
+  - M5.3's criterion is that a storm of 1,000 loads stalls the main thread
+    for no more than 4 ms in a frame. The storm test
+    (`crates/assets/tests/storm.rs`) timed each frame's finish by the wall
+    clock, in up to five runs 2 s apart, of which one had to keep to the
+    limit (ADR-0034), so that a shared machine's busy spell did not fail
+    it.
+  - ADR-0034's condition to revisit, all five runs over the limit in CI,
+    came on 2026-11-21, on `windows-latest` (run 44858165058, slowest
+    finishes 4.1 to 19.2 ms). The user kept the test as it was, until the
+    next such failure.
+  - It has failed that way in 4 of the 24 CI runs on `main` up to
+    2026-12-25: three times on macOS, for `5f2ef7c`, `06b802b` and
+    `e4849bc`, and on Windows for `472d3a7` (run 51850488165, slowest
+    finishes 5.8 to 29.1 ms). The test took 13.6 to 26.5 s in the other
+    five macOS runs from 2026-12-20 on, against about 0.6 s when it passes
+    at the first try, so they passed at a later one.
+  - The last failure stopped the Windows job before the sandbox's tests,
+    which roadmap task M22.7 needed from it. No change to the asset server
+    came between it and the run before, whose storm passed at the first
+    try, and the test passed six times of six on the i7-11800H beside
+    other programs.
+  - The test ran in the dev profile. The other half of the criterion, that
+    the frame which asks for the 1,000 images also keeps to 4 ms, holds
+    only in an optimized build, which no automated check ran.
+- **Decision:**
+  - The benchmark `asset_storm_1k` runs the storm in release mode, 50
+    times after its warm-up, with the files in memory. Its number for a
+    storm is the longest that a frame spends on assets on the main thread,
+    the 1,000 calls to `load` included in the first frame's.
+  - A benchmark can have a limit. `cargo xtask bench` writes its report,
+    then exits 1 if a median is over its benchmark's limit. The storm's is
+    4 ms, and no other benchmark has one yet.
+  - `cargo test` keeps a storm of 1,000 files that checks that every image
+    loads with its own pixels, and times nothing.
+- **Consequences:**
+  - Good:
+    - A busy CI machine no longer fails the storm, and a failure of it no
+      longer hides the tests that come after.
+    - Both halves of the criterion are checked by one command, on the
+      optimized build that a game ships.
+    - A median ignores the few storms that another process holds up, where
+      a server that is slow itself is slow in each. With no workers, or
+      with a finish that waits for every load, the median was 35.6 and
+      12.5 ms, and the run failed. As it is, the median is 0.46 to 0.50 ms
+      (i7-11800H, five runs).
+  - Bad:
+    - CI no longer checks the 4 ms: `cargo xtask bench` is run by hand, and
+      only a run of it shows that the limit is broken. What keeps a frame
+      short is still tested without a clock (`crates/assets/tests/server.rs`):
+      a load and a finish never wait for a file, and a finish stops once
+      its budget is spent.
+    - A benchmark over its limit ends `cargo xtask bench` before the
+      `diagnostics_*` benchmarks, which run in a second build.
+- **Alternatives considered:**
+  - Keeping the test and running a failed job again by hand: it fails
+    about one run in six.
+  - Timing the main thread's CPU time: another process's time slice would
+    not count, but it needs new bindings in `nadir-sys` and
+    `nadir-platform`, and assets may not depend on platform, even for
+    tests (M2.3).
+  - A higher limit, or more runs, in the test: the slowest finish was
+    29.1 ms, so a limit that always passes checks little.
+  - A benchmark that only prints its number, as the others do: nothing
+    would say that the criterion is broken.
+- **Revisit when:** CI gets a machine of its own that runs `cargo xtask
+  bench`; or `asset_storm_1k` goes over 4 ms with no change to the asset
+  server.

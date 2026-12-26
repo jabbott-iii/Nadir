@@ -15,6 +15,7 @@
 //! The benchmarks. Each one is a name and a function that sets up its
 //! input and hands the work to the [`Bencher`].
 
+mod assets;
 mod collision;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
@@ -32,6 +33,8 @@ mod tiles;
 mod timers;
 mod ui;
 
+use std::time::Duration;
+
 use crate::harness::Bencher;
 
 /// A benchmark's work: it sets up and calls [`Bencher::iter`] once.
@@ -47,6 +50,8 @@ pub(crate) struct Benchmark {
     /// nadir-bench's `diagnostics` feature, and the others run without it,
     /// as its counting allocator would slow them (`docs/04-quality.md`).
     pub(crate) run: Option<Run>,
+    /// The most its median may be: over it, the run fails (ADR-0133).
+    pub(crate) limit: Option<Duration>,
 }
 
 impl Benchmark {
@@ -59,6 +64,15 @@ impl Benchmark {
             } else {
                 Some(run)
             },
+            limit: None,
+        }
+    }
+
+    /// The same benchmark, whose median may be `limit` at most.
+    const fn held_to(self, limit: Duration) -> Self {
+        Self {
+            limit: Some(limit),
+            ..self
         }
     }
 }
@@ -69,6 +83,7 @@ pub(crate) const ALL: &[Benchmark] = &[
     Benchmark::plain("json_parse", json::parse),
     Benchmark::plain("qoi_decode_2048", qoi::decode),
     Benchmark::plain("inflate_10mb", inflate::zlib),
+    Benchmark::plain("asset_storm_1k", assets::storm).held_to(assets::STALL),
     Benchmark::plain("sprite_sort_batch", sprite::sort_batch),
     Benchmark::plain("tile_chunk_rebuild", tiles::chunk_rebuild),
     Benchmark::plain("ecs_join2_5k", ecs::join2),
@@ -100,6 +115,7 @@ pub(crate) const ALL: &[Benchmark] = &[
         run: Some(diagnostics::tick),
         #[cfg(not(feature = "diagnostics"))]
         run: None,
+        limit: None,
     },
     Benchmark {
         name: "diagnostics_frame_10k",
@@ -107,6 +123,7 @@ pub(crate) const ALL: &[Benchmark] = &[
         run: Some(diagnostics::frame),
         #[cfg(not(feature = "diagnostics"))]
         run: None,
+        limit: None,
     },
 ];
 
@@ -133,6 +150,15 @@ mod tests {
     }
 
     #[test]
+    fn the_storm_of_loads_alone_has_a_limit_of_4_ms() {
+        let limits: Vec<(&str, Duration)> = ALL
+            .iter()
+            .filter_map(|benchmark| Some((benchmark.name, benchmark.limit?)))
+            .collect();
+        assert_eq!(limits, [("asset_storm_1k", Duration::from_millis(4))]);
+    }
+
+    #[test]
     fn each_benchmark_runs_in_one_build_the_demo_s_with_the_feature() {
         let runs: Vec<(&str, bool)> = ALL
             .iter()
@@ -145,6 +171,7 @@ mod tests {
                 ("json_parse", !with),
                 ("qoi_decode_2048", !with),
                 ("inflate_10mb", !with),
+                ("asset_storm_1k", !with),
                 ("sprite_sort_batch", !with),
                 ("tile_chunk_rebuild", !with),
                 ("ecs_join2_5k", !with),

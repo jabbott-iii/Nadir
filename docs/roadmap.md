@@ -2610,6 +2610,11 @@ by the batched sprite renderer.
     `cargo test --release -p nadir-assets --test storm`: passed 3 runs of
     3. `cargo xtask ci`: ok, 1,270 tests, with GL on the RTX 3070. CI has
     not run this code yet, and neither Windows nor macOS has.
+  - Note (2026-12-26, the user's choice): the 4 ms is no longer checked by
+    `cargo test`, whose storm failed on busy CI machines, but by the
+    benchmark `asset_storm_1k`, in release mode: `cargo xtask bench
+    asset_storm` fails over 4 ms. That covers the first frame's half of the
+    criterion too (ADR-0133).
 
 - [x] **M5.4 — cook: CLI, cache, textures, atlas packer**
   - Note (from M3.5): the sandbox has a hand-made atlas,
@@ -9926,10 +9931,23 @@ one, and both give the same world hash (ADR-0128).
     the battle held still behind the refit screen, where a heavy cannon went
     onto the port wing by the keys. The recording, of 1,551 ticks, replays
     with no window to the same hash under both schedules.
-  - ⏳ needs a person: `cargo run -p fleet -- --schedule parallel`, played,
-    looks and plays as it does without the option.
-  - ⏳ needs Windows and macOS: both games' replay tests there, which CI's
-    `cargo xtask ci` runs on a push.
+  - Note (2026-12-26): the user played `cargo run -p fleet -- --schedule
+    parallel` on Linux for five and a half minutes, to wave 8, and says it
+    played the same. The log has 18 audio underruns, where three earlier
+    sessions of the fleet, before it had the option, have none; other
+    programs kept the machine busy, and CI logs were being searched on it
+    during nine of them. A throwaway test that ran the battle beside the
+    audio device, with no window, had no underrun under either schedule in
+    150 s of each, and no more late callbacks under the parallel one, on a
+    less busy machine. So nothing ties them to the schedule, but their cause
+    is not known.
+  - Note (2026-12-26): CI run 51850488165, for `472d3a7`, passed both games'
+    replay tests on Linux and macOS, and the fleet's on Windows. The Windows
+    job then failed on the asset storm test's 4 ms limit (ADR-0034), before
+    it reached the sandbox's tests.
+  - ⏳ needs Windows: the sandbox's replay tests there, which CI's
+    `cargo xtask ci` runs on the next push. The storm test times nothing now
+    (ADR-0133), so it can't stop the job before them again.
   - Depends: M22.3, M22.6
   - Do: the sandbox's and the fleet's systems declare their access;
     both games take `--schedule serial|parallel`; their replay tests

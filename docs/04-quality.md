@@ -16,7 +16,7 @@ below is our own code (dependency policy items 26–28).
 | Determinism tests | `crates/engine/tests/determinism.rs`, `threads.rs` for the same hashes with any number of worker threads, and `drags.rs` for a UI's drags replayed as player commands | `cargo test` | Replays producing different world state |
 | Fuzz smoke | `xtask fuzz-smoke` | CI (30 s a target); the nightly workflow (30 minutes a target, ADR-0099) | Panics, hangs, huge allocations in parsers |
 | Soak tests | `xtask soak --audio` (M6.7; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
-| Benchmarks | `nadir-bench` | Manual; not yet in the nightly workflow, which only fuzzes (ADR-0099) | Performance regressions versus the stored baseline |
+| Benchmarks | `nadir-bench` | Manual; not yet in the nightly workflow, which only fuzzes (ADR-0099) | Performance regressions versus the stored baseline, and a median over its benchmark's limit (ADR-0133) |
 
 ## Own harnesses
 
@@ -477,6 +477,8 @@ pub fn check_sized<T: std::fmt::Debug>(
   - The iteration count is scaled so that one sample takes about 10 ms.
   - The times are per iteration. p95 is the 48th of the 50 samples in
     ascending order.
+  - A benchmark can report its own time instead, such as the longest frame
+    of many: a sample is then one run of its work.
 - Results go to `target/bench/latest.json` and are compared against
   `bench/baseline.json`. A slowdown above 10% is flagged; it is not a failure.
   - Medians are compared. A benchmark without a baseline entry is reported
@@ -484,6 +486,11 @@ pub fn check_sized<T: std::fmt::Debug>(
   - To record a baseline, copy `latest.json` to `bench/baseline.json`
     after a run of every benchmark: a filtered run writes only what it ran.
     The numbers only mean something on the machine that recorded them.
+- A benchmark can have a limit, which its median must keep to on whatever
+  machine runs it. Over it, the run writes its report, says which benchmark
+  it was, and fails (exit 1), before the second build runs. Only
+  `asset_storm_1k` has one, of 4 ms (ADR-0133). CI runs no benchmark, so
+  run `cargo xtask bench asset_storm` after a change to the asset server.
 - Required benchmarks:
   - sprite sort + batch for 10k sprites (`sprite_sort_batch`, M3.5)
   - tilemap chunk rebuild (`tile_chunk_rebuild`, M4.5: packing a full chunk
@@ -532,6 +539,9 @@ pub fn check_sized<T: std::fmt::Debug>(
     hit-tested and recorded, then replayed into the frame's UI list; the
     renderer's glyphs and batches are left out), against the budget of
     0.5 ms on min-spec (ADR-0131)
+  - a storm of loads (`asset_storm_1k`, M5.3, ADR-0133: the longest that a
+    frame spends on assets on the main thread, while 1,000 images of
+    64 × 64 that one frame asks for are loaded over the frames that follow)
   - mixer with 32 voices (`mixer_32_voices`, M6.2: a callback of 512
     frames at 48 kHz with 32 looping voices, most resampled and half at a
     position, and a QOA track streaming)
@@ -669,7 +679,7 @@ understood.
     ones when the run is run again.
   - A job that fails uploads `fuzz/crashes/` as the artifact
     `fuzz-crashes-<target>`.
-  - Not in it yet, with no task: `xtask bench` (report only), the property
+  - Not in it yet, with no task: `xtask bench`, the property
     tests with random seeds, and a full cook of `assets/`.
 - **Release (tag `v*`)** (`.github/workflows/release.yml`, ADR-0036): a
   gate checks the tag against the workspace's version, `main` and CI's

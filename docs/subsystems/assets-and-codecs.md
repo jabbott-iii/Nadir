@@ -2897,13 +2897,11 @@ before the file is encoded.
   short after it was opened, and four threads reading at once.
 - **The asset server** (`crates/assets/tests`): loads that never wait for a
   source held shut, order, budgets and turns, panics, scopes. The load
-  storm (`storm.rs`) asks for 1,000 images in one frame, and holds every
-  frame's finish under 4 ms in every build, and the whole first frame, the
-  1,000 calls included, only when optimized:
-  `cargo test --release -p nadir-assets --test storm` (ADR-0030). One of
-  five runs, 2 s apart, must keep to the limit, so that another process
-  taking a core for a time slice, or a shared machine busy for seconds,
-  does not fail it (ADR-0034).
+  storm (`storm.rs`) asks for 1,000 images in one frame, and checks that
+  each one loads with its own pixels. How long the storm holds a frame up
+  is checked by the benchmark `asset_storm_1k`, which fails if the longest
+  frame of the median storm spends over 4 ms on assets, the 1,000 calls to
+  `load` included: `cargo xtask bench asset_storm` (ADR-0133).
 - **Read-ahead** (M11.12): the gate's own tests (`workers.rs`) hold a job
   until a place is given back, let one past while the main thread waits,
   and let a waiting worker go when the pool is dropped. `server.rs` counts
