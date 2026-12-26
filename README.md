@@ -75,6 +75,11 @@ hold (`cargo run -p fleet`).
     `cargo xtask symbolicate` names a report's frames from the symbols
     that `cargo xtask dist` keeps beside the release's stripped programs;
   - assets loaded on worker threads;
+  - worker threads, if a game asks for them: they share a tick's heaviest
+    loops, run slow work in the background, and, under the parallel
+    schedule, run systems at the same time when the data they declare
+    doesn't overlap. The world comes out the same as with one thread, and
+    both of the engine's games can run that way (`--schedule parallel`);
   - an offline cook that packs PNG images, Aseprite exports and bitmap fonts
     into atlases, and turns LDtk levels into level files, which the game
     loads whole, with their prefabs; and puts all it cooks in one pack

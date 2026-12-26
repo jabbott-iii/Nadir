@@ -9889,7 +9889,7 @@ one, and both give the same world hash (ADR-0128).
     `cargo test -p nadir_engine --all-features`; `cargo test -p
     nadir-debug`; `cargo xtask bench facade`; `cargo xtask ci`
 
-- [ ] **M22.7 — sandbox and fleet: both schedules, the same replays**
+- [x] **M22.7 — sandbox and fleet: both schedules, the same replays**
   - Note (2026-12-19): the user's request (ADR-0128).
   - Note (from M22.6): `Config::schedule` is the switch, and needs workers
     from `Config::threads`. `App::add_fixed_system_in_with` and
@@ -9945,9 +9945,10 @@ one, and both give the same world hash (ADR-0128).
     replay tests on Linux and macOS, and the fleet's on Windows. The Windows
     job then failed on the asset storm test's 4 ms limit (ADR-0034), before
     it reached the sandbox's tests.
-  - ⏳ needs Windows: the sandbox's replay tests there, which CI's
-    `cargo xtask ci` runs on the next push. The storm test times nothing now
-    (ADR-0133), so it can't stop the job before them again.
+  - Note (2026-12-26): CI run 52009234831, for `25bf72a`, passed both games'
+    replay tests on Linux, Windows and macOS, the sandbox's on Windows for
+    the first time. That commit moved the storm test's 4 ms limit into a
+    benchmark (ADR-0133), so it no longer stops the job before them.
   - Depends: M22.3, M22.6
   - Do: the sandbox's and the fleet's systems declare their access;
     both games take `--schedule serial|parallel`; their replay tests
