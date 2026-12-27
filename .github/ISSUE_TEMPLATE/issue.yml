@@ -39,7 +39,7 @@ body:
         - ecs
         - input (actions and bindings)
         - audio
-        - codec (PNG, QOI, QOA, WAV, JSON, KBJ, KLZ, BMFont)
+        - codec (PNG, QOI, QOA, WAV, JSON, KBJ, KLZ, BMFont, CSV)
         - assets (asset server, loaders, hot reload)
         - collision
         - scene (reflection, prefabs, levels, saves)

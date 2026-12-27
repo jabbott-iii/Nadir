@@ -9974,10 +9974,28 @@ nothing runs as before.
 against schemas; hit shapes and attachment points authored with sprites
 or traced from them; stats with modifiers.
 
-- [ ] **M17.1 — codec: the CSV reader and its fuzz target**
+- [x] **M17.1 — codec: the CSV reader and its fuzz target**
   - Note (2026-12-11): the study's G17, first part (ADR-0104). The user
     chose on 2026-12-10 to keep it for the game's own data; mods change data
     through Lunaferra files (ADR-0105).
+  - Note (2026-12-26): built as `nadir_codec::csv`, as
+    `assets-and-codecs.md` ("CSV subset") describes. It takes the RFC's
+    grammar and no more, but for UTF-8 and lines that end with LF, so a tab
+    is refused as any control character. Its limits are the fields that
+    `Limits` had: `max_entries` for the rows and for the columns,
+    `max_string_bytes` for a cell, and `max_decoded_bytes` for the table.
+    It has no feature of its own, as LDtk's reader has none.
+  - Note (2026-12-26): the RFC's seven examples are in
+    `crates/codec/tests/csv/`, with their notice in
+    `crates/codec/tests/csv.rs`. It is not the BSD license that RFC 8259's
+    examples have: RFC 4180 is of 2005, from before the IETF Trust gave
+    code in RFCs that license, so they keep the short notice that BCP 78 of
+    the time (RFC 3978, section 5.6) gives for a part taken from an RFC.
+  - Note (2026-12-26): the tests catch all 28 bugs planted by hand in the
+    reader that change what it does, and the fuzz target the 6 tried on it.
+    The fuzz target ran 60 s with the default seed under the nightly's
+    4 GiB cap: 32,112,232 inputs with no finding, the slowest 0.4 ms. With a
+    target more, CI's fuzz smoke takes 30 s longer.
   - Depends: M5.2
   - Do: a CSV reader in `nadir-codec` for the cook only, as PNG and LDtk
     are: RFC 4180 (quoted fields, doubled quotes, LF or CRLF), UTF-8, a
@@ -9992,6 +10010,13 @@ or traced from them; stats with modifiers.
 
 - [ ] **M17.2 — cook: table schemas and references**
   - Note (2026-12-11): the study's G17, second part (ADR-0104).
+  - Note (from M17.1): `csv::parse` keeps the header as written, so the
+    cook refuses an empty name and one that is there twice before it keys
+    records by them. `Row::line` is the line to report; the column in
+    `CodecError::Csv` counts characters in that line, not the table's
+    columns. The reader takes a `&str`, so the cook reports a file that is
+    not UTF-8, as a spreadsheet's plain "CSV" may be. An empty cell and `""`
+    read the same, and line breaks in a cell are kept as the file has them.
   - Depends: M17.1, M5.5, M5.15
   - Do:
     - A cook job that turns `data/<path>.csv` into a KBJ array of

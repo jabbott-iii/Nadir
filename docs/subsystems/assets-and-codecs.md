@@ -2,7 +2,7 @@
 
 ## Design in one paragraph
 
-Authoring formats (PNG, Aseprite JSON, LDtk JSON, WAV, BMFont) are parsed
+Authoring formats (PNG, Aseprite JSON, LDtk JSON, WAV, BMFont, CSV) are parsed
 **only by the cook tool**. The cook tool turns them into a few simple
 runtime formats that we specify and own:
 
@@ -40,6 +40,7 @@ Every decoder:
 | `json` | RFC 8259 + JSONC (`//`, `/* */`, trailing commas) | ✓ | ✓ | yes (a prefab's source JSON, development data, the settings file) | Order-preserving objects: `Vec<(String, Value)>` |
 | `kbj` | Below | ✓ | ✓ | yes | Binary form of the JSON value tree for cooked data. See below |
 | `bmfont` | AngelCode BMFont text format | — | ✓ | no | `info`, `common`, `page`, `char`, `kerning` lines. See subset below |
+| `csv` | RFC 4180, in UTF-8 | — | ✓ | no (cook only) | A header that names the columns, then rows of text cells (M17.1). See subset below |
 | `aseprite` | Aseprite's `--format json-array` sprite sheet data | — | ✓ | no (cook only) | Frames, sheet, tags expanded to clips (ADR-0035). See subset below |
 | `atlas` | The cook's atlas file, version 2, below | — | ✓ | yes | KBJ, then checked strictly; read by render's `Atlas` asset (ADR-0033, ADR-0035). See below |
 | `font` | The cook's font file, version 1, below | — | ✓ | yes | KBJ, then checked strictly; the cook reads back what it writes (M7.7, ADR-0053), and render's `Font` asset reads it (M7.1, ADR-0054). See below |
@@ -1076,18 +1077,78 @@ level back with no edit, then with each kind of edit alone (a resize, a
 cell, a tile removed and one added, an entity moved, deleted, given
 another whole number, and added).
 
-### CSV subset
+### CSV subset (documented, tested)
 
-Not built: M17.1 will build it (ADR-0104; `docs/space-fleet-games.md`,
-G17), for the cook only, as PNG and LDtk are, so that designers can keep
-a game's balance numbers in spreadsheets.
+`csv::parse(&str, Limits)` reads a table in CSV, comma-separated values,
+into a `Table`: the names of its `columns`, and its `rows`, each a `Row` of
+the `line` it starts on and its `cells`. It is for the cook only, as PNG and
+LDtk are, so that designers can keep a game's balance numbers in
+spreadsheets (ADR-0104; `docs/space-fleet-games.md`, G17). As built in
+M17.1:
 
-- RFC 4180: fields separated by commas, quoted fields that may hold
-  commas, line breaks and doubled quotes, and lines ended by LF or CRLF;
-  UTF-8; a header row that names the columns.
-- Limits on rows, columns and a cell's size, each refused one past the
-  limit with an error that names the line and column.
-- A fuzz target, `csv`, with seeds in `fuzz/corpus/csv/`.
+- **The grammar is RFC 4180's**, with two additions, UTF-8 and lines that
+  end with LF: cells between commas, rows on lines, and a header first.
+  The last line may have no ending. A leading byte-order mark, which Excel
+  writes, is skipped.
+- **Cells are text.** A number, a list or an empty cell gets its meaning
+  from the table's schema (M17.2; below, "Table schemas"). Spaces are part
+  of a cell. A cell in quotes may hold commas, line breaks, kept as
+  written, and doubled quotes, each one quote in the cell. `""` and a cell
+  of nothing are the same empty cell, as spreadsheets do not keep them
+  apart.
+- **The header's names are kept as written.** An empty name, and one that
+  is there twice, as in the RFC's own example, are not the reader's to
+  refuse: the cook does, where it keys records by them (M17.2).
+- **Rejected:**
+  - an empty file, which has no header;
+  - a row of more or fewer cells than the header. A blank line is a row of
+    one empty cell, by the grammar, so it is rejected unless the table has
+    one column;
+  - a quote in a cell that does not start with one, anything but a comma
+    or the end of the line after a closing quote, and a quoted cell with
+    no closing quote;
+  - a carriage return with no line feed after it, outside quotes;
+  - a control character (U+0000 to U+001F and U+007F), in quotes or not,
+    but for the line breaks above. A tab is one, so a file separated by
+    tabs is rejected at its first tab.
+- **Not found out here:** a file separated by semicolons, as Excel writes
+  in countries whose decimal sign is a comma. It reads as a table of one
+  column, whose name no schema has.
+- **Limits:** `max_entries` rows, the header aside, and `max_entries`
+  columns; `max_string_bytes` in a cell or a name; and
+  `max_decoded_bytes` for the table, counted as "Limits" says, below.
+  Each is checked before the memory is allocated.
+- **Errors:** `CodecError::Csv { line, column, kind }`. The line and the
+  column start at 1, and the column counts characters in the line; it is
+  not the table's column. Too few cells is an error at the row's first
+  cell, too many at the first one past the header's, and a quoted cell
+  with no end at its opening quote.
+- **Speed:** a table of 100,000 rows of six cells, 5.9 MB, takes about
+  105 ms, and one of 10,000 rows about 5 ms (release build, medians of
+  seven, i7-11800H, Linux). A place in the text keeps the offset of its
+  line's start, and the column is counted only for an error, so a long
+  line is not read again for each of its cells.
+
+**Invariants:**
+
+1. Each row has as many cells as the table has columns, at least one.
+2. Rows are in the file's order, each on a later line than the one before.
+3. A table written as CSV, however its cells are quoted and its lines
+   ended, reads back the same.
+4. A table is read within limits of exactly its size, and not with one
+   less.
+
+**Tests:** the seven examples of RFC 4180, section 2, a game's table and a
+spreadsheet's export, in `crates/codec/tests/csv/`; tables made at random
+and written in every way the format allows (invariants 1 to 3), and damaged
+vectors, whose errors must name a place in the file, in
+`crates/codec/tests/csv.rs`, which holds the notice the RFC's examples
+keep (ADR-0037); and each error and each limit, at it and one past it, in
+`crates/codec/src/csv.rs`. **Fuzz target:** `csv`, with seeds in
+`fuzz/corpus/csv/`: the vectors, and a table of one column with blank
+lines. It asserts the invariants, writing each table again with every cell
+in quotes. Bytes that are not UTF-8 become U+FFFD, so that every input
+reaches the parser.
 
 ### Level file reader (documented, tested)
 
@@ -2777,6 +2838,7 @@ its place. A mod's paths follow the cook's rules.
 | Max pack entries (`max_entries`, as for an array) | 1,000,000 |
 | Max frames of an Aseprite export's clips together, tiles of an LDtk tile set, or cells of an LDtk layer (`max_entries`) | 1,000,000 |
 | Max pages, glyphs (the fallback glyph among them) or kerning pairs of a bitmap font, or `key=value` pairs on one of its lines (`max_entries`) | 1,000,000 |
+| Max columns, or rows after the header, of a CSV table (`max_entries`) | 1,000,000 |
 
 `max_decoded_bytes` bounds what the decoders of images, sounds and
 compressed streams produce, and the sizes a pack's table of contents, a
@@ -2790,7 +2852,10 @@ reads their count, before reading them, and its encoder refuses what its
 decoder would. A value takes 32 or more times the bytes it is read from in
 KBJ, so the tree is the tighter bound on a save: one whose payload is the
 whole limit can no longer be read, and the save writer checks the payload's
-size and then its values, in the order the reader does. Lists grow by
+size and then its values, in the order the reader does. CSV counts its
+table in the same way (M17.1): 24 bytes, a `String`'s size, for each cell
+and each column's name, 32, a `Row`'s, for each row, and the bytes of their
+text; a row's cells are counted before room is made for them. Lists grow by
 doubling as they are read, so a tree's buffers may hold as much again in
 spare room.
 
@@ -2839,6 +2904,8 @@ before the file is encoded.
     pinned, in `crates/codec/src/pcm.rs`
   - BMFont: hand-written files in each generator's dialect, in
     `crates/codec/tests/bmfont/`
+  - CSV: RFC 4180's examples, a game's table and a spreadsheet's export,
+    in `crates/codec/tests/csv/`
   - LDtk: projects and level files of LDtk 1.5.3, from its JSON schema, in
     `crates/codec/tests/ldtk/` with the script that wrote them
   - The pack file: packs assembled field by field, each rule broken once,
@@ -2856,8 +2923,9 @@ before the file is encoded.
   (`prefab`, all three M5.10), the pack file reader (`kpak`, M5.13), the
   sound file reader (`kpcm`, M6.8), the font file reader (`font`, M7.7),
   the save file reader (`ksav`, M9.4), the settings file reader
-  (`settings`, M9.3), the emitter file reader (`emitter`, M15.2) and the
-  UI style file reader (`ui_style`, M16.4).
+  (`settings`, M9.3), the emitter file reader (`emitter`, M15.2), the
+  UI style file reader (`ui_style`, M16.4) and the CSV reader (`csv`,
+  M17.1).
 - **Integration:** cook the sandbox assets twice and compare the hashes;
   read every cooked file through `PackSource` and `LooseSource`, and find
   the same bytes (`tools/cook/tests/cook/workspace.rs`, M5.14).

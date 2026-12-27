@@ -73,7 +73,7 @@ Nadir treats every file it reads as possibly malformed or hostile: saves,
 mods, downloaded content and corrupted files. In scope:
 
 - **Parsers and loaders**: the codecs in `nadir-codec` (inflate, PNG, QOI,
-  QOA, WAV, JSON and JSONC, KBJ, KLZ, BMFont, Aseprite exports, LDtk
+  QOA, WAV, JSON and JSONC, KBJ, KLZ, BMFont, CSV, Aseprite exports, LDtk
   projects, and the atlas, level, prefab, pack and sound files), the asset server
   and its sources in `nadir-assets`, and, as the roadmap adds them, saves.
   For example:

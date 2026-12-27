@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use nadir_codec::inflate::ErrorKind as InflateError;
 use nadir_codec::{
-    CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, diagnostics, emitter, font,
-    inflate, json, kbj, klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings,
+    CodecError, Limits, adler32, aseprite, atlas, bmfont, cook_report, csv, diagnostics, emitter,
+    font, inflate, json, kbj, klz, kpak, kpcm, ksav, ldtk, level, png, prefab, qoa, qoi, settings,
     ui_style, wav,
 };
 use nadir_core::cli::Args;
@@ -149,6 +149,10 @@ const TARGETS: &[Target] = &[
     Target {
         name: "diagnostics",
         run: read_diagnostics,
+    },
+    Target {
+        name: "csv",
+        run: parse_csv,
     },
 ];
 
@@ -303,6 +307,86 @@ fn parse_bmfont(input: &[u8]) {
     // that every input reaches it.
     let text = String::from_utf8_lossy(input);
     let _ = bmfont::parse(&text, Limits::default());
+}
+
+/// The `csv` target: `nadir_codec::csv::parse`, with the default limits.
+///
+/// It also checks the answers, so that a wrong one is a finding: a table's
+/// rows have a cell for each column, and start on later and later lines;
+/// written again, with every cell in quotes, it reads back the same; and it
+/// is read within limits of exactly its rows or columns and its longest
+/// cell, but not with one less.
+fn parse_csv(input: &[u8]) {
+    // The parser takes text. Bytes that are not UTF-8 become U+FFFD, so
+    // that every input reaches it.
+    let text = String::from_utf8_lossy(input);
+    let Ok(table) = csv::parse(&text, Limits::default()) else {
+        return;
+    };
+    let mut before = 1;
+    for row in &table.rows {
+        assert_eq!(row.cells.len(), table.columns.len(), "cells in a row");
+        assert!(row.line > before, "a row on the line of the one before it");
+        before = row.line;
+    }
+
+    let cells = |table: &csv::Table| -> Vec<Vec<String>> {
+        let rows = table.rows.iter().map(|row| row.cells.clone());
+        std::iter::once(table.columns.clone()).chain(rows).collect()
+    };
+    let lines = cells(&table);
+    let mut written = String::new();
+    for line in &lines {
+        for (index, cell) in line.iter().enumerate() {
+            written.push_str(if index == 0 { "\"" } else { ",\"" });
+            written.push_str(&cell.replace('"', "\"\""));
+            written.push('"');
+        }
+        written.push_str("\r\n");
+    }
+    // The messages give the error alone, since the table could be long.
+    let again = csv::parse(&written, Limits::default()).map(|table| cells(&table));
+    assert!(
+        again.as_ref() == Ok(&lines),
+        "a table written again reads back otherwise: {:?}",
+        again.err()
+    );
+
+    let limits = |max_entries, max_string_bytes| Limits {
+        max_entries,
+        max_string_bytes,
+        ..Limits::default()
+    };
+    let most = table.rows.len().max(table.columns.len());
+    let longest = lines.iter().flatten().map(String::len).max().unwrap_or(0);
+    let exact = csv::parse(&text, limits(most, longest));
+    assert!(
+        exact.as_ref() == Ok(&table),
+        "limits of exactly the table's size give {:?}",
+        exact.err()
+    );
+    assert!(
+        matches!(
+            csv::parse(&text, limits(most - 1, longest)),
+            Err(CodecError::Csv {
+                kind: csv::ErrorKind::TooManyRows { .. } | csv::ErrorKind::TooManyColumns { .. },
+                ..
+            })
+        ),
+        "a limit one short of the table's {most} rows or columns is not enforced"
+    );
+    if let Some(less) = longest.checked_sub(1) {
+        assert!(
+            matches!(
+                csv::parse(&text, limits(most, less)),
+                Err(CodecError::Csv {
+                    kind: csv::ErrorKind::CellTooLong { .. },
+                    ..
+                })
+            ),
+            "a limit one short of a cell of {longest} bytes is not enforced"
+        );
+    }
 }
 
 /// The `wav` target: `nadir_codec::wav::decode`, with the default limits.
@@ -3198,6 +3282,29 @@ mod tests {
         assert!(ansi.fallback.is_some());
         assert!(ansi.glyphs.iter().any(|glyph| glyph.id == 0x2018));
         assert!(ansi.glyphs.iter().all(|glyph| glyph.id != 145));
+    }
+
+    #[test]
+    fn the_csv_seeds_are_tables_the_parser_accepts() {
+        let seeds = seeds_of("csv");
+        let tables: Vec<csv::Table> = seeds
+            .iter()
+            .map(|seed| csv::parse(std::str::from_utf8(seed).unwrap(), Limits::default()))
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // Among them, both line endings, a byte-order mark, a blank line, a
+        // table of no rows, and cells of a comma, a quote and a line break.
+        let cells = || {
+            let rows = tables.iter().flat_map(|table| &table.rows);
+            rows.flat_map(|row| &row.cells)
+        };
+        let ends = |end: &[u8]| seeds.iter().any(|seed| seed.ends_with(end));
+        assert!(ends(b"\r\n") && ends(b"x\n") && ends(b"\n\n"));
+        assert!(seeds.iter().any(|seed| seed.starts_with(b"\xef\xbb\xbf")));
+        assert!(tables.iter().any(|table| table.rows.is_empty()));
+        for held in [',', '"', '\n'] {
+            assert!(cells().any(|cell| cell.contains(held)), "{held:?}");
+        }
     }
 
     #[test]

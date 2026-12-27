@@ -53,9 +53,9 @@ so they can fill them in.
   `cargo xtask unsafe-audit`. Moving `unsafe` into another crate is the user's decision, with a
   decision record.
 - **Untrusted input:** every parser in `nadir-codec` (PNG, QOI, QOA, WAV, inflate, KLZ, KBJ,
-  JSON and JSONC, BMFont, Aseprite and LDtk exports, and the level, prefab, particle emitter,
-  UI style, font, atlas, sound, pack, save, and settings files), the virtual file system and
-  packs in `nadir-assets`, saves and prefabs in `nadir-scene`, and the cook's inputs in
+  JSON and JSONC, BMFont, CSV, Aseprite and LDtk exports, and the level, prefab, particle
+  emitter, UI style, font, atlas, sound, pack, save, and settings files), the virtual file system
+  and packs in `nadir-assets`, saves and prefabs in `nadir-scene`, and the cook's inputs in
   `tools/cook`.
   Their limits are in `nadir_codec::Limits`, and `parsers.md` in this folder adds the rules for
   them.

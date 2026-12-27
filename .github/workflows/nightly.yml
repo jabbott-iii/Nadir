@@ -76,6 +76,7 @@ jobs:
           - settings
           - cook_report
           - diagnostics
+          - csv
 
     steps:
       - name: Check out

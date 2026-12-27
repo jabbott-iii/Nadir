@@ -376,8 +376,9 @@
     {
       "name": "Data tables and authored shapes",
       "area": "Content",
-      "summary": "The cook will read a game's data from CSV tables as well as JSONC, check every table against a schema of its fields, types, ranges, and references to other tables, and fail with the file, row, and column. Sprites will carry named points and hit shapes, written beside them, read from Aseprite's slices, or traced from their outlines.",
-      "tasks": ["M17.1", "M17.2", "M17.3", "M17.4"]
+      "summary": "A reader for CSV tables takes them as a spreadsheet exports them, and stops at a mistake with its line and column; it runs under the fuzzer, as every reader does. The cook will use it to read a game's data from CSV as well as JSONC, check every table against a schema of its fields, types, ranges, and references to other tables, and fail with the file, row, and column. Sprites will carry named points and hit shapes, written beside them, read from Aseprite's slices, or traced from their outlines.",
+      "tasks": ["M17.1", "M17.2", "M17.3", "M17.4"],
+      "ticked": ["M17.1"]
     },
     {
       "name": "Stats, rules and dialog",

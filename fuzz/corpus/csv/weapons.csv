@@ -1,0 +1,5 @@
+id,name,damage,range,tags,notes
+laser,Laser,12,320.5,"energy,beam",
+cannon,"Cannon, heavy",40,280,kinetic,"The ""big one"".
+Slow to turn."
+missile,Missile „Möwe“,25,900,"kinetic,homing",Runs out of fuel at 900 px

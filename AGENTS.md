@@ -110,7 +110,7 @@ roadmap task is ticked: check before assuming.
 | `crates/sys` | `nadir-sys` | Hand-written raw FFI declarations (Win32, WASAPI, XInput, Cocoa/objc, X11, EGL, GL, ALSA, evdev and inotify; CoreAudio to come) | allowed |
 | `crates/platform` | `nadir-platform` | Windows, event loop, input devices, GL/Metal surfaces, audio device output, paths, dynamic loading, crash dumps | allowed |
 | `crates/gfx` | `nadir-gfx` | Small render hardware interface (RHI) with an OpenGL 3.3 core backend and, from M10, a Metal backend | allowed |
-| `crates/codec` | `nadir-codec` | Adler-32, inflate, PNG (feature `png`, cook only), QOI, QOA, WAV, the sound file (KPCM) and a resampler, KLZ block compression, JSON(C), binary JSON (KBJ), BMFont, Aseprite exports and LDtk projects (cook only; LDtk's levels written back with edits, for the studio), the cook's atlas, font and level files, prefab files, particle emitter files, UI style files, pack files, save files (KSAV), the diagnostics channel's lines between a demo build and the studio | deny |
+| `crates/codec` | `nadir-codec` | Adler-32, inflate, PNG (feature `png`, cook only), QOI, QOA, WAV, the sound file (KPCM) and a resampler, KLZ block compression, JSON(C), binary JSON (KBJ), BMFont, CSV tables, Aseprite exports and LDtk projects (cook only; LDtk's levels written back with edits, for the studio), the cook's atlas, font and level files, prefab files, particle emitter files, UI style files, pack files, save files (KSAV), the diagnostics channel's lines between a demo build and the studio | deny |
 | `crates/ecs` | `nadir-ecs` | Generational entities, sparse-set storage, resources, events, commands, schedule | deny |
 | `crates/input` | `nadir-input` | Physical keys, device state, action maps, per-tick latching, bindings | deny |
 | `crates/render` | `nadir-render` | Sprite batching, y-sort, tilemap chunks, camera, bitmap text, particle pools, debug draw, passes | deny |
@@ -198,7 +198,8 @@ ADR-0029).
   `src/lib.rs` tests (ADR-0039).
   `NOTICE` holds only what a license requires there; anything else not
   ours keeps its own license and notice beside it, as the RFC 8259
-  examples do in `crates/codec/tests/json.rs` (ADR-0037).
+  examples do in `crates/codec/tests/json.rs` and the RFC 4180 ones in
+  `crates/codec/tests/csv.rs` (ADR-0037).
 - **Tests:**
   - Unit tests live in `#[cfg(test)] mod tests` beside the code.
   - Integration tests live in each crate's `tests/`.

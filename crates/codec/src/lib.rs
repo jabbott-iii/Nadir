@@ -14,10 +14,10 @@
 
 //! File-format codecs for the Nadir engine: Adler-32, inflate, PNG, QOI, QOA,
 //! WAV, the sound file (KPCM) and a resampler, KLZ block compression,
-//! JSON(C), binary JSON (KBJ), BMFont, Aseprite's sprite sheet data, LDtk's
-//! projects, the cook's atlas, font, level, prefab, particle emitter and UI
-//! style files, the pack file, the save file, the settings file, and the cook's
-//! report.
+//! JSON(C), binary JSON (KBJ), BMFont, CSV tables, Aseprite's sprite sheet
+//! data, LDtk's projects, the cook's atlas, font, level, prefab, particle
+//! emitter and UI style files, the pack file, the save file, the settings
+//! file, and the cook's report.
 //!
 //! # Where it fits
 //!
@@ -86,6 +86,7 @@
 //! | [`adler32`] | The Adler-32 checksum at the end of a zlib stream | [`adler32::checksum`] |
 //! | [`aseprite`] | Aseprite's sprite sheet data (`--format json-array`), its tags expanded into clips | [`aseprite::parse`] |
 //! | [`bmfont`] | BMFont fonts in the text format | [`bmfont::parse`] |
+//! | [`csv`] | CSV tables (RFC 4180), as a spreadsheet exports them: the columns' names and the rows, each cell as text. The cook cooks them from roadmap task M17.2 | [`csv::parse`] |
 //! | [`ldtk`] | LDtk 1.5.3 projects (`.ldtk`) and level files (`.ldtkl`), and their levels written back with edits, into the text as read, for the studio | [`ldtk::parse_project`], [`ldtk::parse_level`], [`ldtk::Writer`] |
 //! | [`wav`] | WAV sounds: PCM of 16 and 24 bits, float of 32, mono or stereo, to `f32` samples | [`wav::decode`] |
 //!
@@ -165,7 +166,7 @@
 //!   [`CodecError::Kpcm`], [`CodecError::Ksav`], [`CodecError::Inflate`],
 //!   [`CodecError::Wav`] and, with `png`, `CodecError::Png`;
 //! - a line and a column, counted in characters from 1, in text:
-//!   [`CodecError::Json`] and [`CodecError::BmFont`];
+//!   [`CodecError::Json`], [`CodecError::BmFont`] and [`CodecError::Csv`];
 //! - a member path, such as `sprites[2].frames[0].w`, in a file checked
 //!   after its KBJ or JSON is read: [`CodecError::Atlas`],
 //!   [`CodecError::Font`], [`CodecError::Level`], [`CodecError::Prefab`],
@@ -209,9 +210,9 @@
 //! [`Limits::default`] gives the game's limits: nesting 64 deep, strings of
 //! 1 MiB, 1,000,000 entries in an array or object, images of 8192 pixels a
 //! side, and 256 MiB decoded from one file, which bounds the pixels, samples
-//! and streams the decoders make and the values JSON and KBJ build. Tools
-//! may raise them: the cook reads source images wider than a texture. Past
-//! a limit is an error:
+//! and streams the decoders make, the values JSON and KBJ build, and the
+//! tables CSV builds. Tools may raise them: the cook reads source images
+//! wider than a texture. Past a limit is an error:
 //!
 //! ```
 //! use nadir_codec::json::{self, ErrorKind};
@@ -252,6 +253,7 @@ pub mod aseprite;
 pub mod atlas;
 pub mod bmfont;
 pub mod cook_report;
+pub mod csv;
 pub mod diagnostics;
 pub mod emitter;
 mod error;

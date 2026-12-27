@@ -19,7 +19,7 @@ use std::fmt;
 #[cfg(feature = "png")]
 use crate::png;
 use crate::{
-    aseprite, atlas, bmfont, cook_report, diagnostics, emitter, font, inflate, json, kbj, klz,
+    aseprite, atlas, bmfont, cook_report, csv, diagnostics, emitter, font, inflate, json, kbj, klz,
     kpak, kpcm, ksav, ldtk, level, pcm, prefab, qoa, qoi, settings, ui_style, wav,
 };
 
@@ -145,6 +145,17 @@ pub enum CodecError {
         column: u32,
         /// What is wrong.
         kind: bmfont::ErrorKind,
+    },
+    /// A CSV file is malformed, has a row of other cells than its header's,
+    /// or exceeds a limit.
+    Csv {
+        /// The line of the problem, starting at 1.
+        line: u32,
+        /// The column of the problem in the line, not in the table: it
+        /// starts at 1 and is counted in characters.
+        column: u32,
+        /// What is wrong.
+        kind: csv::ErrorKind,
     },
     /// A KBJ file is not an atlas file the game can read
     /// ([`atlas::parse`](crate::atlas::parse)).
@@ -336,6 +347,9 @@ impl fmt::Display for CodecError {
             Self::Wav { offset, kind } => write!(f, "WAV error at byte {offset}: {kind}"),
             Self::BmFont { line, column, kind } => {
                 write!(f, "BMFont error at line {line}, column {column}: {kind}")
+            }
+            Self::Csv { line, column, kind } => {
+                write!(f, "CSV error at line {line}, column {column}: {kind}")
             }
             #[cfg(feature = "png")]
             Self::Png { offset, kind } => write!(f, "PNG error at byte {offset}: {kind}"),

@@ -494,7 +494,7 @@ mod tests {
             usage_error(&["fuzz-smoke", "--target", "nope"]),
             "unknown fuzz target `nope`; the targets are: json, qoi, inflate, png, klz, kbj, bmfont, wav, \
              atlas, aseprite, ldtk, level, prefab, emitter, ui_style, kpak, qoa, kpcm, font, ksav, settings, \
-             cook_report, diagnostics"
+             cook_report, diagnostics, csv"
         );
         assert_eq!(
             usage_error(&["fuzz-smoke", "--secs"]),

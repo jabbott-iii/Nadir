@@ -65,6 +65,9 @@ Formats only the cook reads:
 - **Aseprite** sprite sheet data (`--format json-array`), its tags expanded
   into clips.
 - **BMFont** fonts, in the text format.
+- **CSV** tables (RFC 4180), as a spreadsheet exports them: a header that
+  names the columns, and rows of text cells, each row with the line it
+  starts on. The cook does not read them yet (roadmap M17.2).
 - **LDtk 1.5.3** projects and level files, which the cook reads. Their
   levels are written back with edits too (`ldtk::Writer`), for the
   studio's level editor (roadmap M12.3): only the text of what was
@@ -93,8 +96,8 @@ with it, and KBJ holds the same value tree.
 
 Every decoder takes its input as untrusted. It takes a `Limits`, checks
 each size against it before it allocates, returns a `CodecError` for
-anything malformed, and never panics, whatever the bytes. JSON and KBJ
-also count the memory of the values they build against its
+anything malformed, and never panics, whatever the bytes. JSON, KBJ and
+CSV also count the memory of the values they build against its
 `max_decoded_bytes`, so a small file cannot decode to a large tree. Each
 has a fuzz target in the Nadir repository. QOA's `header` and `decode_frame`, which
 allocate nothing, take no `Limits`; its `decode` does.

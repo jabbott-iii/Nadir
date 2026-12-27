@@ -352,7 +352,7 @@ pub fn check_sized<T: std::fmt::Debug>(
   - A target may do more than call its parser. One whose format carries
     checksums repairs a copy of each input, so that mutations get past
     them (`png`, `kpak`, `ksav`). One that can check its own answers asserts them, so that
-    a wrong answer is a finding too (`inflate`, `klz`, `kbj`, `kpcm`, `ksav`), and so does
+    a wrong answer is a finding too (`inflate`, `klz`, `kbj`, `kpcm`, `ksav`, `csv`), and so does
     one whose reader makes promises its users rely on (`atlas`, `font`,
     `aseprite`, `ldtk`, `level`, `prefab`, `emitter`, `ui_style`, `kpak`,
     `ksav`, `settings`, `cook_report`, `diagnostics`). See

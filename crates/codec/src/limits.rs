@@ -27,14 +27,16 @@ pub struct Limits {
     /// Parsing uses two stack frames per level, so keep this modest.
     pub max_depth: u32,
     /// The longest string, in bytes of UTF-8 after escapes are decoded.
-    /// Applies to object keys as well.
+    /// Applies to object keys as well, and to a CSV table's cells and the
+    /// names of its columns, once their doubled quotes are single.
     pub max_string_bytes: usize,
     /// The most elements one array, or members one object, may have; the
     /// most pages, glyphs (its fallback glyph among them) or kerning pairs
     /// of a bitmap font, or `key=value` pairs on one of its lines; the most
     /// entries of a pack file; the most frames of all an Aseprite export's
-    /// clips together; and the most tiles of an LDtk tile set, or cells of
-    /// an LDtk layer.
+    /// clips together; the most tiles of an LDtk tile set, or cells of an
+    /// LDtk layer; and the most columns, or rows after the header, of a CSV
+    /// table.
     pub max_entries: usize,
     /// The widest, or tallest, image a decoder accepts, in pixels.
     pub max_texture_dimension: u32,
@@ -52,11 +54,17 @@ pub struct Limits {
     /// from in KBJ, so this is a tighter bound on a KBJ file than on its
     /// length.
     ///
+    /// CSV counts the table it builds the same way: the size of a `String`,
+    /// 24 bytes, for each cell and each column's name, the size of a
+    /// [`Row`](crate::csv::Row), 32 bytes, for each row, and the bytes of
+    /// each cell's and name's text.
+    ///
     /// It bounds the output. A decoder may hold more while it works: the
     /// PNG decoder keeps the inflated image data beside the pixels, up to
     /// 2.25 times their size, and a copy of the compressed image data when
-    /// it is split over several chunks; and JSON's and KBJ's lists grow by
-    /// doubling, so their buffers may hold as much again in spare room.
+    /// it is split over several chunks; and JSON's, KBJ's and CSV's lists
+    /// grow by doubling, so their buffers may hold as much again in spare
+    /// room.
     ///
     /// It also bounds sizes that some readers are given: a pack file's table
     /// of contents and the stored size of each entry, and the payload of a
