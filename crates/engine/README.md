@@ -1076,7 +1076,9 @@ nadir-cook assets cooked
   set its pivot, or make it a tile set: `{ "tiles": [16, 16] }`. Beside an
   image or an export, it can also name points and shapes on the sprite's
   frames, in pixels from the pivot:
-  `{ "points": [ { "name": "hand", "at": [4, -9] } ] }`.
+  `{ "points": [ { "name": "hand", "at": [4, -9] } ] }`. A shape can be
+  traced from the pixels too:
+  `{ "shapes": [ { "name": "hull", "trace": {} } ] }`.
 - Each JSONC file below `data/` becomes `data/<name>.kbj`; a prefab,
   `data/prefabs/<name>.jsonc`, is checked as one.
 - Each LDtk 1.5.3 project, `.ldtk`, with its `.ldtkl` level files, becomes

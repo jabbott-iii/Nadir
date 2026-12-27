@@ -19,7 +19,9 @@ use std::fs;
 use nadir_codec::json::Value;
 use nadir_codec::{Limits, kbj};
 
-use crate::common::{age, cook, cook_with, dir, files, jobs, names, plain, write, written};
+use crate::common::{
+    age, cook, cook_with, dir, files, filled, jobs, names, plain, png, sprite, write, written,
+};
 use crate::tree;
 
 fn all(cooked: bool) -> Vec<(String, bool)> {
@@ -104,6 +106,51 @@ fn an_output_is_written_only_when_its_bytes_change() {
         written(&out, long_ago),
         [".cache.kbj", "atlas/world_0.qoi", "game.kpak"]
     );
+    let clean = root.join("clean");
+    cook(&source, &clean).expect("a cook");
+    assert_eq!(files(&clean), files(&out));
+}
+
+#[test]
+fn a_trace_is_kept_until_its_sidecar_or_its_image_changes() {
+    let root = dir("trace");
+    let (source, out) = (root.join("source"), root.join("out"));
+    tree(&source);
+    let traced = |tolerance: f32| {
+        format!(
+            r#"{{ "shapes": [ {{ "name": "hull", "trace": {{ "tolerance": {tolerance} }} }} ] }}"#
+        )
+    };
+    // A block of 10 × 6 with a dent 1 px deep in the middle of its top.
+    let mut rock = filled(10, 6, [90, 90, 100, 255]);
+    for x in 3..7 {
+        rock[x * 4 + 3] = 0;
+    }
+    write(&source, "props/rock.png", png(10, 6, &rock, &[]));
+    write(&source, "props/rock.sprite.jsonc", traced(0.5));
+    // The outputs of a cook of the group, and of no other, and the parts of
+    // the rock's hull.
+    let cook_again = |only: bool| {
+        let report = cook(&source, &out).expect("a cook");
+        let expected = ["atlas/chars", "atlas/tiles", "atlas/world"]
+            .map(|name| (name.to_string(), only && name == "atlas/world"));
+        assert_eq!(jobs(&report), expected);
+        let atlas = crate::common::kbj(&out, "atlas/world.kbj");
+        let hull = sprite(&atlas, "props/rock").get("shapes").cloned();
+        let hull = hull.as_ref().and_then(Value::as_array).expect("shapes")[0].clone();
+        hull.get("parts").and_then(Value::as_array).map(<[_]>::len)
+    };
+    cook(&source, &out).expect("a cook");
+    let tight = cook_again(false);
+    assert!(tight > Some(1), "{tight:?}");
+    // At 1 px the dent goes; without it, the image has none to follow.
+    write(&source, "props/rock.sprite.jsonc", traced(1.0));
+    assert_eq!(cook_again(true), Some(1));
+    write(&source, "props/rock.sprite.jsonc", traced(0.5));
+    assert_eq!(cook_again(true), tight);
+    write(&source, "props/rock.png", plain(10, 6, [90, 90, 100, 255]));
+    assert_eq!(cook_again(true), Some(1));
+    assert_eq!(cook_again(false), Some(1));
     let clean = root.join("clean");
     cook(&source, &clean).expect("a cook");
     assert_eq!(files(&clean), files(&out));

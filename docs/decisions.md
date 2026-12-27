@@ -14027,3 +14027,70 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** M17.6 writes the fleet's outlines and finds a prefab
   repeating what a sprite's shape says; or a game needs its colliders to
   follow its animation.
+
+## ADR-0136 — A traced shape is an entry of the sidecar's `shapes`, within 1 px of the pixels of alpha 128 or more, and one of more than 32 parts stops the cook
+
+- **Status:** Accepted: the user chose the first three points of the decision
+  on 2026-12-27; the rest is how M17.4 built them.
+- **Date:** 2026-12-27
+- **Context:**
+  - Roadmap task M17.4 has the cook trace a hit shape from a sprite's alpha,
+    when its sidecar asks, with marching squares, Douglas–Peucker
+    simplification and a convex decomposition (ADR-0104, the game of ships in
+    space; its study, `docs/space-fleet-games.md`, G18). It leaves open how
+    the sidecar asks, how far the shape may stray and which pixels are solid
+    if it does not say, and what happens to an outline that needs more than
+    the 32 parts that a shape and a `Hull` may have.
+  - A trial over the games' art at alpha 128 and a tolerance of 1 px took the
+    fleet's ship from 80 corners to 18, of which 6 turn inward. At 0.5 px the
+    steps of the pixels stay, with 26 corners that turn inward. Counting
+    every pixel above alpha 0 takes in the whole halo of the fleet's glow.
+- **Decision** (the user chose the first three on 2026-12-27):
+  - `"trace": {}` is a fourth kind of entry in `shapes`, beside `polygon`,
+    `circle` and `parts`. It goes by the rules of ADR-0135: with no `frame`
+    it holds on every frame that no other entry of its name does, so a shape
+    written for one frame replaces the trace there.
+  - `tolerance` is 1 px and `alpha`, the least that counts as solid, is 128,
+    unless the entry gives them.
+  - A frame whose trace needs more than 32 convex parts is an error, which
+    names the entry and the frame. The cook never loosens a tolerance.
+  - The outline runs along the pixels' edges, not between their centers, so a
+    square of pixels has the four corners an artist sees. Solid pixels that
+    meet only at a corner are joined there.
+  - The outline's corners are whole numbers of quarter pixels, and only a
+    distance is rounded, to an `f64`, to compare it with the tolerance, so
+    that every machine cooks the same bytes.
+  - A traced shape is written as polygons. The atlas file stays at version 3.
+  - The incremental cache keeps a trace as it keeps the rest of an atlas
+    group: the group is traced again only when one of its files changes.
+- **Consequences:**
+  - Good:
+    - One line gives a sprite, or each frame of a sheet, a hit shape that
+      follows the art as it changes.
+    - A part made this way always makes a collider: it goes by the same
+      check as a written polygon.
+  - Bad:
+    - A small change to the art can change the parts of its shape, and with
+      them how a replay plays.
+    - The split is not always the fewest parts possible: a merge that a
+      better cut would allow can be missed. It keeps at most two cuts at
+      each inward corner (Hertel and Mehlhorn), and more only to slice a
+      convex part of more than 16 points.
+    - A change to one image of a group traces every sprite of the group
+      again.
+  - Follow-up: M17.6 gives the fleet's hulls traced or written outlines.
+- **Alternatives considered:**
+  - A `"trace"` key of the sidecar's own: shorter for one shape, but a second
+    one, or one for some frames, needs a list, and a rule of its own for
+    which shape wins.
+  - No defaults: every sidecar would repeat the same two numbers.
+  - Loosening the tolerance until 32 parts are enough: the cook would always
+    finish, but the shape would stray further than the sidecar says, and
+    could change a lot after a small edit.
+  - Marching squares between the pixels' centers, by their alpha: smoother on
+    soft edges, but it cuts half a pixel off each corner of a square, and
+    simplifying what is left tilts its sides.
+  - A cache of traces for each image: another file format to check, to save
+    a few milliseconds a sprite.
+- **Revisit when:** a game's art needs more than 32 parts at a tolerance its
+  author accepts; or tracing takes a noticeable share of a cook.

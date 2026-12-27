@@ -469,3 +469,157 @@ fn an_image_s_sidecar_gives_its_points_and_shapes() {
         "`ships/scout.png`: its sidecar's `points[0].frame` names frame 2, and the sprite's last is 1, counted from 0"
     );
 }
+
+/// A polygon part.
+fn polygon(points: &[[f32; 2]]) -> atlas::PartEntry {
+    atlas::PartEntry::Polygon(points.to_vec())
+}
+
+#[test]
+fn an_export_s_frames_are_traced_where_they_are_in_its_canvas() {
+    let root = dir("export_trace");
+    let (source, out) = (root.join("source"), root.join("out"));
+    slime(&source);
+    // The body is a slice too, whose place the trace takes on two frames.
+    let slices = r#"[ { "name": "body", "keys": [ { "frame": 0, "bounds": { "x": 1, "y": 2, "w": 10, "h": 9 } } ] } ]"#;
+    write(&source, "anim/slime.json", sliced(slices));
+    write(
+        &source,
+        "anim/slime.sprite.jsonc",
+        r#"{ "pivot": [6, 6],
+             "shapes": [ { "name": "body", "trace": {}, "frame": [1, 2] },
+                         { "name": "skin", "trace": {} } ] }"#,
+    );
+    cook(&source, &out).expect("a cook");
+    // Blocks of 8 px at (2, 3) and (0, 0), and of 6 px at (5, 5): the third
+    // has a clear border 1 px wide in its frame at (4, 4).
+    let block = |left: f32, top: f32, size: f32| {
+        let (right, bottom) = (left + size, top + size);
+        [polygon(&[
+            [left, top],
+            [right, top],
+            [right, bottom],
+            [left, bottom],
+        ])]
+    };
+    let sprite = read_sprite(&out, "anim", "anim/slime");
+    assert_eq!(
+        shapes(&sprite),
+        [
+            (
+                "body",
+                [0, 0],
+                &[atlas::PartEntry::Box {
+                    at: [0.0, 0.5],
+                    half: [5.0, 4.5],
+                }][..]
+            ),
+            ("body", [1, 1], &block(-6.0, -6.0, 8.0)),
+            ("body", [2, 2], &block(-1.0, -1.0, 6.0)),
+            ("skin", [0, 0], &block(-4.0, -3.0, 8.0)),
+            ("skin", [1, 1], &block(-6.0, -6.0, 8.0)),
+            ("skin", [2, 2], &block(-1.0, -1.0, 6.0)),
+        ]
+    );
+}
+
+/// A sheet of frames of 8 × 8 across, each from its rows of letters: `#`
+/// opaque, `+` of alpha 128, `-` of alpha 127, any other clear.
+fn drawn(frames: &[[&str; 8]]) -> Vec<u8> {
+    let width = frames.len() * 8;
+    let mut pixels = vec![0u8; width * 8 * 4];
+    for (frame, rows) in frames.iter().enumerate() {
+        for (y, row) in rows.iter().enumerate() {
+            for (x, letter) in row.bytes().enumerate() {
+                let alpha = match letter {
+                    b'#' => 255,
+                    b'+' => 128,
+                    b'-' => 127,
+                    _ => 0,
+                };
+                let at = (y * width + frame * 8 + x) * 4;
+                pixels[at..at + 4].copy_from_slice(&[90, 90, 100, alpha]);
+            }
+        }
+    }
+    png(width as u32, 8, &pixels, &[])
+}
+
+#[test]
+fn an_image_s_sidecar_asks_for_a_trace_of_each_frame() {
+    let root = dir("image_trace");
+    let (source, out) = (root.join("source"), root.join("out"));
+    let clear = "........";
+    let l = [
+        clear, ".##.....", ".##.....", ".######.", ".######.", clear, clear, clear,
+    ];
+    let glow = [
+        "--------", "--------", "--++++--", "--+##+--", "--+##+--", "--++++--", "--------",
+        "--------",
+    ];
+    write(&source, "ships/scout.png", drawn(&[l, l, [clear; 8], glow]));
+    write(
+        &source,
+        "ships/scout.sprite.jsonc",
+        r#"{ "frames": [8, 8], "pivot": [4, 4],
+             "shapes": [ { "name": "hull", "trace": {} },
+                         { "name": "light", "trace": { "tolerance": 0, "alpha": 1 }, "frame": 3 },
+                         { "name": "core", "trace": { "alpha": 255 }, "frame": 3 } ] }"#,
+    );
+    cook(&source, &out).expect("a cook");
+    let sprite = read_sprite(&out, "ships", "ships/scout");
+    let square = |half: f32| {
+        [polygon(&[
+            [-half, -half],
+            [half, -half],
+            [half, half],
+            [-half, half],
+        ])]
+    };
+    let hull = [
+        polygon(&[[-3.0, -3.0], [-1.0, -3.0], [-1.0, -1.0], [-3.0, 1.0]]),
+        polygon(&[[-1.0, -1.0], [3.0, -1.0], [3.0, 1.0], [-3.0, 1.0]]),
+    ];
+    // The clear frame has no hull, and pixels of alpha 127 are not solid.
+    assert_eq!(
+        shapes(&sprite),
+        [
+            ("core", [3, 3], &square(1.0)[..]),
+            ("hull", [0, 1], &hull),
+            ("hull", [3, 3], &square(2.0)),
+            ("light", [3, 3], &square(4.0)),
+        ]
+    );
+    // The same files cook to the same bytes.
+    let again = root.join("again");
+    cook(&source, &again).expect("a cook");
+    assert_eq!(files(&out), files(&again));
+}
+
+#[test]
+fn a_trace_that_cannot_be_made_names_the_image_and_the_entry() {
+    let root = dir("trace_refused");
+    let (source, out) = (root.join("source"), root.join("out"));
+    // 40 islands of one pixel.
+    let mut pixels = vec![0u8; 80 * 4];
+    for x in 0..40 {
+        pixels[x * 8 + 3] = 200;
+    }
+    write(&source, "fx/dust.png", png(80, 1, &pixels, &[]));
+    let refused = |sidecar: &str| {
+        write(&source, "fx/dust.sprite.jsonc", sidecar);
+        cook(&source, &out).expect_err("refused").to_string()
+    };
+    assert_eq!(
+        refused(r#"{ "shapes": [ { "name": "dust", "trace": {} } ] }"#),
+        "`fx/dust.png`: its sidecar's `shapes[0].trace` comes to more than 32 convex parts on frame 0: raise its `tolerance`, or write the shape as `parts`"
+    );
+    assert_eq!(
+        refused(r#"{ "shapes": [ { "name": "dust", "trace": { "alpha": 201 } } ] }"#),
+        "`fx/dust.png`: its sidecar's `shapes[0].trace` finds no pixel of alpha 201 or more on any frame it holds on"
+    );
+    assert_eq!(
+        refused(r#"{ "shapes": [ { "name": "dust", "trace": { "alpha": 0 } } ] }"#),
+        "`fx/dust.sprite.jsonc`: `shapes[0].trace.alpha` must be a whole number of 1 to 255"
+    );
+}

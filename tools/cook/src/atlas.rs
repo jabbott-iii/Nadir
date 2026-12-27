@@ -28,6 +28,7 @@ use crate::CookError;
 use crate::config::{Layout, Sprite};
 use crate::image::Pixels;
 use crate::pack::{self, Rect};
+use crate::trace::{self, Fault, Trace};
 
 /// The atlas file's version: the one the game's reader reads.
 pub(crate) const VERSION: i64 = nadir_codec::atlas::VERSION;
@@ -158,6 +159,21 @@ struct Cut<'a> {
 }
 
 impl Cut<'_> {
+    /// The convex polygons that the solid pixels of frame `frame` make, in
+    /// its untrimmed cell's pixels: none of a frame it does not have.
+    fn trace(&self, frame: u32, trace: Trace) -> Result<Vec<Vec<[f64; 2]>>, Fault> {
+        let Some(frame) = self.frames.get(frame as usize) else {
+            return Ok(Vec::new());
+        };
+        let mask = self.images[frame.image].mask(frame.region, trace.alpha);
+        let (x, y) = (f64::from(frame.origin.0), f64::from(frame.origin.1));
+        let mut parts = trace::trace(&mask, trace.tolerance)?;
+        for corner in parts.iter_mut().flatten() {
+            *corner = [corner[0] + x, corner[1] + y];
+        }
+        Ok(parts)
+    }
+
     /// Its points and its shapes, as the atlas file has them: its sidecar's
     /// over its export's slices, from `pivot`.
     fn places(&self, pivot: (f64, f64)) -> Result<[Option<Value>; 2], CookError> {
@@ -167,7 +183,9 @@ impl Cut<'_> {
         };
         let places = &self.member.sprite.places;
         places
-            .write(slices, pivot, self.frames.len())
+            .write(slices, pivot, self.frames.len(), |frame, trace| {
+                self.trace(frame, trace)
+            })
             .map_err(|reason| CookError::Layout {
                 path: self.member.kind.path().to_string(),
                 reason: format!("its sidecar's {reason}"),

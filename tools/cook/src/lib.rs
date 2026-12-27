@@ -27,16 +27,16 @@
 //! # What it cooks
 //!
 //! So far (roadmap M5.4, M5.5, M5.12, M5.14, M6.8, M17.2,
-//! M17.3), [`cook`] reads a
+//! M17.3, M17.4), [`cook`] reads a
 //! source folder and writes, into an output folder:
 //!
 //! - each atlas group's QOI pages, `atlas/<group>_<n>.qoi`, and a KBJ of
 //!   where each frame went, `atlas/<group>.kbj`, from its folder's PNG
 //!   images (each cut into frames, or made a tile set, by a
 //!   `<name>.sprite.jsonc` sidecar, which also names points and shapes on
-//!   them), Aseprite exports (whose tags become clips, and slices named
-//!   boxes and points) and BMFont fonts, with a file of each font's glyphs,
-//!   `atlas/<font>.font.kbj`;
+//!   them, or asks for a shape traced from their pixels), Aseprite exports
+//!   (whose tags become clips, and slices named boxes and points) and BMFont
+//!   fonts, with a file of each font's glyphs, `atlas/<font>.font.kbj`;
 //! - each sound below `audio/`, a WAV, as 16-bit samples, `audio/<path>.kpcm`,
 //!   or as QOA, `audio/<path>.qoa`, as its `<name>.sound.jsonc` sidecar says,
 //!   or else its folder (QOA below `audio/music/`), resampled to 48 kHz
@@ -177,6 +177,7 @@ mod places;
 mod scan;
 mod sound;
 mod table;
+mod trace;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};

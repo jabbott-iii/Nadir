@@ -2256,7 +2256,7 @@ cache; and the CLI.
 
 | Source | Pipeline | Output |
 | :- | :- | :- |
-| `*.png` (+ optional `*.sprite.jsonc` sidecar: sheet frames, pivot, trim, points and shapes, tile set) | Decode → cut into frames → trim → atlas pack → QOI | Atlas pages `atlas/<group>_<n>.qoi`, tile sets' pages `atlas/<sprite>.tiles.qoi`, and `atlas/<group>.kbj` (where each frame went) |
+| `*.png` (+ optional `*.sprite.jsonc` sidecar: sheet frames, pivot, trim, points and shapes, written or traced, tile set) | Decode → cut into frames → trim → atlas pack → QOI | Atlas pages `atlas/<group>_<n>.qoi`, tile sets' pages `atlas/<sprite>.tiles.qoi`, and `atlas/<group>.kbj` (where each frame went) |
 | `*.json`, an Aseprite export (`aseprite -b in.aseprite --sheet out.png --data out.json --format json-array --list-tags --list-slices`) | Parse frames, tags and slices (above, "Aseprite subset") → its sheet's frames join the atlas group, placed in their canvas, then trimmed; each tag a clip of them, a tag's direction and repeat count expanded to the frames Aseprite plays. `Clips::add_atlas` makes them `Clip`s (ADR-0024, ADR-0035). Each slice becomes a box and a point of its name (ADR-0135) | The sprite's frames, clips, points and shapes in `atlas/<group>.kbj` |
 | `*.ldtk` (LDtk 1.5.3 project, and its `.ldtkl` level files) | Read (above, "LDtk subset") → by ADR-0038's conventions (below, "LDtk levels"): tile layers → a level's layers of cells; the IntGrid `Collision` → its grid; tall tiles → its tall sprites; entities → prefab names and field overrides | `levels/<name>.klvl` (below, "Level file"), one a level |
 | `audio/**/*.wav` (+ optional `*.sound.jsonc` sidecar: format, rate, loop) | Decode → resample to 48 kHz, or the sidecar's rate → 16 bits → the sound file, or QOA below `audio/music/` or by the sidecar (below, "Sounds") | `audio/<path>.kpcm` (below, "Sound file") or `audio/<path>.qoa` |
@@ -2330,7 +2330,8 @@ symbolic links. Names starting with `.` are left out.
     { "name": "body", "circle": { "at": [0, -8], "radius": 5 } },
     { "name": "reach", "polygon": [[0, -12], [9, -8], [0, -4]], "frame": 2 },
     { "name": "whole", "parts": [ { "polygon": [[-5, 0], [5, 0], [0, -8]] },
-                                  { "circle": { "at": [0, -14], "radius": 5 } } ] } ]
+                                  { "circle": { "at": [0, -14], "radius": 5 } } ] },
+    { "name": "hull", "trace": { "tolerance": 1, "alpha": 128 } } ] // from each frame's pixels
 }
 { "tiles": [16, 16] } // a tile set instead: tiles that divide the image; its own page, as it is
 ```
@@ -2350,8 +2351,9 @@ sidecar.
 `tools/cook/src/places.rs`. A point is a place on the art, such as a hand, a
 weapon's slot or an engine's flame, with an optional `angle`, in radians
 clockwise on screen (0 if not given). A shape is an outline, such as what the
-sprite is hit by: one `polygon`, one `circle`, or `parts`, a list of 1 to 32
-of them.
+sprite is hit by: one `polygon`, one `circle`, `parts`, a list of 1 to 32 of
+them, or a `trace`, which the cook makes from the pixels (below, "Traced
+shapes").
 
 - **A polygon** is a list of 3 to 16 points, the corners of a convex outline
   in order, either way round, as `collision.md`'s "Polygons" has it. An
@@ -2368,8 +2370,9 @@ of them.
   of the sidecar takes the place of a slice's point, or its box, of the same
   name, on the frames the entry holds on.
 - **Mistakes** name the sidecar and the place, such as
-  `shapes[0].parts[1].polygon[2]`, but for one the sidecar alone cannot
-  show: a `frame` past the sprite's last names the image or the export.
+  `shapes[0].parts[1].polygon[2]`, but for those the sidecar alone cannot
+  show, which name the image or the export: a `frame` past the sprite's
+  last, and a trace that cannot be made.
 - **Size:** a list comes to at most `max_entries` points over the sprite's
   frames, a circle or a box counting as one. A shape that other entries
   interrupt is written again after each, so a short sidecar could otherwise
@@ -2379,12 +2382,64 @@ of them.
 cook. The JSON reader under them has one, and the tests of `places.rs` cover
 each error.
 
-Planned (ADR-0104; `docs/space-fleet-games.md`, G18): M17.4 will let a
-sidecar ask the cook to trace a shape from the sprite's alpha: marching
-squares follow the outline, Douglas–Peucker simplification drops the points
-within a tolerance, and a convex decomposition splits it into the parts that
-`collision.md`'s "Polygons" allow. A traced shape is kept in the incremental
-cache, and a shape the sidecar gives replaces it.
+**Traced shapes** (M17.4, ADR-0136), as built in `tools/cook/src/trace.rs`.
+`{ "name": "hull", "trace": {} }` in `shapes` has the cook make the shape
+from each frame's own pixels. It goes by the rules above, so a shape written
+for one frame takes the trace's place there, and a trace takes that of a
+slice's box.
+
+| Key | What it is | If not given |
+| :- | :- | :- |
+| `tolerance` | How far the shape may stray from the pixels' outline, in pixels: 0 or more | 1 |
+| `alpha` | The least alpha of a solid pixel: a whole number of 1 to 255 | 128 |
+
+The cook makes it in three steps:
+
+1. **Marching squares** walks along the edges between solid pixels and
+   empty ones, and decides at each corner, by the pixels around it, whether
+   to turn. That gives one loop for each island of solid pixels and one for
+   each hole. The outline runs along the pixels' edges, so a square of
+   pixels has the four corners an artist sees. Two solid pixels that meet
+   only at a corner are joined there by a neck, a quarter of a pixel into
+   each empty one, so that a line drawn corner to corner is one island.
+2. **Douglas–Peucker simplification** replaces a run of corners with one
+   edge if each of them is within the tolerance of it, and else keeps the
+   farthest and tries again on each side. An edge that would then touch
+   another, or pass over a corner that is kept, is split until it does not,
+   so a beam 1 px thick keeps its area at any tolerance.
+3. **The split** cuts the outlines into triangles, by the shortest cuts
+   first, then takes out each cut that both its ends can do without, the
+   longest first (Hertel and Mehlhorn, 1983). A convex part of more than 16
+   points is cut into even slices.
+
+What a trace promises:
+
+- Each part is convex, has at most 16 points and passes the check a written
+  polygon does. No two overlap, and between them they fill the simplified
+  outline, holes left out.
+- Each corner of the pixels' outline is within the tolerance of the
+  simplified one. A hole that the tolerance flattens to a line is filled,
+  with whatever is in it. No other island is dropped, however small.
+- The corners are whole numbers of quarter pixels, and only a distance is
+  rounded, to an `f64`, to compare it with the tolerance, so every machine
+  cooks the same bytes. The parts go by their topmost corners, and frames in
+  a row with the same parts share one entry of the atlas file.
+- It is part of its atlas group in the incremental cache: the group is
+  traced again when one of its files changes, and otherwise skipped.
+
+The cook stops, naming the entry, if a trace:
+
+- needs more than 32 parts (`MAX_SHAPE_PARTS`) on a frame, which the message
+  names: raise the `tolerance`, or write the shape as `parts`
+- finds an outline of more than 65,536 corners on a frame before it
+  simplifies it, a limit that bounds the time a trace takes
+- finds no pixel of its `alpha` or more on any frame it holds on, though a
+  frame with none has no shape if another frame has one
+- cannot be placed from the pivot, one so far away that corners run together
+  as `f32`s
+
+The tests of `trace.rs` check squares, L shapes and rings against parts
+worked out by hand, and thousands of random masks against the promises above.
 
 ### Atlas groups
 

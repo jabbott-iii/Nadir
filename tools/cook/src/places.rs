@@ -20,6 +20,9 @@
 //! An entry of a sidecar holds on the frames it names, or, if it names none,
 //! on every frame that no other entry of its name does. On the frames it
 //! holds on, it takes the place of a slice of its name.
+//!
+//! A shape is written in the sidecar, or traced from the sprite's alpha
+//! (`trace.rs`), frame by frame.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -29,16 +32,17 @@ use nadir_codec::aseprite::{Slice, SliceKey};
 use nadir_codec::atlas::{MAX_POLYGON_POINTS, MAX_SHAPE_PARTS};
 use nadir_codec::json::Value;
 use nadir_core::Vec2;
-use nadir_core::math::convex_winding;
+use nadir_core::math::{OutlineError, convex_winding};
 
 use crate::atlas::object;
 use crate::table::quoted;
+use crate::trace::{Fault, MAX_CORNERS, Trace};
 
 /// The points and shapes a sidecar gives.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Places {
     points: Vec<Entry<Point>>,
-    shapes: Vec<Entry<Vec<Part>>>,
+    shapes: Vec<Entry<Shape>>,
 }
 
 /// An entry of a sidecar's list: a point or a shape, by name.
@@ -55,6 +59,17 @@ struct Entry<T> {
 struct Point {
     at: Vec2,
     angle: f32,
+}
+
+/// A shape: its parts, or how to trace them from each frame.
+#[derive(Clone, Debug, PartialEq)]
+enum Shape {
+    Parts(Rc<Vec<Part>>),
+    Trace {
+        /// Where the sidecar asks for it, such as `shapes[1].trace`.
+        at: String,
+        trace: Trace,
+    },
 }
 
 /// A convex part of a shape, in pixels from the pivot.
@@ -99,7 +114,8 @@ impl Places {
     /// ```jsonc
     /// [ { "name": "hull", "polygon": [[-14, -8], [16, 0], [-14, 8]] },
     ///   { "name": "shield", "circle": { "at": [0, 0], "radius": 20 } },
-    ///   { "name": "arch", "parts": [ { "polygon": … }, { "circle": … } ] } ]
+    ///   { "name": "arch", "parts": [ { "polygon": … }, { "circle": … } ] },
+    ///   { "name": "body", "trace": { "tolerance": 1, "alpha": 128 } } ]
     /// ```
     ///
     /// # Errors
@@ -107,14 +123,22 @@ impl Places {
     /// What is wrong, and where, such as `shapes[2].parts[0].polygon`.
     pub(crate) fn read_shapes(&mut self, value: &Value) -> Result<(), String> {
         self.shapes = entries("shapes", value, |members, at| {
-            let keys = ["name", "polygon", "circle", "parts", "frame"];
+            let keys = ["name", "polygon", "circle", "parts", "trace", "frame"];
             only(members, at, "a shape", &keys)?;
-            let Some(parts) = get(members, "parts") else {
-                return Ok(vec![part(members, at, "`polygon`, `circle` or `parts`")?]);
-            };
-            if get(members, "polygon").is_some() || get(members, "circle").is_some() {
-                return Err(one_of(at, "`polygon`, `circle` or `parts`"));
+            let kinds = ["polygon", "circle", "parts", "trace"];
+            let given = kinds.iter().filter(|kind| get(members, kind).is_some());
+            let kinds = "`polygon`, `circle`, `parts` or `trace`";
+            if given.count() != 1 {
+                return Err(one_of(at, kinds));
             }
+            if let Some(value) = get(members, "trace") {
+                let at = format!("{at}.trace");
+                let trace = trace(value, &at)?;
+                return Ok(Shape::Trace { at, trace });
+            }
+            let Some(parts) = get(members, "parts") else {
+                return Ok(Shape::Parts(Rc::new(vec![part(members, at, kinds)?])));
+            };
             let at = format!("{at}.parts");
             let items = parts
                 .as_array()
@@ -129,7 +153,8 @@ impl Places {
                     only(members, &at, "a part", &["polygon", "circle"])?;
                     part(members, &at, "`polygon` or `circle`")
                 })
-                .collect()
+                .collect::<Result<_, _>>()
+                .map(|parts| Shape::Parts(Rc::new(parts)))
         })?;
         Ok(())
     }
@@ -137,17 +162,20 @@ impl Places {
     /// The `points` and `shapes` of the atlas file for a sprite of
     /// `frame_count` frames, whose pivot is `pivot` in its cell's pixels:
     /// these over those of `slices`, each by name and then by frame. A list
-    /// with nothing in it is `None`.
+    /// with nothing in it is `None`. `trace` gives the convex polygons of a
+    /// frame's solid pixels, in the cell's pixels.
     ///
     /// # Errors
     ///
-    /// Which entry names a frame that the sprite does not have, or that they
-    /// come to more points than an atlas file may have.
+    /// Which entry names a frame that the sprite does not have, or asks for a
+    /// trace that cannot be made; or that they come to more points than an
+    /// atlas file may have.
     pub(crate) fn write(
         &self,
         slices: &[Slice],
         pivot: (f64, f64),
         frame_count: usize,
+        trace: impl Fn(u32, Trace) -> Result<Vec<Vec<[f64; 2]>>, Fault>,
     ) -> Result<[Option<Value>; 2], String> {
         let points = resolve("points", &self.points, frame_count, |last| {
             sliced(slices, last, |key| {
@@ -168,15 +196,16 @@ impl Places {
         let shapes = resolve("shapes", &self.shapes, frame_count, |last| {
             sliced(slices, last, |key| {
                 let (x, y) = center(key);
-                vec![Part::Box {
+                Shape::Parts(Rc::new(vec![Part::Box {
                     at: Vec2::new((x - pivot.0) as f32, (y - pivot.1) as f32),
                     half: Vec2::new(
                         (f64::from(key.width) / 2.0) as f32,
                         (f64::from(key.height) / 2.0) as f32,
                     ),
-                }]
+                }]))
             })
         })?;
+        let shapes = traced(shapes, pivot, trace)?;
         Ok([
             list(
                 "points",
@@ -332,6 +361,26 @@ fn part(members: &Members, at: &str, keys: &str) -> Result<Part, String> {
         }
         _ => Err(one_of(at, keys)),
     }
+}
+
+/// How to trace a shape, from `value`, a shape's `trace` at `at`.
+fn trace(value: &Value, at: &str) -> Result<Trace, String> {
+    let members = object_at(value, at)?;
+    only(members, at, "a trace", &["tolerance", "alpha"])?;
+    let mut trace = Trace::default();
+    if let Some(tolerance) = get(members, "tolerance") {
+        trace.tolerance = number(tolerance)
+            .filter(|&tolerance| tolerance >= 0.0)
+            .ok_or_else(|| format!("`{at}.tolerance` must be a number of 0 or more, in pixels"))?;
+    }
+    if let Some(alpha) = get(members, "alpha") {
+        trace.alpha = alpha
+            .as_i64()
+            .and_then(|alpha| u8::try_from(alpha).ok())
+            .filter(|&alpha| alpha > 0)
+            .ok_or_else(|| format!("`{at}.alpha` must be a whole number of 1 to 255"))?;
+    }
+    Ok(trace)
 }
 
 /// The entries of `value`, the sidecar's list `list`, each made by `read`
@@ -533,6 +582,107 @@ fn covered<T>(over: Vec<Span<T>>, under: Vec<Span<T>>) -> Vec<Span<T>> {
     shown
 }
 
+/// The parts of each of `shapes`: those of a shape to trace, by `trace`,
+/// from each frame it holds on. Frames in a row with the same parts share
+/// them, and a frame with nothing to trace has no shape.
+///
+/// # Errors
+///
+/// Which trace cannot be made, on which frame, or finds nothing on any frame
+/// it holds on; or that they come to more points than an atlas file may
+/// have, before the ones past it are traced.
+fn traced<'s>(
+    shapes: Spans<'s, Shape>,
+    pivot: (f64, f64),
+    trace: impl Fn(u32, Trace) -> Result<Vec<Vec<[f64; 2]>>, Fault>,
+) -> Result<Spans<'s, Vec<Part>>, String> {
+    let most = Limits::default().max_entries;
+    let mut total = 0;
+    // Each trace that holds on a frame, and whether it found anything.
+    let mut found: BTreeMap<String, (u8, bool)> = BTreeMap::new();
+    let mut spans = Spans::new();
+    for (name, shapes) in shapes {
+        let mut list: Vec<Span<Vec<Part>>> = Vec::new();
+        for Span { from, to, what } in shapes {
+            let (at, wanted) = match &*what {
+                Shape::Parts(parts) => {
+                    let what = Rc::clone(parts);
+                    list.push(Span { from, to, what });
+                    continue;
+                }
+                Shape::Trace { at, trace } => (at, *trace),
+            };
+            let found = found.entry(at.clone()).or_insert((wanted.alpha, false));
+            for frame in from..=to {
+                let polygons = trace(frame, wanted).map_err(|fault| match fault {
+                    Fault::TooManyParts => format!(
+                        "`{at}` comes to more than {MAX_SHAPE_PARTS} convex parts on frame {frame}: raise its `tolerance`, or write the shape as `parts`"
+                    ),
+                    Fault::TooDetailed => format!(
+                        "`{at}` finds an outline of more than {MAX_CORNERS} corners on frame {frame}: write the shape as `parts`"
+                    ),
+                })?;
+                if polygons.is_empty() {
+                    continue;
+                }
+                found.1 = true;
+                let parts = polygons
+                    .iter()
+                    .map(|polygon| placed(polygon, pivot))
+                    .collect::<Result<Vec<Part>, _>>()
+                    .map_err(|error| {
+                        format!(
+                            "`{at}` cannot be placed on frame {frame} from a pivot of [{}, {}]: {error}",
+                            pivot.0, pivot.1
+                        )
+                    })?;
+                if let Some(last) = list.last_mut()
+                    && last.to + 1 == frame
+                    && *last.what == parts
+                {
+                    last.to = frame;
+                    continue;
+                }
+                total += parts.iter().map(Part::size).sum::<usize>();
+                if total > most {
+                    return Err(format!(
+                        "`shapes` comes to more than {most} points over the sprite's frames, at `{at}` on frame {frame}"
+                    ));
+                }
+                list.push(Span {
+                    from: frame,
+                    to: frame,
+                    what: Rc::new(parts),
+                });
+            }
+        }
+        if !list.is_empty() {
+            spans.insert(name, list);
+        }
+    }
+    match found.iter().find(|(_, (_, found))| !found) {
+        Some((at, (alpha, _))) => Err(format!(
+            "`{at}` finds no pixel of alpha {alpha} or more on any frame it holds on"
+        )),
+        None => Ok(spans),
+    }
+}
+
+/// `polygon`, in a cell's pixels, from `pivot`.
+///
+/// # Errors
+///
+/// Why it is no convex polygon once its points are `f32`, as those of one
+/// too far from the pivot may not be.
+fn placed(polygon: &[[f64; 2]], pivot: (f64, f64)) -> Result<Part, OutlineError> {
+    let points: Vec<Vec2> = polygon
+        .iter()
+        .map(|&[x, y]| Vec2::new((x - pivot.0) as f32, (y - pivot.1) as f32))
+        .collect();
+    convex_winding(&points)?;
+    Ok(Part::Polygon(points))
+}
+
 // Writing the atlas file.
 
 /// The atlas file's list `name` of `spans`, each with the members `write`
@@ -599,6 +749,11 @@ mod tests {
         json::parse(text, Limits::default()).expect("the test's JSON")
     }
 
+    /// The trace of a sidecar that asks for none.
+    fn untraced(_: u32, _: Trace) -> Result<Vec<Vec<[f64; 2]>>, Fault> {
+        panic!("no shape asks for a trace")
+    }
+
     /// The places of a sidecar's `points` and `shapes`, lists in JSON.
     fn places(points: &str, shapes: &str) -> Result<Places, String> {
         let mut places = Places::default();
@@ -648,7 +803,9 @@ mod tests {
                  { "name": "arc", "polygon": [[0, 0], [0, 8], [8, 0]], "frame": 1 } ]"#,
         )
         .expect("a sidecar's");
-        let [written, shapes] = places.write(&[], (6.0, 20.0), 4).expect("written");
+        let [written, shapes] = places
+            .write(&[], (6.0, 20.0), 4, untraced)
+            .expect("written");
         assert_eq!(
             written,
             points(&[
@@ -668,7 +825,7 @@ mod tests {
             ))
         );
         // Nothing to write is no list at all.
-        let none = Places::default().write(&[], (0.0, 0.0), 1);
+        let none = Places::default().write(&[], (0.0, 0.0), 1, untraced);
         assert_eq!(none, Ok([None, None]));
     }
 
@@ -676,7 +833,9 @@ mod tests {
     fn an_entry_with_no_frame_holds_where_no_other_of_its_name_does() {
         let written = |list: &str, frame_count: usize| {
             let places = places(list, "[]").expect("a sidecar's");
-            let [points, shapes] = places.write(&[], (0.0, 0.0), frame_count).expect("written");
+            let [points, shapes] = places
+                .write(&[], (0.0, 0.0), frame_count, untraced)
+                .expect("written");
             assert_eq!(shapes, None);
             points
         };
@@ -728,9 +887,9 @@ mod tests {
         let past =
             r#"[ { "name": "a", "at": [0, 0] }, { "name": "a", "at": [0, 0], "frame": [1, 3] } ]"#;
         let places = places(past, "[]").expect("a sidecar's");
-        assert!(places.write(&[], (0.0, 0.0), 4).is_ok());
+        assert!(places.write(&[], (0.0, 0.0), 4, untraced).is_ok());
         assert_eq!(
-            places.write(&[], (0.0, 0.0), 3),
+            places.write(&[], (0.0, 0.0), 3, untraced),
             Err(
                 "`points[1].frame` names frame 3, and the sprite's last is 2, counted from 0"
                     .to_string()
@@ -739,7 +898,7 @@ mod tests {
         let circle = r#"[ { "name": "a", "circle": { "at": [0, 0], "radius": 1 }, "frame": 1 } ]"#;
         let places = super::tests::places("[]", circle).expect("a sidecar's");
         assert_eq!(
-            places.write(&[], (0.0, 0.0), 1),
+            places.write(&[], (0.0, 0.0), 1, untraced),
             Err(
                 "`shapes[0].frame` names frame 1, and the sprite's last is 0, counted from 0"
                     .to_string()
@@ -771,7 +930,7 @@ mod tests {
                  { "name": "nothing" } ]"#,
         );
         let [written, shapes] = Places::default()
-            .write(&slices, (6.0, 19.5), 2)
+            .write(&slices, (6.0, 19.5), 2, untraced)
             .expect("written");
         assert_eq!(
             written,
@@ -807,7 +966,7 @@ mod tests {
             key(12, 30, 2, 2)
         ));
         let written = |frame_count: usize| {
-            let places = Places::default().write(&slices, (0.0, 0.0), frame_count);
+            let places = Places::default().write(&slices, (0.0, 0.0), frame_count, untraced);
             let [written, shapes] = places.expect("written");
             let counts = [&written, &shapes]
                 .map(|list| list.as_ref().and_then(Value::as_array).map(<[Value]>::len));
@@ -826,7 +985,7 @@ mod tests {
             r#"[ {{ "name": "a", "keys": [{}] }} ]"#,
             key(0, 0, 2, 0)
         ));
-        let none = Places::default().write(&flat, (0.0, 0.0), 1);
+        let none = Places::default().write(&flat, (0.0, 0.0), 1, untraced);
         assert_eq!(none, Ok([None, None]));
     }
 
@@ -842,7 +1001,9 @@ mod tests {
             r#"[ { "name": "b", "polygon": [[0, 0], [8, 0], [0, 8]], "frame": 0 } ]"#,
         )
         .expect("a sidecar's");
-        let [written, shapes] = places.write(&slices, (0.0, 0.0), 4).expect("written");
+        let [written, shapes] = places
+            .write(&slices, (0.0, 0.0), 4, untraced)
+            .expect("written");
         assert_eq!(
             written,
             points(&[
@@ -979,24 +1140,64 @@ mod tests {
             ("[[]]".to_string(), "`shapes[0]` must be an object"),
             (
                 r#"[ { "name": "a", "at": [0, 0] } ]"#.to_string(),
-                "`shapes[0].at` is not a key of a shape: `name`, `polygon`, `circle`, `parts`, `frame`",
+                "`shapes[0].at` is not a key of a shape: `name`, `polygon`, `circle`, `parts`, `trace`, `frame`",
             ),
             (
                 r#"[ { "name": "a" } ]"#.to_string(),
-                "`shapes[0]` must have one of `polygon`, `circle` or `parts`",
+                "`shapes[0]` must have one of `polygon`, `circle`, `parts` or `trace`",
             ),
             (
                 r#"[ { "name": "a", "polygon": [[0, 0], [1, 0], [0, 1]], "circle": { "at": [0, 0], "radius": 1 } } ]"#
                     .to_string(),
-                "`shapes[0]` must have one of `polygon`, `circle` or `parts`",
+                "`shapes[0]` must have one of `polygon`, `circle`, `parts` or `trace`",
             ),
             (
                 r#"[ { "name": "a", "parts": [], "circle": { "at": [0, 0], "radius": 1 } } ]"#.to_string(),
-                "`shapes[0]` must have one of `polygon`, `circle` or `parts`",
+                "`shapes[0]` must have one of `polygon`, `circle`, `parts` or `trace`",
             ),
             (
                 r#"[ { "name": "a", "parts": [], "polygon": [] } ]"#.to_string(),
-                "`shapes[0]` must have one of `polygon`, `circle` or `parts`",
+                "`shapes[0]` must have one of `polygon`, `circle`, `parts` or `trace`",
+            ),
+            (
+                r#"[ { "name": "a", "trace": {}, "polygon": [[0, 0], [1, 0], [0, 1]] } ]"#.to_string(),
+                "`shapes[0]` must have one of `polygon`, `circle`, `parts` or `trace`",
+            ),
+            (
+                r#"[ { "name": "a", "trace": true } ]"#.to_string(),
+                "`shapes[0].trace` must be an object",
+            ),
+            (
+                r#"[ { "name": "a", "trace": { "tolerence": 1 } } ]"#.to_string(),
+                "`shapes[0].trace.tolerence` is not a key of a trace: `tolerance`, `alpha`",
+            ),
+            (
+                r#"[ { "name": "a", "trace": { "tolerance": -0.5 } } ]"#.to_string(),
+                "`shapes[0].trace.tolerance` must be a number of 0 or more, in pixels",
+            ),
+            (
+                r#"[ { "name": "a", "trace": { "tolerance": 1e60 } } ]"#.to_string(),
+                "`shapes[0].trace.tolerance` must be a number of 0 or more, in pixels",
+            ),
+            (
+                r#"[ { "name": "a", "trace": { "tolerance": "1" } } ]"#.to_string(),
+                "`shapes[0].trace.tolerance` must be a number of 0 or more, in pixels",
+            ),
+            (
+                r#"[ { "name": "a", "trace": { "alpha": 0 } } ]"#.to_string(),
+                "`shapes[0].trace.alpha` must be a whole number of 1 to 255",
+            ),
+            (
+                r#"[ { "name": "a", "trace": { "alpha": 256 } } ]"#.to_string(),
+                "`shapes[0].trace.alpha` must be a whole number of 1 to 255",
+            ),
+            (
+                r#"[ { "name": "a", "trace": { "alpha": 0.5 } } ]"#.to_string(),
+                "`shapes[0].trace.alpha` must be a whole number of 1 to 255",
+            ),
+            (
+                r#"[ { "name": "a", "parts": [ { "trace": {} } ] } ]"#.to_string(),
+                "`shapes[0].parts[0].trace` is not a key of a part: `polygon`, `circle`",
             ),
             (
                 r#"[ { "name": "a", "parts": {} } ]"#.to_string(),
@@ -1069,6 +1270,159 @@ mod tests {
         }
     }
 
+    /// A square of `side` pixels, its corner at `(x, 0)`, as a trace has it.
+    fn square(x: f64, side: f64) -> Vec<Vec<[f64; 2]>> {
+        let right = x + side;
+        vec![vec![[x, 0.0], [right, 0.0], [right, side], [x, side]]]
+    }
+
+    #[test]
+    fn a_trace_is_made_on_each_frame_it_holds_on_and_frames_alike_share_it() {
+        let places = places(
+            "[]",
+            r#"[ { "name": "hull", "trace": {} },
+                 { "name": "hull", "circle": { "at": [0, 0], "radius": 2 }, "frame": 3 },
+                 { "name": "rim", "trace": { "tolerance": 0.5, "alpha": 9 }, "frame": [2, 3] } ]"#,
+        )
+        .expect("a sidecar");
+        // Of 7 frames, 0 to 2 look alike and 5 has nothing to trace.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let trace = |frame: u32, trace: Trace| {
+            asked
+                .borrow_mut()
+                .push((frame, trace.tolerance, trace.alpha));
+            Ok(match frame {
+                0..=2 => square(1.0, 4.0),
+                5 => Vec::new(),
+                _ => square(2.0, 4.0),
+            })
+        };
+        let [none, shapes] = places.write(&[], (1.0, 0.5), 7, trace).expect("written");
+        assert_eq!(none, None);
+        let polygon = |name: &str, [from, to]: [u32; 2], x: f32| {
+            let (right, x) = (x + 4.0, x);
+            format!(
+                r#"{{ "name": "{name}", "from": {from}, "to": {to}, "parts": [ {{ "polygon":
+                     [[{x:?}, -0.5], [{right:?}, -0.5], [{right:?}, 3.5], [{x:?}, 3.5]] }} ] }}"#
+            )
+        };
+        let expected = [
+            polygon("hull", [0, 2], 0.0),
+            r#"{ "name": "hull", "from": 3, "to": 3, "parts": [ { "circle": { "at": [0.0, 0.0], "radius": 2.0 } } ] }"#
+                .to_string(),
+            polygon("hull", [4, 4], 1.0),
+            polygon("hull", [6, 6], 1.0),
+            polygon("rim", [2, 2], 0.0),
+            polygon("rim", [3, 3], 1.0),
+        ];
+        assert_eq!(shapes, Some(value(&format!("[{}]", expected.join(", ")))));
+        // Frame 3 of the hull, which the circle has, is not traced.
+        let hull = [0, 1, 2, 4, 5, 6].map(|frame| (frame, 1.0, 128));
+        let rim = [2, 3].map(|frame| (frame, 0.5, 9));
+        assert_eq!(asked.into_inner(), [&hull[..], &rim[..]].concat());
+    }
+
+    #[test]
+    fn a_trace_takes_the_place_of_a_slice_s_box_on_its_frames() {
+        let slices = slices(
+            r#"[ { "name": "body", "keys": [ { "frame": 0, "bounds": { "x": 0, "y": 0, "w": 2, "h": 2 } } ] } ]"#,
+        );
+        let places =
+            places("[]", r#"[ { "name": "body", "trace": {}, "frame": 1 } ]"#).expect("a sidecar");
+        let [_, shapes] = places
+            .write(&slices, (0.0, 0.0), 2, |_, _| Ok(square(0.0, 3.0)))
+            .expect("written");
+        let mut expected = boxes(&[("body", [0, 0], [1.0, 1.0], [1.0, 1.0])]);
+        if let Some(Value::Array(list)) = &mut expected {
+            list.push(value(
+                r#"{ "name": "body", "from": 1, "to": 1, "parts": [
+                     { "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]] } ] }"#,
+            ));
+        }
+        assert_eq!(shapes, expected);
+    }
+
+    #[test]
+    fn a_trace_that_cannot_be_made_says_which_and_where() {
+        let places = places(
+            "[]",
+            r#"[ { "name": "rock", "circle": { "at": [0, 0], "radius": 2 } },
+                 { "name": "hull", "trace": { "alpha": 200 } } ]"#,
+        )
+        .expect("a sidecar");
+        let refused = |pivot, trace: &dyn Fn(u32, Trace) -> Result<Vec<Vec<[f64; 2]>>, Fault>| {
+            places.write(&[], pivot, 3, trace).expect_err("refused")
+        };
+        let on_frame_1 = |fault| {
+            move |frame, _| {
+                if frame == 1 {
+                    Err(fault)
+                } else {
+                    Ok(square(0.0, 1.0))
+                }
+            }
+        };
+        assert_eq!(
+            refused((0.0, 0.0), &on_frame_1(Fault::TooManyParts)),
+            "`shapes[1].trace` comes to more than 32 convex parts on frame 1: raise its `tolerance`, or write the shape as `parts`"
+        );
+        assert_eq!(
+            refused((0.0, 0.0), &on_frame_1(Fault::TooDetailed)),
+            "`shapes[1].trace` finds an outline of more than 65536 corners on frame 1: write the shape as `parts`"
+        );
+        assert_eq!(
+            refused((0.0, 0.0), &|_, _| Ok(Vec::new())),
+            "`shapes[1].trace` finds no pixel of alpha 200 or more on any frame it holds on"
+        );
+        // One frame with something is enough.
+        let once = |frame, _: Trace| {
+            Ok(if frame == 2 {
+                square(0.0, 1.0)
+            } else {
+                Vec::new()
+            })
+        };
+        assert!(places.write(&[], (0.0, 0.0), 3, once).is_ok());
+        // So far away, an `f32` holds one place for both of its sides.
+        assert_eq!(
+            refused((1e9, 0.0), &|_, _| Ok(square(0.0, 1.0))),
+            "`shapes[1].trace` cannot be placed on frame 0 from a pivot of [1000000000, 0]: the points enclose no area: they are all on one line"
+        );
+    }
+
+    #[test]
+    fn a_trace_no_frame_is_left_for_is_not_an_error() {
+        let places = places(
+            "[]",
+            r#"[ { "name": "hull", "trace": {} },
+                 { "name": "hull", "circle": { "at": [0, 0], "radius": 2 }, "frame": [0, 1] } ]"#,
+        )
+        .expect("a sidecar");
+        assert!(places.write(&[], (0.0, 0.0), 2, untraced).is_ok());
+    }
+
+    #[test]
+    fn traces_stop_once_they_pass_what_an_atlas_file_may_have() {
+        let most = Limits::default().max_entries;
+        let places = places("[]", r#"[ { "name": "hull", "trace": {} } ]"#).expect("a sidecar");
+        // No two frames in a row alike, of 4 points each.
+        let calls = std::cell::Cell::new(0);
+        let trace = |frame: u32, _: Trace| {
+            calls.set(calls.get() + 1);
+            Ok(square(0.0, f64::from(1 + frame % 2)))
+        };
+        let frames = most / 4;
+        assert!(places.write(&[], (0.0, 0.0), frames, trace).is_ok());
+        calls.set(0);
+        assert_eq!(
+            places.write(&[], (0.0, 0.0), frames + 9, trace),
+            Err(format!(
+                "`shapes` comes to more than {most} points over the sprite's frames, at `shapes[0].trace` on frame {frames}"
+            ))
+        );
+        assert_eq!(calls.get(), frames + 1);
+    }
+
     #[test]
     fn a_long_name_is_quoted_cut_short() {
         let long = "k".repeat(100_000);
@@ -1104,7 +1458,7 @@ mod tests {
             let places = places("[]", &format!("[{shape}, {}]", circles.join(", ")));
             places
                 .expect("a sidecar's")
-                .write(&[], (0.0, 0.0), 2 * count)
+                .write(&[], (0.0, 0.0), 2 * count, untraced)
         };
         // 1949 × 513 is 999,837, and 1950 × 513 is 1,000,350.
         let [_, written] = shapes(1949).expect("a million points at most");

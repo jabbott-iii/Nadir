@@ -10096,7 +10096,7 @@ or traced from them; stats with modifiers.
   - Verify: `cargo test -p nadir-codec -p nadir-cook -p nadir_engine`;
     `cargo xtask fuzz-smoke --target atlas`
 
-- [ ] **M17.4 — cook: shapes traced from a sprite**
+- [x] **M17.4 — cook: shapes traced from a sprite**
   - Note (2026-12-11): the study's G18, second part (ADR-0104).
   - Note (from M17.3): `tools/cook/src/places.rs` lays a sidecar's entries
     over an export's slices, by name and frame (`resolve`), so a traced
@@ -10104,6 +10104,22 @@ or traced from them; stats with modifiers.
     `nadir_core::math::convex_winding`, 16 points and 32 parts a shape
     (`nadir_codec::atlas::MAX_POLYGON_POINTS`, `MAX_SHAPE_PARTS`), after its
     points are `f32`.
+  - Note (2026-12-27): built in `tools/cook/src/trace.rs`, as
+    `assets-and-codecs.md` ("Traced shapes") describes, with ADR-0136, whose
+    three open points the user chose on 2026-12-27: a trace is an entry of
+    the sidecar's `shapes`, it stays within 1 px of the pixels of alpha 128
+    or more unless told otherwise, and one of more than 32 parts stops the
+    cook.
+  - Note (2026-12-27): a test of wandering lines found a corner 1.13 px from
+    its outline at a tolerance of 1 px: an edge split to keep it off another
+    outline left corners farther from its halves than from the whole. Each
+    half is now simplified again.
+  - Note (2026-12-27): 60 bugs planted by hand in the cook: the tests
+    caught 59. The last drops the early stop at 512 kept corners, which
+    changes only how long a refused outline takes.
+  - Note (2026-12-27): `xtask` may not depend on the cook, so no fuzz target
+    reaches the tracer; its tests trace 6,000 seeded random masks and check
+    each part against the pixels, for M21.2's review to weigh.
   - Depends: M17.3, M14.2
   - Do: the cook traces a shape from a sprite's alpha when its sidecar
     asks: marching squares, Douglas–Peucker simplification within a
@@ -10160,6 +10176,8 @@ or traced from them; stats with modifiers.
     and `Hull::from_atlas` make colliders of a named shape. A prefab cannot
     name a shape yet: the user chose Rust only for now on 2026-12-26
     (ADR-0135), to be looked at again here.
+  - Note (from M17.4): traced with `"trace": {}`, the ship's hull is 5 convex
+    parts of 25 points between them, and the raider's 5 of 27.
   - Depends: M16.6, M17.2, M17.4, M17.5
   - Do: hulls, weapons and items in CSV tables with schemas; weapon
     slots and engine points from sprites' points; hull outlines traced

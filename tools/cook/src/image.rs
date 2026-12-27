@@ -16,6 +16,7 @@
 //! extruded.
 
 use crate::pack::Rect;
+use crate::trace::Mask;
 
 /// An RGBA8 image, rows from the top, alpha straight.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +64,15 @@ impl Pixels {
             .unwrap_or(left)
             + 1;
         Some(Rect::new(left, top, right - left, bottom - top))
+    }
+
+    /// Which pixels of `frame` have an alpha of `least` or more.
+    pub(crate) fn mask(&self, frame: Rect, least: u8) -> Mask {
+        let solid = (frame.y..frame.y + frame.h)
+            .flat_map(|y| (frame.x..frame.x + frame.w).map(move |x| (x, y)))
+            .map(|(x, y)| self.alpha(x, y) >= least)
+            .collect();
+        Mask::new(frame.w as usize, solid)
     }
 
     /// Copies `from`, a part of `source`, to `(x, y)` in this image, with its

@@ -178,6 +178,19 @@ assets/                          target/cooked/
   other entry of its name does. An `angle` is in radians, clockwise. A
   polygon has 3 to 16 points and must be convex (no corner may turn
   inward): write any other outline as up to 32 `parts`.
+
+  Or let the cook trace the shape from the art:
+
+  ```jsonc
+  { "shapes": [ { "name": "hull", "trace": {} },
+                { "name": "core", "trace": { "tolerance": 2, "alpha": 200 } } ] }
+  ```
+
+  A trace follows the outline of the pixels whose alpha is at least `alpha`
+  (128 if not given), within `tolerance` pixels (1 if not given), on each
+  frame, and comes out as convex parts. If it needs more than 32 of them, the
+  cook stops and names the frame: raise the tolerance, or write the shape
+  yourself.
 - **A folder's `atlas.jsonc`** puts its images in another group:
   `{ "group": "characters" }`.
 - **Aseprite exports** are written by
