@@ -225,7 +225,7 @@ pub(crate) fn files() -> Vec<(&'static str, Vec<u8>)> {
     fallback.extend(placement());
 
     let atlas = Value::Object(vec![
-        member("version", Value::Int(2)),
+        member("version", Value::Int(nadir_codec::atlas::VERSION)),
         member(
             "pages",
             Value::Array(vec![Value::Object(vec![

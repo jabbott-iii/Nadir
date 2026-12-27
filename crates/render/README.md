@@ -37,7 +37,8 @@ Built:
   renderer uses to leave out the glyphs of the world's texts out of view,
   and which a game, or the engine's facade, uses to skip its sprites;
 - the `Texture` asset, a QOI file uploaded to the GPU, and the `Atlas`
-  asset, a cooked atlas's sprites, frames and clips;
+  asset, a cooked atlas's sprites, with their frames, clips, and named
+  points and shapes;
 - bitmap text in the world: the `Font` asset, a cooked BMFont whose glyphs
   are frames of an atlas; layout with wrapping, alignment, kerning and a
   color markup; the glyphs as a mask in the text's color or in their own

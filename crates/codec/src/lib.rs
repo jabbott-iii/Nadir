@@ -46,7 +46,7 @@
 //! | [`qoa`] | QOA sounds: 16-bit samples of 1 to 8 channels at 3.2 bits a sample, whole or a frame at a time, for music and long sounds | [`qoa::decode`], [`qoa::header`], [`qoa::decode_frame`], [`qoa::encode`] |
 //! | [`kpcm`] | The sound file, `audio/<path>.kpcm`: 16-bit samples of 1 or 2 channels as they are, for short sounds | [`kpcm::decode`], [`kpcm::encode`] |
 //! | [`kbj`] | KBJ, the binary form of a [`json::Value`] tree that cooked data is stored in | [`kbj::decode`], [`kbj::encode`] |
-//! | [`atlas`] | The cook's atlas file, `atlas/<group>.kbj`: each sprite's frames on the pages, and its clips | [`atlas::parse`] |
+//! | [`atlas`] | The cook's atlas file, `atlas/<group>.kbj`: each sprite's frames on the pages, its clips, and its named points and shapes | [`atlas::parse`] |
 //! | [`font`] | The cook's font file, `atlas/<font>.font.kbj`: a bitmap font's metrics, its glyphs by character, as frames of a sprite of the atlas, and its kerning | [`font::parse`] |
 //! | [`level`] | The level file, `levels/<name>.klvl`: tile layers, a collision grid, tall tiles, entities | [`level::parse`] |
 //! | [`prefab`] | The prefab file, `data/prefabs/<name>.kbj`: a prefab's base and its components' values | [`prefab::parse`], [`prefab::read`] |
@@ -84,7 +84,7 @@
 //! | `png` (feature `png`) | PNG images of every color type and bit depth, to RGBA8 | `png::decode` |
 //! | [`inflate`] | zlib (RFC 1950) and bare DEFLATE (RFC 1951) streams: PNG's image data | [`inflate::zlib`], [`inflate::raw`] |
 //! | [`adler32`] | The Adler-32 checksum at the end of a zlib stream | [`adler32::checksum`] |
-//! | [`aseprite`] | Aseprite's sprite sheet data (`--format json-array`), its tags expanded into clips | [`aseprite::parse`] |
+//! | [`aseprite`] | Aseprite's sprite sheet data (`--format json-array`), its tags expanded into clips, and its slices | [`aseprite::parse`] |
 //! | [`bmfont`] | BMFont fonts in the text format | [`bmfont::parse`] |
 //! | [`csv`] | CSV tables (RFC 4180), as a spreadsheet exports them: the columns' names and the rows, each cell as text. The cook checks them by their schemas and writes them as KBJ | [`csv::parse`] |
 //! | [`ldtk`] | LDtk 1.5.3 projects (`.ldtk`) and level files (`.ldtkl`), and their levels written back with edits, into the text as read, for the studio | [`ldtk::parse_project`], [`ldtk::parse_level`], [`ldtk::Writer`] |

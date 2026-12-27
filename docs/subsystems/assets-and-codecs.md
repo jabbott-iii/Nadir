@@ -41,8 +41,8 @@ Every decoder:
 | `kbj` | Below | ✓ | ✓ | yes | Binary form of the JSON value tree for cooked data. See below |
 | `bmfont` | AngelCode BMFont text format | — | ✓ | no | `info`, `common`, `page`, `char`, `kerning` lines. See subset below |
 | `csv` | RFC 4180, in UTF-8 | — | ✓ | no (cook only) | A header that names the columns, then rows of text cells (M17.1). See subset below |
-| `aseprite` | Aseprite's `--format json-array` sprite sheet data | — | ✓ | no (cook only) | Frames, sheet, tags expanded to clips (ADR-0035). See subset below |
-| `atlas` | The cook's atlas file, version 2, below | — | ✓ | yes | KBJ, then checked strictly; read by render's `Atlas` asset (ADR-0033, ADR-0035). See below |
+| `aseprite` | Aseprite's `--format json-array` sprite sheet data | — | ✓ | no (cook only) | Frames, sheet, tags expanded to clips (ADR-0035), slices (M17.3, ADR-0135). See subset below |
+| `atlas` | The cook's atlas file, version 3, below | — | ✓ | yes | KBJ, then checked strictly; read by render's `Atlas` asset (ADR-0033, ADR-0035, ADR-0135). See below |
 | `font` | The cook's font file, version 1, below | — | ✓ | yes | KBJ, then checked strictly; the cook reads back what it writes (M7.7, ADR-0053), and render's `Font` asset reads it (M7.1, ADR-0054). See below |
 | `ldtk` | LDtk 1.5.3's project `.ldtk` and level `.ldtkl` JSON | ✓ | ✓ | no (cook only; the studio writes) | The members the cook uses, checked against the project's definitions (ADR-0038). `Writer` writes a level back with its edits, into the text as read (M12.10, ADR-0111). See subset and writer below |
 | `level` | The cook's level file, version 2, below | — | ✓ | yes | KBJ, then checked strictly (ADR-0038). See below |
@@ -707,10 +707,12 @@ frames of an atlas and a font file (M5.5; below, "Font file").
 
 `aseprite::parse(&str, Limits)` reads the data file Aseprite writes for a
 sprite sheet, `aseprite -b in.aseprite --sheet out.png --data out.json
---format json-array --list-tags`, into an `Export`: the sheet's file name
-and size, its `ExportFrame`s, and its `Tag`s, each expanded to the clip it
-makes. Only the cook reads it (M5.5, ADR-0035). Checked against Aseprite's
-exporter (`src/app/doc_exporter.cpp`) and player (`src/doc/playback.cpp`).
+--format json-array --list-tags --list-slices`, into an `Export`: the
+sheet's file name and size, its `ExportFrame`s, its `Tag`s, each expanded to
+the clip it makes, and its `Slice`s, named boxes over its frames. Only the
+cook reads it (M5.5, ADR-0035; slices in M17.3, ADR-0135). Checked against
+Aseprite's exporter (`src/app/doc_exporter.cpp`), player
+(`src/doc/playback.cpp`) and slices (`src/doc/slice.cpp`).
 
 - **Text:** read with `json::parse`, so the JSONC leniencies pass, and a
   raw tab or carriage return in any string fails, as the JSON parser
@@ -718,9 +720,9 @@ exporter (`src/app/doc_exporter.cpp`) and player (`src/doc/playback.cpp`).
   and the newline escaped.
 - **Members:** those used must be there with their types; the others
   (`filename`, `trimmed`, `app`, `version`, `format`, `scale`, a tag's
-  `color` and `data`, `layers`, `slices`, and what later versions add) are
-  ignored. `frames` must be a list: the json-hash form is refused, saying
-  to export with `--format json-array`.
+  or a slice's `color` and `data`, `layers`, a slice key's `center`, and
+  what later versions add) are ignored. `frames` must be a list: the
+  json-hash form is refused, saying to export with `--format json-array`.
 - **Frames:** one at least. Not rotated (Aseprite never rotates). `frame`,
   the pixels' rectangle, is 1 × 1 or more and inside `meta.size`;
   `spriteSourceSize` has its size (they differ with `--inner-padding`,
@@ -749,6 +751,16 @@ exporter (`src/app/doc_exporter.cpp`) and player (`src/doc/playback.cpp`).
   - All the tags' clips together are at most `max_entries` frames: each
     tag's clip is counted, with those before it, before it is made, in 64
     bits, where the count cannot overflow.
+- **Slices:** `meta.slices` may be left out (no `--list-slices`). Each has a
+  name that is not empty, no two the same (found by sorting), and may have
+  `keys`: each a `frame`, a whole number that fits 32 bits, later than the
+  key's before it; `bounds`, a box in the canvas's pixels, whose corner may
+  be off the canvas (32 bits signed) and whose size is 0 or more; and maybe
+  a `pivot`, from the box's corner. A key holds from its frame until the
+  next key's, and the first on the frames before it too, as Aseprite's
+  `Slice::getByFrame` has it. A key whose box has no width or no height
+  hides the slice (`SliceKey::is_hidden`). A key past the export's last
+  frame passes.
 - **Not supported, and not always detectable:** `--split-layers`,
   `--split-tags`, `--ignore-empty`, `--tag` and `--frame-range`, which
   number the export's frames apart from its tags' `from` and `to`.
@@ -760,8 +772,9 @@ exporter (`src/app/doc_exporter.cpp`) and player (`src/doc/playback.cpp`).
   exporter writes them: Aseprite 1.2 with layers and slices, 1.3 with
   repeats, `pingpong_reverse` and user data, a trimmed packed sheet with
   merged duplicates, and an export with no tags; and the sandbox's
-  `assets/sprites/person.json`. Error cases and each direction's clips are
-  in the unit tests of `crates/codec/src/aseprite.rs`.
+  `assets/sprites/person.json`. Error cases, each direction's clips and
+  slices of several keys are in the unit tests of
+  `crates/codec/src/aseprite.rs`.
 - **Fuzz target:** `aseprite`, with seeds in `fuzz/corpus/aseprite/`.
   Bytes that are not UTF-8 become U+FFFD. What it accepts must keep the
   promises above, which the target asserts.
@@ -770,16 +783,17 @@ exporter (`src/app/doc_exporter.cpp`) and player (`src/doc/playback.cpp`).
 
 `atlas::parse(bytes, limits)` reads the cook's `atlas/<group>.kbj`
 (below, "Atlas file") into an `AtlasFile` of `Page`s and `SpriteEntry`s,
-each sprite a `SpriteKind::Pivot` or `SpriteKind::Tiles` with its `Frame`s
-and its `ClipEntry`s. The types are `#[non_exhaustive]`: only the reader
-makes them. As built in M5.9 (ADR-0033), and given clips in M5.5
-(version 2, ADR-0035):
+each sprite a `SpriteKind::Pivot` or `SpriteKind::Tiles` with its `Frame`s,
+its `ClipEntry`s, its `PointEntry`s and its `ShapeEntry`s, each of
+`PartEntry`s. The structs are `#[non_exhaustive]`: only the reader makes
+them. As built in M5.9 (ADR-0033), given clips in M5.5 (version 2,
+ADR-0035), and points and shapes in M17.3 (version 3, ADR-0135):
 
 - **KBJ first**, with the KBJ decoder and its limits; a file that is not
   KBJ is a `CodecError::Kbj`.
-- **The version first:** any whole number other than 2, 1 included, is
-  `Version { found }`, "not supported", whatever else the file holds, so a
-  later file's new members never read as wrong; a version 1 file is cooked
+- **The version first:** any whole number other than 3, 1 and 2 included,
+  is `Version { found }`, "not supported", whatever else the file holds, so
+  a later file's new members never read as wrong; an older file is cooked
   again.
 - **Strict:** each object has its members and no others; one page at
   least, of 1 to 4096 a side, with a non-empty path; sprite names
@@ -791,21 +805,34 @@ makes them. As built in M5.9 (ADR-0033), and given clips in M5.5
   sums). An empty frame is 0 × 0 on page 0 at (0, 0) with no offset; a
   frame of one side 0 is refused.
 - **Tile sets:** one frame, the whole of its page, untrimmed, a whole
-  number of tiles across and down, and no clips.
+  number of tiles across and down, and no clips, points or shapes.
 - **Clips:** only a sprite with a pivot has `clips`, and then one at
   least; each a name, not empty and with no `/` (it would make its full
   name, `sprites/person/walk`, another's), in byte order with no two the
   same; `loop`, true or false; and one step at least, each a frame of the
   sprite and a time of 1 ms or more that fits 32 bits.
+- **Points and shapes:** only a sprite with a pivot has `points` or
+  `shapes`, and then one at least. Each has a name that is not empty and the
+  first and last frame it is on, `from` and `to`, frames of the sprite.
+  They are in byte order of their names, then by frame, and no two of one
+  name are on one frame. A point has a place and an angle; a shape has 1 to
+  32 parts, each one of a box, a circle or a polygon. Every number is
+  finite and fits an `f32`; a box's half sizes and a circle's radius are
+  more than 0 as one; a polygon has 3 to 16 points, the corners of a convex
+  outline in either direction by `nadir_core::math::convex_winding`, the
+  rule the collision world's `ConvexPolygon::new` goes by. So the facade
+  makes a collider of any part it is given.
 - **Errors** name where in the file: `CodecError::Atlas { at, kind }`, with
   `at` a member path such as `sprites[2].frames[0].w`, since a KBJ value
   carries no byte offset; empty for the file as a whole.
 - **Tests:** a rule a test, from hand-written JSON text encoded to KBJ, in
-  `crates/codec/src/atlas.rs`, and the sandbox's file as M5.9 cooked it,
-  `crates/codec/tests/atlas/version_1.kbj`, refused. **Fuzz target:**
-  `atlas`, with seeds in `fuzz/corpus/atlas/` (the sandbox's cooked file,
-  with its clips, the least a file can be, a tile set, a sheet with an
-  empty frame, a sprite with clips that loop and do not); what it accepts
+  `crates/codec/src/atlas.rs`, and the sandbox's file as M5.9 and as M5.5
+  cooked it, `version_1.kbj` and `version_2.kbj` in
+  `crates/codec/tests/atlas/`, refused. **Fuzz target:** `atlas`, with
+  seeds in `fuzz/corpus/atlas/` (the sandbox's cooked file, with its clips,
+  the least a file can be, a tile set, a sheet with an empty frame, a sprite
+  with clips that loop and do not, and one with points and shapes); what it
+  accepts
   must keep the promises above, which the target asserts.
 
 ### Font file reader (documented, tested)
@@ -2229,8 +2256,8 @@ cache; and the CLI.
 
 | Source | Pipeline | Output |
 | :- | :- | :- |
-| `*.png` (+ optional `*.sprite.jsonc` sidecar: sheet frames, pivot, trim, tile set) | Decode → cut into frames → trim → atlas pack → QOI | Atlas pages `atlas/<group>_<n>.qoi`, tile sets' pages `atlas/<sprite>.tiles.qoi`, and `atlas/<group>.kbj` (where each frame went) |
-| `*.json`, an Aseprite export (`aseprite -b in.aseprite --sheet out.png --data out.json --format json-array --list-tags`) | Parse frames and tags (above, "Aseprite subset") → its sheet's frames join the atlas group, placed in their canvas, then trimmed; each tag a clip of them, a tag's direction and repeat count expanded to the frames Aseprite plays. `Clips::add_atlas` makes them `Clip`s (ADR-0024, ADR-0035) | The sprite's frames and clips in `atlas/<group>.kbj` |
+| `*.png` (+ optional `*.sprite.jsonc` sidecar: sheet frames, pivot, trim, points and shapes, tile set) | Decode → cut into frames → trim → atlas pack → QOI | Atlas pages `atlas/<group>_<n>.qoi`, tile sets' pages `atlas/<sprite>.tiles.qoi`, and `atlas/<group>.kbj` (where each frame went) |
+| `*.json`, an Aseprite export (`aseprite -b in.aseprite --sheet out.png --data out.json --format json-array --list-tags --list-slices`) | Parse frames, tags and slices (above, "Aseprite subset") → its sheet's frames join the atlas group, placed in their canvas, then trimmed; each tag a clip of them, a tag's direction and repeat count expanded to the frames Aseprite plays. `Clips::add_atlas` makes them `Clip`s (ADR-0024, ADR-0035). Each slice becomes a box and a point of its name (ADR-0135) | The sprite's frames, clips, points and shapes in `atlas/<group>.kbj` |
 | `*.ldtk` (LDtk 1.5.3 project, and its `.ldtkl` level files) | Read (above, "LDtk subset") → by ADR-0038's conventions (below, "LDtk levels"): tile layers → a level's layers of cells; the IntGrid `Collision` → its grid; tall tiles → its tall sprites; entities → prefab names and field overrides | `levels/<name>.klvl` (below, "Level file"), one a level |
 | `audio/**/*.wav` (+ optional `*.sound.jsonc` sidecar: format, rate, loop) | Decode → resample to 48 kHz, or the sidecar's rate → 16 bits → the sound file, or QOA below `audio/music/` or by the sidecar (below, "Sounds") | `audio/<path>.kpcm` (below, "Sound file") or `audio/<path>.qoa` |
 | `*.fnt` + pages (BMFont text) | Parse, check the pages, pack each glyph into the atlas group (below, "Font file") | `atlas/<font>.font.kbj` + the sprite's frames in `atlas/<group>.kbj` |
@@ -2294,33 +2321,70 @@ symbolic links. Names starting with `.` are left out.
 {
   "frames": [12, 20], // a sheet: cells of 12 × 20, row by row; they must divide the image
   "pivot": [6, 20],   // in a frame's untrimmed pixels (default: its bottom center)
-  "trim": false       // keep each frame whole (default: true)
+  "trim": false,      // keep each frame whole (default: true)
+  "points": [         // in a frame's pixels from the pivot, +Y down
+    { "name": "hand", "at": [4, -9] },                              // on every frame but those below
+    { "name": "hand", "at": [6, -8], "angle": 0.5, "frame": 2 },    // on frame 2, counted from 0
+    { "name": "hand", "at": [5, -9], "frame": [3, 4] } ],           // on frames 3 to 4
+  "shapes": [
+    { "name": "body", "circle": { "at": [0, -8], "radius": 5 } },
+    { "name": "reach", "polygon": [[0, -12], [9, -8], [0, -4]], "frame": 2 },
+    { "name": "whole", "parts": [ { "polygon": [[-5, 0], [5, 0], [0, -8]] },
+                                  { "circle": { "at": [0, -14], "radius": 5 } } ] } ]
 }
 { "tiles": [16, 16] } // a tile set instead: tiles that divide the image; its own page, as it is
 ```
 
 Sizes are whole numbers of 1 or more. Unknown keys, wrong types, `frames`
-with `tiles`, and `trim` or `pivot` with `tiles`, are errors. A sheet has at
-most `max_entries` frames. Source PNGs decode with any width or height
-PNG allows: `max_decoded_bytes` bounds them.
+with `tiles`, and `trim`, `pivot`, `points` or `shapes` with `tiles`, are
+errors. A sheet has at most `max_entries` frames. Source PNGs decode with
+any width or height PNG allows: `max_decoded_bytes` bounds them.
 
 A sidecar of an Aseprite export's name (`person.sprite.jsonc` beside
-`person.json`) goes with the export, and gives `pivot` and `trim` only:
-the frames are the export's. On an export, `"trim": false` keeps the
-frames as Aseprite cut them, trimmed by Aseprite if it was asked to. A
-font takes no sidecar.
+`person.json`) goes with the export, and takes no `frames` or `tiles`: the
+frames are the export's. On an export, `"trim": false` keeps the frames as
+Aseprite cut them, trimmed by Aseprite if it was asked to. A font takes no
+sidecar.
 
-Planned (ADR-0104; `docs/space-fleet-games.md`, G18): M17.3 will add
-`"points"` (a name, a position and an optional angle, such as a weapon's
-slot or an engine's flame) and `"shapes"` (named polygons and circles, for
-hit shapes), in a frame's pixels from the pivot, for each frame or for the
-whole sheet, and read an Aseprite export's slices (named rectangles) as
-boxes and points. The atlas file will carry them, at a new version. M17.4
-will let a sidecar ask the cook to trace a shape from the sprite's alpha:
-marching squares follow the outline, Douglas–Peucker simplification drops
-the points within a tolerance, and a convex decomposition splits it into
-the parts that `collision.md`'s "Polygons" allow. A traced shape is kept
-in the incremental cache, and a shape the sidecar gives replaces it.
+**Points and shapes** (M17.3, ADR-0135), as built in
+`tools/cook/src/places.rs`. A point is a place on the art, such as a hand, a
+weapon's slot or an engine's flame, with an optional `angle`, in radians
+clockwise on screen (0 if not given). A shape is an outline, such as what the
+sprite is hit by: one `polygon`, one `circle`, or `parts`, a list of 1 to 32
+of them.
+
+- **A polygon** is a list of 3 to 16 points, the corners of a convex outline
+  in order, either way round, as `collision.md`'s "Polygons" has it. An
+  outline that is not convex is written as `parts`. A circle's `radius` is
+  more than 0.
+- **Frames:** an entry with a `frame`, one frame or the first and the last of
+  several, holds on those. One without holds on every frame that no other
+  entry of its name names. Two entries that give one name on one frame are
+  an error, and so are two of one name without a `frame`. Points and shapes
+  are apart: one name can have both.
+- **An Aseprite export's slices** are its points and shapes too. Each gives a
+  box, its bounds, and a point, its pivot if it has one and else the box's
+  center, with an angle of 0, on the frames that its keys show it. An entry
+  of the sidecar takes the place of a slice's point, or its box, of the same
+  name, on the frames the entry holds on.
+- **Mistakes** name the sidecar and the place, such as
+  `shapes[0].parts[1].polygon[2]`, but for one the sidecar alone cannot
+  show: a `frame` past the sprite's last names the image or the export.
+- **Size:** a list comes to at most `max_entries` points over the sprite's
+  frames, a circle or a box counting as one. A shape that other entries
+  interrupt is written again after each, so a short sidecar could otherwise
+  ask for more than memory holds. The cook counts before it writes.
+
+`fuzz-smoke` has no target for sidecars, as `xtask` may not depend on the
+cook. The JSON reader under them has one, and the tests of `places.rs` cover
+each error.
+
+Planned (ADR-0104; `docs/space-fleet-games.md`, G18): M17.4 will let a
+sidecar ask the cook to trace a shape from the sprite's alpha: marching
+squares follow the outline, Douglas–Peucker simplification drops the points
+within a tolerance, and a convex decomposition splits it into the parts that
+`collision.md`'s "Polygons" allow. A traced shape is kept in the incremental
+cache, and a shape the sidecar gives replaces it.
 
 ### Atlas groups
 
@@ -2372,12 +2436,12 @@ second set of pages in its color pages' layout: from `<name>.normal.png`
 beside a color image, or generated from the image's alpha channel and
 kept in the incremental cache.
 
-### Atlas file `atlas/<group>.kbj` (version 2)
+### Atlas file `atlas/<group>.kbj` (version 3)
 
 KBJ, its members in this order:
 
 ```
-{ "version": 2,
+{ "version": 3,
   "pages": [ { "path": "atlas/sprites_0.qoi", "w": 128, "h": 128 }, … ],   // packed pages, then tile sets'
   "sprites": [                                                         // by name
     { "name": "sprites/person",          // the image's, export's or font's path without its extension
@@ -2386,7 +2450,13 @@ KBJ, its members in this order:
       "pivot": [6.0, 20.0],                                            // floats
       "clips": [ { "name": "stand", "loop": true, "frames": [[0, 100]] },          // an export's tags, by name
                  { "name": "walk", "loop": true,
-                   "frames": [[1, 100], [2, 100], [3, 100], [4, 100]] } ] },     // [frame, ms]
+                   "frames": [[1, 100], [2, 100], [3, 100], [4, 100]] } ],       // [frame, ms]
+      "points": [ { "name": "hand", "from": 0, "to": 4,                 // by name, then frame; its frames
+                    "at": [4.0, -9.0], "angle": 0.0 } ],                  // px from the pivot; radians
+      "shapes": [ { "name": "body", "from": 0, "to": 4, "parts": [        // each part one of:
+          { "box": { "at": [0.0, -10.0], "half": [5.0, 9.0] } },          // its center, half its size
+          { "circle": { "at": [0.0, -15.0], "radius": 4.0 } },
+          { "polygon": [[-5.0, 0.0], [5.0, 0.0], [0.0, -8.0]] } ] } ] },
     { "name": "sprites/tiles",
       "frames": [ { "page": 1, "x": 0, "y": 0, "w": 128, "h": 64, "ox": 0, "oy": 0, "sw": 128, "sh": 64 } ],
       "tiles": [16, 16] } ] }                                          // a tile set: no pivot
@@ -2414,6 +2484,12 @@ KBJ, its members in this order:
   `<sprite>/<clip>`, as `sprites/person/walk` (`Clips::add_atlas`), and
   each frame's quad is its own trimmed size, with the pivot where the cell
   has it (`ClipFrame::from_atlas`).
+- `points` and `shapes` are written only for a sprite that has some, after
+  its clips: its sidecar's over its export's slices (above, "Sidecar"), each
+  number narrowed to an `f32` as the game holds it. `nadir_render`'s
+  `AtlasSprite::point(name, frame)` and `shape(name, frame)` find them, and
+  the facade's `Collider::from_atlas` and `Hull::from_atlas` make colliders
+  of a shape. Only a slice makes a `box`; a sidecar writes a polygon.
 - A font's sprite has the pivot (0, 0): its font file places the glyphs.
 
 ### Font file `atlas/<font>.font.kbj` (version 1)

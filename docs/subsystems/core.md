@@ -7,7 +7,7 @@ OS calls, no dependencies.
 
 | Module | Provides |
 | :- | :- |
-| `math` | `Vec2`, `IVec2`, `UVec2`, `Mat3` (2D affine), `Affine2`, `Rect`, `IRect`, `lerp`, `approx_eq`, `clamp`, angle helpers; `sin_cos`, the same bits on every system, which `Vec2::rotate` turns by (M14.1, ADR-0106). `#[repr(C)]` where used in GPU data |
+| `math` | `Vec2`, `IVec2`, `UVec2`, `Mat3` (2D affine), `Affine2`, `Rect`, `IRect`, `lerp`, `approx_eq`, `clamp`, angle helpers; `sin_cos`, the same bits on every system, which `Vec2::rotate` turns by (M14.1, ADR-0106); `convex_winding`, whether points are the corners of a convex outline and which way round, the one rule for the collision world, the atlas file and the cook (M17.3, ADR-0135). `#[repr(C)]` where used in GPU data |
 | `color` | `Color` (sRGB `u8` RGBA), `LinearColor` (`f32`), conversion with exact sRGB transfer functions, hex parsing |
 | `time` | `FixedClock` (accumulator, hitch clamp, `alpha`), `Tick` (index, dt), `Frame` (dt, alpha), `Stopwatch` |
 | `log` | Macros `error!`, `warn!`, `info!`, `debug!`, `trace!` with a module target; sinks: stderr, rotating file, in-memory ring buffer (last 1000 lines, for console and crash reports: `tail`, or a record at a time from a cursor with `since`, which allocates nothing); a level filter per target, set with `set_target_level` (the debug console's `log level` command), and from the facade's settings file as the game starts, with the default level (M9.3, ADR-0077) |

@@ -293,3 +293,179 @@ fn changing_an_export_cooks_only_its_group_again_to_what_a_clean_cook_writes() {
         ]
     );
 }
+
+/// The export of [`sheet`] with `slices`, and no tags.
+fn sliced(slices: &str) -> String {
+    let text = export("slime.png", "[]");
+    let with = text.replace(
+        r#""frameTags": []"#,
+        &format!(r#""frameTags": [], "slices": {slices}"#),
+    );
+    assert_ne!(with, text);
+    with
+}
+
+/// The names of a sprite's points, each with its frames, its place and its
+/// angle.
+fn points(sprite: &atlas::SpriteEntry) -> Vec<(&str, [u32; 2], [f32; 2], f32)> {
+    sprite
+        .points
+        .iter()
+        .map(|point| {
+            (
+                point.name.as_str(),
+                [point.from, point.to],
+                point.at,
+                point.angle,
+            )
+        })
+        .collect()
+}
+
+/// The names of a sprite's shapes, each with its frames and its parts.
+fn shapes(sprite: &atlas::SpriteEntry) -> Vec<(&str, [u32; 2], &[atlas::PartEntry])> {
+    sprite
+        .shapes
+        .iter()
+        .map(|shape| {
+            (
+                shape.name.as_str(),
+                [shape.from, shape.to],
+                shape.parts.as_slice(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_export_s_slices_are_boxes_and_points_that_its_sidecar_may_replace() {
+    let root = dir("export_slices");
+    let (source, out) = (root.join("source"), root.join("out"));
+    slime(&source);
+    // In the canvas of 12 × 12, not in the trimmed frames. The hand moves on
+    // the third frame.
+    let slices = r#"[ { "name": "hand", "keys": [
+            { "frame": 0, "bounds": { "x": 8, "y": 4, "w": 2, "h": 4 }, "pivot": { "x": 2, "y": 1 } },
+            { "frame": 2, "bounds": { "x": 9, "y": 2, "w": 2, "h": 4 }, "pivot": { "x": 2, "y": 1 } } ] },
+        { "name": "body", "keys": [ { "frame": 0, "bounds": { "x": 1, "y": 2, "w": 10, "h": 9 } } ] } ]"#;
+    write(&source, "anim/slime.json", sliced(slices));
+    cook(&source, &out).expect("a cook");
+    let boxed = |at: [f32; 2], half: [f32; 2]| atlas::PartEntry::Box { at, half };
+    // From the default pivot, the canvas's bottom center: (6, 12).
+    let sprite = read_sprite(&out, "anim", "anim/slime");
+    assert_eq!(
+        points(&sprite),
+        [
+            ("body", [0, 2], [0.0, -5.5], 0.0),
+            ("hand", [0, 1], [4.0, -7.0], 0.0),
+            ("hand", [2, 2], [5.0, -9.0], 0.0),
+        ]
+    );
+    assert_eq!(
+        shapes(&sprite),
+        [
+            ("body", [0, 2], &[boxed([0.0, -5.5], [5.0, 4.5])][..]),
+            ("hand", [0, 1], &[boxed([3.0, -6.0], [1.0, 2.0])]),
+            ("hand", [2, 2], &[boxed([4.0, -8.0], [1.0, 2.0])]),
+        ]
+    );
+    // An image beside it has none.
+    let rock = read_sprite(&out, "anim", "anim/rock");
+    assert_eq!((rock.points, rock.shapes), (Vec::new(), Vec::new()));
+
+    // The sidecar's pivot moves them, and its entries take their place: a
+    // point on every frame, a shape on one.
+    write(
+        &source,
+        "anim/slime.sprite.jsonc",
+        r#"{ "pivot": [6, 6],
+             "points": [ { "name": "hand", "at": [3, 1], "angle": 1.5 } ],
+             "shapes": [ { "name": "body", "circle": { "at": [0, 1], "radius": 5 }, "frame": 1 } ] }"#,
+    );
+    cook(&source, &out).expect("a cook");
+    let sprite = read_sprite(&out, "anim", "anim/slime");
+    assert_eq!(
+        points(&sprite),
+        [
+            ("body", [0, 2], [0.0, 0.5], 0.0),
+            ("hand", [0, 2], [3.0, 1.0], 1.5),
+        ]
+    );
+    let circle = atlas::PartEntry::Circle {
+        at: [0.0, 1.0],
+        radius: 5.0,
+    };
+    assert_eq!(
+        shapes(&sprite),
+        [
+            ("body", [0, 0], &[boxed([0.0, 0.5], [5.0, 4.5])][..]),
+            ("body", [1, 1], &[circle]),
+            ("body", [2, 2], &[boxed([0.0, 0.5], [5.0, 4.5])]),
+            ("hand", [0, 1], &[boxed([3.0, 0.0], [1.0, 2.0])]),
+            ("hand", [2, 2], &[boxed([4.0, -2.0], [1.0, 2.0])]),
+        ]
+    );
+}
+
+#[test]
+fn an_image_s_sidecar_gives_its_points_and_shapes() {
+    let root = dir("sidecar_places");
+    let (source, out) = (root.join("source"), root.join("out"));
+    // Two frames of 8 × 8, the second of clear pixels: its points stay.
+    let mut sheet = vec![0u8; 16 * 8 * 4];
+    for y in 0..8 {
+        for x in 0..8 {
+            let at = (y * 16 + x) * 4;
+            sheet[at..at + 4].copy_from_slice(&[90, 90, 100, 255]);
+        }
+    }
+    write(&source, "ships/scout.png", png(16, 8, &sheet, &[]));
+    write(
+        &source,
+        "ships/scout.sprite.jsonc",
+        r#"{ // Facing right.
+             "frames": [8, 8], "pivot": [4, 4],
+             "points": [ { "name": "muzzle", "at": [4, 0] },
+                         { "name": "muzzle", "at": [3.5, 0.25], "angle": -0.5, "frame": 1 } ],
+             "shapes": [ { "name": "hull", "parts": [ { "polygon": [[-4, -3], [4, 0], [-4, 3]] },
+                                                      { "circle": { "at": [-2, 0], "radius": 2 } } ] } ] }"#,
+    );
+    cook(&source, &out).expect("a cook");
+    let sprite = read_sprite(&out, "ships", "ships/scout");
+    assert_eq!(
+        points(&sprite),
+        [
+            ("muzzle", [0, 0], [4.0, 0.0], 0.0),
+            ("muzzle", [1, 1], [3.5, 0.25], -0.5),
+        ]
+    );
+    let hull = [
+        atlas::PartEntry::Polygon(vec![[-4.0, -3.0], [4.0, 0.0], [-4.0, 3.0]]),
+        atlas::PartEntry::Circle {
+            at: [-2.0, 0.0],
+            radius: 2.0,
+        },
+    ];
+    assert_eq!(shapes(&sprite), [("hull", [0, 1], &hull[..])]);
+    // The same files cook to the same bytes.
+    let again = root.join("again");
+    cook(&source, &again).expect("a cook");
+    assert_eq!(files(&out), files(&again));
+
+    // A mistake in the entry is the sidecar's; a frame the sheet does not
+    // have, the image's.
+    let refused = |sidecar: &str| {
+        write(&source, "ships/scout.sprite.jsonc", sidecar);
+        cook(&source, &out).expect_err("refused").to_string()
+    };
+    assert_eq!(
+        refused(r#"{ "points": [ { "name": "muzzle", "at": [4] } ] }"#),
+        "`ships/scout.sprite.jsonc`: `points[0].at` must be two numbers, `[x, y]`, in pixels from the pivot"
+    );
+    assert_eq!(
+        refused(
+            r#"{ "frames": [8, 8], "points": [ { "name": "muzzle", "at": [4, 0], "frame": 2 } ] }"#
+        ),
+        "`ships/scout.png`: its sidecar's `points[0].frame` names frame 2, and the sprite's last is 1, counted from 0"
+    );
+}

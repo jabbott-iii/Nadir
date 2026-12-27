@@ -14,9 +14,9 @@
 
 //! One atlas group: its images, Aseprite exports and fonts cut into frames
 //! and trimmed, packed into pages with padding and extrusion, and written
-//! as QOI pages, a KBJ of where each frame went and the clips of the
-//! exports' tags, and a file for each font (`docs/subsystems/assets-and-codecs.md`,
-//! "Atlas groups").
+//! as QOI pages, a KBJ of where each frame went, the clips of the exports'
+//! tags and the sprites' points and shapes, and a file for each font
+//! (`docs/subsystems/assets-and-codecs.md`, "Atlas groups").
 
 use nadir_codec::aseprite::Export;
 use nadir_codec::bmfont::{Font, Glyph};
@@ -66,7 +66,7 @@ pub(crate) struct Member<'a> {
     /// What it is cooked from.
     pub(crate) kind: Kind<'a>,
     /// What its sidecar says.
-    pub(crate) sprite: Sprite,
+    pub(crate) sprite: &'a Sprite,
 }
 
 /// What a sprite is cooked from: each file by its path, lowercased, and its
@@ -155,6 +155,24 @@ struct Cut<'a> {
     clips: Vec<Clip>,
     /// A font's file, once the frames of its glyphs are known.
     font: Option<Value>,
+}
+
+impl Cut<'_> {
+    /// Its points and its shapes, as the atlas file has them: its sidecar's
+    /// over its export's slices, from `pivot`.
+    fn places(&self, pivot: (f64, f64)) -> Result<[Option<Value>; 2], CookError> {
+        let slices = match &self.member.kind {
+            Kind::Export { export, .. } => export.slices.as_slice(),
+            Kind::Image { .. } | Kind::Font { .. } => &[],
+        };
+        let places = &self.member.sprite.places;
+        places
+            .write(slices, pivot, self.frames.len())
+            .map_err(|reason| CookError::Layout {
+                path: self.member.kind.path().to_string(),
+                reason: format!("its sidecar's {reason}"),
+            })
+    }
 }
 
 /// A clip of an export's tag.
@@ -468,7 +486,7 @@ fn int(value: u32) -> Value {
     Value::Int(i64::from(value))
 }
 
-fn object(members: Vec<(&str, Value)>) -> Value {
+pub(crate) fn object(members: Vec<(&str, Value)>) -> Value {
     Value::Object(
         members
             .into_iter()
@@ -510,7 +528,7 @@ pub(crate) fn font_file(name: &str) -> String {
 ///
 /// [`CookError::Decode`] for a PNG the decoder refuses,
 /// [`CookError::Layout`] for an image that does not fit its sidecar, a
-/// sheet that does not fit its export, or a font whose pages or glyphs are
+/// sidecar's point or shape on a frame the sprite does not have, a sheet that does not fit its export, or a font whose pages or glyphs are
 /// wrong, [`CookError::TooBig`] for a frame bigger than the largest page,
 /// and [`CookError::Encode`] if an output cannot be written as QOI or KBJ,
 /// or the game's reader refuses the atlas file or a font file written.
@@ -607,9 +625,9 @@ pub(crate) fn cook(group: &str, members: &[Member<'_>]) -> Result<Cooked, CookEr
     }
 
     // Where each frame went.
-    let sprites: Vec<Value> = cuts
+    let sprites = cuts
         .iter()
-        .map(|cut| {
+        .map(|cut| -> Result<Value, CookError> {
             let frames = cut
                 .frames
                 .iter()
@@ -647,6 +665,7 @@ pub(crate) fn cook(group: &str, members: &[Member<'_>]) -> Result<Cooked, CookEr
                 ("name", Value::String(cut.member.name.to_string())),
                 ("frames", Value::Array(frames)),
             ];
+            let mut places = [None, None];
             match cut.tiles {
                 Some((w, h, _)) => {
                     members.push(("tiles", Value::Array(vec![int(w), int(h)])));
@@ -660,6 +679,7 @@ pub(crate) fn cook(group: &str, members: &[Member<'_>]) -> Result<Cooked, CookEr
                         "pivot",
                         Value::Array(vec![Value::Float(px), Value::Float(py)]),
                     ));
+                    places = cut.places((px, py))?;
                 }
             }
             if !cut.clips.is_empty() {
@@ -684,9 +704,12 @@ pub(crate) fn cook(group: &str, members: &[Member<'_>]) -> Result<Cooked, CookEr
                     .collect();
                 members.push(("clips", Value::Array(clips)));
             }
-            object(members)
+            for (name, list) in ["points", "shapes"].into_iter().zip(places) {
+                members.extend(list.map(|list| (name, list)));
+            }
+            Ok(object(members))
         })
-        .collect();
+        .collect::<Result<Vec<Value>, _>>()?;
     let sprite_count = sprites.len();
     let clip_count = cuts.iter().map(|cut| cut.clips.len()).sum();
     let atlas = object(vec![

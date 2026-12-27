@@ -112,8 +112,8 @@ group `sprites`. A group's sprites are packed into its pages.
 | Source | What it makes |
 | :- | :- |
 | `*.png` | A sprite of one frame, packed into its group's pages |
-| `*.png` with a `<name>.sprite.jsonc` sidecar | A sheet of frames, or a tile set, as the sidecar says |
-| `*.json`, an Aseprite export, and its sheet | A sprite of its frames, with each tag a clip |
+| `*.png` with a `<name>.sprite.jsonc` sidecar | A sheet of frames, with named points and shapes, or a tile set, as the sidecar says |
+| `*.json`, an Aseprite export, and its sheet | A sprite of its frames, with each tag a clip, and each slice a named box and point |
 | `*.fnt`, a BMFont font in the text format, and its pages | A sprite of its glyphs, and a font file |
 | `audio/**/*.wav`, with a `<name>.sound.jsonc` sidecar or not | 16-bit samples, `audio/<path>.kpcm`, or QOA, `audio/<path>.qoa`, at 48 kHz |
 | `data/**/*.jsonc` | The same value, in KBJ; `data/prefabs/<name>.jsonc` is read as a prefab too |
@@ -143,8 +143,9 @@ assets/                          target/cooked/
 - **Pages:** `atlas/<group>_<n>.qoi`, squares of 64 to 4096 pixels. A
   tile set gets a page of its own, `atlas/<sprite>.tiles.qoi`.
 - **The atlas file** `atlas/<group>.kbj` says where each sprite's frames
-  went, with their pivots and an Aseprite export's clips. The game reads
-  it as an atlas, and the cook reads back each one it writes the same way.
+  went, with their pivots, an Aseprite export's clips, and the sprites'
+  points and shapes. The game reads it as an atlas, and the cook reads back
+  each one it writes the same way.
 - **A sidecar** `<name>.sprite.jsonc` beside an image cuts it into frames
   and sets their pivot, or makes it a tile set:
 
@@ -158,12 +159,33 @@ assets/                          target/cooked/
 
   Frames are trimmed to their pixels unless `"trim"` is `false`, and their
   pivot is their bottom center unless `"pivot"` says otherwise. Beside an
-  Aseprite export, a sidecar takes `trim` and `pivot` only.
+  Aseprite export, a sidecar takes no `frames` or `tiles`.
+- **Points and shapes** are places and outlines on the art that the game
+  finds by name, such as a hand, or what the sprite is hit by. A sidecar
+  gives them in pixels from the pivot, with +Y down:
+
+  ```jsonc
+  { "frames": [12, 20],
+    "points": [ { "name": "hand", "at": [4, -9] },
+                { "name": "hand", "at": [6, -8], "angle": 0.5, "frame": 2 } ],
+    "shapes": [ { "name": "body", "circle": { "at": [0, -8], "radius": 5 } },
+                { "name": "whole", "parts": [ { "polygon": [[-5, 0], [5, 0], [0, -8]] },
+                                              { "circle": { "at": [0, -14], "radius": 5 } } ] } ] }
+  ```
+
+  An entry holds on its `frame`, counted from 0, or on the first to the
+  last of `[first, last]`; one with no `frame`, on every frame that no
+  other entry of its name does. An `angle` is in radians, clockwise. A
+  polygon has 3 to 16 points and must be convex (no corner may turn
+  inward): write any other outline as up to 32 `parts`.
 - **A folder's `atlas.jsonc`** puts its images in another group:
   `{ "group": "characters" }`.
 - **Aseprite exports** are written by
-  `aseprite -b in.aseprite --sheet out.png --data out.json --format json-array --list-tags`.
-  Every `.json` file is read as one.
+  `aseprite -b in.aseprite --sheet out.png --data out.json --format json-array --list-tags --list-slices`.
+  Every `.json` file is read as one. A slice, a named box drawn over the
+  art, becomes a shape and a point of its name: the point is its pivot if it
+  has one, and else its center. A sidecar's entry of the same name takes its
+  place.
 - **Sounds** below `audio/` keep their paths: `audio/sfx/step.wav` cooks
   to `audio/sfx/step.kpcm`, 16-bit samples as they are, and
   `audio/music/field.wav` to `audio/music/field.qoa`, QOA, which the game

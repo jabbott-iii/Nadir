@@ -40,8 +40,9 @@ use nadir_codec::{
 use nadir_core::cli::Args;
 use nadir_core::hash::{crc32, fnv1a64};
 use nadir_core::log::Level;
+use nadir_core::math::convex_winding;
 use nadir_core::testing::{DEFAULT_SEED, SEED_VAR};
-use nadir_core::{GamepadAxis, GamepadButton, Key};
+use nadir_core::{GamepadAxis, GamepadButton, Key, Vec2};
 
 use self::engine::{Config, Finding, Kind, Outcome};
 use crate::error::Error;
@@ -463,8 +464,9 @@ fn parse_font(input: &[u8]) {
 /// limits. What it accepts must keep the promises the game's atlas asset
 /// and the facade's clips rely on: each frame on a page that exists and
 /// inside it, and inside its cell; the names in order; a tile set one
-/// whole page, with no clips; each clip of frames the sprite has, that
-/// last, its name with no `/`.
+/// whole page, with no clips, points or shapes; each clip of frames the
+/// sprite has, that last, its name with no `/`; each point and shape as
+/// [`atlas_places`] and [`atlas_part`] say.
 fn parse_atlas(input: &[u8]) {
     let Ok(file) = atlas::parse(input, Limits::default()) else {
         return;
@@ -526,6 +528,89 @@ fn parse_atlas(input: &[u8]) {
                 "a clip of a frame the sprite lacks, or of one that lasts zero"
             );
         }
+        assert!(
+            matches!(sprite.kind, atlas::SpriteKind::Pivot(_))
+                || (sprite.points.is_empty() && sprite.shapes.is_empty()),
+            "a tile set with points or shapes"
+        );
+        atlas_places(
+            sprite.frames.len(),
+            sprite
+                .points
+                .iter()
+                .map(|point| (point.name.as_str(), point.from, point.to)),
+        );
+        for point in &sprite.points {
+            assert!(
+                point.at.iter().all(|x| x.is_finite()) && point.angle.is_finite(),
+                "a point that is nowhere, or points nowhere"
+            );
+        }
+        atlas_places(
+            sprite.frames.len(),
+            sprite
+                .shapes
+                .iter()
+                .map(|shape| (shape.name.as_str(), shape.from, shape.to)),
+        );
+        for shape in &sprite.shapes {
+            assert!(
+                (1..=atlas::MAX_SHAPE_PARTS).contains(&shape.parts.len()),
+                "a shape of no part, or of too many"
+            );
+            shape.parts.iter().for_each(atlas_part);
+        }
+    }
+}
+
+/// Checks the promises about a sprite's points, or its shapes, each by its
+/// name and the first and last frame it is on, for a sprite of `frame_count`
+/// frames: named; on frames the sprite has; in order of name and then of
+/// frame, with no two of one name on one frame.
+fn atlas_places<'a>(frame_count: usize, places: impl Iterator<Item = (&'a str, u32, u32)>) {
+    let mut before: Option<(&str, u32)> = None;
+    for (name, from, to) in places {
+        assert!(!name.is_empty(), "a point or shape with no name");
+        assert!(
+            from <= to && (to as usize) < frame_count,
+            "a point or shape on a frame the sprite lacks"
+        );
+        if let Some((earlier, last)) = before {
+            assert!(
+                earlier.as_bytes() < name.as_bytes() || (earlier == name && last < from),
+                "points or shapes out of order, or two of one name on a frame"
+            );
+        }
+        before = Some((name, to));
+    }
+}
+
+/// Checks the promises about a part of a shape, which the facade makes a
+/// collider of: finite, with a size, and a polygon's outline convex.
+fn atlas_part(part: &atlas::PartEntry) {
+    let finite = |at: &[f32; 2]| at.iter().all(|x| x.is_finite());
+    let size = |x: f32| x.is_finite() && x > 0.0;
+    match part {
+        atlas::PartEntry::Box { at, half } => {
+            assert!(
+                finite(at) && size(half[0]) && size(half[1]),
+                "a box that is nowhere, or has no size"
+            );
+        }
+        atlas::PartEntry::Circle { at, radius } => {
+            assert!(
+                finite(at) && size(*radius),
+                "a circle that is nowhere, or has no size"
+            );
+        }
+        atlas::PartEntry::Polygon(points) => {
+            let points: Vec<Vec2> = points.iter().copied().map(Vec2::from).collect();
+            assert!(
+                (3..=atlas::MAX_POLYGON_POINTS).contains(&points.len())
+                    && convex_winding(&points).is_ok(),
+                "a polygon the collision world would refuse"
+            );
+        }
     }
 }
 
@@ -533,7 +618,8 @@ fn parse_atlas(input: &[u8]) {
 /// limits. What it accepts must keep the promises the cook relies on: one
 /// frame at least, each inside the sheet and inside the canvas they all
 /// share, lasting; each tag's clip of frames the export has, all of them
-/// together within the limit, the names apart and with no `/`.
+/// together within the limit, the names apart and with no `/`; each slice's
+/// name apart too, and its keys in order of their frames.
 fn parse_aseprite(input: &[u8]) {
     // The reader takes text. Bytes that are not UTF-8 become U+FFFD, so
     // that every input reaches it.
@@ -592,6 +678,23 @@ fn parse_aseprite(input: &[u8]) {
     assert!(
         names.windows(2).all(|pair| pair[0] != pair[1]),
         "two tags of one name"
+    );
+    let mut names: Vec<&str> = Vec::new();
+    for slice in &export.slices {
+        assert!(!slice.name.is_empty(), "a slice with no name");
+        assert!(
+            slice
+                .keys
+                .windows(2)
+                .all(|pair| pair[0].frame < pair[1].frame),
+            "a slice's keys out of order"
+        );
+        names.push(&slice.name);
+    }
+    names.sort_unstable();
+    assert!(
+        names.windows(2).all(|pair| pair[0] != pair[1]),
+        "two slices of one name"
     );
 }
 
@@ -3325,6 +3428,25 @@ mod tests {
                 .iter()
                 .any(|sprite| sprite.name == "sprites/person")
         }));
+        // And points, and shapes of each kind of part.
+        assert!(
+            files
+                .iter()
+                .any(|file| file.sprites.iter().any(|sprite| sprite.points.len() > 1))
+        );
+        let parts: Vec<&atlas::PartEntry> = files
+            .iter()
+            .flat_map(|file| &file.sprites)
+            .flat_map(|sprite| &sprite.shapes)
+            .flat_map(|shape| &shape.parts)
+            .collect();
+        for of_kind in [
+            |part: &atlas::PartEntry| matches!(part, atlas::PartEntry::Box { .. }),
+            |part: &atlas::PartEntry| matches!(part, atlas::PartEntry::Circle { .. }),
+            |part: &atlas::PartEntry| matches!(part, atlas::PartEntry::Polygon(_)),
+        ] {
+            assert!(parts.iter().any(|part| of_kind(part)));
+        }
     }
 
     #[test]
@@ -3469,6 +3591,12 @@ mod tests {
                 .any(|tag| tag.repeat > 0 && tag.direction != aseprite::Direction::Forward)
         }));
         assert!(exports.iter().any(|export| export.tags.is_empty()));
+        // And a slice of several keys, one of them hidden.
+        assert!(exports.iter().any(|export| {
+            export.slices.iter().any(|slice| {
+                slice.keys.len() > 1 && slice.keys.iter().any(aseprite::SliceKey::is_hidden)
+            })
+        }));
     }
 
     #[test]

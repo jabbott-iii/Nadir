@@ -24,6 +24,8 @@ What is built:
   `Mat3`), and their integer forms (`IVec2`, `UVec2`, `IRect`);
 - `math::sin_cos`, a sine and cosine that give the same bits on every OS,
   which `Vec2::rotate` turns by;
+- `math::convex_winding`, which says whether points are the corners of a
+  convex outline;
 - `Color` (8-bit sRGB) and `LinearColor`, with exact sRGB conversion and hex
   parsing;
 - `FixedClock`, which turns frames into fixed ticks plus an interpolation

@@ -13,21 +13,23 @@
 // limitations under the License.
 
 //! The atlas asset: a cooked atlas file, `atlas/<group>.kbj`, which says
-//! where each sprite's frames are on the atlas's pages (ADR-0033), and the
-//! clips an Aseprite export's tags make of them (ADR-0035).
+//! where each sprite's frames are on the atlas's pages (ADR-0033), the
+//! clips an Aseprite export's tags make of them (ADR-0035), and each
+//! sprite's named points and shapes (ADR-0135).
 
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use nadir_assets::{
     Asset, AssetError, AssetPath, AssetServer, DecodeCtx, FinalizeCtx, Handle, Scope,
 };
-use nadir_codec::atlas::{self, SpriteKind};
+use nadir_codec::atlas::{self, PartEntry, SpriteKind};
 use nadir_core::{Rect, UVec2, Vec2};
 
 use crate::{Texture, TileSet};
 
 /// An atlas the cook made: its pages, and its sprites by name, each with
-/// its frames on the pages and its clips. A game loads it, then its pages as
+/// its frames on the pages, its clips, and its points and shapes. A game loads it, then its pages as
 /// the [`Texture`]s they are ([`Atlas::load_pages`]).
 ///
 /// It needs no GPU, so [`Asset::finalize`] needs nothing in its context,
@@ -57,6 +59,8 @@ pub struct AtlasSprite {
     pivot: Option<Vec2>,
     tile_size: Option<UVec2>,
     clips: Vec<AtlasClip>,
+    points: Vec<AtlasPoint>,
+    shapes: Vec<AtlasShape>,
 }
 
 /// A clip of a sprite, from a tag of its Aseprite export: frames of the
@@ -74,6 +78,55 @@ pub struct AtlasClip {
 pub struct AtlasClipFrame {
     frame: usize,
     duration: Duration,
+}
+
+/// A named point of a sprite, on some of its frames, such as the muzzle of
+/// a gun: from the `points` of the sprite's sidecar, or a slice of its
+/// Aseprite export.
+///
+/// It is where the sprite's art has it, facing as it was drawn. For a sprite
+/// turned by its entity, turn the position (`Vec2::rotate`) and add the turn
+/// to the angle; for one mirrored left to right, negate the position's `x`
+/// and take the angle from π.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtlasPoint {
+    name: String,
+    frames: RangeInclusive<usize>,
+    position: Vec2,
+    angle: f32,
+}
+
+/// A named shape of a sprite, on some of its frames, such as what it is hit
+/// by: from the `shapes` of the sprite's sidecar, or the box of a slice of
+/// its Aseprite export. The facade makes a `Collider` or a `Hull` of it
+/// (`Collider::from_atlas`, `Hull::from_atlas`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtlasShape {
+    name: String,
+    frames: RangeInclusive<usize>,
+    parts: Vec<AtlasShapePart>,
+}
+
+/// A convex part of an [`AtlasShape`], in pixels from its sprite's pivot,
+/// +Y down.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AtlasShapePart {
+    /// A box, its sides along the axes: an Aseprite slice's.
+    Box {
+        /// Its center.
+        center: Vec2,
+        /// Half its width and height: each more than 0.
+        half: Vec2,
+    },
+    /// A circle.
+    Circle {
+        /// Its center.
+        center: Vec2,
+        /// Its radius: more than 0.
+        radius: f32,
+    },
+    /// A convex polygon: its 3 to 16 corners, in order, either way round.
+    Polygon(Vec<Vec2>),
 }
 
 /// Where a frame is on its page, trimmed to its pixels, and where it was in
@@ -180,6 +233,32 @@ impl AtlasSprite {
         self.clips.get(index)
     }
 
+    /// Its named points, in byte order of their names, then by frame: none
+    /// for a tile set. One name can have several, each on other frames.
+    pub fn points(&self) -> &[AtlasPoint] {
+        &self.points
+    }
+
+    /// Its point named `name` on frame `frame`, if it has one there.
+    pub fn point(&self, name: &str, frame: usize) -> Option<&AtlasPoint> {
+        on_frame(&self.points, name, frame, |point| {
+            (&point.name, &point.frames)
+        })
+    }
+
+    /// Its named shapes, in byte order of their names, then by frame: none
+    /// for a tile set. One name can have several, each on other frames.
+    pub fn shapes(&self) -> &[AtlasShape] {
+        &self.shapes
+    }
+
+    /// Its shape named `name` on frame `frame`, if it has one there.
+    pub fn shape(&self, name: &str, frame: usize) -> Option<&AtlasShape> {
+        on_frame(&self.shapes, name, frame, |shape| {
+            (&shape.name, &shape.frames)
+        })
+    }
+
     /// It as a tile set of `texture`, which must be its page, if it is one.
     pub fn tile_set(&self, texture: Handle<Texture>) -> Option<TileSet> {
         let tile = self.tile_size?;
@@ -189,6 +268,86 @@ impl AtlasSprite {
             columns: u16::try_from(size.x / tile.x).ok()?,
             rows: u16::try_from(size.y / tile.y).ok()?,
         })
+    }
+}
+
+/// The one of `places`, in order of the name and the frames `on` gives, that
+/// is named `name` and is on frame `frame`.
+fn on_frame<'a, T>(
+    places: &'a [T],
+    name: &str,
+    frame: usize,
+    on: impl Fn(&T) -> (&str, &RangeInclusive<usize>),
+) -> Option<&'a T> {
+    // The first that does not end before the frame, of that name or a later
+    // one.
+    let index = places.partition_point(|place| {
+        let (named, frames) = on(place);
+        (named.as_bytes(), *frames.end()) < (name.as_bytes(), frame)
+    });
+    places.get(index).filter(|place| {
+        let (named, frames) = on(place);
+        named == name && frames.contains(&frame)
+    })
+}
+
+impl AtlasPoint {
+    /// Its name within its sprite: not empty.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The frames it is on, indices into its sprite's
+    /// [`AtlasSprite::frames`].
+    pub fn frames(&self) -> RangeInclusive<usize> {
+        self.frames.clone()
+    }
+
+    /// Where it is, in pixels from its sprite's pivot, +Y down.
+    pub fn position(&self) -> Vec2 {
+        self.position
+    }
+
+    /// Which way it points, in radians, clockwise on screen from +X: 0
+    /// unless its sidecar gives an angle.
+    pub fn angle(&self) -> f32 {
+        self.angle
+    }
+}
+
+impl AtlasShape {
+    /// Its name within its sprite: not empty.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The frames it is on, indices into its sprite's
+    /// [`AtlasSprite::frames`].
+    pub fn frames(&self) -> RangeInclusive<usize> {
+        self.frames.clone()
+    }
+
+    /// The convex parts it is made of, in order: 1 to 32.
+    pub fn parts(&self) -> &[AtlasShapePart] {
+        &self.parts
+    }
+}
+
+impl From<PartEntry> for AtlasShapePart {
+    fn from(part: PartEntry) -> Self {
+        match part {
+            PartEntry::Box { at, half } => Self::Box {
+                center: at.into(),
+                half: half.into(),
+            },
+            PartEntry::Circle { at, radius } => Self::Circle {
+                center: at.into(),
+                radius,
+            },
+            PartEntry::Polygon(points) => {
+                Self::Polygon(points.into_iter().map(Vec2::from).collect())
+            }
+        }
     }
 }
 
@@ -323,6 +482,25 @@ impl Asset for Atlas {
                             .collect(),
                     })
                     .collect(),
+                points: sprite
+                    .points
+                    .into_iter()
+                    .map(|point| AtlasPoint {
+                        name: point.name,
+                        frames: point.from as usize..=point.to as usize,
+                        position: point.at.into(),
+                        angle: point.angle,
+                    })
+                    .collect(),
+                shapes: sprite
+                    .shapes
+                    .into_iter()
+                    .map(|shape| AtlasShape {
+                        name: shape.name,
+                        frames: shape.from as usize..=shape.to as usize,
+                        parts: shape.parts.into_iter().map(AtlasShapePart::from).collect(),
+                    })
+                    .collect(),
             })
             .collect();
         Ok(Atlas { pages, sprites })
@@ -368,7 +546,7 @@ mod tests {
         )
     }
 
-    const ATLAS: &str = r#"{ "version": 2,
+    const ATLAS: &str = r#"{ "version": 3,
         "pages": [ { "path": "atlas/sprites_0.qoi", "w": 128, "h": 128 },
                    { "path": "atlas/sprites/tiles.tiles.qoi", "w": 128, "h": 64 } ],
         "sprites": [
@@ -474,8 +652,8 @@ mod tests {
         }
         // And the file itself is checked by the codec: version 1, which had
         // no clips, and later ones are refused.
-        for version in [1, 9] {
-            let text = ATLAS.replacen(r#""version": 2"#, &format!(r#""version": {version}"#), 1);
+        for version in [1, 2, 9] {
+            let text = ATLAS.replacen(r#""version": 3"#, &format!(r#""version": {version}"#), 1);
             assert!(text.contains(&format!(r#""version": {version}"#)));
             assert!(
                 matches!(
@@ -526,6 +704,91 @@ mod tests {
                 .clips()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_sprite_s_points_and_shapes_are_found_by_name_and_frame() {
+        let text = ATLAS.replacen(
+            r#""pivot": [6.0, 20.0],"#,
+            r#""pivot": [6.0, 20.0],
+            "points": [ { "name": "hand", "from": 0, "to": 0, "at": [4.0, -9.5], "angle": 0.5 },
+                        { "name": "hand", "from": 1, "to": 1, "at": [5.0, -9.0], "angle": 0.0 },
+                        { "name": "head", "from": 1, "to": 1, "at": [0.0, -18.0], "angle": 0.0 } ],
+            "shapes": [ { "name": "body", "from": 0, "to": 1, "parts": [
+                          { "box": { "at": [0.0, -10.0], "half": [5.0, 9.0] } },
+                          { "circle": { "at": [0.0, -18.0], "radius": 3.0 } },
+                          { "polygon": [[0.0, 0.0], [6.0, 0.0], [0.0, -6.0]] } ] } ],"#,
+            1,
+        );
+        let atlas = decoded(&text).expect("an atlas");
+        let person = atlas.sprite("sprites/person").expect("the person");
+        let points: Vec<_> = person
+            .points()
+            .iter()
+            .map(|point| {
+                (
+                    point.name(),
+                    point.frames(),
+                    point.position(),
+                    point.angle(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            points,
+            [
+                ("hand", 0..=0, Vec2::new(4.0, -9.5), 0.5),
+                ("hand", 1..=1, Vec2::new(5.0, -9.0), 0.0),
+                ("head", 1..=1, Vec2::new(0.0, -18.0), 0.0),
+            ]
+        );
+        for (name, frame, index) in [
+            ("hand", 0, Some(0)),
+            ("hand", 1, Some(1)),
+            ("hand", 2, None),
+            // Not on the first frame, though a later name's would be next.
+            ("head", 0, None),
+            ("head", 1, Some(2)),
+            ("a", 0, None),
+            ("hand2", 0, None),
+            ("z", 1, None),
+            ("", 0, None),
+        ] {
+            assert_eq!(
+                person.point(name, frame),
+                index.map(|index: usize| &person.points()[index]),
+                "{name:?} on frame {frame}"
+            );
+        }
+
+        let body = person.shape("body", 1).expect("a shape");
+        assert_eq!((body.name(), body.frames()), ("body", 0..=1));
+        assert_eq!(person.shape("body", 0), Some(body));
+        assert_eq!(person.shape("body", 2), None);
+        assert_eq!(person.shape("hand", 0), None);
+        assert_eq!(person.shapes().len(), 1);
+        assert_eq!(
+            body.parts(),
+            [
+                AtlasShapePart::Box {
+                    center: Vec2::new(0.0, -10.0),
+                    half: Vec2::new(5.0, 9.0)
+                },
+                AtlasShapePart::Circle {
+                    center: Vec2::new(0.0, -18.0),
+                    radius: 3.0
+                },
+                AtlasShapePart::Polygon(vec![
+                    Vec2::ZERO,
+                    Vec2::new(6.0, 0.0),
+                    Vec2::new(0.0, -6.0)
+                ]),
+            ]
+        );
+        // Sprites with none.
+        let tree = atlas.sprite("sprites/tree").expect("the tree");
+        assert!(tree.points().is_empty() && tree.shapes().is_empty());
+        assert_eq!(tree.point("hand", 0), None);
     }
 
     #[test]

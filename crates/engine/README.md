@@ -784,6 +784,14 @@ fn main() -> Result<(), ShapeError> {
 }
 ```
 
+Shapes can be drawn or written with the art instead. The cook reads them
+from a sprite's sidecar or its Aseprite slices, and
+`Collider::from_atlas(sprite, "body", 0)` makes a collider of the shape
+named `body` on the sprite's frame 0; `Hull::from_atlas` makes the parts of
+a shape of several. `AtlasSprite::point` finds a named point, such as a
+hand. It is in pixels from the pivot as the art is drawn, so turn it with
+`Vec2::rotate` for an entity that turns.
+
 The resource `Collisions` holds the colliders, rebuilt each tick. Its
 `world()` answers queries (`point`, `aabb`, `circle`, `nearest`, and the
 casts `segment`, `sweep_aabb` and `sweep_circle`) with collider indices,
@@ -1062,10 +1070,13 @@ nadir-cook assets cooked
   `sprites/hero` in the group `sprites`. An `atlas.jsonc` in a folder can
   name another group, and an image directly in `SOURCE` is an error.
 - An Aseprite export is the JSON of
-  `aseprite -b hero.aseprite --sheet hero.png --data hero.json --format json-array --list-tags`;
-  its tags become the sprite's clips.
+  `aseprite -b hero.aseprite --sheet hero.png --data hero.json --format json-array --list-tags --list-slices`;
+  its tags become the sprite's clips, and its slices named boxes and points.
 - A sidecar `<name>.sprite.jsonc` beside an image can cut it into frames,
-  set its pivot, or make it a tile set: `{ "tiles": [16, 16] }`.
+  set its pivot, or make it a tile set: `{ "tiles": [16, 16] }`. Beside an
+  image or an export, it can also name points and shapes on the sprite's
+  frames, in pixels from the pivot:
+  `{ "points": [ { "name": "hand", "at": [4, -9] } ] }`.
 - Each JSONC file below `data/` becomes `data/<name>.kbj`; a prefab,
   `data/prefabs/<name>.jsonc`, is checked as one.
 - Each LDtk 1.5.3 project, `.ldtk`, with its `.ldtkl` level files, becomes

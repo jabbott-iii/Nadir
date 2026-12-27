@@ -26,14 +26,16 @@
 //!
 //! # What it cooks
 //!
-//! So far (roadmap M5.4, M5.5, M5.12, M5.14, M6.8, M17.2), [`cook`] reads a
+//! So far (roadmap M5.4, M5.5, M5.12, M5.14, M6.8, M17.2,
+//! M17.3), [`cook`] reads a
 //! source folder and writes, into an output folder:
 //!
 //! - each atlas group's QOI pages, `atlas/<group>_<n>.qoi`, and a KBJ of
 //!   where each frame went, `atlas/<group>.kbj`, from its folder's PNG
 //!   images (each cut into frames, or made a tile set, by a
-//!   `<name>.sprite.jsonc` sidecar), Aseprite exports (whose tags become
-//!   clips) and BMFont fonts, with a file of each font's glyphs,
+//!   `<name>.sprite.jsonc` sidecar, which also names points and shapes on
+//!   them), Aseprite exports (whose tags become clips, and slices named
+//!   boxes and points) and BMFont fonts, with a file of each font's glyphs,
 //!   `atlas/<font>.font.kbj`;
 //! - each sound below `audio/`, a WAV, as 16-bit samples, `audio/<path>.kpcm`,
 //!   or as QOA, `audio/<path>.qoa`, as its `<name>.sound.jsonc` sidecar says,
@@ -171,6 +173,7 @@ mod image;
 mod kpak;
 mod level;
 mod pack;
+mod places;
 mod scan;
 mod sound;
 mod table;
@@ -699,7 +702,7 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
                 let sprite = config::sprite(bytes).map_err(config)?;
                 if sprite.layout != Layout::Whole {
                     return Err(config(
-                        "an Aseprite export's frames come from its JSON: its sidecar takes `trim` and `pivot` only"
+                        "an Aseprite export's frames come from its JSON: its sidecar takes no `frames` or `tiles`"
                             .to_string(),
                     ));
                 }
@@ -987,6 +990,8 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
             continue;
         }
 
+        // What a font's sprite has: no sidecar.
+        let plain = Sprite::default();
         let mut members: Vec<atlas::Member<'_>> = Vec::new();
         for &(image, _) in &group.images {
             members.push(atlas::Member {
@@ -994,7 +999,7 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
                 kind: atlas::Kind::Image {
                     png: (&image.path, &pngs[image.path.as_str()]),
                 },
-                sprite: sprites[&image.path],
+                sprite: &sprites[&image.path],
             });
         }
         for &index in &group.exports {
@@ -1006,7 +1011,7 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
                     export: &export.export,
                     sheet: (&export.sheet.path, &pngs[export.sheet.path.as_str()]),
                 },
-                sprite: export.sprite,
+                sprite: &export.sprite,
             });
         }
         for &index in &group.fonts {
@@ -1022,7 +1027,7 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
                         .map(|page| (page.path.as_str(), pngs[page.path.as_str()].as_slice()))
                         .collect(),
                 },
-                sprite: Sprite::default(),
+                sprite: &plain,
             });
         }
         let cooked = atlas::cook(name, &members)?;

@@ -69,6 +69,34 @@ fn aseprite_1_2_with_layers_and_slices() {
         [("idle", vec![0], true), ("swing", vec![1, 2], true)]
     );
     assert_eq!(export.tags[1].direction, Direction::PingPong);
+    // Each slice's name, and its keys: the frame, the box, and the pivot.
+    let slices: Vec<_> = export
+        .slices
+        .iter()
+        .map(|slice| {
+            let keys: Vec<_> = slice
+                .keys
+                .iter()
+                .map(|key| {
+                    (
+                        key.frame,
+                        [key.x, key.y],
+                        [key.width, key.height],
+                        key.pivot,
+                    )
+                })
+                .collect();
+            (slice.name.as_str(), keys)
+        })
+        .collect();
+    assert_eq!(
+        slices,
+        [
+            ("Hand", vec![(0, [10, 6], [3, 3], Some([1, 1]))]),
+            // Its `center`, which makes it a nine-slice panel, is not read.
+            ("Panel", vec![(0, [0, 0], [16, 16], None)]),
+        ]
+    );
 }
 
 #[test]

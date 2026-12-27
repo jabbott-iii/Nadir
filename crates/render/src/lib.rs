@@ -134,7 +134,8 @@
 //!   [`FinalizeCtx`](nadir_assets::FinalizeCtx).
 //! - [`Atlas`]: a cooked atlas file, `atlas/<group>.kbj`: its
 //!   [`AtlasPage`]s, and its [`AtlasSprite`]s by name, each with its
-//!   [`AtlasFrame`]s and its [`AtlasClip`]s of [`AtlasClipFrame`]s. It
+//!   [`AtlasFrame`]s, its [`AtlasClip`]s of [`AtlasClipFrame`]s, and its
+//!   named [`AtlasPoint`]s and [`AtlasShape`]s, of [`AtlasShapePart`]s. It
 //!   needs no GPU.
 //! - [`Font`]: a cooked font file, `atlas/<font>.font.kbj`: its metrics, its
 //!   [`Glyph`]s by character, each a frame of a sprite of its atlas, and its
@@ -553,7 +554,10 @@ mod views;
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
-pub use atlas::{Atlas, AtlasClip, AtlasClipFrame, AtlasFrame, AtlasPage, AtlasSprite};
+pub use atlas::{
+    Atlas, AtlasClip, AtlasClipFrame, AtlasFrame, AtlasPage, AtlasPoint, AtlasShape,
+    AtlasShapePart, AtlasSprite,
+};
 pub use batcher::SpriteBatcher;
 pub use error::RenderError;
 pub use font::{Font, Glyph};

@@ -1485,8 +1485,9 @@ classDiagram
 ## render: textures and atlases
 
 `Texture` and `Atlas` are assets. An atlas lists its pages, each a texture,
-and its sprites with their frames and animation clips. Frames and clip
-frames refer to pages and frames by index.
+and its sprites with their frames, animation clips, and named points and
+shapes. Frames and clip frames refer to pages and frames by index, and so
+do a point's and a shape's frames.
 
 ```mermaid
 classDiagram
@@ -1520,9 +1521,30 @@ classDiagram
         -pivot Option~Vec2~
         -tile_size Option~UVec2~
         -clips Vec~AtlasClip~
+        -points Vec~AtlasPoint~
+        -shapes Vec~AtlasShape~
         +frame(index) Option~AtlasFrame~
         +clip(name) Option~AtlasClip~
+        +point(name, frame) Option~AtlasPoint~
+        +shape(name, frame) Option~AtlasShape~
         +tile_set(texture) Option~TileSet~
+    }
+    class AtlasPoint {
+        -name String
+        -frames RangeInclusive~usize~
+        -position Vec2
+        -angle f32
+    }
+    class AtlasShape {
+        -name String
+        -frames RangeInclusive~usize~
+        -parts Vec~AtlasShapePart~
+    }
+    class AtlasShapePart {
+        <<enumeration>>
+        Box with center and half Vec2
+        Circle with center Vec2, radius f32
+        Polygon of Vec~Vec2~
     }
     class AtlasFrame {
         -page usize
@@ -1556,6 +1578,9 @@ classDiagram
     Atlas ..> Texture : load_pages
     AtlasSprite "1" *-- "0..*" AtlasFrame
     AtlasSprite "1" *-- "0..*" AtlasClip
+    AtlasSprite "1" *-- "0..*" AtlasPoint
+    AtlasSprite "1" *-- "0..*" AtlasShape
+    AtlasShape "1" *-- "1..32" AtlasShapePart
     AtlasClip "1" *-- "0..*" AtlasClipFrame
     AtlasClipFrame --> AtlasFrame : frame index
     AtlasFrame --> AtlasPage : page index
@@ -2897,6 +2922,7 @@ classDiagram
         +0 CollisionCollider
         +solid(shape) Collider
         +trigger(shape) Collider
+        +from_atlas(sprite, shape, frame) Option~Collider~
     }
     class Player
     class Facing {

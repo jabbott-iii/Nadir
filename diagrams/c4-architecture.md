@@ -293,6 +293,7 @@ flowchart TB
         config["config<br/>sprite.jsonc and sound.jsonc sidecars, and atlas.jsonc"]
         cache["cache<br/>.cache.kbj: the hashes each job read and wrote"]
         atlas["atlas<br/>images, Aseprite exports and fonts into QOI pages, a KBJ, and a glyph file for each font"]
+        places["places<br/>a sidecar's points and shapes over an export's slices, by frame"]
         image["image<br/>trims frames, extrudes their edges"]
         packer["pack<br/>MaxRects rectangle packing"]
         table["table<br/>checks CSV and JSONC tables by their schema.jsonc, and their references"]
@@ -317,6 +318,8 @@ flowchart TB
     table --> config
     sound --> config
     atlas --> config
+    config --> places
+    atlas --> places
     atlas --> image
     atlas --> packer
     image --> packer
@@ -328,7 +331,7 @@ flowchart TB
     n_codec --> n_core
 
     classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
-    class cli,lib,scan,config,cache,atlas,image,packer,table,level,sound,kpak,n_assets,n_codec,n_core component
+    class cli,lib,scan,config,cache,atlas,places,image,packer,table,level,sound,kpak,n_assets,n_codec,n_core component
 ```
 
 ## 5. The workspace's other programs

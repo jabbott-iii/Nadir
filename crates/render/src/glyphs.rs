@@ -393,7 +393,7 @@ mod tests {
     fn atlas(i_frame: &str) -> Atlas {
         use nadir_assets::{Asset, DecodeCtx};
         let text = format!(
-            r#"{{ "version": 2,
+            r#"{{ "version": 3,
             "pages": [ {{ "path": "atlas/fonts_0.qoi", "w": 16, "h": 8 }},
                        {{ "path": "atlas/fonts_1.qoi", "w": 16, "h": 8 }} ],
             "sprites": [ {{ "name": "fonts/tiny", "pivot": [0.0, 0.0], "frames": [
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(logged(&[shelf.path, "no sprite `fonts/other`"]), 1);
         // Too few frames: a sprite of one, and the glyphs name up to 3.
         use nadir_assets::{Asset, DecodeCtx};
-        let one = r#"{ "version": 2,
+        let one = r#"{ "version": 3,
             "pages": [ { "path": "atlas/fonts_0.qoi", "w": 16, "h": 8 } ],
             "sprites": [ { "name": "fonts/tiny", "pivot": [0.0, 0.0], "frames": [
                 { "page": 0, "x": 0, "y": 0, "w": 2, "h": 4, "ox": 1, "oy": 0, "sw": 3, "sh": 4 } ] } ] }"#;

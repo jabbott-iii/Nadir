@@ -12,13 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The atlas file, `atlas/<group>.kbj`, version 2: where the cook packed
-//! each sprite's frames, and the clips an Aseprite export's tags make of
-//! them (`docs/subsystems/assets-and-codecs.md`, "Atlas file"). The cook
-//! writes it; the game's atlas asset reads it with [`parse`].
+//! The atlas file, `atlas/<group>.kbj`, version 3: where the cook packed
+//! each sprite's frames, the clips an Aseprite export's tags make of them,
+//! and the named points and shapes of its sidecar and its slices
+//! (`docs/subsystems/assets-and-codecs.md`, "Atlas file"). The cook writes
+//! it; the game's atlas asset reads it with [`parse`].
 //!
 //! ```text
-//! { "version": 2,
+//! { "version": 3,
 //!   "pages": [ { "path": "atlas/sprites_0.qoi", "w": 128, "h": 128 } ],
 //!   "sprites": [
 //!     { "name": "sprites/person",
@@ -26,7 +27,11 @@
 //!                     "ox": 1, "oy": 0, "sw": 12, "sh": 20 } ],
 //!       "pivot": [6.0, 20.0],
 //!       "clips": [ { "name": "walk", "loop": true,
-//!                    "frames": [[1, 100], [2, 100]] } ] },
+//!                    "frames": [[1, 100], [2, 100]] } ],
+//!       "points": [ { "name": "hand", "from": 0, "to": 0,
+//!                     "at": [4.0, -9.0], "angle": 0.0 } ],
+//!       "shapes": [ { "name": "body", "from": 0, "to": 0,
+//!                     "parts": [ { "circle": { "at": [0.0, -6.0], "radius": 5.0 } } ] } ] },
 //!     { "name": "sprites/tiles",
 //!       "frames": [ { "page": 1, "x": 0, "y": 0, "w": 128, "h": 64,
 //!                     "ox": 0, "oy": 0, "sw": 128, "sh": 64 } ],
@@ -36,8 +41,8 @@
 //! It is KBJ, read with the KBJ decoder and its limits, then checked:
 //!
 //! - **Members:** each object has the members above and no others, but
-//!   `clips`, which a sprite may leave out; and the version is 2: any other,
-//!   1 included, is not supported.
+//!   `clips`, `points` and `shapes`, which a sprite may leave out; and the
+//!   version is 3: any other, 1 and 2 included, is not supported.
 //! - **Pages:** one at least, each with a path and a size of 1 to 4096 on
 //!   each side.
 //! - **Sprites:** each with a name, and the names in byte order with no two
@@ -55,22 +60,44 @@
 //!   in byte order with no two the same; `loop` true or false; one frame at
 //!   least, each a frame of the sprite and a time of 1 ms or more that fits
 //!   32 bits.
+//! - **Points and shapes:** only of a sprite with a pivot, and one at least
+//!   where the list is there. Each has a name that is not empty, and holds on
+//!   the frames `from` to `to` of the sprite. They are in order, by name in
+//!   byte order, then by frame, with no frame that two of one name hold on.
+//!   Their places are pixels from the pivot, finite numbers that fit an
+//!   `f32`; +Y is down.
+//! - **A shape's parts:** 1 to [`MAX_SHAPE_PARTS`], each one of a `box`
+//!   (`at`, its center, and `half`, half its width and height, both more
+//!   than 0), a `circle` (`at`, its center, and a `radius` of more than 0),
+//!   and a `polygon`: 3 to [`MAX_POLYGON_POINTS`] points, the corners of a
+//!   convex outline, either way round
+//!   ([`convex_winding`]).
 //!
 //! A problem is a [`CodecError::Atlas`], which names where it is, such as
 //! `sprites[2].frames[0].w`.
 
 use std::fmt;
 
+use nadir_core::Vec2;
+use nadir_core::math::{OutlineError, convex_winding};
+
 use crate::json::Value;
 use crate::reading::{list_for, quoted};
 use crate::{CodecError, Limits, kbj};
 
-/// The version of the atlas file that [`parse`] reads: 2, which added
-/// clips. Version 1 files are not supported: cook them again.
-pub const VERSION: i64 = 2;
+/// The version of the atlas file that [`parse`] reads: 3, which added points
+/// and shapes. Files of versions 1 and 2 are not supported: cook them again.
+pub const VERSION: i64 = 3;
 
 /// The largest side of a page, in pixels.
 pub const MAX_PAGE_SIDE: u32 = 4096;
+
+/// The most parts of a shape: as many as an entity's hull holds
+/// (ADR-0117).
+pub const MAX_SHAPE_PARTS: usize = 32;
+
+/// The most points of a polygon: as many as a collider's has (ADR-0115).
+pub const MAX_POLYGON_POINTS: usize = 16;
 
 /// An atlas file: its pages and its sprites.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +134,70 @@ pub struct SpriteEntry {
     /// Its clips, in byte order of their names: none for a tile set, or for
     /// a sprite that is not an Aseprite export with tags.
     pub clips: Vec<ClipEntry>,
+    /// Its named points, in byte order of their names, then by frame: none
+    /// for a tile set.
+    pub points: Vec<PointEntry>,
+    /// Its named shapes, in byte order of their names, then by frame: none
+    /// for a tile set.
+    pub shapes: Vec<ShapeEntry>,
+}
+
+/// A named point of a sprite, on some of its frames, such as where a hand
+/// holds something.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PointEntry {
+    /// Its name: not empty. Another point of the sprite may have it, on
+    /// other frames.
+    pub name: String,
+    /// The first frame it is on.
+    pub from: u32,
+    /// The last frame it is on.
+    pub to: u32,
+    /// Where it is, in pixels from the sprite's pivot, +Y down.
+    pub at: [f32; 2],
+    /// Which way it points, in radians, clockwise on screen from +X.
+    pub angle: f32,
+}
+
+/// A named shape of a sprite, on some of its frames, such as what it is hit
+/// by.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ShapeEntry {
+    /// Its name: not empty. Another shape of the sprite may have it, on
+    /// other frames.
+    pub name: String,
+    /// The first frame it is on.
+    pub from: u32,
+    /// The last frame it is on.
+    pub to: u32,
+    /// The convex parts it is made of: 1 to [`MAX_SHAPE_PARTS`].
+    pub parts: Vec<PartEntry>,
+}
+
+/// A convex part of a shape, in pixels from the sprite's pivot, +Y down. A
+/// kind it gains is a new version of the file, which whatever reads one has
+/// to take, so a `match` on it needs no `_`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PartEntry {
+    /// A box, its sides along the axes.
+    Box {
+        /// Its center.
+        at: [f32; 2],
+        /// Half its width and height: each more than 0.
+        half: [f32; 2],
+    },
+    /// A circle.
+    Circle {
+        /// Its center.
+        at: [f32; 2],
+        /// Its radius: more than 0.
+        radius: f32,
+    },
+    /// A convex polygon: its corners in order, either way round, 3 to
+    /// [`MAX_POLYGON_POINTS`] of them.
+    Polygon(Vec<[f32; 2]>),
 }
 
 /// A clip of a sprite: its frames, one after another, looping or once.
@@ -175,8 +266,9 @@ impl Frame {
 
 /// What is wrong with an atlas file. See [`CodecError::Atlas`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ErrorKind {
-    /// The version is not 2.
+    /// The version is not 3.
     Version {
         /// The version the file gives.
         found: i64,
@@ -211,8 +303,15 @@ pub enum ErrorKind {
         /// How many it needs.
         expected: usize,
     },
-    /// The file has no page, a sprite no frame, or a sprite's clips or a
-    /// clip's frames are an empty list.
+    /// A list has too few items, or too many.
+    BadCount {
+        /// The fewest it may have.
+        min: usize,
+        /// The most it may have.
+        max: usize,
+    },
+    /// The file has no page, a sprite no frame, or a sprite's clips, points
+    /// or shapes or a clip's frames are an empty list.
     Empty,
     /// A name or path is empty.
     EmptyString,
@@ -246,6 +345,20 @@ pub enum ErrorKind {
     /// A clip's name has a `/`, which would make its full name
     /// (`sprites/person/walk`) another sprite's.
     BadClipName,
+    /// A tile set has points or shapes.
+    PlacesOfTileSet,
+    /// A point's or a shape's `from` is after its `to`, or its `to` is not a
+    /// frame of the sprite.
+    BadFrameRange,
+    /// A point or a shape does not come after the one before it: by name in
+    /// byte order, then by frame, with no frame that both hold on.
+    NotInOrder,
+    /// A part of a shape is not one of a box, a circle and a polygon.
+    NotOnePart,
+    /// A length is 0 or less.
+    NotPositive,
+    /// A polygon's points are not the corners of a convex outline.
+    BadOutline(OutlineError),
 }
 
 impl fmt::Display for ErrorKind {
@@ -263,6 +376,7 @@ impl fmt::Display for ErrorKind {
             Self::OutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::NotFinite => write!(f, "must be a finite number that fits 32 bits"),
             Self::WrongLength { expected } => write!(f, "must have {expected} items"),
+            Self::BadCount { min, max } => write!(f, "must have from {min} to {max} items"),
             Self::Empty => write!(f, "must not be empty"),
             Self::EmptyString => write!(f, "must not be an empty string"),
             Self::NotSorted => write!(
@@ -284,6 +398,21 @@ impl fmt::Display for ErrorKind {
             Self::NoSuchFrame { frame } => write!(f, "the sprite has no frame {frame}"),
             Self::ClipsOfTileSet => write!(f, "a tile set has no clips"),
             Self::BadClipName => write!(f, "a clip's name has no `/`"),
+            Self::PlacesOfTileSet => write!(f, "a tile set has no points or shapes"),
+            Self::BadFrameRange => write!(
+                f,
+                "`from` must be at most `to`, and `to` a frame of the sprite"
+            ),
+            Self::NotInOrder => write!(
+                f,
+                "must come after the one before it, by name in byte order and then by frame, with no frame that both are on"
+            ),
+            Self::NotOnePart => write!(
+                f,
+                "a part has a `box`, a `circle` or a `polygon`, one of them"
+            ),
+            Self::NotPositive => write!(f, "must be more than 0"),
+            Self::BadOutline(error) => write!(f, "{error}"),
         }
     }
 }
@@ -295,7 +424,7 @@ impl fmt::Display for ErrorKind {
 ///
 /// [`CodecError::Kbj`] if the bytes are not KBJ, and
 /// [`CodecError::Atlas`], naming where, if they are not an atlas file of
-/// version 2.
+/// version 3.
 pub fn parse(bytes: &[u8], limits: Limits) -> Result<AtlasFile, CodecError> {
     read(&kbj::decode(bytes, limits)?)
 }
@@ -399,6 +528,21 @@ fn pair<'v>(value: &'v Value, at: &At<'_>) -> Result<[&'v Value; 2], CodecError>
     }
 }
 
+/// Two finite numbers that fit an `f32` each.
+fn floats(value: &Value, at: &At<'_>) -> Result<[f32; 2], CodecError> {
+    let [x, y] = pair(value, at)?;
+    Ok([float(x, &At::Item(at, 0))?, float(y, &At::Item(at, 1))?])
+}
+
+/// A finite number of more than 0, once it is an `f32`.
+fn length(value: &Value, at: &At<'_>) -> Result<f32, CodecError> {
+    let number = float(value, at)?;
+    if number <= 0.0 {
+        return Err(at.error(ErrorKind::NotPositive));
+    }
+    Ok(number)
+}
+
 /// A finite number that fits an `f32`.
 fn float(value: &Value, at: &At<'_>) -> Result<f32, CodecError> {
     let number = match value {
@@ -481,7 +625,13 @@ fn page(value: &Value, at: &At<'_>) -> Result<Page, CodecError> {
 }
 
 fn sprite(value: &Value, at: &At<'_>, pages: &[Page]) -> Result<SpriteEntry, CodecError> {
-    let members = Members::of(value, at, &["name", "frames", "pivot", "tiles", "clips"])?;
+    let members = Members::of(
+        value,
+        at,
+        &[
+            "name", "frames", "pivot", "tiles", "clips", "points", "shapes",
+        ],
+    )?;
     let name = string(members.require("name", at)?, &At::Member(at, "name"))?;
 
     let frames_at = At::Member(at, "frames");
@@ -495,11 +645,7 @@ fn sprite(value: &Value, at: &At<'_>, pages: &[Page]) -> Result<SpriteEntry, Cod
     }
 
     let kind = match (members.get("pivot"), members.get("tiles")) {
-        (Some(pivot), None) => {
-            let at = At::Member(at, "pivot");
-            let [x, y] = pair(pivot, &at)?;
-            SpriteKind::Pivot([float(x, &At::Item(&at, 0))?, float(y, &At::Item(&at, 1))?])
-        }
+        (Some(pivot), None) => SpriteKind::Pivot(floats(pivot, &At::Member(at, "pivot"))?),
         (None, Some(tiles)) => {
             let at = At::Member(at, "tiles");
             let [w, h] = pair(tiles, &at)?;
@@ -535,12 +681,186 @@ fn sprite(value: &Value, at: &At<'_>, pages: &[Page]) -> Result<SpriteEntry, Cod
             clips.push(clip);
         }
     }
+    let count = frames.len();
+    let points = places(&members, "points", at, kind, |value, at| {
+        point(value, at, count)
+    })?;
+    let shapes = places(&members, "shapes", at, kind, |value, at| {
+        shape(value, at, count)
+    })?;
     Ok(SpriteEntry {
         name,
         frames,
         kind,
         clips,
+        points,
+        shapes,
     })
+}
+
+/// A point or a shape: what [`places`] checks the order of.
+trait Place {
+    /// Its name, and its first and last frames.
+    fn on(&self) -> (&str, u32, u32);
+}
+
+impl Place for PointEntry {
+    fn on(&self) -> (&str, u32, u32) {
+        (&self.name, self.from, self.to)
+    }
+}
+
+impl Place for ShapeEntry {
+    fn on(&self) -> (&str, u32, u32) {
+        (&self.name, self.from, self.to)
+    }
+}
+
+/// The list `name` of a sprite's `members`, its points or its shapes, each
+/// read by `read`: empty if the sprite leaves it out.
+fn places<T: Place>(
+    members: &Members<'_>,
+    name: &'static str,
+    at: &At<'_>,
+    kind: SpriteKind,
+    read: impl Fn(&Value, &At<'_>) -> Result<T, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    let Some(value) = members.get(name) else {
+        return Ok(Vec::new());
+    };
+    let at = At::Member(at, name);
+    if matches!(kind, SpriteKind::Tiles(_)) {
+        return Err(at.error(ErrorKind::PlacesOfTileSet));
+    }
+    let items = array(value, &at)?;
+    if items.is_empty() {
+        return Err(at.error(ErrorKind::Empty));
+    }
+    let mut places: Vec<T> = list_for(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let at = At::Item(&at, index);
+        let place = read(item, &at)?;
+        if let Some(before) = places.last() {
+            let (name_before, _, to) = before.on();
+            let (name, from, _) = place.on();
+            if (name_before.as_bytes(), to) >= (name.as_bytes(), from) {
+                return Err(at.error(ErrorKind::NotInOrder));
+            }
+        }
+        places.push(place);
+    }
+    Ok(places)
+}
+
+/// The name and the frames, `from` to `to`, of a point or a shape of a
+/// sprite of `frame_count` frames.
+fn named(
+    members: &Members<'_>,
+    at: &At<'_>,
+    frame_count: usize,
+) -> Result<(String, u32, u32), CodecError> {
+    let name = string(members.require("name", at)?, &At::Member(at, "name"))?;
+    let frame = |name| {
+        whole(
+            members.require(name, at)?,
+            &At::Member(at, name),
+            0,
+            u32::MAX,
+        )
+    };
+    let (from, to) = (frame("from")?, frame("to")?);
+    if from > to || usize::try_from(to).ok().is_none_or(|to| to >= frame_count) {
+        return Err(at.error(ErrorKind::BadFrameRange));
+    }
+    Ok((name, from, to))
+}
+
+/// A point of a sprite of `frame_count` frames.
+fn point(value: &Value, at: &At<'_>, frame_count: usize) -> Result<PointEntry, CodecError> {
+    let members = Members::of(value, at, &["name", "from", "to", "at", "angle"])?;
+    let (name, from, to) = named(&members, at, frame_count)?;
+    Ok(PointEntry {
+        name,
+        from,
+        to,
+        at: floats(members.require("at", at)?, &At::Member(at, "at"))?,
+        angle: float(members.require("angle", at)?, &At::Member(at, "angle"))?,
+    })
+}
+
+/// A shape of a sprite of `frame_count` frames.
+fn shape(value: &Value, at: &At<'_>, frame_count: usize) -> Result<ShapeEntry, CodecError> {
+    let members = Members::of(value, at, &["name", "from", "to", "parts"])?;
+    let (name, from, to) = named(&members, at, frame_count)?;
+    let parts_at = At::Member(at, "parts");
+    let items = array(members.require("parts", at)?, &parts_at)?;
+    count(items, &parts_at, 1, MAX_SHAPE_PARTS)?;
+    let parts = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| part(item, &At::Item(&parts_at, index)))
+        .collect::<Result<_, _>>()?;
+    Ok(ShapeEntry {
+        name,
+        from,
+        to,
+        parts,
+    })
+}
+
+/// Checks that `items` has from `min` to `max` items.
+fn count(items: &[Value], at: &At<'_>, min: usize, max: usize) -> Result<(), CodecError> {
+    if (min..=max).contains(&items.len()) {
+        return Ok(());
+    }
+    Err(at.error(ErrorKind::BadCount { min, max }))
+}
+
+/// A part of a shape.
+fn part(value: &Value, at: &At<'_>) -> Result<PartEntry, CodecError> {
+    let members = Members::of(value, at, &["box", "circle", "polygon"])?;
+    match (
+        members.get("box"),
+        members.get("circle"),
+        members.get("polygon"),
+    ) {
+        (Some(value), None, None) => {
+            let at = At::Member(at, "box");
+            let members = Members::of(value, &at, &["at", "half"])?;
+            let center = floats(members.require("at", &at)?, &At::Member(&at, "at"))?;
+            let half_at = At::Member(&at, "half");
+            let [width, height] = pair(members.require("half", &at)?, &half_at)?;
+            Ok(PartEntry::Box {
+                at: center,
+                half: [
+                    length(width, &At::Item(&half_at, 0))?,
+                    length(height, &At::Item(&half_at, 1))?,
+                ],
+            })
+        }
+        (None, Some(value), None) => {
+            let at = At::Member(at, "circle");
+            let members = Members::of(value, &at, &["at", "radius"])?;
+            Ok(PartEntry::Circle {
+                at: floats(members.require("at", &at)?, &At::Member(&at, "at"))?,
+                radius: length(members.require("radius", &at)?, &At::Member(&at, "radius"))?,
+            })
+        }
+        (None, None, Some(value)) => {
+            let at = At::Member(at, "polygon");
+            let items = array(value, &at)?;
+            count(items, &at, 3, MAX_POLYGON_POINTS)?;
+            let points = items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| floats(item, &At::Item(&at, index)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let corners: Vec<Vec2> = points.iter().map(|&point| point.into()).collect();
+            convex_winding(&corners).map_err(|error| at.error(ErrorKind::BadOutline(error)))?;
+            Ok(PartEntry::Polygon(points))
+        }
+        _ => Err(at.error(ErrorKind::NotOnePart)),
+    }
 }
 
 /// A clip of a sprite of `frame_count` frames.
@@ -718,7 +1038,7 @@ mod tests {
 
     /// An atlas file of `sprites`, a list in JSON, on [`PAGES`].
     fn file(sprites: &str) -> String {
-        format!(r#"{{ "version": 2, "pages": {PAGES}, "sprites": {sprites} }}"#)
+        format!(r#"{{ "version": 3, "pages": {PAGES}, "sprites": {sprites} }}"#)
     }
 
     /// [`file`] with one frame of the person changed: `from` replaced by
@@ -767,34 +1087,37 @@ mod tests {
 
     #[test]
     fn a_later_version_is_not_supported_whatever_it_holds() {
-        let later = file("[]").replace(r#""version": 2"#, r#""version": 3, "frames_by_tag": []"#);
+        let later = file("[]").replace(r#""version": 3"#, r#""version": 4, "frames_by_tag": []"#);
         assert_eq!(
             error(&later),
-            ("version".to_string(), ErrorKind::Version { found: 3 })
+            ("version".to_string(), ErrorKind::Version { found: 4 })
         );
     }
 
     #[test]
-    fn a_file_of_version_1_is_not_supported() {
-        // The sandbox's sprites, as M5.9's cook wrote them.
-        let bytes = include_bytes!("../tests/atlas/version_1.kbj");
-        match parse(bytes, Limits::default()) {
-            Err(CodecError::Atlas { at, kind }) => {
-                assert_eq!(
-                    (at.as_str(), kind),
-                    ("version", ErrorKind::Version { found: 1 })
-                );
-            }
-            other => panic!("expected version 1 to be refused, got {other:?}"),
+    fn a_file_of_version_1_or_2_is_not_supported() {
+        // The sandbox's sprites, as the cook wrote them at M5.9, before
+        // clips, and at M5.5, before points and shapes.
+        let files: [(i64, &[u8]); 2] = [
+            (1, include_bytes!("../tests/atlas/version_1.kbj")),
+            (2, include_bytes!("../tests/atlas/version_2.kbj")),
+        ];
+        for (found, bytes) in files {
+            let error = parse(bytes, Limits::default()).expect_err("an old version");
+            assert_eq!(
+                error,
+                CodecError::Atlas {
+                    at: "version".to_string(),
+                    kind: ErrorKind::Version { found },
+                }
+            );
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "atlas error at `version`: version {found} is not supported: this build reads version 3"
+                )
+            );
         }
-        let error = CodecError::Atlas {
-            at: "version".to_string(),
-            kind: ErrorKind::Version { found: 1 },
-        };
-        assert_eq!(
-            error.to_string(),
-            "atlas error at `version`: version 1 is not supported: this build reads version 2"
-        );
     }
 
     /// The person with `clips`, a list in JSON.
@@ -920,6 +1243,328 @@ mod tests {
         );
     }
 
+    /// The person with `points` and `shapes`, lists in JSON.
+    fn person_places(points: &str, shapes: &str) -> String {
+        person_with(
+            r#""pivot": [6.0, 20.0]"#,
+            &format!(r#""pivot": [6.0, 20.0], "points": {points}, "shapes": {shapes}"#),
+        )
+    }
+
+    const POINTS: &str = r#"[ { "name": "hand", "from": 0, "to": 0, "at": [4.0, -9.5], "angle": 0.0 },
+                              { "name": "hand", "from": 1, "to": 1, "at": [6, -8], "angle": -1.5 },
+                              { "name": "hat", "from": 0, "to": 1, "at": [0.0, -20.0], "angle": 0.0 } ]"#;
+    const SHAPES: &str = r#"[ { "name": "body", "from": 0, "to": 1, "parts": [
+                                { "box": { "at": [0.0, -4.0], "half": [5.0, 4.0] } },
+                                { "circle": { "at": [0.0, -14.0], "radius": 5.5 } },
+                                { "polygon": [[-5.0, -8.0], [5.0, -8.0], [0.0, -12.0]] } ] } ]"#;
+
+    #[test]
+    fn a_sprite_s_points_and_shapes_are_read_in_order() {
+        let atlas = parsed(&person_places(POINTS, SHAPES)).expect("an atlas");
+        let point = |name: &str, [from, to]: [u32; 2], at: [f32; 2], angle: f32| PointEntry {
+            name: name.to_string(),
+            from,
+            to,
+            at,
+            angle,
+        };
+        assert_eq!(
+            atlas.sprites[0].points,
+            [
+                point("hand", [0, 0], [4.0, -9.5], 0.0),
+                point("hand", [1, 1], [6.0, -8.0], -1.5),
+                point("hat", [0, 1], [0.0, -20.0], 0.0),
+            ]
+        );
+        assert_eq!(
+            atlas.sprites[0].shapes,
+            [ShapeEntry {
+                name: "body".to_string(),
+                from: 0,
+                to: 1,
+                parts: vec![
+                    PartEntry::Box {
+                        at: [0.0, -4.0],
+                        half: [5.0, 4.0],
+                    },
+                    PartEntry::Circle {
+                        at: [0.0, -14.0],
+                        radius: 5.5,
+                    },
+                    // Counterclockwise on screen: as the file has it.
+                    PartEntry::Polygon(vec![[-5.0, -8.0], [5.0, -8.0], [0.0, -12.0]]),
+                ],
+            }]
+        );
+        // A sprite may have neither.
+        let atlas = parsed(&file(&format!("[{PERSON}]"))).expect("an atlas");
+        assert!(atlas.sprites[0].points.is_empty() && atlas.sprites[0].shapes.is_empty());
+    }
+
+    #[test]
+    fn each_rule_of_a_point_is_checked_and_names_where() {
+        // One point, with `from` replaced by `to` in its text.
+        let point = |from: &str, to: &str| {
+            let text = r#"{ "name": "a", "from": 0, "to": 1, "at": [1, 2], "angle": 0 }"#;
+            assert!(text.contains(from), "{from}");
+            person_places(&format!("[{}]", text.replacen(from, to, 1)), SHAPES)
+        };
+        let any = ErrorKind::OutOfRange {
+            min: 0,
+            max: u32::MAX,
+        };
+        let cases = [
+            (
+                person_places("[]", SHAPES),
+                "sprites[0].points",
+                ErrorKind::Empty,
+            ),
+            (
+                person_places("{}", SHAPES),
+                "sprites[0].points",
+                ErrorKind::WrongType { expected: "a list" },
+            ),
+            (
+                point(r#""a""#, r#""""#),
+                "sprites[0].points[0].name",
+                ErrorKind::EmptyString,
+            ),
+            (
+                point(r#""angle""#, r#""turn""#),
+                "sprites[0].points[0]",
+                ErrorKind::UnknownMember {
+                    name: "turn".to_string(),
+                },
+            ),
+            (
+                point(r#", "angle": 0"#, ""),
+                "sprites[0].points[0]",
+                ErrorKind::MissingMember { name: "angle" },
+            ),
+            (
+                point(r#""from": 0"#, r#""from": -1"#),
+                "sprites[0].points[0].from",
+                any,
+            ),
+            // Two frames, 0 and 1.
+            (
+                point(r#""to": 1"#, r#""to": 2"#),
+                "sprites[0].points[0]",
+                ErrorKind::BadFrameRange,
+            ),
+            (
+                point(r#""from": 0, "to": 1"#, r#""from": 1, "to": 0"#),
+                "sprites[0].points[0]",
+                ErrorKind::BadFrameRange,
+            ),
+            (
+                point("[1, 2]", "[1]"),
+                "sprites[0].points[0].at",
+                ErrorKind::WrongLength { expected: 2 },
+            ),
+            (
+                point("[1, 2]", "[1, -1e300]"),
+                "sprites[0].points[0].at[1]",
+                ErrorKind::NotFinite,
+            ),
+            (
+                point(r#""angle": 0"#, r#""angle": "up""#),
+                "sprites[0].points[0].angle",
+                ErrorKind::WrongType {
+                    expected: "a number",
+                },
+            ),
+        ];
+        for (text, at, kind) in cases {
+            assert_eq!(error(&text), (at.to_string(), kind), "{text}");
+        }
+    }
+
+    #[test]
+    fn points_and_shapes_are_in_order_with_one_of_a_name_on_a_frame() {
+        let point = |name: &str, from: u32, to: u32| {
+            format!(
+                r#"{{ "name": "{name}", "from": {from}, "to": {to}, "at": [0, 0], "angle": 0 }}"#
+            )
+        };
+        let shape = |name: &str, from: u32, to: u32| {
+            format!(
+                r#"{{ "name": "{name}", "from": {from}, "to": {to},
+                     "parts": [ {{ "circle": {{ "at": [0, 0], "radius": 1 }} }} ] }}"#
+            )
+        };
+        let list = |items: [String; 2]| format!("[{}, {}]", items[0], items[1]);
+        for (first, second, ok) in [
+            (("a", 0, 0), ("a", 1, 1), true),
+            (("a", 1, 1), ("b", 0, 0), true),
+            (("a", 0, 1), ("a", 1, 1), false),
+            (("a", 0, 0), ("a", 0, 0), false),
+            (("a", 1, 1), ("a", 0, 0), false),
+            (("b", 0, 0), ("a", 1, 1), false),
+        ] {
+            let points = list([
+                point(first.0, first.1, first.2),
+                point(second.0, second.1, second.2),
+            ]);
+            let shapes = list([
+                shape(first.0, first.1, first.2),
+                shape(second.0, second.1, second.2),
+            ]);
+            for (text, at) in [
+                (person_places(&points, SHAPES), "sprites[0].points[1]"),
+                (person_places(POINTS, &shapes), "sprites[0].shapes[1]"),
+            ] {
+                if ok {
+                    assert!(parsed(&text).is_ok(), "{first:?}, {second:?}");
+                } else {
+                    let expected = (at.to_string(), ErrorKind::NotInOrder);
+                    assert_eq!(error(&text), expected, "{first:?}, {second:?}");
+                }
+            }
+        }
+    }
+
+    /// The person with one shape on both its frames, of `parts`, a list in
+    /// JSON.
+    fn person_shape(parts: &str) -> String {
+        let shape = format!(r#"[ {{ "name": "a", "from": 0, "to": 1, "parts": {parts} }} ]"#);
+        person_places(POINTS, &shape)
+    }
+
+    #[test]
+    fn each_rule_of_a_shape_is_checked_and_names_where() {
+        let list = ErrorKind::WrongType { expected: "a list" };
+        let polygon = |points: &str| person_shape(&format!(r#"[ {{ "polygon": {points} }} ]"#));
+        let cases = [
+            (
+                person_places(POINTS, "[]"),
+                "sprites[0].shapes",
+                ErrorKind::Empty,
+            ),
+            (
+                person_places(POINTS, r#"[ { "name": "a", "from": 0, "to": 1 } ]"#),
+                "sprites[0].shapes[0]",
+                ErrorKind::MissingMember { name: "parts" },
+            ),
+            (
+                person_places(
+                    POINTS,
+                    r#"[ { "name": "a", "from": 0, "to": 2, "parts": [] } ]"#,
+                ),
+                "sprites[0].shapes[0]",
+                ErrorKind::BadFrameRange,
+            ),
+            (person_shape("{}"), "sprites[0].shapes[0].parts", list),
+            (
+                person_shape("[ {} ]"),
+                "sprites[0].shapes[0].parts[0]",
+                ErrorKind::NotOnePart,
+            ),
+            (
+                person_shape(
+                    r#"[ { "box": { "at": [0, 0], "half": [1, 1] }, "circle": { "at": [0, 0], "radius": 1 } } ]"#,
+                ),
+                "sprites[0].shapes[0].parts[0]",
+                ErrorKind::NotOnePart,
+            ),
+            (
+                person_shape(r#"[ { "ring": 1 } ]"#),
+                "sprites[0].shapes[0].parts[0]",
+                ErrorKind::UnknownMember {
+                    name: "ring".to_string(),
+                },
+            ),
+            (
+                person_shape(r#"[ { "box": { "at": [0, 0], "half": [1, 0] } } ]"#),
+                "sprites[0].shapes[0].parts[0].box.half[1]",
+                ErrorKind::NotPositive,
+            ),
+            (
+                person_shape(r#"[ { "box": { "at": [0, 0], "half": [-1, 1] } } ]"#),
+                "sprites[0].shapes[0].parts[0].box.half[0]",
+                ErrorKind::NotPositive,
+            ),
+            // More than 0 in the file, and 0 once it is an `f32`.
+            (
+                person_shape(r#"[ { "circle": { "at": [0, 0], "radius": 1e-60 } } ]"#),
+                "sprites[0].shapes[0].parts[0].circle.radius",
+                ErrorKind::NotPositive,
+            ),
+            (
+                person_shape(r#"[ { "circle": { "at": [0, 1e39], "radius": 1 } } ]"#),
+                "sprites[0].shapes[0].parts[0].circle.at[1]",
+                ErrorKind::NotFinite,
+            ),
+            (
+                polygon("[[0, 0], [1, 0], [1]]"),
+                "sprites[0].shapes[0].parts[0].polygon[2]",
+                ErrorKind::WrongLength { expected: 2 },
+            ),
+            (
+                polygon("[[0, 0], [1, 0], [2, 0]]"),
+                "sprites[0].shapes[0].parts[0].polygon",
+                ErrorKind::BadOutline(OutlineError::NoArea),
+            ),
+            (
+                polygon("[[0, 0], [8, 0], [2, 2], [0, 8]]"),
+                "sprites[0].shapes[0].parts[0].polygon",
+                ErrorKind::BadOutline(OutlineError::NotConvex),
+            ),
+        ];
+        for (text, at, kind) in cases {
+            assert_eq!(error(&text), (at.to_string(), kind), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_shape_has_1_to_32_parts_and_a_polygon_3_to_16_points() {
+        let circles = |count: usize| {
+            let circle = r#"{ "circle": { "at": [0, 0], "radius": 1 } }"#;
+            person_shape(&format!("[{}]", vec![circle; count].join(", ")))
+        };
+        // Points of the parabola y = x²: convex, however many.
+        let polygon = |count: usize| {
+            let points: Vec<String> = (0..count).map(|x| format!("[{x}, {}]", x * x)).collect();
+            person_shape(&format!(r#"[ {{ "polygon": [{}] }} ]"#, points.join(", ")))
+        };
+        let parts = "sprites[0].shapes[0].parts".to_string();
+        let points = "sprites[0].shapes[0].parts[0].polygon".to_string();
+        for (text, refused) in [
+            (circles(0), Some((parts.clone(), [1, MAX_SHAPE_PARTS]))),
+            (circles(1), None),
+            (circles(32), None),
+            (circles(33), Some((parts, [1, MAX_SHAPE_PARTS]))),
+            (polygon(2), Some((points.clone(), [3, MAX_POLYGON_POINTS]))),
+            (polygon(3), None),
+            (polygon(16), None),
+            (polygon(17), Some((points, [3, MAX_POLYGON_POINTS]))),
+        ] {
+            match refused {
+                Some((at, [min, max])) => {
+                    assert_eq!(error(&text), (at, ErrorKind::BadCount { min, max }));
+                }
+                None => assert!(parsed(&text).is_ok(), "{text}"),
+            }
+        }
+        assert_eq!((MAX_SHAPE_PARTS, MAX_POLYGON_POINTS), (32, 16));
+    }
+
+    #[test]
+    fn a_tile_set_has_no_points_or_shapes() {
+        for (name, list) in [("points", POINTS), ("shapes", SHAPES)] {
+            let text = TILES.replacen(
+                r#""tiles": [16, 16]"#,
+                &format!(r#""tiles": [16, 16], "{name}": {list}"#),
+                1,
+            );
+            assert_eq!(
+                error(&file(&format!("[{text}]"))),
+                (format!("sprites[0].{name}"), ErrorKind::PlacesOfTileSet)
+            );
+        }
+    }
+
     #[test]
     fn an_empty_frame_is_read() {
         let empty = r#"{ "page": 0, "x": 0, "y": 0, "w": 0, "h": 0, "ox": 0, "oy": 0, "sw": 12, "sh": 20 }"#;
@@ -951,31 +1596,31 @@ mod tests {
     fn each_rule_is_checked_and_names_where() {
         let cases: [(String, &str, ErrorKind); 16] = [
             (
-                file("[]").replace(r#""version": 2"#, r#""version": 3"#),
+                file("[]").replace(r#""version": 3"#, r#""version": 4"#),
                 "version",
-                ErrorKind::Version { found: 3 },
+                ErrorKind::Version { found: 4 },
             ),
             (
-                file("[]").replace(r#""version": 2"#, r#""version": "2""#),
+                file("[]").replace(r#""version": 3"#, r#""version": "3""#),
                 "version",
                 ErrorKind::WrongType {
                     expected: "a whole number",
                 },
             ),
             (
-                file("[]").replace(r#""version": 2, "#, ""),
+                file("[]").replace(r#""version": 3, "#, ""),
                 "",
                 ErrorKind::MissingMember { name: "version" },
             ),
             (
-                file("[]").replace(r#""version": 2"#, r#""version": 2, "extra": 0"#),
+                file("[]").replace(r#""version": 3"#, r#""version": 3, "extra": 0"#),
                 "",
                 ErrorKind::UnknownMember {
                     name: "extra".to_string(),
                 },
             ),
             (
-                r#"{ "version": 2, "pages": [], "sprites": [] }"#.to_string(),
+                r#"{ "version": 3, "pages": [], "sprites": [] }"#.to_string(),
                 "pages",
                 ErrorKind::Empty,
             ),
@@ -1061,7 +1706,7 @@ mod tests {
                  "frames": [ {{ "page": 1, "x": 0, "y": 0, "w": {w}, "h": {h}, "ox": 0, "oy": 0, "sw": {w}, "sh": {h} }} ],
                  "tiles": [{tile_w}, {tile_h}] }}"#
         );
-        format!(r#"{{ "version": 2, "pages": {pages}, "sprites": [{sprite}] }}"#)
+        format!(r#"{{ "version": 3, "pages": {pages}, "sprites": [{sprite}] }}"#)
     }
 
     #[test]
@@ -1170,6 +1815,35 @@ mod tests {
             error.to_string(),
             "atlas error in the file: `pages` is missing"
         );
+        for (kind, said) in [
+            (
+                ErrorKind::BadCount { min: 3, max: 16 },
+                "must have from 3 to 16 items",
+            ),
+            (
+                ErrorKind::PlacesOfTileSet,
+                "a tile set has no points or shapes",
+            ),
+            (
+                ErrorKind::BadFrameRange,
+                "`from` must be at most `to`, and `to` a frame of the sprite",
+            ),
+            (
+                ErrorKind::NotInOrder,
+                "must come after the one before it, by name in byte order and then by frame, with no frame that both are on",
+            ),
+            (
+                ErrorKind::NotOnePart,
+                "a part has a `box`, a `circle` or a `polygon`, one of them",
+            ),
+            (ErrorKind::NotPositive, "must be more than 0"),
+            (
+                ErrorKind::BadOutline(OutlineError::NoArea),
+                "the points enclose no area: they are all on one line",
+            ),
+        ] {
+            assert_eq!(kind.to_string(), said);
+        }
     }
 
     #[test]
@@ -1183,7 +1857,9 @@ mod tests {
             ("pages", "pages[0]", object.clone()),
             ("sprites", "sprites[0]", object.clone()),
             ("sprites.0.frames", "sprites[0].frames[0]", object.clone()),
-            ("sprites.0.clips", "sprites[0].clips[0]", object),
+            ("sprites.0.clips", "sprites[0].clips[0]", object.clone()),
+            ("sprites.0.points", "sprites[0].points[0]", object.clone()),
+            ("sprites.0.shapes", "sprites[0].shapes[0]", object),
             (
                 "sprites.0.clips.1.frames",
                 "sprites[0].clips[1].frames[0]",
@@ -1191,8 +1867,13 @@ mod tests {
             ),
         ];
         for (path, at, kind) in cases {
-            let mut atlas =
-                json::parse(&person_clips(CLIPS), Limits::default()).expect("the test's JSON");
+            let text = person_with(
+                r#""pivot": [6.0, 20.0]"#,
+                &format!(
+                    r#""pivot": [6.0, 20.0], "clips": {CLIPS}, "points": {POINTS}, "shapes": {SHAPES}"#
+                ),
+            );
+            let mut atlas = json::parse(&text, Limits::default()).expect("the test's JSON");
             let len = reservations::lengthen(&mut atlas, path);
             reservations::take_longest();
             let result = read(&atlas);

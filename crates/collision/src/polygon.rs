@@ -31,6 +31,7 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use nadir_core::Vec2;
+use nadir_core::math::{OutlineError, Winding, convex_winding};
 
 use crate::geometry::{Axis, unit};
 
@@ -163,72 +164,16 @@ impl ConvexPolygon {
         {
             return Err(ShapeError::NotFinite { index });
         }
-        // In f64, where the products of f32s are exact and nothing
-        // overflows, from the first point, so that a polygon far from its
-        // center keeps its precision.
-        let from_first = |index: usize| {
-            let (point, first) = (points[index % count], points[0]);
-            (
-                f64::from(point.x) - f64::from(first.x),
-                f64::from(point.y) - f64::from(first.y),
-            )
-        };
-        let cross = |a: (f64, f64), b: (f64, f64)| a.0 * b.1 - a.1 * b.0;
-        // Twice the area, positive when the points run clockwise on screen
-        // (+Y down).
-        let area: f64 = (1..count - 1)
-            .map(|index| cross(from_first(index), from_first(index + 1)))
-            .sum();
-        let edge = |index: usize| {
-            let (from, to) = (from_first(index), from_first(index + 1));
-            (to.0 - from.0, to.1 - from.1)
-        };
-        // How each corner turns: clockwise on screen when positive.
-        let turn = |index: usize| cross(edge(index + count - 1), edge(index));
-        if area == 0.0 {
-            // On one line, no corner turns. A bow tie's two halves cancel
-            // too, but its corners turn.
-            let flat = (0..count).all(|index| turn(index) == 0.0);
-            return Err(if flat {
-                ShapeError::NoArea
-            } else {
-                ShapeError::NotConvex
-            });
-        }
-        // Every corner turns the way the area says, by more than nothing.
-        let turns_alike = (0..count).all(|index| turn(index) * area.signum() > 0.0);
-        // And the outline goes round once: as the edges' direction turns
-        // one way, by less than half a turn at each corner, the sign of
-        // their x changes twice a round. Edges straight up or down have no
-        // sign of x, and are passed over; the last sign is compared with
-        // the first, round the corner.
-        let mut flips = 0;
-        let (mut first, mut last) = (None, None);
-        for index in 0..count {
-            let x = edge(index).0;
-            if x == 0.0 {
-                continue;
-            }
-            let positive = x > 0.0;
-            match last {
-                Some(before) if before != positive => flips += 1,
-                Some(_) => {}
-                None => first = Some(positive),
-            }
-            last = Some(positive);
-        }
-        if first != last {
-            flips += 1;
-        }
-        if !turns_alike || flips != 2 {
-            return Err(ShapeError::NotConvex);
-        }
+        let winding = convex_winding(points).map_err(|error| match error {
+            OutlineError::NoArea => ShapeError::NoArea,
+            OutlineError::NotConvex => ShapeError::NotConvex,
+        })?;
         let mut polygon = Self {
             len: u8::try_from(count).expect("MAX_POINTS fits in a u8"),
             points: [Vec2::ZERO; Self::MAX_POINTS],
         };
         polygon.points[..count].copy_from_slice(points);
-        if area < 0.0 {
+        if winding == Winding::Counterclockwise {
             polygon.points[..count].reverse();
         }
         Ok(polygon)

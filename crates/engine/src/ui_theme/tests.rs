@@ -71,7 +71,7 @@ fn atlas_file(page: &str, white: &str, x: u32) -> String {
     sprites.sort();
     let sprites = sprites.join(", ");
     format!(
-        r#"{{ "version": 2, "pages": [ {{ "path": "{page}", "w": 64, "h": 32 }} ],
+        r#"{{ "version": 3, "pages": [ {{ "path": "{page}", "w": 64, "h": 32 }} ],
             "sprites": [ {sprites} ] }}"#
     )
 }

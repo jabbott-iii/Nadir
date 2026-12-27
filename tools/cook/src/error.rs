@@ -86,8 +86,10 @@ pub enum CookError {
         /// What is wrong.
         reason: String,
     },
-    /// An image that does not fit its sidecar's frames or tiles, a sheet
-    /// that does not fit its export, or a font whose pages do not fit it.
+    /// An image that does not fit its sidecar's frames or tiles, a sprite
+    /// that does not have a frame its sidecar's `points` or `shapes` name, a
+    /// sheet that does not fit its export, or a font whose pages do not fit
+    /// it.
     Layout {
         /// The image, the export or the font, lowercased.
         path: String,

@@ -445,10 +445,13 @@ impl CollisionWorld {
     point in the middle of an edge; or an outline that goes round more
     than once, as a star's or a bow tie's does.
 
-  It works in `f64`, from the first point, where the products of the
-  points' `f32` coordinates are exact and nothing overflows. Points given counterclockwise on
-  screen are kept in the reverse order, so `points()` always runs
-  clockwise on screen, with +Y down.
+  The last two are `nadir_core::math::convex_winding`'s since M17.3
+  (ADR-0135), so that the cook and the atlas file's reader, which cannot
+  depend on this crate, refuse the outlines it would. It works in `f64`,
+  from the first point, where the products of the points' `f32` coordinates
+  are exact and nothing overflows. Points given counterclockwise on screen
+  are kept in the reverse order, so `points()` always runs clockwise on
+  screen, with +Y down.
 - **The size.** The points are kept in the shape, so a `Shape` is 136
   bytes and a `Collider` 156, boxes and circles too: before M14.2 a
   `Collider` was 32 bytes. Both stay `Copy`. The world's queries read a

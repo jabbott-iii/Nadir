@@ -23,7 +23,8 @@ Formats made for the game, which reads them at run time:
 - **KBJ**, Nadir's binary form of a JSON value tree, decoded and encoded:
   cooked data.
 - **The cook's atlas file**, which says where each sprite's frames are on
-  the atlas pages and which clips they make.
+  the atlas pages, which clips they make, and the sprites' named points and
+  shapes.
 - **The cook's font file**, a bitmap font's metrics, its glyphs by
   character as frames of a sprite of the atlas, and its kerning: the cook
   reads back each one it writes, and nadir-render's `Font` asset reads it
@@ -63,7 +64,7 @@ Formats only the cook reads:
 - **zlib and DEFLATE** streams (inflate), and the **Adler-32** checksum,
   which PNG's image data needs.
 - **Aseprite** sprite sheet data (`--format json-array`), its tags expanded
-  into clips.
+  into clips, and its slices, named boxes that may move from frame to frame.
 - **BMFont** fonts, in the text format.
 - **CSV** tables (RFC 4180), as a spreadsheet exports them: a header that
   names the columns, and rows of text cells, each row with the line it

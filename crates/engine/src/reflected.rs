@@ -999,7 +999,7 @@ mod tests {
     /// A server of one cooked atlas, `atlas/sprites.kbj`: the hero, two
     /// frames of 12 × 20 on a page of 64, the first trimmed by a pixel.
     fn server() -> AssetServer {
-        let atlas = r#"{ "version": 2,
+        let atlas = r#"{ "version": 3,
             "pages": [ { "path": "atlas/sprites_0.qoi", "w": 64, "h": 64 } ],
             "sprites": [ { "name": "sprites/hero",
                 "frames": [ { "page": 0, "x": 0, "y": 0, "w": 11, "h": 20, "ox": 1, "oy": 0, "sw": 12, "sh": 20 },

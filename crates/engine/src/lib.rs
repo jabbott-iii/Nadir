@@ -275,7 +275,10 @@
 //! of its [`Hull`]. Its tile grid, [`Collisions::set_grid`], is how
 //! tiles collide. [`TriggerEnter`] and [`TriggerExit`] are the events of
 //! colliders that start and stop overlapping a trigger. [`collision`] has
-//! the shapes, the layers and the queries.
+//! the shapes, the layers and the queries. [`Collider::from_atlas`] and
+//! [`Hull::from_atlas`] make colliders of a shape named on a cooked sprite,
+//! and [`AtlasSprite::point`](render::AtlasSprite::point) finds a point
+//! named on one, such as the muzzle of a gun.
 //!
 //! [`Navigation`] is the resource of paths: a system asks it for a path for
 //! an entity, and the engine searches the tile grid, or a grid the game
@@ -823,9 +826,9 @@ pub mod prelude {
         ActionKind, ActionMap, ActionSet, ActionState, AxisSign, Binding, Input, Stick,
     };
     pub use nadir_render::{
-        Atlas, AtlasClip, AtlasClipFrame, AtlasFrame, AtlasPage, AtlasSprite, Camera2D, Flip,
-        FrameStats, RenderFrame, SortMode, SpriteBlend, SpriteDraw, Texture, Tile, TileLayer,
-        TileLayerDraw, TileLayers, TileSet,
+        Atlas, AtlasClip, AtlasClipFrame, AtlasFrame, AtlasPage, AtlasPoint, AtlasShape,
+        AtlasShapePart, AtlasSprite, Camera2D, Flip, FrameStats, RenderFrame, SortMode,
+        SpriteBlend, SpriteDraw, Texture, Tile, TileLayer, TileLayerDraw, TileLayers, TileSet,
     };
     pub use nadir_scene::{GameState, LevelId, StateKind, StateMachine, Transition};
 

@@ -335,7 +335,7 @@ impl Stage {
             &page,
         );
         let atlas_file = format!(
-            r#"{{ "version": 2,
+            r#"{{ "version": 3,
                 "pages": [ {{ "path": "atlas/{name}_0.qoi", "w": {}, "h": {height} }} ],
                 "sprites": [ {{ "name": "fonts/{name}", "frames": [ {} ], "pivot": [0.0, 0.0] }} ] }}"#,
             width.max(1),

@@ -13957,3 +13957,73 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     itself.
 - **Revisit when:** a table needs a list of strings with commas and has to
   stay in a spreadsheet; or M20.3 ships the schemas with the game.
+
+## ADR-0135 — A sprite's sidecar lists its points and shapes by name, a slice's point is its pivot or its box's center, and prefabs don't name them yet
+
+- **Status:** Accepted: the user chose the first three points of the decision
+  on 2026-12-26; the rest is how M17.3 built them.
+- **Date:** 2026-12-26
+- **Context:**
+  - Roadmap task M17.3 has a sprite carry named points and hit shapes, from
+    its sidecar or from an Aseprite export's slices (named boxes), into the
+    atlas file and the game (ADR-0104, the game of ships in space; its
+    study, `docs/space-fleet-games.md`, G18). It leaves open how the sidecar
+    writes them "per frame or for the whole sheet", where the point of a
+    slice with no pivot is, and whether a prefab can name a shape.
+  - The atlas file is at version 2 (ADR-0035), and its reader refuses a
+    member it does not know.
+  - Which outlines are convex was `nadir-collision`'s to say
+    (`ConvexPolygon::new`, M14.2). Neither `nadir-codec` nor the cook may
+    depend on that crate.
+- **Decision** (the user chose the first three on 2026-12-26):
+  - `points` and `shapes` are lists of entries, each with its own `name`. An
+    entry may have a `frame`, one or `[first, last]`, and the same name can
+    come again on other frames. An entry with no `frame` holds on every
+    frame that no other entry of its name does.
+  - A slice becomes a box and a point of its name. The point is the slice's
+    pivot, or its box's center if it has none.
+  - Rust alone makes colliders of shapes for now: `Collider::from_atlas` and
+    `Hull::from_atlas`. A prefab still writes its shape out.
+  - A sidecar's entry takes the place of a slice's point or box of its name,
+    on the frames the entry holds on. A slice's first key holds on the
+    frames before it too, as in Aseprite's own code.
+  - The atlas file goes to version 3, whose sprites may have `points` and
+    `shapes`, each entry with the first and last frame it is on. Files of
+    versions 1 and 2 are refused as not supported, and cooked again.
+  - The rule for a convex outline moves to `nadir_core::math::convex_winding`,
+    which the collision world, the atlas file's reader and the cook all call.
+  - A sidecar has no `box`: a box that turns with its entity has to be a
+    polygon (ADR-0106).
+- **Consequences:**
+  - Good:
+    - An artist places a hand or a hit box in Aseprite, or in one line of the
+      sidecar, and a mistake fails the cook with its place.
+    - A shape that cooks makes a collider: both sides go by one rule.
+  - Bad:
+    - A cooked folder or a `game.kpak` from before this version has to be
+      cooked again. `nadir_codec::atlas::ErrorKind` gains variants, and is
+      `#[non_exhaustive]` from now on: code that matches it needs a `_` arm.
+    - A slice's box does not turn with its entity, and nor does the place of
+      a box or a circle off the pivot. An outline that must turn is written
+      as a polygon.
+    - Nothing changes a collider as its sprite's animation shows other
+      frames, or mirrors it with the sprite: the game does, if it needs to.
+  - Follow-up: M17.4 traces shapes from a sprite's alpha, and M17.6 gives the
+    fleet's ships their slots and outlines, where a prefab that names a shape
+    may pay for itself.
+- **Alternatives considered:**
+  - An object keyed by name, such as `"points": { "hand": { "at": … } }`:
+    shorter for one place, but a name on several frames needs a list inside
+    it, so there would be two forms to read and to explain.
+  - One list for each frame: a sheet of 40 frames would repeat what does not
+    change 40 times.
+  - A slice with no pivot giving no point: a point would need a pivot turned
+    on in Aseprite for each slice, and forgetting it would show only in the
+    game.
+  - A prefab's `{"collider": {"sprite": …, "shape": …}}` now: it needs the
+    atlas while the prefab is read, and no game asks for it before M17.6.
+  - Reading versions 2 and 3: the cook makes every atlas file, so an old one
+    is one command from being new.
+- **Revisit when:** M17.6 writes the fleet's outlines and finds a prefab
+  repeating what a sprite's shape says; or a game needs its colliders to
+  follow its animation.

@@ -113,7 +113,7 @@ enum Missing {
 
 /// `text` as an error quotes it: its first [`MOST_QUOTED`] characters, with
 /// each control character, such as a cell's line break, as an escape.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut out = String::new();
     for (index, c) in text.chars().enumerate() {
         if index == MOST_QUOTED {

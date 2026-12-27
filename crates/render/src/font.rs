@@ -431,7 +431,7 @@ pub(crate) mod tests {
             r#"{ "page": 0, "x": 0, "y": 0, "w": 3, "h": 4, "ox": 0, "oy": 0, "sw": 3, "sh": 4 }"#;
         let frames = vec![frame; frames].join(", ");
         let text = format!(
-            r#"{{ "version": 2,
+            r#"{{ "version": 3,
                 "pages": [ {{ "path": "atlas/fonts_0.qoi", "w": 16, "h": 8 }} ],
                 "sprites": [ {{ "name": "fonts/tiny", "frames": [ {frames} ], "pivot": [0.0, 0.0] }} ] }}"#
         );

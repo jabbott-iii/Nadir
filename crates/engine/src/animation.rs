@@ -1025,7 +1025,7 @@ mod tests {
     /// with two clips, and a tree with none, which gets a clip of its own.
     fn atlas() -> Atlas {
         atlas_of(
-            r#"{ "version": 2,
+            r#"{ "version": 3,
             "pages": [ { "path": "atlas/sprites_0.qoi", "w": 64, "h": 64 },
                        { "path": "atlas/sprites_1.qoi", "w": 64, "h": 64 } ],
             "sprites": [
@@ -1131,7 +1131,7 @@ mod tests {
     #[test]
     fn a_tile_set_gets_no_clip_and_a_sprite_named_as_a_clip_is_refused() {
         let tiles = atlas_of(
-            r#"{ "version": 2,
+            r#"{ "version": 3,
             "pages": [ { "path": "atlas/sprites/tiles.tiles.qoi", "w": 64, "h": 32 } ],
             "sprites": [
               { "name": "sprites/tiles",
@@ -1144,7 +1144,7 @@ mod tests {
 
         // `sprites/a`'s clip `b` and the sprite `sprites/a/b` share a name.
         let clash = atlas_of(
-            r#"{ "version": 2,
+            r#"{ "version": 3,
             "pages": [ { "path": "atlas/sprites_0.qoi", "w": 64, "h": 64 } ],
             "sprites": [
               { "name": "sprites/a",
@@ -1241,7 +1241,7 @@ mod tests {
         /// The atlas of [`atlas`] as a reload makes it: the person's wave is
         /// now three steps long, and on the other page first, its stand gone,
         /// and a sit new; the tree has a clip of its own.
-        const RELOADED: &str = r#"{ "version": 2,
+        const RELOADED: &str = r#"{ "version": 3,
             "pages": [ { "path": "atlas/sprites_0.qoi", "w": 64, "h": 64 },
                        { "path": "atlas/sprites_1.qoi", "w": 64, "h": 64 } ],
             "sprites": [

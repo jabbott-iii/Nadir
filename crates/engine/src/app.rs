@@ -4421,7 +4421,7 @@ mod tests {
             fs::write(assets.join("tiles.qoi"), texture).expect("write the texture");
             write_kbj(
                 "tiles.kbj",
-                r#"{ "version": 2, "pages": [ { "path": "tiles.qoi", "w": 16, "h": 8 } ],
+                r#"{ "version": 3, "pages": [ { "path": "tiles.qoi", "w": 16, "h": 8 } ],
                      "sprites": [ { "name": "tiles", "tiles": [8, 8],
                        "frames": [ { "page": 0, "x": 0, "y": 0, "w": 16, "h": 8,
                                      "ox": 0, "oy": 0, "sw": 16, "sh": 8 } ] } ] }"#,
@@ -4519,7 +4519,7 @@ mod tests {
         /// and a tile set of two tiles of 8 pixels, on a page of its own.
         fn atlas(walk: &str, rock: u32) -> String {
             format!(
-                r#"{{ "version": 2,
+                r#"{{ "version": 3,
                      "pages": [ {{ "path": "atlas/sprites_0.qoi", "w": 32, "h": 32 }},
                                 {{ "path": "atlas/ground.qoi", "w": 16, "h": 8 }} ],
                      "sprites": [
@@ -5166,7 +5166,7 @@ mod tests {
         fn write_ground(assets: &std::path::Path, corner: Vec2) {
             write_kbj(
                 &assets.join("ground.kbj"),
-                r#"{ "version": 2, "pages": [ { "path": "ground.qoi", "w": 32, "h": 32 } ],
+                r#"{ "version": 3, "pages": [ { "path": "ground.qoi", "w": 32, "h": 32 } ],
                      "sprites": [ { "name": "ground", "tiles": [16, 16],
                        "frames": [ { "page": 0, "x": 0, "y": 0, "w": 32, "h": 32,
                                      "ox": 0, "oy": 0, "sw": 32, "sh": 32 } ] } ] }"#,

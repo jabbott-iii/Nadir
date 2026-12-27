@@ -663,7 +663,7 @@ mod reloaded {
     /// An atlas of one sprite with no clips, 4 × 4 or as `size` says.
     fn atlas(size: u32) -> String {
         format!(
-            r#"{{ "version": 2,
+            r#"{{ "version": 3,
             "pages": [ {{ "path": "atlas/fx_0.qoi", "w": 16, "h": 16 }} ],
             "sprites": [
               {{ "name": "fx/glow",

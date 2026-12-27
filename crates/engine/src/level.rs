@@ -829,7 +829,7 @@ pub(crate) mod tests {
     /// The atlas `atlas/tiles.kbj`: a flame of two frames, whose clip is
     /// `tiles/flame/burn`, and the tile set `tiles/ground`, 2 × 1 tiles of
     /// 16 on a page of its own.
-    const ATLAS: &str = r#"{ "version": 2,
+    const ATLAS: &str = r#"{ "version": 3,
         "pages": [ { "path": "atlas/tiles_0.qoi", "w": 64, "h": 64 },
                    { "path": "atlas/tiles/ground.tiles.qoi", "w": 32, "h": 16 } ],
         "sprites": [

@@ -43,7 +43,7 @@ fn write(folder: &Path, path: &str, json: &str) {
 
 /// An atlas of the sprites `sprites/gem`, with the clip `shine`, and
 /// `sprites/rock`.
-const ATLAS: &str = r#"{ "version": 2,
+const ATLAS: &str = r#"{ "version": 3,
   "pages": [ { "path": "atlas/sprites_0.qoi", "w": 16, "h": 16 } ],
   "sprites": [
     { "name": "sprites/gem",

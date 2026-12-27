@@ -44,7 +44,9 @@
 //!     3×3 matrix for where a full matrix is needed, such as a shader
 //!     uniform;
 //!   - the scalar helpers [`math::lerp`], [`math::approx_eq`],
-//!     [`math::clamp`], [`math::wrap_angle`] and [`math::angle_delta`].
+//!     [`math::clamp`], [`math::wrap_angle`] and [`math::angle_delta`];
+//!   - [`math::convex_winding`], which says whether points are the corners
+//!     of a convex outline, and which way round they run.
 //! - **Color**, in [`color`]: [`Color`] (8-bit sRGB, straight alpha), how
 //!   colors are authored, and [`LinearColor`] (`f32` linear light), where
 //!   blending happens (ADR-0013). [`Color::from_hex`] parses `#RRGGBB` and

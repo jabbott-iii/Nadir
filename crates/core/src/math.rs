@@ -18,12 +18,14 @@
 //! rotation is clockwise on screen. All math is `f32`.
 
 mod affine2;
+mod convex;
 mod mat3;
 mod rect;
 mod trig;
 mod vec2;
 
 pub use affine2::Affine2;
+pub use convex::{OutlineError, Winding, convex_winding};
 pub use mat3::Mat3;
 pub use rect::{IRect, Rect};
 pub use trig::sin_cos;

@@ -21,6 +21,7 @@ use nadir_codec::json::{self, Value};
 use nadir_codec::{Limits, kpcm};
 
 use crate::SoundEncoding;
+use crate::places::Places;
 
 /// How an image is cut, from its sidecar.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,13 +35,15 @@ pub(crate) enum Layout {
 }
 
 /// An image's sidecar: what its absence means too.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Sprite {
     pub(crate) layout: Layout,
     /// Whether each frame is trimmed to the pixels it shows.
     pub(crate) trim: bool,
     /// The pivot, in a frame's untrimmed pixels.
     pub(crate) pivot: Option<(f64, f64)>,
+    /// Its named points and shapes.
+    pub(crate) places: Places,
 }
 
 impl Default for Sprite {
@@ -49,6 +52,7 @@ impl Default for Sprite {
             layout: Layout::Whole,
             trim: true,
             pivot: None,
+            places: Places::default(),
         }
     }
 }
@@ -99,6 +103,7 @@ fn size(key: &str, value: &Value) -> Result<(u32, u32), String> {
 /// ```jsonc
 /// { "frames": [12, 20], "pivot": [6, 20], "trim": false }   // a sheet
 /// { "tiles": [16, 16] }                                       // a tile set
+/// { "points": [ … ], "shapes": [ … ] }                        // see `Places`
 /// ```
 ///
 /// # Errors
@@ -109,6 +114,7 @@ pub(crate) fn sprite(bytes: &[u8]) -> Result<Sprite, String> {
     let mut tiles = None;
     let mut frames = None;
     let mut set_trim = false;
+    let mut set_places = false;
     for (key, value) in object(bytes)? {
         match key.as_str() {
             "frames" => frames = Some(size("frames", &value)?),
@@ -127,9 +133,17 @@ pub(crate) fn sprite(bytes: &[u8]) -> Result<Sprite, String> {
                     return Err("`pivot` must be two numbers".to_string());
                 }
             }
+            "points" => {
+                sprite.places.read_points(&value)?;
+                set_places = true;
+            }
+            "shapes" => {
+                sprite.places.read_shapes(&value)?;
+                set_places = true;
+            }
             other => {
                 return Err(format!(
-                    "`{other}` is not a key of a sprite: `frames`, `tiles`, `trim` or `pivot`"
+                    "`{other}` is not a key of a sprite: `frames`, `tiles`, `trim`, `pivot`, `points` or `shapes`"
                 ));
             }
         }
@@ -143,6 +157,9 @@ pub(crate) fn sprite(bytes: &[u8]) -> Result<Sprite, String> {
                     "a tile set is its own page, as it is: it takes no `trim` or `pivot`"
                         .to_string(),
                 );
+            }
+            if set_places {
+                return Err("a tile set takes no `points` or `shapes`".to_string());
             }
             sprite.trim = false;
             Layout::Tiles(w, h)
@@ -257,6 +274,7 @@ mod tests {
                 layout: Layout::Frames(12, 20),
                 trim: true,
                 pivot: Some((6.0, 19.5)),
+                places: Places::default(),
             })
         );
         assert_eq!(
@@ -272,7 +290,22 @@ mod tests {
                 layout: Layout::Tiles(16, 8),
                 trim: false,
                 pivot: None,
+                places: Places::default(),
             })
+        );
+    }
+
+    #[test]
+    fn a_sidecar_gives_a_sheet_its_points_and_shapes() {
+        let text = br#"{ "frames": [8, 8], "points": [ { "name": "a", "at": [1, 2] } ],
+                         "shapes": [ { "name": "b", "circle": { "at": [0, 0], "radius": 3 } } ] }"#;
+        let read = sprite(text).expect("a sidecar");
+        assert_eq!(read.layout, Layout::Frames(8, 8));
+        assert_ne!(read.places, Places::default());
+        // Lists with nothing in them are as none.
+        assert_eq!(
+            sprite(br#"{ "points": [], "shapes": [] }"#),
+            Ok(Sprite::default())
         );
     }
 
@@ -283,7 +316,7 @@ mod tests {
             (b"\xff", "it is not UTF-8"),
             (
                 br#"{ "frame": [1, 1] }"#,
-                "`frame` is not a key of a sprite: `frames`, `tiles`, `trim` or `pivot`",
+                "`frame` is not a key of a sprite: `frames`, `tiles`, `trim`, `pivot`, `points` or `shapes`",
             ),
             (
                 br#"{ "frames": [0, 20] }"#,
@@ -320,6 +353,16 @@ mod tests {
                 br#"{ "tiles": [8, 8], "pivot": [0, 0] }"#,
                 "a tile set is its own page, as it is: it takes no `trim` or `pivot`",
             ),
+            (
+                br#"{ "tiles": [8, 8], "points": [] }"#,
+                "a tile set takes no `points` or `shapes`",
+            ),
+            (
+                br#"{ "shapes": [], "tiles": [8, 8] }"#,
+                "a tile set takes no `points` or `shapes`",
+            ),
+            (br#"{ "points": {} }"#, "`points` must be a list"),
+            (br#"{ "shapes": 1 }"#, "`shapes` must be a list"),
         ] {
             assert_eq!(
                 sprite(text),

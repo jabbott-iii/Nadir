@@ -13,10 +13,11 @@
 // limitations under the License.
 
 //! Aseprite's sprite sheet data, as
-//! `aseprite -b in.aseprite --sheet out.png --data out.json --format json-array --list-tags`
-//! writes it: where each frame is in the sheet, and the tags that make
-//! clips of them (`docs/subsystems/assets-and-codecs.md`, "Aseprite
-//! subset"). The cook reads it with [`parse`]; the game never does.
+//! `aseprite -b in.aseprite --sheet out.png --data out.json --format json-array --list-tags --list-slices`
+//! writes it: where each frame is in the sheet, the tags that make clips
+//! of them, and the slices, named boxes over them
+//! (`docs/subsystems/assets-and-codecs.md`, "Aseprite subset"). The cook
+//! reads it with [`parse`]; the game never does.
 //!
 //! ```text
 //! { "frames": [
@@ -27,7 +28,10 @@
 //!   "meta": { "app": "https://www.aseprite.org/", "version": "1.3.…", "image": "person.png",
 //!             "format": "RGBA8888", "size": { "w": 60, "h": 20 }, "scale": "1",
 //!             "frameTags": [ { "name": "walk", "from": 1, "to": 4, "direction": "forward",
-//!                              "repeat": "2", "color": "#000000ff" } ] } }
+//!                              "repeat": "2", "color": "#000000ff" } ],
+//!             "slices": [ { "name": "hand", "color": "#0000ffff",
+//!                           "keys": [ { "frame": 0, "bounds": { "x": 8, "y": 9, "w": 3, "h": 3 },
+//!                                       "pivot": { "x": 1, "y": 1 } } ] } ] } }
 //! ```
 //!
 //! It is read with [`json::parse`], so the JSONC
@@ -57,10 +61,16 @@
 //!   and all of them together are at most `max_entries` frames: each tag's
 //!   clip is counted, with those before it, before it is made, in 64 bits,
 //!   where the count cannot overflow.
+//! - **Slices:** `meta.slices` may be left out, as it is without
+//!   `--list-slices`. Each has a name that is not empty, no two the same,
+//!   and maybe `keys`, each of a later frame than the one before: its
+//!   `bounds`, whose `x` and `y` may be negative and whose `w` and `h` may
+//!   be 0, and maybe its `pivot`, two whole numbers. A slice's `center`,
+//!   which makes it a nine-slice panel, is not read.
 //!
 //! Not supported, and not all detectable: `--split-layers`, `--split-tags`,
-//! `--ignore-empty`, `--tag` and `--frame-range`, which number the frames
-//! of the export apart from those of its tags.
+//! `--split-slices`, `--ignore-empty`, `--tag` and `--frame-range`, which
+//! number the frames of the export apart from those of its tags and slices.
 //!
 //! A problem after the JSON is a [`CodecError::Aseprite`], which names
 //! where it is as a member path, such as `frames[3].frame.w`, since the
@@ -80,7 +90,8 @@ pub const MAX_DURATION: u32 = 65535;
 /// bits.
 pub const MAX_REPEAT: u32 = 65535;
 
-/// An Aseprite export: its sheet's name and size, its frames and its tags.
+/// An Aseprite export: its sheet's name and size, its frames, its tags and
+/// its slices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Export {
@@ -94,6 +105,9 @@ pub struct Export {
     pub frames: Vec<ExportFrame>,
     /// The tags, in the order of the export.
     pub tags: Vec<Tag>,
+    /// The slices, in the order of the export: none if it was made without
+    /// `--list-slices`.
+    pub slices: Vec<Slice>,
 }
 
 /// A frame of an export: its pixels in the sheet, where they go in the
@@ -168,6 +182,49 @@ pub struct Tag {
     pub looping: bool,
 }
 
+/// A slice of an export: a named box in the canvas, which may move, change
+/// size and hide from one frame to another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Slice {
+    /// Its name: not empty.
+    pub name: String,
+    /// Where it is from each of these frames on, each of a later frame than
+    /// the one before.
+    ///
+    /// A key holds until the next one's frame, and the first for the frames
+    /// before it too, as Aseprite's `Slice::getByFrame`
+    /// (`src/doc/slice.cpp`) looks a slice up. A key's frame may be past the
+    /// export's last, where it says nothing.
+    pub keys: Vec<SliceKey>,
+}
+
+/// Where a slice is from one frame on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SliceKey {
+    /// The frame.
+    pub frame: u32,
+    /// Its box's left edge, from the canvas's: it may be negative.
+    pub x: i32,
+    /// Its box's top edge, from the canvas's: it may be negative.
+    pub y: i32,
+    /// Its box's width. The slice is hidden if it or the height is 0.
+    pub width: u32,
+    /// Its box's height.
+    pub height: u32,
+    /// Its pivot, from its box's top-left corner, if it has one.
+    pub pivot: Option<[i32; 2]>,
+}
+
+impl SliceKey {
+    /// Whether the slice is hidden from this key's frame on: its box has no
+    /// width or no height.
+    pub fn is_hidden(&self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+}
+
 /// What is wrong with an Aseprite export. See [`CodecError::Aseprite`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -232,6 +289,19 @@ pub enum ErrorKind {
         /// The limit, `max_entries`.
         most: usize,
     },
+    /// A slice's name is empty.
+    BadSliceName,
+    /// Two slices have this name.
+    DuplicateSlice {
+        /// The name, whole; the error's text quotes its first 64
+        /// characters.
+        name: String,
+    },
+    /// A slice's key is not of a later frame than the one before it.
+    KeyOrder,
+    /// A place in the canvas does not fit a signed 32-bit number, which an
+    /// `.aseprite` file holds it in.
+    BadPlace,
 }
 
 impl fmt::Display for ErrorKind {
@@ -276,6 +346,15 @@ impl fmt::Display for ErrorKind {
             Self::TooManyFrames { most } => {
                 write!(f, "the tags' clips have more than {most} frames in all")
             }
+            Self::BadSliceName => write!(f, "a slice's name must not be empty"),
+            Self::DuplicateSlice { name } => {
+                write!(f, "two slices are named `{}`", quoted(name))
+            }
+            Self::KeyOrder => write!(
+                f,
+                "a slice's key must be of a later frame than the one before it"
+            ),
+            Self::BadPlace => write!(f, "must be from {} to {}", i32::MIN, i32::MAX),
         }
     }
 }
@@ -344,6 +423,20 @@ fn optional<'v>(value: &'v Value, name: &str) -> Option<&'v Value> {
         .map(|(_, value)| value)
 }
 
+/// The items of the list `name` of the object `value`, at `at`, if it has
+/// one.
+fn optional_list<'v>(
+    value: &'v Value,
+    name: &str,
+    at: &At<'_>,
+) -> Result<Option<&'v [Value]>, CodecError> {
+    match optional(value, name) {
+        None => Ok(None),
+        Some(Value::Array(items)) => Ok(Some(items)),
+        Some(_) => Err(at.error(ErrorKind::WrongType { expected: "a list" })),
+    }
+}
+
 /// A whole number from `min` to `max`.
 fn whole(value: &Value, at: &At<'_>, min: u32, max: u32) -> Result<u32, CodecError> {
     let Value::Int(number) = value else {
@@ -374,6 +467,33 @@ fn numbers<const N: usize>(
         )?;
     }
     Ok(out)
+}
+
+/// The place in the canvas `x` and `y` of the object `value` give, each of
+/// either sign.
+fn place(value: &Value, at: &At<'_>) -> Result<[i32; 2], CodecError> {
+    let mut out = [0; 2];
+    for (out, name) in out.iter_mut().zip(["x", "y"]) {
+        let at_name = At::Member(at, name);
+        let Value::Int(number) = member(value, name, at)? else {
+            return Err(at_name.error(ErrorKind::WrongType {
+                expected: "a whole number",
+            }));
+        };
+        *out = i32::try_from(*number).map_err(|_| at_name.error(ErrorKind::BadPlace))?;
+    }
+    Ok(out)
+}
+
+/// The later of two items of one name, if there are two: its place in
+/// `names`. Found by sorting, so that the check is not quadratic.
+fn duplicate<'v>(names: impl Iterator<Item = &'v str>) -> Option<(usize, &'v str)> {
+    let mut names: Vec<(&str, usize)> = names.zip(0..).collect();
+    names.sort_unstable();
+    names
+        .windows(2)
+        .find(|pair| pair[0].0 == pair[1].0)
+        .map(|pair| (pair[1].1, pair[1].0))
 }
 
 fn string<'v>(value: &'v Value, at: &At<'_>) -> Result<&'v str, CodecError> {
@@ -437,11 +557,7 @@ fn read(value: &Value, limits: Limits) -> Result<Export, CodecError> {
     }
 
     let tags_at = At::Member(&meta_at, "frameTags");
-    let items = match optional(meta, "frameTags") {
-        None => &[][..],
-        Some(Value::Array(items)) => items.as_slice(),
-        Some(_) => return Err(tags_at.error(ErrorKind::WrongType { expected: "a list" })),
-    };
+    let items = optional_list(meta, "frameTags", &tags_at)?.unwrap_or_default();
     let mut tags = list_for(items.len());
     let mut total: usize = 0;
     for (index, item) in items.iter().enumerate() {
@@ -450,26 +566,81 @@ fn read(value: &Value, limits: Limits) -> Result<Export, CodecError> {
         total += tag.frames.len();
         tags.push(tag);
     }
-    // No two tags of one name, found by sorting so that the check is not
-    // quadratic: the later of the two is named.
-    let mut names: Vec<(&str, usize)> = tags
-        .iter()
-        .enumerate()
-        .map(|(index, tag)| (tag.name.as_str(), index))
-        .collect();
-    names.sort_unstable();
-    if let Some(pair) = names.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-        let at = At::Item(&tags_at, pair[1].1);
+    if let Some((index, name)) = duplicate(tags.iter().map(|tag: &Tag| tag.name.as_str())) {
+        let at = At::Item(&tags_at, index);
         return Err(At::Member(&at, "name").error(ErrorKind::DuplicateTag {
-            name: pair[1].0.to_string(),
+            name: name.to_string(),
         }));
     }
+    let slices = slices(meta, &meta_at)?;
     Ok(Export {
         image: image.to_string(),
         width,
         height,
         frames,
         tags,
+        slices,
+    })
+}
+
+/// The slices of an export's `meta`: none if it does not list them.
+fn slices(meta: &Value, meta_at: &At<'_>) -> Result<Vec<Slice>, CodecError> {
+    let at = At::Member(meta_at, "slices");
+    let items = optional_list(meta, "slices", &at)?.unwrap_or_default();
+    let mut slices: Vec<Slice> = list_for(items.len());
+    for (index, item) in items.iter().enumerate() {
+        slices.push(slice(item, &At::Item(&at, index))?);
+    }
+    if let Some((index, name)) = duplicate(slices.iter().map(|slice| slice.name.as_str())) {
+        let at = At::Item(&at, index);
+        return Err(At::Member(&at, "name").error(ErrorKind::DuplicateSlice {
+            name: name.to_string(),
+        }));
+    }
+    Ok(slices)
+}
+
+/// A slice, and its keys, which one with none leaves out.
+fn slice(value: &Value, at: &At<'_>) -> Result<Slice, CodecError> {
+    let name_at = At::Member(at, "name");
+    let name = string(member(value, "name", at)?, &name_at)?;
+    if name.is_empty() {
+        return Err(name_at.error(ErrorKind::BadSliceName));
+    }
+    let keys_at = At::Member(at, "keys");
+    let items = optional_list(value, "keys", &keys_at)?.unwrap_or_default();
+    let mut keys: Vec<SliceKey> = list_for(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let at = At::Item(&keys_at, index);
+        let key = slice_key(item, &at)?;
+        if keys.last().is_some_and(|before| before.frame >= key.frame) {
+            return Err(At::Member(&at, "frame").error(ErrorKind::KeyOrder));
+        }
+        keys.push(key);
+    }
+    Ok(Slice {
+        name: name.to_string(),
+        keys,
+    })
+}
+
+fn slice_key(value: &Value, at: &At<'_>) -> Result<SliceKey, CodecError> {
+    let [frame] = numbers(value, at, ["frame"], [0])?;
+    let bounds_at = At::Member(at, "bounds");
+    let bounds = member(value, "bounds", at)?;
+    let [x, y] = place(bounds, &bounds_at)?;
+    let [width, height] = numbers(bounds, &bounds_at, ["w", "h"], [0, 0])?;
+    let pivot = match optional(value, "pivot") {
+        Some(pivot) => Some(place(pivot, &At::Member(at, "pivot"))?),
+        None => None,
+    };
+    Ok(SliceKey {
+        frame,
+        x,
+        y,
+        width,
+        height,
+        pivot,
     })
 }
 
@@ -1077,6 +1248,232 @@ mod tests {
         }
     }
 
+    /// An export of 2 frames, with `slices`, a list in JSON.
+    fn with_slices(slices: &str) -> String {
+        export(2, "[]").replacen(
+            r#""frameTags": []"#,
+            &format!(r#""frameTags": [], "slices": {slices}"#),
+            1,
+        )
+    }
+
+    #[test]
+    fn slices_are_read_as_aseprite_writes_them() {
+        let text = with_slices(
+            r##"[ { "name": "Hand", "color": "#0000ffff", "data": "a\nb",
+                    "keys": [ { "frame": 0, "bounds": { "x": -2, "y": 6, "w": 3, "h": 5 },
+                                "pivot": { "x": 1, "y": -4 } },
+                              { "frame": 1, "bounds": { "x": 0, "y": 0, "w": 0, "h": 0 } },
+                              { "frame": 9, "bounds": { "x": -2147483648, "y": 2147483647,
+                                                        "w": 4294967295, "h": 1 },
+                                "center": { "x": 1, "y": 1, "w": 1, "h": 1 } } ] },
+                  { "name": "a/b", "color": "#0000ffff" } ]"##,
+        );
+        let slices = parsed(&text).expect("an export").slices;
+        assert_eq!(
+            slices,
+            [
+                Slice {
+                    name: "Hand".to_string(),
+                    keys: vec![
+                        SliceKey {
+                            frame: 0,
+                            x: -2,
+                            y: 6,
+                            width: 3,
+                            height: 5,
+                            pivot: Some([1, -4]),
+                        },
+                        SliceKey {
+                            frame: 1,
+                            x: 0,
+                            y: 0,
+                            width: 0,
+                            height: 0,
+                            pivot: None,
+                        },
+                        SliceKey {
+                            frame: 9,
+                            x: i32::MIN,
+                            y: i32::MAX,
+                            width: u32::MAX,
+                            height: 1,
+                            pivot: None,
+                        },
+                    ],
+                },
+                // Aseprite leaves `keys` out of a slice that has none.
+                Slice {
+                    name: "a/b".to_string(),
+                    keys: Vec::new(),
+                },
+            ]
+        );
+        let hidden: Vec<bool> = slices[0].keys.iter().map(SliceKey::is_hidden).collect();
+        assert_eq!(hidden, [false, true, false]);
+        // An export made without `--list-slices` has none.
+        assert!(
+            parsed(&export(2, "[]"))
+                .expect("an export")
+                .slices
+                .is_empty()
+        );
+        assert!(
+            parsed(&with_slices("[]"))
+                .expect("an export")
+                .slices
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_slice_with_no_width_or_no_height_is_hidden() {
+        for (width, height, hidden) in [(1, 1, false), (0, 1, true), (1, 0, true), (0, 0, true)] {
+            let key = SliceKey {
+                frame: 0,
+                x: 0,
+                y: 0,
+                width,
+                height,
+                pivot: None,
+            };
+            assert_eq!(key.is_hidden(), hidden, "{width} × {height}");
+        }
+    }
+
+    #[test]
+    fn each_rule_of_a_slice_is_checked_and_names_where() {
+        let bounds = r#""bounds": { "x": 0, "y": 0, "w": 1, "h": 1 }"#;
+        let keys = |keys: &str| with_slices(&format!(r#"[{{ "name": "a", "keys": [{keys}] }}]"#));
+        let whole = ErrorKind::WrongType {
+            expected: "a whole number",
+        };
+        let any = ErrorKind::OutOfRange {
+            min: 0,
+            max: u32::MAX,
+        };
+        let cases = [
+            (
+                with_slices("{}"),
+                "meta.slices",
+                ErrorKind::WrongType { expected: "a list" },
+            ),
+            (
+                with_slices("[1]"),
+                "meta.slices[0]",
+                ErrorKind::WrongType {
+                    expected: "an object",
+                },
+            ),
+            (
+                with_slices(r#"[{ "keys": [] }]"#),
+                "meta.slices[0]",
+                ErrorKind::MissingMember { name: "name" },
+            ),
+            (
+                with_slices(r#"[{ "name": "" }]"#),
+                "meta.slices[0].name",
+                ErrorKind::BadSliceName,
+            ),
+            (
+                with_slices(r#"[{ "name": "a" }, { "name": "b" }, { "name": "a" }]"#),
+                "meta.slices[2].name",
+                ErrorKind::DuplicateSlice {
+                    name: "a".to_string(),
+                },
+            ),
+            (
+                with_slices(r#"[{ "name": "a", "keys": 1 }]"#),
+                "meta.slices[0].keys",
+                ErrorKind::WrongType { expected: "a list" },
+            ),
+            (
+                keys(&format!("{{ {bounds} }}")),
+                "meta.slices[0].keys[0]",
+                ErrorKind::MissingMember { name: "frame" },
+            ),
+            (
+                keys(&format!(r#"{{ "frame": -1, {bounds} }}"#)),
+                "meta.slices[0].keys[0].frame",
+                any.clone(),
+            ),
+            (
+                keys(r#"{ "frame": 0 }"#),
+                "meta.slices[0].keys[0]",
+                ErrorKind::MissingMember { name: "bounds" },
+            ),
+            (
+                keys(&format!(
+                    r#"{{ "frame": 0, {bounds} }}, {{ "frame": 1, {bounds} }}, {{ "frame": 1, {bounds} }}"#
+                )),
+                "meta.slices[0].keys[2].frame",
+                ErrorKind::KeyOrder,
+            ),
+            (
+                keys(&format!(
+                    r#"{{ "frame": 1, {bounds} }}, {{ "frame": 0, {bounds} }}"#
+                )),
+                "meta.slices[0].keys[1].frame",
+                ErrorKind::KeyOrder,
+            ),
+            (
+                keys(r#"{ "frame": 0, "bounds": { "x": 0.5, "y": 0, "w": 1, "h": 1 } }"#),
+                "meta.slices[0].keys[0].bounds.x",
+                whole.clone(),
+            ),
+            (
+                keys(r#"{ "frame": 0, "bounds": { "x": 0, "y": 2147483648, "w": 1, "h": 1 } }"#),
+                "meta.slices[0].keys[0].bounds.y",
+                ErrorKind::BadPlace,
+            ),
+            (
+                keys(r#"{ "frame": 0, "bounds": { "x": -2147483649, "y": 0, "w": 1, "h": 1 } }"#),
+                "meta.slices[0].keys[0].bounds.x",
+                ErrorKind::BadPlace,
+            ),
+            (
+                keys(r#"{ "frame": 0, "bounds": { "x": 0, "y": 0, "w": -1, "h": 1 } }"#),
+                "meta.slices[0].keys[0].bounds.w",
+                any,
+            ),
+            (
+                keys(r#"{ "frame": 0, "bounds": { "x": 0, "y": 0, "w": 1 } }"#),
+                "meta.slices[0].keys[0].bounds",
+                ErrorKind::MissingMember { name: "h" },
+            ),
+            (
+                keys(&format!(
+                    r#"{{ "frame": 0, {bounds}, "pivot": {{ "x": 0 }} }}"#
+                )),
+                "meta.slices[0].keys[0].pivot",
+                ErrorKind::MissingMember { name: "y" },
+            ),
+            (
+                keys(&format!(r#"{{ "frame": 0, {bounds}, "pivot": [0, 0] }}"#)),
+                "meta.slices[0].keys[0].pivot",
+                ErrorKind::WrongType {
+                    expected: "an object",
+                },
+            ),
+        ];
+        for (text, at, kind) in cases {
+            assert_eq!(error(&text), (at.to_string(), kind), "{text}");
+        }
+        for (kind, said) in [
+            (ErrorKind::BadSliceName, "a slice's name must not be empty"),
+            (
+                ErrorKind::KeyOrder,
+                "a slice's key must be of a later frame than the one before it",
+            ),
+            (
+                ErrorKind::BadPlace,
+                "must be from -2147483648 to 2147483647",
+            ),
+        ] {
+            assert_eq!(kind.to_string(), said);
+        }
+    }
+
     #[test]
     fn json_errors_keep_their_line_and_column() {
         // A raw tab in a tag's user data, which Aseprite does not escape.
@@ -1124,11 +1521,17 @@ mod tests {
         let object = ErrorKind::WrongType {
             expected: "an object",
         };
+        let hand = r#""slices": [{ "name": "hand",
+            "keys": [{ "frame": 0, "bounds": { "x": 0, "y": 0, "w": 1, "h": 1 } }] }]"#;
+        let text =
+            export(2, walk).replacen(r#""frameTags": "#, &format!(r#"{hand}, "frameTags": "#), 1);
         for (path, at) in [
             ("frames", "frames[0]"),
             ("meta.frameTags", "meta.frameTags[0]"),
+            ("meta.slices", "meta.slices[0]"),
+            ("meta.slices.0.keys", "meta.slices[0].keys[0]"),
         ] {
-            let mut value = json::parse(&export(2, walk), Limits::default()).expect("an export");
+            let mut value = json::parse(&text, Limits::default()).expect("an export");
             let len = reservations::lengthen(&mut value, path);
             reservations::take_longest();
             let result = read(&value, Limits::default());
@@ -1147,7 +1550,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tag_s_name_and_direction_are_quoted_cut_short() {
+    fn names_and_a_tag_s_direction_are_quoted_cut_short() {
         // Strings of 100,000 characters: the errors keep them whole, and
         // their text quotes the first 64.
         let long = format!("{}{}", "a".repeat(63), "é".repeat(100_000));
@@ -1163,7 +1566,16 @@ mod tests {
             2,
             &format!(r#"[{{ "name": "walk", "from": 0, "to": 1, "direction": "{long}" }}]"#),
         );
+        let slices = with_slices(&format!(
+            r#"[{{ "name": "{long}" }}, {{ "name": "{long}" }}]"#
+        ));
         let cases = [
+            (
+                slices,
+                "meta.slices[1].name",
+                ErrorKind::DuplicateSlice { name: long.clone() },
+                format!("two slices are named `{short}`"),
+            ),
             (
                 twice,
                 "meta.frameTags[1].name",

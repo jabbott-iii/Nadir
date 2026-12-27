@@ -10050,13 +10050,35 @@ or traced from them; stats with modifiers.
     table changes.
   - Verify: `cargo test -p nadir-cook`; `cargo xtask cook`
 
-- [ ] **M17.3 — codec and cook: points and shapes with sprites**
+- [x] **M17.3 — codec and cook: points and shapes with sprites**
   - Note (2026-12-11): the study's G18, first part (ADR-0104).
   - Note (from M14.4): a shape of several convex parts becomes a `Hull`
     (`Hull::new`, at most `Hull::MAX_PARTS`, 32, parts), and a shape of
     one part a `Collider`. A part's offset does not turn with its entity
     (ADR-0106), so give each part its points round the pivot, with no
     offset, for it to turn about the entity's position (ADR-0117).
+  - Note (2026-12-26): built in `tools/cook/src/places.rs`, as
+    `assets-and-codecs.md` ("Sidecar") describes, with ADR-0135, whose
+    three open points the user chose on 2026-12-26: the sidecar lists
+    entries by name, a slice with no pivot gives its box's center as its
+    point, and only Rust makes colliders of shapes for now. The atlas file
+    is at version 3.
+  - Note (2026-12-26): the rule for a convex outline moved from
+    `ConvexPolygon::new` to `nadir_core::math::convex_winding`, as neither
+    the codec nor the cook may depend on `nadir-collision`. A slice's box
+    is the one shape with an offset that its entity's rotation leaves as it
+    is.
+  - Note (2026-12-26): `xtask` may not depend on the cook, so no fuzz
+    target reads sidecars; the tests of `places.rs` cover each error, for
+    M21.2's review to weigh.
+  - Note (2026-12-26): 68 bugs planted by hand in the cook, the codec, core,
+    render and the facade: the tests caught 67. The last drops
+    `convex_winding`'s check for fewer than three points, which changes
+    nothing: two points enclose no area either way.
+  - Note (2026-12-26): the debug UI's own font writes its atlas in code
+    (`crates/engine/src/debug_ui/font.rs`), now at
+    `nadir_codec::atlas::VERSION`, so that the next version needs no edit
+    there.
   - Depends: M5.4, M5.5, M14.4
   - Do:
     - The sidecar's `"points"` (a name, a position, an optional angle)
@@ -10076,6 +10098,12 @@ or traced from them; stats with modifiers.
 
 - [ ] **M17.4 — cook: shapes traced from a sprite**
   - Note (2026-12-11): the study's G18, second part (ADR-0104).
+  - Note (from M17.3): `tools/cook/src/places.rs` lays a sidecar's entries
+    over an export's slices, by name and frame (`resolve`), so a traced
+    shape can be one more layer under them. A part it writes is held to
+    `nadir_core::math::convex_winding`, 16 points and 32 parts a shape
+    (`nadir_codec::atlas::MAX_POLYGON_POINTS`, `MAX_SHAPE_PARTS`), after its
+    points are `f32`.
   - Depends: M17.3, M14.2
   - Do: the cook traces a shape from a sprite's alpha when its sidecar
     asks: marching squares, Douglas–Peucker simplification within a
@@ -10127,6 +10155,11 @@ or traced from them; stats with modifiers.
     are in the schema's order. A field with `"required": false` and no
     value is left out of its object. A `number` written as a whole number
     cooks to an integer, so the game reads it with `Value::as_f64`.
+  - Note (from M17.3): `AtlasSprite::point(name, frame)` gives a slot's
+    place and angle, in pixels from the pivot, and `Collider::from_atlas`
+    and `Hull::from_atlas` make colliders of a named shape. A prefab cannot
+    name a shape yet: the user chose Rust only for now on 2026-12-26
+    (ADR-0135), to be looked at again here.
   - Depends: M16.6, M17.2, M17.4, M17.5
   - Do: hulls, weapons and items in CSV tables with schemas; weapon
     slots and engine points from sprites' points; hull outlines traced

@@ -68,7 +68,7 @@ fn clips() -> AtlasSprite {
     let frame =
         r#"{ "page": 0, "x": 0, "y": 0, "w": 8, "h": 8, "ox": 0, "oy": 0, "sw": 8, "sh": 8 }"#;
     let text = format!(
-        r#"{{ "version": 2,
+        r#"{{ "version": 3,
             "pages": [ {{ "path": "atlas/sprites_0.qoi", "w": 64, "h": 64 }} ],
             "sprites": [ {{ "name": "sprites/blink",
                 "frames": [ {frame}, {frame}, {frame} ],

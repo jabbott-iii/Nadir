@@ -18,10 +18,10 @@
 
 use nadir_assets::Handle;
 use nadir_audio::{Bus, Music, PlayParams, Sound};
-use nadir_collision::Shape;
+use nadir_collision::{ConvexPolygon, Shape};
 use nadir_core::{Color, Rect, Vec2};
 use nadir_ecs::{Component, Entity};
-use nadir_render::{AtlasSprite, Flip, SortMode, SpriteBlend, SpriteDraw, Texture};
+use nadir_render::{AtlasShapePart, AtlasSprite, Flip, SortMode, SpriteBlend, SpriteDraw, Texture};
 
 nadir_scene::reflect_struct! {
     /// Where an entity is, in world pixels (+Y down), and how far it is
@@ -225,7 +225,68 @@ impl Collider {
     pub fn trigger(shape: Shape) -> Self {
         Self(nadir_collision::Collider::trigger(shape))
     }
+
+    /// The shape named `shape` that `sprite`, of a cooked
+    /// [`Atlas`](nadir_render::Atlas), has on frame `frame`: solid, on every
+    /// layer, colliding with every layer, where the sprite's art has it when
+    /// its pivot is at the entity's position. `None` if the sprite has no
+    /// such shape on that frame, or it has several parts: make a [`Hull`] of
+    /// it.
+    ///
+    /// A polygon turns with its entity about the pivot, as the art does. A
+    /// box or a circle has its center as its offset, which does not turn:
+    /// for one that is off the pivot to turn with its entity, give the
+    /// sprite a polygon.
+    ///
+    /// It is the shape of that frame alone: nothing changes it as the
+    /// entity's [`Animator`](crate::Animator) shows other frames, or mirrors
+    /// it with the [`Sprite`]'s `flip`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nadir::prelude::*;
+    ///
+    /// /// A pickup of the sprite's first frame, on layer 2.
+    /// fn pickup(sprite: &AtlasSprite) -> Option<Collider> {
+    ///     let mut collider = Collider::from_atlas(sprite, "body", 0)?;
+    ///     collider.0.layer = LayerMask::bit(2);
+    ///     Some(collider)
+    /// }
+    /// ```
+    pub fn from_atlas(sprite: &AtlasSprite, shape: &str, frame: usize) -> Option<Self> {
+        match sprite.shape(shape, frame)?.parts() {
+            [part] => Some(Self::from_part(part)),
+            _ => None,
+        }
+    }
+
+    /// A part of an atlas's shape, solid, about the sprite's pivot.
+    fn from_part(part: &AtlasShapePart) -> Self {
+        let (shape, offset) = match part {
+            AtlasShapePart::Box { center, half } => (Shape::Aabb { half: *half }, *center),
+            AtlasShapePart::Circle { center, radius } => {
+                (Shape::Circle { radius: *radius }, *center)
+            }
+            // About the pivot, so that it turns with the art (ADR-0117).
+            AtlasShapePart::Polygon(points) => {
+                let polygon = ConvexPolygon::new(points)
+                    .expect("the atlas file's reader refuses a polygon that is not convex");
+                (Shape::Polygon(polygon), Vec2::ZERO)
+            }
+        };
+        let mut collider = Self::solid(shape);
+        collider.0.offset = offset;
+        collider
+    }
 }
+
+// What an atlas file may hold fits what an entity may: `from_part` and
+// `Hull::from_atlas` rely on it.
+const _: () = assert!(
+    nadir_codec::atlas::MAX_POLYGON_POINTS == ConvexPolygon::MAX_POINTS
+        && nadir_codec::atlas::MAX_SHAPE_PARTS == Hull::MAX_PARTS
+);
 
 impl From<nadir_collision::Collider> for Collider {
     fn from(collider: nadir_collision::Collider) -> Self {
@@ -278,6 +339,15 @@ impl Hull {
             parts.len()
         );
         Self { parts }
+    }
+
+    /// The shape named `shape` that `sprite`, of a cooked
+    /// [`Atlas`](nadir_render::Atlas), has on frame `frame`: each of its
+    /// parts as [`Collider::from_atlas`] makes one, in order. `None` if the
+    /// sprite has no such shape on that frame.
+    pub fn from_atlas(sprite: &AtlasSprite, shape: &str, frame: usize) -> Option<Self> {
+        let shape = sprite.shape(shape, frame)?;
+        Some(Self::new(shape.parts().iter().map(Collider::from_part)))
     }
 
     /// The parts, in order: part `n` is `parts()[n - 1]`.
@@ -477,7 +547,7 @@ mod tests {
 
     #[test]
     fn a_sprite_of_a_trimmed_frame_covers_the_pixels_of_its_cell() {
-        let text = r#"{ "version": 2,
+        let text = r#"{ "version": 3,
             "pages": [ { "path": "atlas/props_0.qoi", "w": 64, "h": 64 } ],
             "sprites": [ { "name": "props/rock",
               "frames": [ { "page": 0, "x": 3, "y": 5, "w": 14, "h": 10, "ox": 1, "oy": 2, "sw": 16, "sh": 12 } ],
@@ -502,6 +572,106 @@ mod tests {
         let corner = draw.position - draw.pivot * draw.size;
         assert_eq!(corner, feet - Vec2::new(8.0, 12.0) + Vec2::new(1.0, 2.0));
         assert_eq!((sprite.layer, sprite.color), (0, Color::WHITE));
+    }
+
+    /// The rock of an atlas of version 3, of two frames, with `shapes`.
+    fn rock_with(shapes: &str) -> Atlas {
+        let text = format!(
+            r#"{{ "version": 3,
+            "pages": [ {{ "path": "atlas/props_0.qoi", "w": 64, "h": 64 }} ],
+            "sprites": [ {{ "name": "props/rock",
+              "frames": [ {{ "page": 0, "x": 3, "y": 5, "w": 16, "h": 12, "ox": 0, "oy": 0, "sw": 16, "sh": 12 }},
+                          {{ "page": 0, "x": 23, "y": 5, "w": 16, "h": 12, "ox": 0, "oy": 0, "sw": 16, "sh": 12 }} ],
+              "pivot": [8.0, 12.0], "shapes": {shapes} }} ] }}"#
+        );
+        let value = json::parse(&text, Limits::default()).expect("the test's JSON");
+        let bytes = kbj::encode(&value, Limits::default()).expect("encodable");
+        Atlas::decode(
+            &bytes,
+            &DecodeCtx::new("atlas/props.kbj", Limits::default()),
+        )
+        .expect("an atlas")
+    }
+
+    const ROCK_SHAPES: &str = r#"[
+        { "name": "box", "from": 0, "to": 1, "parts": [ { "box": { "at": [1.0, -5.0], "half": [7.0, 4.0] } } ] },
+        { "name": "edge", "from": 0, "to": 1, "parts": [ { "polygon": [[2.0, -8.0], [6.0, 0.0], [2.0, 0.0]] } ] },
+        { "name": "moss", "from": 1, "to": 1, "parts": [ { "circle": { "at": [-3.0, -2.0], "radius": 2.5 } } ] },
+        { "name": "whole", "from": 0, "to": 0, "parts": [
+            { "box": { "at": [1.0, -5.0], "half": [7.0, 4.0] } },
+            { "circle": { "at": [-3.0, -2.0], "radius": 2.5 } },
+            { "polygon": [[2.0, -8.0], [6.0, 0.0], [2.0, 0.0]] } ] } ]"#;
+
+    #[test]
+    fn a_collider_is_made_of_a_named_shape_of_one_part() {
+        let atlas = rock_with(ROCK_SHAPES);
+        let rock = atlas.sprite("props/rock").expect("the rock");
+        let solid = |shape: Shape, offset: Vec2| {
+            let mut collider = nadir_collision::Collider::solid(shape);
+            collider.offset = offset;
+            Some(Collider(collider))
+        };
+        let half = Vec2::new(7.0, 4.0);
+        assert_eq!(
+            Collider::from_atlas(rock, "box", 0),
+            solid(Shape::Aabb { half }, Vec2::new(1.0, -5.0))
+        );
+        assert_eq!(
+            Collider::from_atlas(rock, "moss", 1),
+            solid(Shape::Circle { radius: 2.5 }, Vec2::new(-3.0, -2.0))
+        );
+        // A polygon is about the pivot, with no offset, so that it turns as
+        // the art does.
+        let edge = [
+            Vec2::new(2.0, -8.0),
+            Vec2::new(6.0, 0.0),
+            Vec2::new(2.0, 0.0),
+        ];
+        let polygon = ConvexPolygon::new(&edge).expect("convex");
+        assert_eq!(
+            Collider::from_atlas(rock, "edge", 1),
+            solid(Shape::Polygon(polygon), Vec2::ZERO)
+        );
+        // On another frame, of another name, or of several parts: none.
+        assert_eq!(Collider::from_atlas(rock, "moss", 0), None);
+        assert_eq!(Collider::from_atlas(rock, "box", 2), None);
+        assert_eq!(Collider::from_atlas(rock, "rock", 0), None);
+        assert_eq!(Collider::from_atlas(rock, "whole", 0), None);
+    }
+
+    #[test]
+    fn a_hull_is_made_of_every_part_of_a_named_shape() {
+        let atlas = rock_with(ROCK_SHAPES);
+        let rock = atlas.sprite("props/rock").expect("the rock");
+        let hull = Hull::from_atlas(rock, "whole", 0).expect("the shape");
+        let parts = [("box", 0), ("moss", 1), ("edge", 0)]
+            .map(|(name, frame)| Collider::from_atlas(rock, name, frame).expect("the part"));
+        assert_eq!(hull.parts(), parts);
+        // One part makes a hull too.
+        let moss = Hull::from_atlas(rock, "moss", 1).expect("the shape");
+        assert_eq!(moss.parts(), [parts[1]]);
+        assert_eq!(Hull::from_atlas(rock, "moss", 0), None);
+        assert_eq!(Hull::from_atlas(rock, "rock", 0), None);
+    }
+
+    #[test]
+    fn the_largest_shape_an_atlas_holds_makes_a_hull() {
+        // 32 parts of 16 corners each, on a parabola: convex.
+        let corners: Vec<String> = (0..16).map(|x| format!("[{x}.0, {}.0]", x * x)).collect();
+        let part = format!(r#"{{ "polygon": [{}] }}"#, corners.join(", "));
+        let shapes = format!(
+            r#"[ {{ "name": "all", "from": 0, "to": 0, "parts": [{}] }} ]"#,
+            vec![part; Hull::MAX_PARTS].join(", ")
+        );
+        let atlas = rock_with(&shapes);
+        let rock = atlas.sprite("props/rock").expect("the rock");
+        let hull = Hull::from_atlas(rock, "all", 0).expect("the shape");
+        assert_eq!(hull.parts().len(), Hull::MAX_PARTS);
+        for part in hull.parts() {
+            assert!(
+                matches!(part.0.shape, Shape::Polygon(polygon) if polygon.points().len() == ConvexPolygon::MAX_POINTS)
+            );
+        }
     }
 
     #[test]

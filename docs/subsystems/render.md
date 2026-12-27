@@ -128,8 +128,9 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
   come with their tasks: it is
   `#[non_exhaustive]` since M7.1, made with `RenderFrame::new`.
   `Camera2D` has no rotation yet.
-- **`Atlas`** (M5.9, ADR-0033; clips in M5.5, ADR-0035): the asset of a
-  cooked atlas file, `atlas/<group>.kbj`, version 2, read with
+- **`Atlas`** (M5.9, ADR-0033; clips in M5.5, ADR-0035; points and shapes
+  in M17.3, ADR-0135): the asset of a cooked atlas file,
+  `atlas/<group>.kbj`, version 3, read with
   `nadir_codec::atlas::parse`
   (`docs/subsystems/assets-and-codecs.md`). It holds data and no GPU
   resource, so `finalize` needs nothing in its context, and a game makes
@@ -147,7 +148,12 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
   }
   impl AtlasSprite { name(), frames(), frame(i), pivot() /* untrimmed px; None for a tile set */,
                      tile_size(), tile_set(texture) -> Option<TileSet>,
-                     clips() /* an Aseprite export's tags, by name */, clip(name) -> Option<&AtlasClip> }
+                     clips() /* an Aseprite export's tags, by name */, clip(name) -> Option<&AtlasClip>,
+                     points(), point(name, frame) -> Option<&AtlasPoint>,  // by name and frame, binary search
+                     shapes(), shape(name, frame) -> Option<&AtlasShape> }
+  impl AtlasPoint { name(), frames() -> RangeInclusive<usize>, position() /* px from the pivot */, angle() }
+  impl AtlasShape { name(), frames(), parts() -> &[AtlasShapePart] }
+  enum AtlasShapePart { Box { center, half }, Circle { center, radius }, Polygon(Vec<Vec2>) }
   impl AtlasClip { name(), is_looping(), frames() -> &[AtlasClipFrame] /* frame(): index, duration() */ }
   impl AtlasFrame { page(), uv() /* x, y, w, h over the page's size */, size() /* trimmed */,
                     offset(), source_size(), is_empty(), pivot_in(pivot_px) -> Vec2 /* normalized in the trimmed quad */ }
@@ -162,6 +168,14 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
     `Clips::add_atlas` makes the sprites' clips, each frame placed the
     same way by `ClipFrame::from_atlas`, which `nadir::animate` writes into
     the Sprite with the texture and uv (ADR-0035).
+  - The facade's `Collider::from_atlas(sprite, name, frame)` makes a solid
+    collider of a shape of one part, and `Hull::from_atlas` one collider for
+    each part of a shape. This crate may not depend on `nadir-collision`, so
+    the parts are its own types. A polygon is placed by its points, about the
+    pivot, so it turns with its entity as the art does; a box or a circle by
+    the collider's offset, which does not turn (ADR-0106, ADR-0117). Points
+    and shapes are where the art has them: a flipped sprite's are not
+    mirrored, and a turned one's points are turned with `Vec2::rotate`.
   - Sprites that share a page share a texture, so at the same feet y their
     order falls to the order they were drawn in, not to their textures'
     handles (see "Sort keys").
