@@ -133,6 +133,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nadir-stats"
+version = "0.5.0"
+dependencies = [
+ "nadir-core",
+]
+
+[[package]]
 name = "nadir-studio"
 version = "0.5.0"
 dependencies = [
@@ -172,6 +179,7 @@ dependencies = [
  "nadir-platform",
  "nadir-render",
  "nadir-scene",
+ "nadir-stats",
  "nadir-ui",
 ]
 

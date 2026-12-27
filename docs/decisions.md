@@ -14094,3 +14094,77 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     a few milliseconds a sprite.
 - **Revisit when:** a game's art needs more than 32 parts at a tolerance its
   author accepts; or tracing takes a noticeable share of a cook.
+
+## ADR-0137 — Stats are a crate of their own, `nadir-stats`, which crates.io gets, with a table of names, and apply flat, then percent, then multiply
+
+- **Status:** Accepted: the user chose the first three points of the decision
+  on 2026-12-27; the rest is how M17.5 built them.
+- **Date:** 2026-12-27
+- **Context:**
+  - Roadmap task M17.5 builds stats and modifiers, which the study of space
+    fleet games calls L1 (`docs/space-fleet-games.md`). ADR-0104 (the second
+    game, of ships in space) made it an engine crate, `nadir-stats`, and left
+    its place to a record of its own.
+  - Two things about it are hard to change once a game has data: how a stat is
+    named in tables and saves, and the order in which modifiers apply, which
+    every balance number depends on.
+- **Decision** (the user chose the first three on 2026-12-27):
+  - `crates/stats` is the package `nadir-stats`, at layer 2, allowed
+    `nadir-core` alone. The facade wraps it in a component that saves.
+    crates.io gets it, as its 17th crate from this workspace.
+  - A game lists its stats, their caps, its stacking groups and its tags by
+    name, in one table, `StatDefs`, as it starts. Code uses the small ids that
+    the table gives, and data and saves use the names.
+  - The order is the base plus flat modifiers, plus percents of that, which
+    add up, times multipliers, which compound, then the caps. So
+    (100 + 20) × 1.5 × 2 = 360.
+  - A stacking group belongs to one step, and counts its highest, its lowest,
+    or all of them, each by a factor less than the one before.
+  - A block works a stat out when something it depends on changes, and its
+    value is the last total of its list of contributions.
+  - The library uses no other crate: only its tests use `nadir-core`, for
+    seeded random numbers.
+  - In the facade, `App::add_stats` turns stats on. `Stats` is a component
+    around a `StatBlock`, as neither the block nor the trait `Component` is
+    the facade's own type, and Rust allows such an implementation only beside
+    one of the two.
+  - Modifiers expire by timers of an engine key type, `StatExpiry`, and an
+    engine system, `nadir::stat_expiry`. One removed early leaves its timer to
+    fire and change nothing (ADR-0121, timers).
+- **Consequences:**
+  - Good:
+    - The rules are tested without an engine, and any program can use them.
+    - A tooltip lists how a value was made, and cannot disagree with it.
+    - A game without stats has the same saves and world hashes as before.
+  - Bad:
+    - One order for every game. One that needs a flat bonus after the
+      multipliers has to add it in its own code.
+    - A game that renames or removes a stat cannot load the saves that hold
+      it. M19.5 (saves that survive content changes) drops whole component
+      types, not one name inside a component.
+    - Every app's tick has one more system, which returns at once without
+      stats.
+    - A new crate's first release needs a crates.io token that may make new
+      crates (`docs/05-release.md`).
+  - Follow-up: M17.6 gives the fleet's ships stats, with modifiers from refits
+    and skills, shown in tooltips.
+- **Alternatives considered:**
+  - A module of the facade: no new crate, but its rules could not be tested or
+    used without the engine, and M18.8's rules would have to go through the
+    facade to read a stat.
+  - A Rust enum of stats, given to a generic block: a misspelled stat would
+    not compile, but every type that touches a block would carry the enum, and
+    tables and saves would still need names.
+  - Names alone, with no ids: nothing to keep, but each read would look a name
+    up.
+  - Multipliers before flat bonuses, so that a flat bonus is never multiplied,
+    or modifiers in the order they were added: the first is rarer in such
+    games, and the second makes a value depend on which item went on first.
+  - Working a value out when it is read: changes in a row would cost one pass,
+    but a read would need `&mut` or a lock, and systems read stats at the same
+    time under the parallel schedule (ADR-0128).
+  - A debug window of stat sources in the engine: only the game knows what a
+    source's number means, so the game adds one with `App::add_debug_window`.
+- **Revisit when:** M17.6's balance needs a second flat step; a game's saves
+  must outlive a stat's name; or a profile shows stats worked out many times
+  a tick for one block.

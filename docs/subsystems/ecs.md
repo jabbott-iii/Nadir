@@ -342,8 +342,9 @@ impl Timers { // a resource of every App
   back in the timer's `TimerFired`, and names the timers `cancel` drops,
   by equality. `App::add_timers::<K>()` adds a key type: a list of its
   timers inside the one `Timers` resource, and the event
-  `TimerFired<K>`. A game may add several, and engine crates such as
-  stats (M17.5) and rules (M18.8) add their own. Two key types of one
+  `TimerFired<K>`. A game may add several, and the engine adds its
+  own: `App::add_stats` adds the one that expires stats' modifiers (M17.5,
+  `stats.md`), and rules (M18.8) will add theirs. Two key types of one
   reflected name panic, as their timers would be one list in a save.
   Scheduling a type the game did not add panics, as a command for an
   unregistered component does.

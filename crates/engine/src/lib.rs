@@ -121,6 +121,9 @@
 //!   a game's work by tick, once or repeating, and pause with the game; the
 //!   event [`TimerFired`] says when a timer comes due, and saves keep the
 //!   timers.
+//! - [`App::add_stats`] gives the game its [`stats`]: the component
+//!   [`Stats`] keeps an entity's, with modifiers that may expire, and saves
+//!   keep it.
 //! - [`Jobs`], a resource of every app, runs work that takes longer than a
 //!   tick in the background, and gives each result on a tick fixed when the
 //!   job starts.
@@ -507,6 +510,7 @@
 //! | [`menu`] | this crate | The menu kit: pages of buttons, sliders, toggles and bindings |
 //! | [`render`] | `nadir-render` | The frame to draw, sprites, tiles, the camera, textures, atlases |
 //! | [`scene`] | `nadir-scene` | Reflection: the macros that define reflected types, and the type registry; prefabs, levels and game states |
+//! | [`stats`] | `nadir-stats` | Stats and modifiers: the table of a game's stats, stacking groups, and where a value comes from |
 //! | [`ui`] | `nadir-ui` | The game UI toolkit: ids, containers laid out in one pass, anchors, focus by direction, and widgets |
 //! | [`log`] | `nadir-core` | The log macros, `error!` to `trace!` |
 //! | [`cli`] | `nadir-core` | A small parser of command lines |
@@ -726,6 +730,7 @@ mod debug_ui;
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics;
 mod display;
+mod entity_stats;
 mod error;
 #[cfg(feature = "dev")]
 mod frame_allocs;
@@ -769,7 +774,8 @@ pub use nadir_platform::{AllocCounts, process_alloc_counts, thread_alloc_counts}
 pub use nadir_platform::{Event, GamepadFamily, GamepadId, PlatformError, UserDirs, user_dirs};
 pub use {
     nadir_assets as assets, nadir_audio as audio, nadir_collision as collision, nadir_ecs as ecs,
-    nadir_input as input, nadir_render as render, nadir_scene as scene, nadir_ui as ui,
+    nadir_input as input, nadir_render as render, nadir_scene as scene, nadir_stats as stats,
+    nadir_ui as ui,
 };
 
 pub use animation::{
@@ -787,6 +793,7 @@ pub use debug_draw::{DebugDraw, DebugLifetime, DebugPen, DebugSpace};
 #[cfg(feature = "dev")]
 pub use debug_ui::{ConsoleCommand, DebugWindow};
 pub use display::{DisplaySettings, Quit};
+pub use entity_stats::Stats;
 pub use error::Error;
 #[cfg(feature = "dev")]
 pub use frame_allocs::FrameAllocs;
@@ -837,7 +844,7 @@ pub mod prelude {
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter, Facing,
         GamepadFamily, Gamepads, Hull, JobId, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
         Particles, Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves,
-        ScheduleMode, Sprite, Steering, TickStats, TimerFired, TimerKey, Timers, Trail, Transform,
-        TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
+        ScheduleMode, Sprite, Stats, Steering, TickStats, TimerFired, TimerKey, Timers, Trail,
+        Transform, TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
     };
 }

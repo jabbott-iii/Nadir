@@ -23,6 +23,7 @@ use nadir_render::RenderFrame;
 use nadir_scene::StateMachine;
 
 use crate::animation::AnimationClock;
+use crate::entity_stats::StatExpiry;
 use crate::glue::{self, Culling};
 use crate::sound::{AudioState, Tracked};
 use crate::steering::SteeringScratch;
@@ -30,8 +31,8 @@ use crate::trails::TrailPoints;
 use crate::{
     AnimationFinished, Animator, AudioEmitter, AudioListener, Clips, Collider, Collisions,
     CurrentLevel, Dangers, Facing, Hull, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
-    Particles, PrevTransform, SaveEvent, Saves, Sprite, Steering, Trail, Transform, TriggerEnter,
-    TriggerExit, Velocity,
+    Particles, PrevTransform, SaveEvent, Saves, Sprite, Stats, Steering, TimerFired, Trail,
+    Transform, TriggerEnter, TriggerExit, Velocity,
 };
 
 /// How an app runs the systems of a stage:
@@ -137,6 +138,15 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::timers",
             crate::timers::fire,
             still,
+        )
+        .add_fixed_if_with(
+            FixedStage::Gameplay,
+            "nadir::stat_expiry",
+            crate::entity_stats::expire,
+            still,
+            stated()
+                .reads_events::<TimerFired<StatExpiry>>()
+                .writes::<Stats>(),
         )
         .add_fixed_if_with(
             FixedStage::Movement,

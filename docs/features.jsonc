@@ -383,8 +383,9 @@
     {
       "name": "Stats, rules and dialog",
       "area": "Simulation",
-      "summary": "An engine crate will compute stats from a base and modifiers, with stacking rules, caps, expiry, and a list of where each number comes from. Another will run encounters and dialog from rule tables: the most specific rule for a trigger runs its commands, with a memory per scope whose entries expire. Conditions and commands will also be writable in Lunaferra.",
-      "tasks": ["M17.5", "M18.8", "M20.7"]
+      "summary": "A game lists its stats by name, and each entity's are worked out from a base and modifiers: flat ones, then percents, then multipliers, with stacking groups, conditions, and a least and a most value. A modifier can expire at a set tick, saves keep the time it has left, and each value lists what it comes from, for a tooltip. A rules engine will run encounters and dialog from tables: the most specific rule for a trigger will run its commands, with a memory per scope whose entries expire. Conditions and commands will also be writable in Lunaferra.",
+      "tasks": ["M17.5", "M18.8", "M20.7"],
+      "ticked": ["M17.5"]
     },
     {
       "name": "Game speed, modes and sleeping groups",

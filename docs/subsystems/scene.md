@@ -452,6 +452,10 @@ nadir-scene's functions are unchanged:
   M15.1, ADR-0121), the facade's `Timers` is a saved resource too: the
   timers' clock and each timer, its entity by its `SaveId`, which a load
   puts back with the rest (`docs/subsystems/ecs.md`, "Saved timers").
+- **Stats:** once a game gives its stats (`App::add_stats`, M17.5,
+  ADR-0137), the facade's `Stats` is a saved component, and the timers of
+  its modifiers are saved with it (`docs/subsystems/stats.md`, "What a save
+  holds").
 - **Background jobs** (`Jobs`, M22.3) are not saved, and a load leaves those
   under way as they are (`docs/subsystems/ecs.md`, "Background jobs").
 - **The outcome** is a `SaveEvent` (`Saved`, `Loaded` with `from_backup`,

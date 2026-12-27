@@ -1847,6 +1847,7 @@ mod tests {
                 "tick  Input: nadir::jobs (conditional) [reads StateMachine; writes Jobs, Navigation]",
                 "tick  Input: nadir::trails (conditional) [reads StateMachine, Transform; writes Trail]",
                 "tick  Gameplay: nadir::timers (conditional)",
+                "tick  Gameplay: nadir::stat_expiry (conditional) [reads StateMachine, Events<TimerFired<StatExpiry>>; writes Stats]",
                 "tick  Gameplay: move_player (conditional) [reads ActionState<Act>, Play, Gait, Player, StateMachine; writes Velocity, Facing, Animator]",
                 "tick  Gameplay: nav_grid (conditional) [reads Collisions, Transform, Velocity, Collider, StateMachine; writes NavGrid, Navigation]",
                 "tick  Gameplay: guards (conditional) [reads Collisions, NavGrid, Gait, Player, Transform, StateMachine; writes Navigation, Guard, Velocity, Facing, Animator]",

@@ -20,6 +20,7 @@ use std::cell::RefCell;
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -616,6 +617,9 @@ impl EngineCore {
 /// - `nadir::timers` (tick `Gameplay`): sends a
 ///   [`TimerFired`](crate::TimerFired) for each timer of the
 ///   [`Timers`](crate::Timers) that is due;
+/// - `nadir::stat_expiry` (tick `Gameplay`): removes the modifiers that
+///   expire this tick from each [`Stats`](crate::Stats), once the game has
+///   stats ([`App::add_stats`]);
 /// - `nadir::steering` (tick `Movement`): writes into the [`Velocity`] of
 ///   each entity with a [`Steering`](crate::Steering) the velocity its AI
 ///   wants, turned aside from its neighbors and the
@@ -655,8 +659,8 @@ impl EngineCore {
 ///   its entity is drawn.
 ///
 /// While the game is paused ([`StateMachine`]), `nadir::jobs`,
-/// `nadir::trails`, `nadir::timers`, `nadir::steering`,
-/// `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
+/// `nadir::trails`, `nadir::timers`, `nadir::stat_expiry`,
+/// `nadir::steering`, `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
 /// `nadir::navigation` do not run, and the timers' clock and the background
 /// jobs' ticks stand still; while it loads, `nadir::extract_sprites`,
 /// `nadir::extract_level`, `nadir::extract_particles` and
@@ -715,6 +719,8 @@ impl EngineCore {
 /// - [`Timers`](crate::Timers), the game's timers, of the key types
 ///   [`App::add_timers`] adds, each with its event,
 ///   [`TimerFired`](crate::TimerFired)
+/// - with [`App::add_stats`], the table of the game's stats, an
+///   `Arc<StatDefs>`
 /// - [`Jobs`](crate::Jobs), the work that runs in the background while the
 ///   ticks go on, and [`JobPool`], the worker threads that run it and share
 ///   heavy loops, as many as [`Config::threads`] asks for
@@ -1065,6 +1071,35 @@ impl App {
     pub fn add_timers<K: crate::TimerKey>(mut self) -> Self {
         crate::timers::add::<K>(&mut self.world);
         self
+    }
+
+    /// Gives the game its stats: `defs`, with every stat, stacking group and
+    /// tag it uses. From then on:
+    ///
+    /// - an entity may have the component [`Stats`](crate::Stats), which
+    ///   saves keep ([`Saves`](crate::Saves)), and which a prefab or a
+    ///   level may give;
+    /// - the world has the table, as the resource
+    ///   `Arc<`[`StatDefs`](nadir_stats::StatDefs)`>`, which
+    ///   [`Stats::new`](crate::Stats::new) takes;
+    /// - the modifiers added with [`Stats::add_for`](crate::Stats::add_for)
+    ///   expire, by timers of the engine's own key type, `StatExpiry`. So
+    ///   saves keep the timers too, as with [`App::add_timers`].
+    ///
+    /// # Panics
+    ///
+    /// If the game gave its stats already: the blocks made from the first
+    /// table would not fit the second. If a component type of the game's is
+    /// named `Stats`, or a timer key type `StatExpiry`.
+    #[must_use]
+    pub fn add_stats(mut self, defs: nadir_stats::StatDefs) -> Self {
+        assert!(
+            !self.world.contains_resource::<Arc<nadir_stats::StatDefs>>(),
+            "`App::add_stats` was called twice: a game has one table of stats"
+        );
+        self.world.insert_resource(Arc::new(defs));
+        self.register_saved_component::<crate::Stats>()
+            .add_timers::<crate::entity_stats::StatExpiry>()
     }
 
     /// Loads the level `name`, `levels/<name>.klvl`, in place of the one the
@@ -2559,6 +2594,7 @@ mod tests {
                 "tick  Input: nadir::jobs (conditional) [reads StateMachine; writes Jobs, Navigation]",
                 "tick  Input: nadir::trails (conditional) [reads StateMachine, Transform; writes Trail]",
                 "tick  Gameplay: nadir::timers (conditional)",
+                "tick  Gameplay: nadir::stat_expiry (conditional) [reads StateMachine, Events<TimerFired<StatExpiry>>; writes Stats]",
                 "tick  Gameplay: walk (conditional)",
                 "tick  Movement: nadir::steering (conditional) [reads StateMachine, JobPool, Collisions, Dangers, Steering, Transform, Collider; writes Velocity, SteeringScratch]",
                 "tick  Movement: nadir::movement (conditional) [reads StateMachine, Collider, Hull, Velocity; writes Transform, Collisions]",

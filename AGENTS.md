@@ -47,6 +47,7 @@ roadmap task is ticked: check before assuming.
 | `crates/audio` | `docs/subsystems/audio.md` |
 | `crates/codec`, `crates/assets`, `tools/cook` | `docs/subsystems/assets-and-codecs.md` |
 | `crates/collision` | `docs/subsystems/collision.md` |
+| `crates/stats`, `crates/engine/src/entity_stats.rs` | `docs/subsystems/stats.md` |
 | `crates/debug` | `docs/subsystems/debug-tools.md` |
 | `crates/ui`, `crates/engine/src/menu.rs` | `docs/subsystems/ui.md`, then ADR-0127 (the game UI toolkit is a crate of its own; nadir-debug's UI keeps its own code) |
 | `tools/studio` | `docs/subsystems/studio.md`, then the roadmap's M12 and ADR-0108 (the studio draws nadir-debug's UI itself, outside `dev`) |
@@ -117,6 +118,7 @@ roadmap task is ticked: check before assuming.
 | `crates/audio` | `nadir-audio` | Mixer, voices, buses, resampling, streaming, sound assets | deny |
 | `crates/assets` | `nadir-assets` | Handles, typed storage, VFS (loose/pack), loaders, hot reload, worker pool | deny |
 | `crates/collision` | `nadir-collision` | Shapes, spatial hash, move-and-slide, queries, A*, flow fields | deny |
+| `crates/stats` | `nadir-stats` | Stats and modifiers: a game's table of stats, caps, stacking groups and tags by name, blocks of stats worked out as they change, and where each value comes from; the facade's `Stats` component saves one for an entity and removes what expires | deny |
 | `crates/scene` | `nadir-scene` | Reflection macros, prefabs, levels, saves, game states | deny |
 | `crates/debug` | `nadir-debug` | Immediate-mode debug UI, inspector, console, profiler, trace export (feature `dev`) | deny |
 | `crates/ui` | `nadir-ui` | The game UI toolkit: ids, rows, columns, grids and overlays laid out in one pass, anchors, focus by direction, and widgets from nine-slice panels and buttons to lists, scroll areas and text fields, drag and drop, tooltips, modal windows and context menus; the menu kit lays its column out with it | deny |

@@ -15,7 +15,8 @@
 //! The engine's components that are reflected by hand, [`Sprite`],
 //! [`Collider`], [`Hull`] and [`Animator`], the names of the game's collision layers
 //! that colliders are written with, and the reflect contexts the engine
-//! builds (ADR-0038, `docs/subsystems/scene.md`):
+//! builds (ADR-0038, `docs/subsystems/scene.md`). [`Stats`](crate::Stats)
+//! is reflected by hand too, in a module of its own.
 //!
 //! - **`Sprite`** is an object of its fields: `texture` (its page's path),
 //!   `uv`, `size`, `pivot`, `rotation`, `color`, `layer`, `sort` (`"YSort"`
@@ -50,6 +51,8 @@
 //!   the [`Clips`]; its time and finished flag are left out, and a read one
 //!   starts its clip.
 
+use std::sync::Arc;
+
 use nadir_assets::{AssetServer, FinalizeCtx, Handle, Scope};
 use nadir_collision::{ColliderKind, ConvexPolygon, LayerMask, Shape, ShapeError};
 use nadir_core::{Color, Vec2};
@@ -59,6 +62,7 @@ use nadir_scene::{
     FieldInfo, FromValue, Reflect, ReflectContext, ReflectError, ReflectErrorKind, ReflectKind,
     Value,
 };
+use nadir_stats::StatDefs;
 
 use crate::timers::TimerKeys;
 use crate::{Animator, Clips, Collider, Hull, Parent, Sprite};
@@ -133,9 +137,10 @@ impl CollisionLayers {
 
 /// Runs `f` with a [`ReflectContext`] for `source` that has what the
 /// engine's components need to be written: the [`AssetServer`], the
-/// [`Clips`] and the [`CollisionLayers`] of `world`, and the timer key
-/// types the game added ([`App::add_timers`](crate::App::add_timers)),
-/// each if `world` has it. For writing values, such as a save's, or, with
+/// [`Clips`] and the [`CollisionLayers`] of `world`, the timer key
+/// types the game added ([`App::add_timers`](crate::App::add_timers)), and
+/// its stats ([`App::add_stats`](crate::App::add_stats)), each if `world`
+/// has it. For writing values, such as a save's, or, with
 /// [`ReflectContext::hashing`], a hash's, as [`world_hash`](crate::world_hash)
 /// does; it never loads, so it cannot read a handle.
 ///
@@ -159,6 +164,9 @@ pub fn reflect_context<R>(
     let timer_keys = world
         .contains_resource::<TimerKeys>()
         .then(|| world.resource::<TimerKeys>());
+    let stats = world
+        .contains_resource::<Arc<StatDefs>>()
+        .then(|| world.resource::<Arc<StatDefs>>());
     let mut cx = ReflectContext::new(source);
     if let Some(server) = &server {
         cx = cx.with_assets(server);
@@ -171,6 +179,9 @@ pub fn reflect_context<R>(
     }
     if let Some(timer_keys) = &timer_keys {
         cx = cx.with_resource::<TimerKeys>(timer_keys);
+    }
+    if let Some(stats) = &stats {
+        cx = cx.with_resource::<Arc<StatDefs>>(stats);
     }
     f(cx)
 }
@@ -202,6 +213,9 @@ pub fn loading_context<R>(
     let timer_keys = world
         .contains_resource::<TimerKeys>()
         .then(|| world.resource::<TimerKeys>());
+    let stats = world
+        .contains_resource::<Arc<StatDefs>>()
+        .then(|| world.resource::<Arc<StatDefs>>());
     let mut cx = ReflectContext::new(source).loading(&mut server, scope);
     if let Some(clips) = &clips {
         cx = cx.with_resource::<Clips>(clips);
@@ -212,11 +226,14 @@ pub fn loading_context<R>(
     if let Some(timer_keys) = &timer_keys {
         cx = cx.with_resource::<TimerKeys>(timer_keys);
     }
+    if let Some(stats) = &stats {
+        cx = cx.with_resource::<Arc<StatDefs>>(stats);
+    }
     f(cx)
 }
 
-/// The parts of [`Reflect`] that are the same for the types here: each is
-/// one value, read and written whole, with no fields to walk.
+/// The parts of [`Reflect`] that are the same for the types reflected by
+/// hand: each is one value, read and written whole, with no fields to walk.
 macro_rules! opaque {
     ($name:expr) => {
         fn type_name(&self) -> &'static str {
@@ -240,9 +257,10 @@ macro_rules! opaque {
         }
     };
 }
+pub(crate) use opaque;
 
 /// An object's members, or the error that it is not one.
-fn object<'v>(
+pub(crate) fn object<'v>(
     value: &'v Value,
     cx: &ReflectContext<'_>,
     expected: &'static str,
@@ -261,7 +279,7 @@ fn member<'v>(members: &'v [(String, Value)], name: &str) -> Option<&'v Value> {
 }
 
 /// A member of an object, by its owned name.
-fn pair(name: &str, value: Value) -> (String, Value) {
+pub(crate) fn pair(name: &str, value: Value) -> (String, Value) {
     (name.to_string(), value)
 }
 

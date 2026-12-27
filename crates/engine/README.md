@@ -134,6 +134,12 @@ Built:
 - timers that schedule a game's work by tick, once or repeating, keyed by
   the game's own values: they pause with the game, fire as events, drop a
   despawned entity's, and are saved with the game;
+- stats with modifiers, `nadir::stats` (the crate nadir-stats): the game
+  lists its stats by name in `App::add_stats`, and the component `Stats`
+  keeps an entity's, with flat, percent and multiplying modifiers applied
+  in one fixed order, stacking groups, conditions, caps, modifiers that
+  expire at a tick, and a list of where each value comes from; saves keep
+  them;
 - a settings file, `settings.jsonc` in the game's settings folder, which
   `App::run` reads as the game starts and writes after each frame that
   changes a setting: fullscreen and vsync, the buses' volumes, the UI

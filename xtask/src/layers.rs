@@ -69,6 +69,8 @@ const MATRIX: &[(&str, Allowed)] = &[
         ]),
     ),
     ("nadir-collision", Allowed::Only(&["nadir-core"])),
+    // `nadir-core` for its tests' random numbers alone (ADR-0137).
+    ("nadir-stats", Allowed::Only(&["nadir-core"])),
     (
         "nadir-scene",
         Allowed::Only(&["nadir-core", "nadir-ecs", "nadir-assets", "nadir-codec"]),
@@ -115,6 +117,7 @@ const MATRIX: &[(&str, Allowed)] = &[
             "nadir-render",
             "nadir-audio",
             "nadir-collision",
+            "nadir-stats",
             "nadir-scene",
             "nadir-debug",
             "nadir-ui",
@@ -439,7 +442,7 @@ mod tests {
             })
             .collect();
         let documented = documented_matrix();
-        assert_eq!(documented.len(), 21, "{documented:?}");
+        assert_eq!(documented.len(), 22, "{documented:?}");
         assert_eq!(in_code, documented);
     }
 

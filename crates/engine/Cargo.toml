@@ -42,6 +42,9 @@ nadir-input.workspace = true
 nadir-platform.workspace = true
 nadir-render.workspace = true
 nadir-scene.workspace = true
+# Stats and modifiers, `nadir::stats`, which the component `Stats` keeps for
+# an entity (ADR-0137).
+nadir-stats.workspace = true
 # The game UI toolkit, `nadir::ui`, whose layout the menu kit uses
 # (ADR-0127).
 nadir-ui.workspace = true

@@ -30,7 +30,7 @@ crates its row in the dependency matrix allows.
 | 5 — facade | `nadir` (App, main loop, components, ECS glue systems) |
 | 4 — tooling inside the engine | `debug`, `ui` (the game UI toolkit, ADR-0127) |
 | 3 — composed subsystems | `render`, `audio`, `scene` |
-| 2 — base subsystems | `gfx`, `ecs`, `assets`, `input`, `collision` |
+| 2 — base subsystems | `gfx`, `ecs`, `assets`, `input`, `collision`, `stats` |
 | 1 — OS behavior and formats | `platform`, `codec` |
 | 0 — foundations | `core`, `sys` |
 
@@ -61,6 +61,7 @@ approves it.
 | `nadir-render` | `core`, `gfx`, `assets`, `codec` |
 | `nadir-audio` | `core`, `platform`, `assets`, `codec` |
 | `nadir-collision` | `core` |
+| `nadir-stats` (ADR-0137: stats and modifiers; core for its tests alone) | `core` |
 | `nadir-scene` | `core`, `ecs`, `assets`, `codec` |
 | `nadir-debug` | `core`, `codec`, `ecs`, `scene`, `render`, `input` |
 | `nadir-ui` (ADR-0127: the game UI toolkit; platform for its tests alone) | `core`, `platform`, `input`, `render` |
@@ -80,7 +81,7 @@ approves it.
 ├── rust-toolchain.toml       # pinned stable toolchain + rustfmt, clippy
 ├── clippy.toml               # allow-unwrap-in-tests = true, allow-expect-in-tests = true
 ├── .cargo/config.toml        # aliases: xtask, dev; static C runtime on Windows MSVC (ADR-0036)
-├── crates/{core,sys,platform,gfx,codec,ecs,input,render,audio,assets,collision,scene,debug,ui,engine}/
+├── crates/{core,sys,platform,gfx,codec,ecs,input,render,audio,assets,collision,stats,scene,debug,ui,engine}/
 ├── tools/cook/
 ├── tools/studio/             # the studio (M12), its fonts and their cooked sources
 ├── xtask/
@@ -297,6 +298,7 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | tick `Input` | `nadir::jobs` | lands the background jobs of `Jobs` due this tick, waiting for those not finished, and gives `Navigation` the paths among them (M22.3, ADR-0128) |
   | tick `Input` | `nadir::trails` | keeps where the last tick left each entity with a `Trail` in its ring of places (M15.5, ADR-0125) |
   | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M15.1, ADR-0121) |
+  | tick `Gameplay` | `nadir::stat_expiry` | removes from each `Stats` the modifiers whose timer fired this tick, in a game with stats (`App::add_stats`, M17.5, ADR-0137) |
   | tick `Movement` | `nadir::steering` | writes into each `Steering` entity's `Velocity` the velocity its AI wants, turned aside from its neighbors in last tick's `Collisions` and from the `Dangers` (M15.6, ADR-0126) |
   | tick `Movement` | `nadir::movement` | rebuilds `Collisions`, moves each `Velocity`, sliding `Collider`s |
   | tick `PostMovement` | `nadir::parent_offsets` | puts each `Parent`'s child at its root plus the offsets |
@@ -308,8 +310,8 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |
   | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view and the frame's world views miss (M15.5, ADR-0125) |
 
-  `nadir::jobs`, `nadir::trails`, `nadir::timers`, `nadir::steering`,
-  `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
+  `nadir::jobs`, `nadir::trails`, `nadir::timers`, `nadir::stat_expiry`,
+  `nadir::steering`, `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
   `nadir::navigation` do not run while the game state is `Paused`, when the timers' clock and
   the background jobs' ticks stand still too, and `nadir::extract_sprites`, `nadir::extract_level` and
   `nadir::extract_trails` not while it is `Loading`, when no tick runs

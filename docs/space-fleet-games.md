@@ -886,7 +886,8 @@ game, and move it into the engine only when a second game uses it.
   evaluation and caps per stat. A list of contributions per stat, for tooltips and for
   debugging (Game A's `/showstatsources`). Marks on changed stats, so only those are
   recalculated. Reflected, so it saves and shows in the inspector.
-- **Where.** A crate that depends on `nadir-core` alone, or a module in the game.
+- **Where.** A crate that depends on `nadir-core` alone, or a module in the game. As built in
+  M17.5, it is the crate `nadir-stats`, with the component `Stats` in the facade (ADR-0137).
 - **Size.** M.
 
 ### L2. Rules, dialog, and scoped memory

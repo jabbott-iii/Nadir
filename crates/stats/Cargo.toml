@@ -1,0 +1,20 @@
+[package]
+name = "nadir-stats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Stats and modifiers for the Nadir engine: flat, percent and multiplier bonuses, stacking groups, conditions, caps, expiry, and where each number comes from."
+authors.workspace = true
+readme = "README.md"
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dev-dependencies]
+# The seeded random numbers that the tests make blocks from. The crate
+# itself needs nothing but the standard library (ADR-0137).
+nadir-core.workspace = true
+
+[lints]
+workspace = true

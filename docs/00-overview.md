@@ -102,7 +102,7 @@ S ≈ <1k lines, M ≈ 1–3k, L ≈ 3–6k, XL ≈ 6k+.
 | `script` | S | A wrapper over Lunaferra, the user's own language and interpreter in Rust, derived from Lua 5.5: a state with its caps, seeded random numbers, the engine's log and tracebacks, and tests of what Nadir needs from it; Lunaferra builds the interpreter (ADR-0079) |
 | `debug` | L | Immediate-mode UI, inspector, console, profiler |
 | Game UI toolkit | L | Layout, widgets, scrolling, drag and drop by pointer and pad, tooltips, styles (M16), in the facade or a crate of its own, as M16.1 decides (ADR-0104) |
-| `stats` | M | Stats with modifiers, stacking rules, caps and expiry (M17.5, ADR-0104) |
+| `stats` | M | Stats with modifiers, stacking rules, caps and expiry (M17.5, ADR-0104, ADR-0137) |
 | `rules` | M | Rule tables, matching, commands and scoped memory for encounters and dialog (M18.8, ADR-0104) |
 | Mods | L | Mounts in load order, a manifest, hooks and data changes in Lunaferra files, mod packs, saves that record their mods (M20, ADR-0105), across `assets`, the cook, `scene`, the facade and `script` |
 | `cook` | M | Atlas packer, importers, pack writer, incremental cache |

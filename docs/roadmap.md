@@ -10131,7 +10131,7 @@ or traced from them; stats with modifiers.
     limit, and together they cover the outline.
   - Verify: `cargo test -p nadir-cook`; `cargo xtask cook`
 
-- [ ] **M17.5 — stats: stats and modifiers**
+- [x] **M17.5 — stats: stats and modifiers**
   - Note (2026-12-11): the study's L1, an engine crate, the user's choice
     on 2026-12-10 (ADR-0104).
   - Note (from M15.1, ADR-0121): `Timers::cancel` reads every timer of
@@ -10140,6 +10140,25 @@ or traced from them; stats with modifiers.
     be ignored, rather than cancel it. A timer whose key names its
     entity through `TimerKey::entity` is dropped unfired when it comes
     due after the entity is despawned.
+  - Note (2026-12-27): built as `docs/subsystems/stats.md` describes, with
+    ADR-0137, whose three open points the user chose on 2026-12-27: a crate
+    of its own, `nadir-stats`, which crates.io gets as its 17th; a table of
+    names, `StatDefs`; and the order flat, percent, multiply, then the caps.
+    The library uses no other crate: its tests use nadir-core's `Pcg32`.
+  - Note (2026-12-27): stats are off until a game calls `App::add_stats`, so
+    the saves and world hashes of a game without them did not change. Every
+    app's tick has one more engine system, `nadir::stat_expiry`, which the
+    two tests that print a schedule, the facade's and the sandbox's, now
+    expect.
+  - Note (2026-12-27): the engine has no debug window of stat sources, as
+    only a game can name a source. `StatBlock::contributions` is what one
+    shows, through `App::add_debug_window`.
+  - Note (2026-12-27): 84 bugs planted by hand: the tests caught 81, and one
+    more once a test held a multiplier to its exact value. The last two
+    change nothing: they let a despawned entity's timer fire, or let the
+    system run while the game is paused.
+  - Note (2026-12-27): the release token must be able to make new crates for
+    `nadir-stats`, as for `nadir-ui` (`docs/05-release.md`).
   - Depends: M15.1, M4.2
   - Decide first: the crate's place (recommended: `crates/stats`,
     package `nadir-stats`, over `nadir-core` alone, with the facade
@@ -10178,6 +10197,12 @@ or traced from them; stats with modifiers.
     (ADR-0135), to be looked at again here.
   - Note (from M17.4): traced with `"trace": {}`, the ship's hull is 5 convex
     parts of 25 points between them, and the raider's 5 of 27.
+  - Note (from M17.5): `App::add_stats` takes the table of the game's stats,
+    and gives the world an `Arc<StatDefs>`, which `Stats::new` takes. A
+    fitting's modifiers share a `SourceId`, so `StatBlock::remove_source`
+    takes them all off when it is unfitted. A save keeps the number, so it
+    must mean the same after a load. `StatBlock::contributions` lists a
+    stat's sources for a tooltip, and `nadir::stats` holds the types.
   - Depends: M16.6, M17.2, M17.4, M17.5
   - Do: hulls, weapons and items in CSV tables with schemas; weapon
     slots and engine points from sprites' points; hull outlines traced
@@ -10423,6 +10448,10 @@ the origin.
 - [ ] **M19.5 — scene and facade: saves that survive content changes**
   - Note (2026-12-11): the study's G20, without its mods, which M20.6
     adds (ADR-0104).
+  - Note (from M17.5): a saved `Stats` names every stat of the game, so a
+    stat renamed or removed later fails the load, inside a component the
+    game still knows. The policies below are for whole types, so this case
+    needs a decision of its own.
   - Depends: M9.8
   - Do: a policy for components and resources the game no longer knows:
     `Error` (today's, the default), `KeepAside`, which keeps their raw

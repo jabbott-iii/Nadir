@@ -70,6 +70,9 @@ hold (`cargo run -p fleet`).
     ids the cook gives them;
   - timers that schedule a game's work by tick, once or repeating: they
     pause with the game, fire as events, and are saved with it;
+  - stats with modifiers (`nadir::stats`): flat, percent and multiplying
+    ones, applied in one fixed order, with stacking groups, conditions,
+    caps and expiry, and a list of where each value comes from;
   - crash reports: each of a run's first 8 panics writes a report into
     the game's data folder, and the next launch tells the player; on Linux,
     `cargo xtask symbolicate` names a report's frames from the symbols
