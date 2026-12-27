@@ -10008,7 +10008,7 @@ or traced from them; stats with modifiers.
   - Verify: `cargo test -p nadir-codec`;
     `cargo xtask fuzz-smoke --target csv`
 
-- [ ] **M17.2 — cook: table schemas and references**
+- [x] **M17.2 — cook: table schemas and references**
   - Note (2026-12-11): the study's G17, second part (ADR-0104).
   - Note (from M17.1): `csv::parse` keeps the header as written, so the
     cook refuses an empty name and one that is there twice before it keys
@@ -10017,6 +10017,22 @@ or traced from them; stats with modifiers.
     columns. The reader takes a `&str`, so the cook reports a file that is
     not UTF-8, as a spreadsheet's plain "CSV" may be. An empty cell and `""`
     read the same, and line breaks in a cell are kept as the file has them.
+  - Note (2026-12-26): built in `tools/cook/src/table.rs`, as
+    `assets-and-codecs.md` ("Table schemas") describes. What the task and
+    the study left open is in ADR-0134, which the user accepted on
+    2026-12-26: a CSV file must have a schema, a `.jsonc` list may have
+    one, a field is required unless its schema says otherwise, and a
+    list's items in a cell are separated by commas.
+  - Note (2026-12-26): the cache and the report keep their formats. A
+    table's job lists the files of each table it refers to among its
+    inputs, which is what has it checked again, with the role `sidecar`,
+    so the studio lists each table once.
+  - Note (2026-12-26): `xtask` may not depend on the cook, so no fuzz
+    target reads schemas; a test reads damaged ones in their place, for
+    M21.2's review to weigh.
+  - Note (2026-12-26): of 43 bugs planted by hand in the table code, the
+    scan and the report, the tests caught 42. The other, a range whose
+    ends are equal refused, has a test now.
   - Depends: M17.1, M5.5, M5.15
   - Do:
     - A cook job that turns `data/<path>.csv` into a KBJ array of
@@ -10107,6 +10123,10 @@ or traced from them; stats with modifiers.
     slots' places in `Slot::mount`, both in `games/fleet/src/loadout.rs`;
     the player's beam is no longer in `ship.jsonc`. The tooltips' text is
     built from those stats once, in `Refit::new`.
+  - Note (from M17.2): the cooked table is a list of objects, whose members
+    are in the schema's order. A field with `"required": false` and no
+    value is left out of its object. A `number` written as a whole number
+    cooks to an integer, so the game reads it with `Value::as_f64`.
   - Depends: M16.6, M17.2, M17.4, M17.5
   - Do: hulls, weapons and items in CSV tables with schemas; weapon
     slots and engine points from sprites' points; hull outlines traced
@@ -10802,6 +10822,10 @@ their own, which M20.1 writes. This milestone promotes the backlog's
 
 - [ ] **M20.3 — facade: a mod's hooks and data changes in Lunaferra**
   - Note (2026-12-11): the study's G19, third part (ADR-0105).
+  - Note (from M17.2): the schemas are not in the pack, and their reader
+    and checks are in `nadir-cook` (`tools/cook/src/table.rs`), which no
+    game links. Checking a mod's records needs both at run time
+    (ADR-0134).
   - Depends: M20.2, M17.2
   - Do: each mod's scripts as Lunaferra modules under the caps, each in
     an environment of its own; hooks the engine calls in a fixed order:

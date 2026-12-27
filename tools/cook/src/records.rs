@@ -22,7 +22,7 @@
 
 use std::path::{Component, Path};
 
-use nadir_codec::cook_report::{self, Job, Record, Run, State};
+use nadir_codec::cook_report::{self, Job, Kind, Record, Run, State};
 use nadir_cook::{CookError, JobReport, JobState, Report};
 
 /// A run's failure: the file it is about, if it names one below the
@@ -77,9 +77,12 @@ pub(crate) fn header(cook: &str) -> Record {
 /// of `report`, the run's or, after a failure, a check's; the files not
 /// cooked; the warnings; and its end.
 ///
-/// The first stale job that reads the failure's file, compared without
-/// regard to ASCII case, as a lowercased path names it, is marked failed,
-/// and the failure then names the file as found. A path the report cannot
+/// The stale job of the failure's file, or else the first stale job that
+/// reads it, is marked failed, and the failure then names the file as
+/// found. Paths are compared without regard to ASCII case, as an error may
+/// name a file by its lowercased path. A table's file is read by the jobs
+/// of the tables that refer to it too, which may come before its own
+/// ([`is_job_of`]). A path the report cannot
 /// hold ([`cook_report::is_path`]) is left out of a failure, and a file
 /// not cooked, or a job, that has one becomes a warning.
 pub(crate) fn run(run: Run, report: Option<&Report>, failure: Option<Failure>) -> Vec<Record> {
@@ -89,15 +92,20 @@ pub(crate) fn run(run: Run, report: Option<&Report>, failure: Option<Failure>) -
     let ok = failure.is_none();
     if let Some(Failure { path, message }) = failure {
         let failed = path.as_deref().and_then(|file| {
-            jobs.iter()
-                .enumerate()
-                .filter(|(_, job)| job.state == State::Stale)
-                .find_map(|(at, job)| {
-                    job.inputs
-                        .iter()
-                        .find(|input| input.path.eq_ignore_ascii_case(file))
-                        .map(|input| (at, input.path.clone()))
-                })
+            let readers = || {
+                jobs.iter()
+                    .enumerate()
+                    .filter(|(_, job)| job.state == State::Stale)
+                    .filter_map(|(at, job)| {
+                        job.inputs
+                            .iter()
+                            .find(|input| input.path.eq_ignore_ascii_case(file))
+                            .map(|input| (at, input.path.clone()))
+                    })
+            };
+            readers()
+                .find(|&(at, _)| is_job_of(&jobs[at], file))
+                .or_else(|| readers().next())
         });
         let path = match failed {
             Some((at, found)) => {
@@ -153,6 +161,16 @@ pub(crate) fn run(run: Run, report: Option<&Report>, failure: Option<Failure>) -
     records
 }
 
+/// Whether `job` is the data job named for `file`: a data file, a table or
+/// a table's schema, each `<job>` and its extension.
+fn is_job_of(job: &Job, file: &str) -> bool {
+    let file = file.to_ascii_lowercase();
+    let stem = [".schema.jsonc", ".jsonc", ".csv"]
+        .iter()
+        .find_map(|extension| file.strip_suffix(extension));
+    job.kind == Kind::Data && stem == Some(job.name.as_str())
+}
+
 /// A job as the report gives it.
 fn job(job: &JobReport) -> Job {
     Job {
@@ -184,7 +202,7 @@ mod tests {
     use std::io::ErrorKind;
     use std::path::PathBuf;
 
-    use nadir_codec::cook_report::{Input, Kind, Role};
+    use nadir_codec::cook_report::{Input, Role};
     use nadir_codec::{CodecError, json};
 
     use super::*;
@@ -301,6 +319,74 @@ mod tests {
                 Record::End { ok: false },
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_table_marks_its_own_job_and_not_one_that_refers_to_it() {
+        // `hulls` refers to `weapons`, so its job reads both tables' files.
+        let hulls = report_job(
+            "data/hulls",
+            Kind::Data,
+            JobState::Stale,
+            &[
+                ("data/Weapons.csv", Role::Sidecar),
+                ("data/Weapons.schema.jsonc", Role::Sidecar),
+                ("data/hulls.csv", Role::Data),
+                ("data/hulls.schema.jsonc", Role::Sidecar),
+            ],
+        );
+        let weapons = |state| {
+            report_job(
+                "data/weapons",
+                Kind::Data,
+                state,
+                &[
+                    ("data/Weapons.csv", Role::Data),
+                    ("data/Weapons.schema.jsonc", Role::Sidecar),
+                ],
+            )
+        };
+        // Each job's state after `file` failed, and the file as named.
+        let marked = |file: &str, weapons_state| {
+            let checked = Report {
+                jobs: vec![hulls.clone(), weapons(weapons_state)],
+                ..Report::default()
+            };
+            let failure = Failure {
+                path: Some(file.to_string()),
+                message: "wrong".to_string(),
+            };
+            let mut named = None;
+            let mut states = Vec::new();
+            for record in run(Run::Cook, Some(&checked), Some(failure)) {
+                match record {
+                    Record::Failed { path, .. } => named = path,
+                    Record::Job(job) => states.push(job.state),
+                    _ => {}
+                }
+            }
+            (named.expect("the file"), states)
+        };
+        for (file, found) in [
+            ("data/weapons.csv", "data/Weapons.csv"),
+            ("data/Weapons.schema.jsonc", "data/Weapons.schema.jsonc"),
+        ] {
+            assert_eq!(
+                marked(file, JobState::Stale),
+                (found.to_string(), vec![State::Stale, State::Failed])
+            );
+            // Its own job is up to date: the one that reads it failed.
+            assert_eq!(
+                marked(file, JobState::Fresh),
+                (found.to_string(), vec![State::Failed, State::Fresh])
+            );
+        }
+        for file in ["data/hulls.csv", "data/hulls.schema.jsonc"] {
+            assert_eq!(
+                marked(file, JobState::Stale),
+                (file.to_string(), vec![State::Failed, State::Stale])
+            );
+        }
     }
 
     #[test]

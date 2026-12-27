@@ -13897,3 +13897,63 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** CI gets a machine of its own that runs `cargo xtask
   bench`; or `asset_storm_1k` goes over 4 ms with no change to the asset
   server.
+
+## ADR-0134 — A CSV table needs a schema beside it, a JSONC one may have one, and a schema's fields are required unless it says otherwise
+
+- **Status:** Accepted: the user accepted it as written on 2026-12-26.
+- **Date:** 2026-12-26
+- **Context:**
+  - Roadmap task M17.2 has the cook turn CSV tables into KBJ and check them
+    by a `<table>.schema.jsonc` of types, ranges, defaults, ids and
+    references (ADR-0104, the game of ships in space; its study,
+    `docs/space-fleet-games.md`, G17). Neither says what the cook does with
+    a table that has no schema, whether a schema may go with a table in
+    JSONC, or how the schema file is written.
+  - Later tasks rely on the answers: the fleet's hulls, weapons and items
+    (M17.6), rule tables "from M17.2's CSV or JSONC" (M18.8), and mods that
+    change records "checked against the tables' schemas" (M20.3).
+  - Every cell of a CSV file is text (M17.1). Neither of the workspace's
+    games has a CSV file or a schema yet, so nothing in it breaks.
+- **Decision:**
+  - A `.csv` below `data/` with no schema beside it fails the cook. A
+    `.jsonc` there with a schema is a table, a list of objects held to the
+    same checks, and one without stays plain data.
+  - A schema is one JSONC object: `id`, the field whose values name the
+    rows, and `fields`, by name, each with a `type` and that type's keys. A
+    key or a type that the cook does not know is an error.
+  - A field is required unless it has `"required": false` or a `default`.
+  - In a CSV cell, a list's items are separated by commas. An empty cell is
+    no value, never an empty string.
+  - A reference is written as the other table's path and holds a row's id.
+    Tables may refer to themselves and to each other.
+  - Schemas are checked before any job runs, and are not written to the
+    output or the pack.
+- **Consequences:**
+  - Good:
+    - A misspelled column, a number typed as text and a reference to a row
+      that is gone all fail the cook, with the line and the column.
+    - The same rows cook to the same bytes from CSV and from JSONC, so a
+      table can change format without a change to the game.
+  - Bad:
+    - A CSV file cannot be tried without writing a schema first.
+    - A list whose strings hold commas cannot be written in CSV: such a
+      table is written in JSONC.
+    - A game has no schemas at run time. M20.3 needs them there, so it has
+      to ship them, and move their reader and the checks, which are in
+      `nadir-cook`, to a crate that the game links.
+    - A file named `<name>.schema.jsonc` below `data/` was plain data
+      before, and is now a schema.
+- **Alternatives considered:**
+  - Cooking a CSV file with no schema as text: the game would parse numbers
+    from strings, and a mistake would show only when it loads them.
+  - Guessing each column's type from its cells: one cell of text would
+    change what the whole column is, without an error.
+  - Schemas for CSV only: the study asks for checks on JSONC tables too,
+    and M18.8 reads both.
+  - Fields optional by default, as JSON Schema has them: a forgotten cell
+    would pass.
+  - A separator of its own for lists, such as `|` or `;`: commas read
+    better, and a spreadsheet puts the quotes they need around the cell
+    itself.
+- **Revisit when:** a table needs a list of strings with commas and has to
+  stay in a spreadsheet; or M20.3 ships the schemas with the game.

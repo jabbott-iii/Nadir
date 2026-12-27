@@ -86,7 +86,7 @@
 //! | [`adler32`] | The Adler-32 checksum at the end of a zlib stream | [`adler32::checksum`] |
 //! | [`aseprite`] | Aseprite's sprite sheet data (`--format json-array`), its tags expanded into clips | [`aseprite::parse`] |
 //! | [`bmfont`] | BMFont fonts in the text format | [`bmfont::parse`] |
-//! | [`csv`] | CSV tables (RFC 4180), as a spreadsheet exports them: the columns' names and the rows, each cell as text. The cook cooks them from roadmap task M17.2 | [`csv::parse`] |
+//! | [`csv`] | CSV tables (RFC 4180), as a spreadsheet exports them: the columns' names and the rows, each cell as text. The cook checks them by their schemas and writes them as KBJ | [`csv::parse`] |
 //! | [`ldtk`] | LDtk 1.5.3 projects (`.ldtk`) and level files (`.ldtkl`), and their levels written back with edits, into the text as read, for the studio | [`ldtk::parse_project`], [`ldtk::parse_level`], [`ldtk::Writer`] |
 //! | [`wav`] | WAV sounds: PCM of 16 and 24 bits, float of 32, mono or stereo, to `f32` samples | [`wav::decode`] |
 //!

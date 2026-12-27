@@ -27,6 +27,7 @@ mod output;
 mod pack;
 mod rules;
 mod sounds;
+mod tables;
 mod workspace;
 
 use std::path::Path;

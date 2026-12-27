@@ -14,8 +14,8 @@
 
 //! CSV, comma-separated values, by RFC 4180: what a spreadsheet exports, so
 //! that designers can keep a game's balance numbers in one. It is for the
-//! cook tool, which reads tables from roadmap task M17.2; the game does not
-//! read CSV.
+//! cook tool, which checks each table by a schema and writes it as KBJ; the
+//! game does not read CSV.
 //!
 //! [`parse`] reads the text into a [`Table`]: the names of its columns, and
 //! its rows, each with a cell for every column. Every cell is text. What a

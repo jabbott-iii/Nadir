@@ -24,7 +24,7 @@ use std::thread;
 use std::time::Duration;
 
 use nadir_codec::Limits;
-use nadir_codec::cook_report::{self, Record, Run, State};
+use nadir_codec::cook_report::{self, Record, Role, Run, State};
 
 use crate::common::{age, dir, plain, write};
 
@@ -275,6 +275,69 @@ fn a_failed_cook_s_report_names_its_file_and_marks_its_job_failed() {
         String::from_utf8_lossy(&text.stderr),
         format!("nadir-cook: {error}\n")
     );
+}
+
+#[test]
+fn a_failed_table_s_report_marks_its_own_job_not_one_that_refers_to_it() {
+    let root = dir("cli-failed-table");
+    let (source, out) = (root.join("assets"), root.join("cooked"));
+    let id = r#""id": "id", "fields": { "id": { "type": "string" }"#;
+    write(&source, "data/a.csv", "id,b\nx,y\n");
+    let refers = format!(r#"{{ {id}, "b": {{ "type": "reference", "table": "b" }} }} }}"#);
+    write(&source, "data/a.schema.jsonc", refers);
+    write(&source, "data/b.csv", "id\ny\ny\n");
+    write(&source, "data/b.schema.jsonc", format!("{{ {id} }} }}"));
+
+    let failed = cook(&["--report"], &source, &out);
+    assert_eq!(failed.status.code(), Some(1));
+    let inputs = |files: &[(&str, Role)]| {
+        files
+            .iter()
+            .map(|&(path, role)| cook_report::Input {
+                path: path.to_string(),
+                role,
+            })
+            .collect()
+    };
+    let job = |name: &str, state, inputs| {
+        Record::Job(cook_report::Job {
+            name: name.to_string(),
+            kind: cook_report::Kind::Data,
+            state,
+            inputs,
+        })
+    };
+    let mut expected = vec![header()];
+    expected.extend(run(
+        Run::Cook,
+        vec![
+            Record::Failed {
+                path: Some("data/b.csv".to_string()),
+                message: "`data/b.csv`: line 3, column `id`: the id `y` is the one of line 2 too"
+                    .to_string(),
+            },
+            job(
+                "data/a",
+                State::Stale,
+                inputs(&[
+                    ("data/a.csv", Role::Data),
+                    ("data/a.schema.jsonc", Role::Sidecar),
+                    ("data/b.csv", Role::Sidecar),
+                    ("data/b.schema.jsonc", Role::Sidecar),
+                ]),
+            ),
+            job(
+                "data/b",
+                State::Failed,
+                inputs(&[
+                    ("data/b.csv", Role::Data),
+                    ("data/b.schema.jsonc", Role::Sidecar),
+                ]),
+            ),
+        ],
+        false,
+    ));
+    assert_eq!(records(&failed.stdout), expected);
 }
 
 #[test]

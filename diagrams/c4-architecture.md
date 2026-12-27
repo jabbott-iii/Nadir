@@ -119,7 +119,7 @@ flowchart LR
         studio["Studio: nadir-studio<br/>Rust binary on nadir_engine and nadir-debug: its shell, and a project's cook, assets, imports, broken references and previews so far. cargo run -p nadir-studio"]
         studio_src[("tools/studio/assets/<br/>the studio's fonts: BMFont files, their pages and licenses")]
         studio_cooked[("target/cooked-studio/<br/>the studio's font files, their atlas, and game.kpak")]
-        src[("assets/<br/>PNG images and sprite.jsonc sidecars, WAVs and sound.jsonc sidecars, Aseprite JSON, LDtk projects, data JSONC and prefabs")]
+        src[("assets/<br/>PNG images and sprite.jsonc sidecars, WAVs and sound.jsonc sidecars, Aseprite JSON, LDtk projects, data JSONC and prefabs, CSV and JSONC tables with schema.jsonc files")]
         loose[("target/cooked/ loose files<br/>atlas QOI pages, KBJ and font files, sounds, data KBJ, levels .klvl, the cache .cache.kbj")]
         pack[("target/cooked/game.kpak<br/>the pack: every cooked file, KLZ where that is smaller")]
         dist[("target/dist/<br/>nadir-VERSION-TARGET: sandbox, nadir-cook, assets/game.kpak, as .zip or .tar.gz, and .debs on Linux")]
@@ -295,6 +295,7 @@ flowchart TB
         atlas["atlas<br/>images, Aseprite exports and fonts into QOI pages, a KBJ, and a glyph file for each font"]
         image["image<br/>trims frames, extrudes their edges"]
         packer["pack<br/>MaxRects rectangle packing"]
+        table["table<br/>checks CSV and JSONC tables by their schema.jsonc, and their references"]
         level["level<br/>each LDtk level into levels/NAME.klvl"]
         sound["sound<br/>each WAV below audio/ into audio/PATH.kpcm or .qoa, resampled"]
         kpak["kpak<br/>writes game.kpak, reads it back with the game's reader"]
@@ -308,9 +309,12 @@ flowchart TB
     lib --> config
     lib --> cache
     lib --> atlas
+    lib --> table
     lib --> level
     lib --> sound
     lib --> kpak
+    table --> scan
+    table --> config
     sound --> config
     atlas --> config
     atlas --> image
@@ -324,7 +328,7 @@ flowchart TB
     n_codec --> n_core
 
     classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
-    class cli,lib,scan,config,cache,atlas,image,packer,level,sound,kpak,n_assets,n_codec,n_core component
+    class cli,lib,scan,config,cache,atlas,image,packer,table,level,sound,kpak,n_assets,n_codec,n_core component
 ```
 
 ## 5. The workspace's other programs

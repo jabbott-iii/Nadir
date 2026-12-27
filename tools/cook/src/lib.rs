@@ -26,7 +26,7 @@
 //!
 //! # What it cooks
 //!
-//! So far (roadmap M5.4, M5.5, M5.12, M5.14, M6.8), [`cook`] reads a
+//! So far (roadmap M5.4, M5.5, M5.12, M5.14, M6.8, M17.2), [`cook`] reads a
 //! source folder and writes, into an output folder:
 //!
 //! - each atlas group's QOI pages, `atlas/<group>_<n>.qoi`, and a KBJ of
@@ -44,6 +44,10 @@
 //!   prefabs of `data/prefabs/` checked as prefab files, the files below
 //!   `data/particles/` as particle emitter files, and those below
 //!   `data/ui/` as UI style files;
+//! - each table below `data/`, CSV or JSONC with a `<name>.schema.jsonc`
+//!   beside it, as KBJ too, a list of its records, checked by that schema:
+//!   its fields' types and ranges, its rows' ids, and its references to
+//!   other tables' rows;
 //! - each level of each LDtk 1.5.3 project, `.ldtk`, and of its level files,
 //!   `.ldtkl`, as a level file, `levels/<name>.klvl`: its tile layers, its
 //!   `Collision` grid, its tall tiles and its entities, which spawn the
@@ -169,6 +173,7 @@ mod level;
 mod pack;
 mod scan;
 mod sound;
+mod table;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -185,6 +190,7 @@ use crate::cache::{Cache, Hashes, Job};
 use crate::config::{Layout, Sprite};
 use crate::scan::{Plan, Source};
 use crate::sound::Settings;
+use crate::table::Tables;
 
 pub use error::CookError;
 
@@ -602,13 +608,12 @@ enum Made<'p> {
 
 /// Cooks the files below `source` into `out`, which it makes if needed.
 ///
-/// Each atlas group is a job, and so is each sound, each data file and each
-/// LDtk project. A job is skipped when the cache in `out` says the same
-/// cooker cooked the same files (by their hashes) into files still there as
-/// it wrote them, unless [`Options::force`] says to cook everything. Then
-/// every file below `out/atlas`, `out/audio`, `out/data` or `out/levels`
-/// that no job
-/// wrote is removed, then the pack, [`PACK`], is made of the files the jobs
+/// Each atlas group is a job, and so is each sound, each data file, tables
+/// too, and each LDtk project. A job is skipped when the cache in `out`
+/// says the same cooker cooked the same files (by their hashes) into files
+/// still there as it wrote them, unless [`Options::force`] says to cook
+/// everything. Then every file below `out/atlas`, `out/audio`, `out/data`
+/// or `out/levels` that no job wrote is removed, then the pack, [`PACK`], is made of the files the jobs
 /// wrote, and the cache last. Each file, as every output, is written only
 /// when its bytes change, so a cook that changes nothing writes no file
 /// (ADR-0042).
@@ -818,11 +823,14 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
             Made::Font(index) => group.fonts.push(index),
         }
     }
-    // The data files, by their jobs' names, which are their outputs'.
+    // The data files, tables too, by their jobs' names, which are their
+    // outputs'.
+    let mut tables = Tables::of(&plan, &source, &mut reads)?;
     let mut data: Vec<(String, &Source)> = plan
         .data
         .iter()
         .map(|file| (stem(&file.path).to_string(), file))
+        .chain(tables.files().map(|(job, file)| (job.to_string(), file)))
         .collect();
     data.sort();
     // The sounds, by their jobs' names, which are their outputs' too, each
@@ -1116,17 +1124,25 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
         );
     }
 
-    // Each data file: JSONC, written as KBJ below `data/`, at its path.
+    // Each data file: JSONC, or a table, written as KBJ below `data/`, at
+    // its path.
     for (job, file) in data {
         let output = format!("{job}.kbj");
-        let bytes = read(&source, &file.found)?;
-        let mut inputs = Inputs::default();
-        let role = if prefab_name(&file.path).is_some() {
-            Role::Prefab
+        // A table's bytes, and those of the tables it refers to, were read
+        // before the jobs.
+        let (bytes, inputs) = if tables.has(&job) {
+            (None, tables.inputs(&job, &reads))
         } else {
-            Role::Data
+            let bytes = read(&source, &file.found)?;
+            let mut inputs = Inputs::default();
+            let role = if prefab_name(&file.path).is_some() {
+                Role::Prefab
+            } else {
+                Role::Data
+            };
+            inputs.add(file, fnv1a64(&bytes), role);
+            (Some(bytes), inputs)
         };
-        inputs.add(file, fnv1a64(&bytes), role);
         let hashes = inputs.hashes();
         if let Some(kept) = kept(&previous, &job, &hashes, &out, fresh) {
             report.jobs.push(JobReport {
@@ -1144,39 +1160,10 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
             report.jobs.push(stale(job, Kind::Data, &inputs));
             continue;
         }
-        let value = json::parse(utf8(&bytes, file)?, Limits::default()).map_err(|error| {
-            CookError::Decode {
-                path: file.path.clone(),
-                error,
-            }
-        })?;
-        if let Some(name) = prefab_name(&file.path) {
-            let read = prefab::read(&value).map_err(|error| CookError::Decode {
-                path: file.path.clone(),
-                error,
-            })?;
-            if read.name != name {
-                return Err(CookError::Config {
-                    path: file.found.clone(),
-                    reason: format!(
-                        "the prefab `{}` is in the file of the prefab `{name}`: a prefab's file is named for it",
-                        read.name
-                    ),
-                });
-            }
-        }
-        if file.path.starts_with(PARTICLES) {
-            emitter::read(&value).map_err(|error| CookError::Decode {
-                path: file.path.clone(),
-                error,
-            })?;
-        }
-        if file.path.starts_with(UI_STYLES) {
-            ui_style::read(&value).map_err(|error| CookError::Decode {
-                path: file.path.clone(),
-                error,
-            })?;
-        }
+        let value = match &bytes {
+            Some(bytes) => data_value(file, bytes)?,
+            None => tables.cook(&job, &reads)?,
+        };
         let encoded =
             kbj::encode(&value, Limits::default()).map_err(|error| CookError::Encode {
                 path: output.clone(),
@@ -1297,6 +1284,45 @@ fn run(source: &Path, out: &Path, options: &Options, mode: Mode) -> Result<Repor
     })?;
     write(&out, CACHE, &bytes)?;
     Ok(report)
+}
+
+/// The value of the data file `file`, whose `bytes` are JSONC, checked as
+/// the files of its folder are: as a prefab, a particle emitter or a UI
+/// style.
+fn data_value(file: &Source, bytes: &[u8]) -> Result<json::Value, CookError> {
+    let value =
+        json::parse(utf8(bytes, file)?, Limits::default()).map_err(|error| CookError::Decode {
+            path: file.path.clone(),
+            error,
+        })?;
+    if let Some(name) = prefab_name(&file.path) {
+        let read = prefab::read(&value).map_err(|error| CookError::Decode {
+            path: file.path.clone(),
+            error,
+        })?;
+        if read.name != name {
+            return Err(CookError::Config {
+                path: file.found.clone(),
+                reason: format!(
+                    "the prefab `{}` is in the file of the prefab `{name}`: a prefab's file is named for it",
+                    read.name
+                ),
+            });
+        }
+    }
+    if file.path.starts_with(PARTICLES) {
+        emitter::read(&value).map_err(|error| CookError::Decode {
+            path: file.path.clone(),
+            error,
+        })?;
+    }
+    if file.path.starts_with(UI_STYLES) {
+        ui_style::read(&value).map_err(|error| CookError::Decode {
+            path: file.path.clone(),
+            error,
+        })?;
+    }
+    Ok(value)
 }
 
 /// The cache's entry for `job`, if it may be kept: `fresh` (not forced, and

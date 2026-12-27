@@ -1617,12 +1617,13 @@ reads it back.
 - **A job** is its `name` (`atlas/<group>`, `audio/<path>`,
   `data/<path>`, `ldtk/<path>`), its `kind` (`atlas`, `sound`, `data`,
   `levels`), its `state` (`fresh`: up to date; `cooked`; `stale`: a check
-  found it not up to date; `failed`: it reads the file the run failed
-  on), and its `inputs`: each source file it reads, as found, with its
+  found it not up to date; `failed`: the run failed on its file, or on one
+  it reads), and its `inputs`: each source file it reads, as found, with its
   `role`: `image`, `sheet` (an Aseprite export's), `export`, `font`,
   `page` (a font's), `sidecar`, `group` (a folder's `atlas.jsonc`),
   `sound`, `music`, `data`, `prefab`, `project`, `level` (an LDtk level
-  file) or `tileset`.
+  file) or `tileset`. A `sidecar` is a file of settings, or, for a table's
+  job, the table's schema and each table it refers to with its schema.
 - **Paths:** each `path`, and each job's name, is below the cook's source
   folder, with `/` between its parts, none of them empty or ending in `.`
   or a space (which Windows drops, so `.. ` would be `..`), and none
@@ -2234,6 +2235,7 @@ cache; and the CLI.
 | `audio/**/*.wav` (+ optional `*.sound.jsonc` sidecar: format, rate, loop) | Decode → resample to 48 kHz, or the sidecar's rate → 16 bits → the sound file, or QOA below `audio/music/` or by the sidecar (below, "Sounds") | `audio/<path>.kpcm` (below, "Sound file") or `audio/<path>.qoa` |
 | `*.fnt` + pages (BMFont text) | Parse, check the pages, pack each glyph into the atlas group (below, "Font file") | `atlas/<font>.font.kbj` + the sprite's frames in `atlas/<group>.kbj` |
 | `data/**/*.jsonc` data (prefabs, particle emitters, UI styles, items, input defaults) | Validate syntax → KBJ; each `data/prefabs/<name>.jsonc` read as a prefab file too (below, "Prefab file"), each below `data/particles/` as an emitter file (below, "Particle emitters"), and each below `data/ui/` as a UI style file (below, "UI styles"); what other values mean is checked at game load, by reflection | `data/<path>.kbj` |
+| `data/**/*.csv`, or `*.jsonc`, + `*.schema.jsonc` (tables: hulls, weapons, items) | Read the rows → check each value's type and range, the ids and the references to other tables, by the schemas (below, "Table schemas") → KBJ | `data/<path>.kbj`, a list of records |
 
 A file no pipeline cooks yet is listed once a run, with why, and left
 alone. So are, rather than failing the cook, such files' names that are
@@ -2246,10 +2248,13 @@ symbolic links. Names starting with `.` are left out.
   sidecars, folders' `atlas.jsonc`, every `*.json` as an Aseprite export,
   `*.fnt` fonts, `*.ldtk` LDtk projects and `*.ldtkl` their level files
   (never read as exports), every `*.wav` below `audio/` as a sound, and its
-  `*.sound.jsonc` sidecar, and every `*.jsonc` below `data/` as data
-  (sidecars and `atlas.jsonc` there are data too). Any other file is
+  `*.sound.jsonc` sidecar, every `*.csv` below `data/` as a table, every
+  `*.schema.jsonc` there as a table's schema, and every other `*.jsonc`
+  there as data (sidecars and `atlas.jsonc` there are data too), or as a
+  table if it has a schema. Any other file is
   listed, not read: a WAV or a sound's sidecar outside `audio/`, as "a
-  sound is cooked only below `audio/`".
+  sound is cooked only below `audio/`", and a CSV file outside `data/`, as
+  "a table is cooked only below `data/`".
 - A file the cook reads must have
   an asset path (`AssetPath`: lowercased, then checked) and a name that is
   UTF-8, and not be a symbolic link. No other name in a folder above or
@@ -2521,9 +2526,10 @@ and adding them would be version 2, and a change of `kpcm::Header`.
 ### Data `data/<path>.kbj`
 
 Each `.jsonc` below the source's `data/` is a job of its own,
-`data/<path without .jsonc>`: read as JSONC (UTF-8, duplicate keys
-refused, `CodecError::Json` naming the line and column), written as the
-same value in KBJ at `data/<path>.kbj`. What the value means is checked
+`data/<path without .jsonc>`, but for the tables' schemas (below, "Table
+schemas", which also says how a table is checked). It is read as JSONC
+(UTF-8, duplicate keys refused, `CodecError::Json` naming the line and
+column) and written as the same value in KBJ at `data/<path>.kbj`. What the value means is checked
 where the game loads it: the button prompts' table, `data/input/prompts.kbj`,
 by the facade's `ButtonPrompts` asset, which refuses a table that lacks a
 family's label for a button, trigger, or stick, or has a name it does not
@@ -2531,23 +2537,104 @@ know (ADR-0074).
 
 ### Table schemas
 
-Not built: M17.2 will build them (ADR-0104; `docs/space-fleet-games.md`,
-G17). A weapon that names a projectile that doesn't exist should fail the
-cook, not the game.
+Built in M17.2 as described here (`tools/cook/src/table.rs`; ADR-0104,
+ADR-0134; `docs/space-fleet-games.md`, G17). A weapon that names a
+projectile that doesn't exist fails the cook, not the game.
 
-- A job will turn each `data/<path>.csv` (`CSV subset`, above) into a KBJ
-  array of records, keyed by the header, at `data/<path>.kbj`.
-- A `<table>.schema.jsonc` beside a table type will give each field's
-  type (number, integer, boolean, string, enum, list, or a reference to
-  another table's id), its range, whether it's required, and its default.
-  The cook will check every table against its schema, its ids'
-  uniqueness, and every reference, and report the file, the row or line,
-  and the column. Schemas need none of the game's types, so the cook keeps
-  its place in the dependency matrix.
-- What the values mean is still checked where the game loads them; a test
-  in the game loads every table.
-- A table's check depends on the tables it references, so the incremental
-  cache will check it again when one of them changes.
+- **A table** is a file below `data/` with a schema beside it,
+  `<table>.schema.jsonc`: `data/<path>.csv` (above, "CSV subset"), or
+  `data/<path>.jsonc`, a list of objects. Its job, `data/<path>`, checks
+  it and writes its records to `data/<path>.kbj`: a list of objects, a
+  member for each field that the row has, in the schema's order. So the
+  same rows cook to the same bytes from either format, whatever the order
+  of the columns or the members.
+- **A CSV file must have a schema**, as its cells are only text without
+  one. A `.jsonc` file with no schema stays plain data, as above. A
+  schema with no table beside it, and a `.csv` and a `.jsonc` of one name,
+  are errors. A table cannot be in `data/prefabs/` itself, nor in or below
+  `data/particles/` or `data/ui/`, whose files the cook checks as other
+  things.
+
+```jsonc
+// data/weapons.schema.jsonc, beside data/weapons.csv
+{
+  "id": "id",   // the field whose values name the rows
+  "fields": {
+    "id": { "type": "string" },
+    "damage": { "type": "integer", "min": 0 },
+    "range": { "type": "number", "default": 300 },
+    "kind": { "type": "enum", "values": ["energy", "kinetic"] },
+    "tags": { "type": "list", "of": { "type": "string" }, "default": [] },
+    "projectile": { "type": "reference", "table": "projectiles", "required": false }
+  }
+}
+```
+
+```text
+id,damage,kind,projectile,tags
+laser,12,energy,,
+gun,3,kinetic,slug,"fast, light"
+```
+
+A schema has two keys. `fields`, at least one, gives each field by name.
+`id` names the field whose values name the rows: a required `string`, no
+two rows with the same one. A table without `id` may repeat rows, and
+nothing can refer to it. Each field has a `type`:
+
+| `type` | Its other keys | A CSV cell | The value in KBJ |
+| :- | :- | :- | :- |
+| `number` | `min`, `max`, each in the range | A number as JSON writes one: `-1.5`, `1e3`, not `+5` | An integer or a float, as written |
+| `integer` | `min`, `max`, each in the range | A number with no fraction or exponent, within 64 bits | An integer |
+| `boolean` | | `true` or `false`, or in capitals, as spreadsheets write them | A boolean |
+| `string` | | The cell as it is, spaces too | A string |
+| `enum` | `values`: one or more strings | One of them, to the letter | A string |
+| `list` | `of`: the type of its items, with that type's keys, and not a list | The items between commas, the spaces around each left out | An array |
+| `reference` | `table`: a table's path below `data/`, with no extension | The id of one of its rows, to the letter | A string |
+
+- **A row with no value** for a field, an empty cell or no member, has the
+  field's `default`; or, if `required` is `false`, no such member; or else
+  it is an error. So a field is required unless its schema says otherwise.
+  A column may be left out whole on the same terms. A default is checked
+  as a value is, its references too, even if no row takes it.
+- **A CSV cell cannot give** an empty string, or an empty list where the
+  default is another, or a list of strings that hold commas: a table that
+  needs one is written in JSONC.
+- **References** are checked once both tables are read, so a table may
+  refer to itself, and two to each other.
+- **Errors** are `CookError::Config`, naming the file, then the line and
+  the column in CSV, or the row, from 1, and the field in JSONC, whose
+  values have no lines once read:
+
+  ```text
+  `data/weapons.csv`: line 3, column `projectile`: `slug` is not an id of `data/projectiles.csv`
+  `data/items.jsonc`: row 2, field `cost`: `-5` is less than the `min`, 0
+  ```
+
+  A line is the one a row starts on. A value is quoted as the cell has it,
+  cut after 64 characters. The cook stops at the first error.
+- **What a schema says** is checked before any job runs, so `--check`
+  refuses a wrong one too: a key or a type it does not know, a range whose
+  ends are out of order, and a reference to a table that is not there or
+  has no `id`. A mistake in a table itself leaves its job stale in a check.
+- **The incremental cache** counts as a table's files the table, its
+  schema, and the table and schema of each table it refers to. So a table
+  is checked again when one it refers to changes, even if it did not
+  change itself. The report gives the table the role `data` and the rest
+  `sidecar`, so the studio lists each table once, by its own job; a run
+  that fails marks the wrong table's own job, not that of a table that
+  refers to it.
+- **Limits:** those of the CSV and JSON readers. A default is copied into
+  each row that takes it, so the cook also refuses, before it makes any
+  record, a table whose rows, each with every field at its default, would
+  pass `max_decoded_bytes`.
+- **The schemas are the cook's alone:** they are not written to the output
+  folder or the pack. They need none of the game's types, so the cook
+  keeps its place in the dependency matrix. What the values mean is still
+  checked where the game loads them; a test in the game loads every table.
+- **No fuzz target reads a schema or checks a table**, as `xtask` may not
+  depend on the cook: the readers under them, `json` and `csv`, have
+  theirs, and a test in `table.rs` reads 4,000 damaged schemas and 8,000
+  damaged tables, none of which may panic.
 
 ### Particle emitters
 
@@ -2751,8 +2838,9 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
   change output: none yet.
 - An atlas job's files are every file it read: its images, its exports
   and their sheets, its fonts and their pages, the sidecars, and its
-  folders' `atlas.jsonc`. A sound's are its WAV and its sidecar. An LDtk
-  job's are as above, "LDtk levels".
+  folders' `atlas.jsonc`. A sound's are its WAV and its sidecar. A table's
+  are the table, its schema, and those of each table it refers to (above,
+  "Table schemas"). An LDtk job's are as above, "LDtk levels".
 - Each file is read once, so its hash and what is cooked come from the same
   bytes.
 - A cache that cannot be read, has another version, or names a path the
@@ -2946,7 +3034,11 @@ before the file is encoded.
   resampled, as loops, their warnings and their mistakes
   (`tests/cook/sounds.rs`); data files, prefabs, particle emitters
   and UI styles, a malformed emitter or style failing the cook with its
-  file and field; and edits to an export, a font or a page, each cooking
+  file and field; tables (`tests/cook/tables.rs`), the same rows in CSV and
+  JSONC to the same bytes, a broken reference and each wrong schema
+  refused, and a table cooked again when one it refers to changes, with
+  each message a schema or a table can give tested beside the code; and
+  edits to an export, a font or a page, each cooking
   its group again to what a clean cook writes. LDtk projects made by hand
   (`tests/cook/ldtk.rs`): each layer type, tall and animated tiles,
   entities and their fields, a level saved apart, two cooks byte for byte, an edit to a level file, a tile

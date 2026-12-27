@@ -69,7 +69,7 @@ pub(crate) struct Sound {
 pub(crate) const MIN_RATE: u32 = 8_000;
 
 /// The object `bytes` holds, as JSONC.
-fn object(bytes: &[u8]) -> Result<Vec<(String, Value)>, String> {
+pub(crate) fn object(bytes: &[u8]) -> Result<Vec<(String, Value)>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_string())?;
     match json::parse(text, Limits::default()).map_err(|error| error.to_string())? {
         Value::Object(members) => Ok(members),

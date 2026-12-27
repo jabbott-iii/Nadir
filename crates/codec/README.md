@@ -67,7 +67,7 @@ Formats only the cook reads:
 - **BMFont** fonts, in the text format.
 - **CSV** tables (RFC 4180), as a spreadsheet exports them: a header that
   names the columns, and rows of text cells, each row with the line it
-  starts on. The cook does not read them yet (roadmap M17.2).
+  starts on. The cook checks them by their schemas and writes them as KBJ.
 - **LDtk 1.5.3** projects and level files, which the cook reads. Their
   levels are written back with edits too (`ldtk::Writer`), for the
   studio's level editor (roadmap M12.3): only the text of what was

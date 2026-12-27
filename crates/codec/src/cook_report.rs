@@ -247,7 +247,9 @@ pub enum Role {
     /// The PNG of a font's glyphs.
     Page,
     /// A file of settings for the file of its name: an image's or an
-    /// export's `.sprite.jsonc`, a sound's `.sound.jsonc`.
+    /// export's `.sprite.jsonc`, a sound's `.sound.jsonc`, a table's
+    /// `.schema.jsonc`. For a table, so are the tables it refers to, and
+    /// their schemas, whose ids it is checked against.
     Sidecar,
     /// A folder's `atlas.jsonc`, which names the group it joins.
     Group,

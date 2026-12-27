@@ -41,9 +41,14 @@ pub(crate) const PROJECT: &str = ".ldtk";
 pub(crate) const LDTK_LEVEL: &str = ".ldtkl";
 /// The folder of the data files, below the source folder: each `.jsonc` in
 /// it, or below it, is data.
-const DATA_FOLDER: &str = "data/";
+pub(crate) const DATA_FOLDER: &str = "data/";
 /// The extension of a data file.
 pub(crate) const DATA: &str = ".jsonc";
+/// The extension of a table in CSV: each in the folder of the data files,
+/// or below it, is one.
+pub(crate) const TABLE: &str = ".csv";
+/// The extension of a table's schema, below the folder of the data files.
+pub(crate) const SCHEMA: &str = ".schema.jsonc";
 /// The folder of the sounds, below the source folder: each `.wav` in it, or
 /// below it, is a sound.
 pub(crate) const AUDIO_FOLDER: &str = "audio/";
@@ -93,8 +98,11 @@ pub(crate) struct Plan {
     pub(crate) projects: Vec<Source>,
     /// The level files of LDtk projects, by path.
     pub(crate) ldtk_levels: Vec<Source>,
-    /// The data files, by path.
+    /// The data files that are not tables, by path.
     pub(crate) data: Vec<Source>,
+    /// The tables, in CSV or JSONC, each with its schema, by the schema's
+    /// path.
+    pub(crate) tables: Vec<(Source, Source)>,
     /// The sounds, by path, each with its sidecar if it has one.
     pub(crate) sounds: Vec<(Source, Option<Source>)>,
     /// The folders' `atlas.jsonc` files, by path.
@@ -163,6 +171,8 @@ enum Role {
     Project,
     LdtkLevel,
     Data,
+    Table,
+    Schema,
     Sound,
     SoundSidecar,
     Other,
@@ -171,8 +181,12 @@ enum Role {
 fn role(path: &str) -> Role {
     let path = path.to_ascii_lowercase();
     let name = path.rsplit('/').next().unwrap_or(&path);
-    if path.starts_with(DATA_FOLDER) && name.ends_with(DATA) {
+    if path.starts_with(DATA_FOLDER) && name.ends_with(SCHEMA) {
+        Role::Schema
+    } else if path.starts_with(DATA_FOLDER) && name.ends_with(DATA) {
         Role::Data
+    } else if path.starts_with(DATA_FOLDER) && name.ends_with(TABLE) {
+        Role::Table
     } else if path.starts_with(AUDIO_FOLDER) && name.ends_with(SOUND) {
         Role::Sound
     } else if path.starts_with(AUDIO_FOLDER) && name.ends_with(SOUND_SIDECAR) {
@@ -216,14 +230,17 @@ pub(crate) fn fold(name: &str) -> String {
 ///
 /// - A file the cook reads (an image, a sidecar, an `atlas.jsonc`, an
 ///   Aseprite export, a font, an LDtk project or level file, a data file, a
-///   sound below `audio/` or its sidecar) must have an asset path and a
-///   name that is UTF-8, and not be a symbolic link; and no other name in a
-///   folder that holds it, or in its folders, may equal its own once
-///   [`fold`]ed. Other files with such names are skipped, and say why.
+///   table or its schema, a sound below `audio/` or its sidecar) must have
+///   an asset path and a name that is UTF-8, and not be a symbolic link; and
+///   no other name in a folder that holds it, or in its folders, may equal
+///   its own once [`fold`]ed. Other files with such names are skipped, and say why.
 /// - An image, an export or a font must be in a folder, and a sidecar
 ///   beside its export, or else its image, of the same name; a sound's
 ///   sidecar beside its sound. A sound or a sound's sidecar outside
 ///   `audio/` is skipped, and says so.
+/// - A CSV below `data/` is a table, and must have a schema of its name
+///   beside it; so is a data file that has one. A schema must have one
+///   table. A CSV outside `data/` is skipped, and says so.
 ///
 /// # Errors
 ///
@@ -231,7 +248,8 @@ pub(crate) fn fold(name: &str) -> String {
 /// then [`CookError::BadPath`], [`CookError::Link`] and
 /// [`CookError::ImageAtRoot`], for the first file in path order; then
 /// [`CookError::OrphanSidecar`]; then [`CookError::Config`] for a sound's
-/// sidecar with no sound.
+/// sidecar with no sound; then for two tables of one name, a schema with no
+/// table, and a CSV with no schema.
 pub(crate) fn plan(entries: &[Entry]) -> Result<Plan, CookError> {
     let mut entries = entries.to_vec();
     entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -292,6 +310,8 @@ pub(crate) fn plan(entries: &[Entry]) -> Result<Plan, CookError> {
     let mut projects = Vec::new();
     let mut ldtk_levels = Vec::new();
     let mut data = Vec::new();
+    let mut csvs = Vec::new();
+    let mut schemas = Vec::new();
     let mut sounds = Vec::new();
     let mut sound_sidecars = Vec::new();
     for entry in &entries {
@@ -353,6 +373,8 @@ pub(crate) fn plan(entries: &[Entry]) -> Result<Plan, CookError> {
             Role::Project => projects.push(source),
             Role::LdtkLevel => ldtk_levels.push(source),
             Role::Data => data.push(source),
+            Role::Table => csvs.push(source),
+            Role::Schema => schemas.push(source),
             Role::Sound => sounds.push(source),
             Role::SoundSidecar => sound_sidecars.push(source),
             Role::Sidecar => sidecars.push(source),
@@ -361,6 +383,8 @@ pub(crate) fn plan(entries: &[Entry]) -> Result<Plan, CookError> {
                 let reason = if source.path.ends_with(SOUND) || source.path.ends_with(SOUND_SIDECAR)
                 {
                     "a sound is cooked only below `audio/`"
+                } else if source.path.ends_with(TABLE) {
+                    "a table is cooked only below `data/`"
                 } else {
                     "no pipeline cooks it yet"
                 };
@@ -422,6 +446,7 @@ pub(crate) fn plan(entries: &[Entry]) -> Result<Plan, CookError> {
             }
         }
     }
+    let tables = tables(&mut data, csvs, schemas)?;
     Ok(Plan {
         images,
         exports,
@@ -429,10 +454,70 @@ pub(crate) fn plan(entries: &[Entry]) -> Result<Plan, CookError> {
         projects,
         ldtk_levels,
         data,
+        tables,
         sounds: sounds.into_values().collect(),
         configs,
         skipped: skipped.into_iter().collect(),
     })
+}
+
+/// The tables: each of `csvs`, and each of `data` that has a schema, which
+/// is taken out of it, with the one of `schemas` of its name.
+fn tables(
+    data: &mut Vec<Source>,
+    csvs: Vec<Source>,
+    schemas: Vec<Source>,
+) -> Result<Vec<(Source, Source)>, CookError> {
+    let config = |file: &Source, reason| CookError::Config {
+        path: file.found.clone(),
+        reason,
+    };
+    let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    let mut others: BTreeMap<String, Source> = std::mem::take(data)
+        .into_iter()
+        .map(|file| (file.path.clone(), file))
+        .collect();
+    let mut waiting: BTreeMap<String, Source> = BTreeMap::new();
+    for csv in csvs {
+        let other = format!("{}{DATA}", &csv.path[..csv.path.len() - TABLE.len()]);
+        if others.contains_key(&other) {
+            return Err(config(
+                &csv,
+                format!("`{}` beside it makes the same file: keep one", name(&other)),
+            ));
+        }
+        waiting.insert(csv.path.clone(), csv);
+    }
+    let mut tables = Vec::with_capacity(schemas.len());
+    for schema in schemas {
+        let stem = &schema.path[..schema.path.len() - SCHEMA.len()];
+        let (csv, jsonc) = (format!("{stem}{TABLE}"), format!("{stem}{DATA}"));
+        match waiting.remove(&csv).or_else(|| others.remove(&jsonc)) {
+            Some(table) => tables.push((table, schema)),
+            None => {
+                return Err(config(
+                    &schema,
+                    format!(
+                        "there is no `{}` or `{}` beside it",
+                        name(&csv),
+                        name(&jsonc)
+                    ),
+                ));
+            }
+        }
+    }
+    if let Some(csv) = waiting.values().next() {
+        let schema = format!("{}{SCHEMA}", &csv.path[..csv.path.len() - TABLE.len()]);
+        return Err(config(
+            csv,
+            format!(
+                "there is no `{}` beside it, which says what its columns are",
+                name(&schema)
+            ),
+        ));
+    }
+    *data = others.into_values().collect();
+    Ok(tables)
 }
 
 #[cfg(test)]
@@ -708,6 +793,80 @@ mod tests {
             ]),
             Err(CookError::CaseCollision { .. })
         ));
+    }
+
+    #[test]
+    fn tables_below_data_are_read_with_their_schemas_and_others_listed() {
+        let plan = plan(&[
+            folder("data"),
+            file("data/Hulls.CSV"),
+            file("data/hulls.schema.jsonc"),
+            file("data/settings.jsonc"),
+            folder("data/ships"),
+            file("data/ships/names.jsonc"),
+            file("data/ships/Names.schema.jsonc"),
+            folder("notes"),
+            file("notes/costs.csv"),
+            file("notes/costs.schema.jsonc"),
+        ])
+        .expect("a plan");
+        assert_eq!(
+            plan.tables,
+            [
+                (source("data/Hulls.CSV"), source("data/hulls.schema.jsonc")),
+                (
+                    source("data/ships/names.jsonc"),
+                    source("data/ships/Names.schema.jsonc")
+                ),
+            ]
+        );
+        // A data file with no schema stays one.
+        assert_eq!(plan.data, [source("data/settings.jsonc")]);
+        assert_eq!(
+            plan.skipped,
+            [
+                (
+                    "notes/costs.csv".to_string(),
+                    "a table is cooked only below `data/`".to_string()
+                ),
+                (
+                    "notes/costs.schema.jsonc".to_string(),
+                    "no pipeline cooks it yet".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_csv_needs_its_schema_and_a_schema_its_one_table() {
+        for (files, at, reason) in [
+            (
+                &["data/a.csv", "data/b.csv", "data/b.schema.jsonc"][..],
+                "data/a.csv",
+                "there is no `a.schema.jsonc` beside it, which says what its columns are",
+            ),
+            (
+                &["data/a.jsonc", "data/B.schema.jsonc"],
+                "data/B.schema.jsonc",
+                "there is no `b.csv` or `b.jsonc` beside it",
+            ),
+            (
+                &["data/A.csv", "data/a.jsonc", "data/a.schema.jsonc"],
+                "data/A.csv",
+                "`a.jsonc` beside it makes the same file: keep one",
+            ),
+        ] {
+            let mut entries = vec![folder("data")];
+            entries.extend(files.iter().map(|path| file(path)));
+            assert_eq!(
+                plan(&entries),
+                Err(CookError::Config {
+                    path: at.to_string(),
+                    reason: reason.to_string()
+                }),
+                "{files:?}"
+            );
+        }
     }
 
     #[test]

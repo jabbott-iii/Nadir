@@ -19,8 +19,8 @@ Version 0.5: the API will change before 1.0, and so may the formats it
 writes.
 
 The cook reads PNG images with their sidecars, Aseprite exports, BMFont
-fonts, WAV sounds with theirs, LDtk 1.5.3 projects and JSONC data, and
-keeps a cache so that the next cook does only what changed. It reads back
+fonts, WAV sounds with theirs, LDtk 1.5.3 projects, JSONC data, and CSV or
+JSONC tables with their schemas (roadmap M17.2), and keeps a cache so that the next cook does only what changed. It reads back
 each font file it writes with nadir-codec's reader (roadmap M7.7), which
 nadir-render's `Font` asset reads them with (M7.1). It can check which
 jobs a cook would cook without writing anything, cook again whenever a
@@ -117,6 +117,7 @@ group `sprites`. A group's sprites are packed into its pages.
 | `*.fnt`, a BMFont font in the text format, and its pages | A sprite of its glyphs, and a font file |
 | `audio/**/*.wav`, with a `<name>.sound.jsonc` sidecar or not | 16-bit samples, `audio/<path>.kpcm`, or QOA, `audio/<path>.qoa`, at 48 kHz |
 | `data/**/*.jsonc` | The same value, in KBJ; `data/prefabs/<name>.jsonc` is read as a prefab too |
+| `data/**/*.csv` or `*.jsonc`, with a `<name>.schema.jsonc` | A table, checked by its schema: a list of its records, in KBJ |
 | `*.ldtk`, an LDtk 1.5.3 project, and its `.ldtkl` level files | A level file of each level: its tile layers, collision grid, tall tiles and entities |
 
 For example:
@@ -192,6 +193,37 @@ assets/                          target/cooked/
   `data/items.kbj`. What the value means is checked where the game loads
   it. A prefab, `data/prefabs/<name>.jsonc`, must be a prefab file of that
   name: `{ "name": "rock", "components": { … } }`.
+- **Tables** are lists of records below `data/`, such as a game's weapons,
+  in CSV, as a spreadsheet exports it, or in JSONC. The schema beside one
+  gives each field's type (`number`, `integer`, `boolean`, `string`,
+  `enum`, `list`, or `reference`, the id of a row of another table), its
+  range, whether it is required, which it is unless it says otherwise, and
+  its default. A CSV file must have one:
+
+  ```jsonc
+  // data/weapons.schema.jsonc
+  {
+    "id": "id",
+    "fields": {
+      "id": { "type": "string" },
+      "damage": { "type": "integer", "min": 0 },
+      "tags": { "type": "list", "of": { "type": "string" }, "default": [] },
+      "projectile": { "type": "reference", "table": "projectiles", "required": false }
+    }
+  }
+  ```
+
+  ```text
+  id,damage,projectile,tags
+  laser,12,,
+  gun,3,slug,"fast, light"
+  ```
+
+  It cooks to `data/weapons.kbj`, a list of objects. A value that is not as
+  the schema says, two rows of one id, or a reference to a row that is not
+  there fails the cook, with the line and the column in CSV, or the row and
+  the field in JSONC. The cook checks a table again when one it refers to
+  changes.
 - **The pack** `game.kpak` holds every file above, as nadir-assets'
   `PackSource` reads it: each found by its path's hash and checked
   against its CRC-32 as it is read, the files of the same bytes stored
