@@ -42,6 +42,7 @@ use nadir::collision::{Arrival, Turn, arrive, orbit, pursue};
 use nadir::prelude::*;
 
 use crate::flight::{Flight, Helm, heading, hold_in_arena, turn_toward, wrap};
+use crate::tables::Tables;
 use crate::weapons::{Hit, ShieldHit};
 
 /// How fast a wave's leader flies in formation, in pixels a second: slower
@@ -97,8 +98,8 @@ impl Way {
 }
 
 nadir::scene::reflect_struct! {
-    /// A raider, which `pilot_raiders` flies. One from its prefab alone
-    /// circles the player's ship clockwise, in no formation.
+    /// A raider, which `pilot_raiders` flies. One spawned alone circles the
+    /// player's ship clockwise, in no formation.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub(crate) struct Raider {
         /// Which way it circles the player's ship.
@@ -205,16 +206,18 @@ pub(crate) fn pilot_raiders(world: &World, tick: &Tick) {
         })
     };
     break_off(world, target.map(|(at, _)| at));
+    let ids = world.resource::<Tables>().ids;
     let raiders = world.read::<Raider>();
-    let flights = world.read::<Flight>();
+    let stats = world.read::<Stats>();
     let velocities = world.read::<Velocity>();
     let mut transforms = world.write::<Transform>();
     let mut steerings = world.write::<Steering>();
     let mut helms = world.write::<Helm>();
     for (raider, mind) in raiders.iter() {
-        let (Some(&placed), Some(flight)) = (transforms.get(raider), flights.get(raider)) else {
+        let (Some(&placed), Some(stats)) = (transforms.get(raider), stats.get(raider)) else {
             continue;
         };
+        let flight = Flight::of(stats, ids);
         let velocity = velocities.get(raider).map_or(Vec2::ZERO, |it| it.0);
         let position = placed.position;
         let wanted = match target {
@@ -233,7 +236,7 @@ pub(crate) fn pilot_raiders(world: &World, tick: &Tick) {
             },
         };
         let facing = heading(placed.rotation);
-        let desired = course(flight, velocity, facing, wanted, tick.dt);
+        let desired = course(&flight, velocity, facing, wanted, tick.dt);
         let desired = hold_in_arena(position, desired, tick.dt);
         let step = flight.turn_rate * tick.dt;
         let way = desired.normalize_or_zero();
@@ -294,7 +297,7 @@ pub(crate) fn break_formation(world: &World, _tick: &Tick) {
 mod tests {
     use super::*;
 
-    /// A raider's flight, as its prefab gives it.
+    /// A raider's flight, as the game's tables give it.
     const FLIGHT: Flight = Flight {
         thrust: 200.0,
         turn_rate: 2.4,

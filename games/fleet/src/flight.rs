@@ -15,7 +15,8 @@
 //! Flight: how a ship turns and thrusts. A [`Helm`] holds what its pilot
 //! asks, the player's keys (`steer_player`) or a raider's mind
 //! (`raiders.rs`), and [`fly`] turns and pushes the player's ship by it,
-//! within its [`Flight`]: a turn rate, a thrust, a top speed and damping.
+//! within its [`Flight`], which its stats give: a turn rate, a thrust, a
+//! top speed and damping.
 //! A raider flies by the engine's steering instead (`Steering`, ADR-0126),
 //! within the same turn rate, thrust and top speed (`raiders::course`).
 //! The engine's movement then moves each ship by its `Velocity`, with no
@@ -35,6 +36,7 @@ use std::f32::consts::{PI, TAU};
 use nadir::prelude::*;
 
 use crate::Act;
+use crate::tables::{StatIds, Tables};
 
 /// The battle's arena, in world pixels round the origin: a ship that
 /// reaches its edge stops there, along that axis.
@@ -43,23 +45,31 @@ pub(crate) const ARENA: Rect = Rect::new(Vec2::new(-1200.0, -800.0), Vec2::new(1
 /// The share of its thrust a ship has astern.
 pub(crate) const ASTERN: f32 = 0.5;
 
-nadir::scene::reflect_struct! {
-    /// How a ship flies, which its prefab gives.
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub(crate) struct Flight {
-        /// How fast its engine speeds it up ahead, in pixels a second each
-        /// second; astern, [`ASTERN`] of that.
-        pub(crate) thrust: f32,
-        /// How fast it turns, in radians a second.
-        pub(crate) turn_rate: f32,
-        /// The fastest it goes, in pixels a second.
-        pub(crate) top_speed: f32,
-        /// The share of its speed it loses each second, from 0 to 1.
-        pub(crate) damping: f32,
-    }
+/// How a ship flies, as its stats give it ([`Flight::of`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Flight {
+    /// How fast its engine speeds it up ahead, in pixels a second each
+    /// second; astern, [`ASTERN`] of that.
+    pub(crate) thrust: f32,
+    /// How fast it turns, in radians a second.
+    pub(crate) turn_rate: f32,
+    /// The fastest it goes, in pixels a second.
+    pub(crate) top_speed: f32,
+    /// The share of its speed it loses each second, from 0 to 1.
+    pub(crate) damping: f32,
 }
 
-impl Component for Flight {}
+impl Flight {
+    /// How a ship of `stats` flies, the stats read by `ids`.
+    pub(crate) fn of(stats: &Stats, ids: StatIds) -> Self {
+        Self {
+            thrust: stats.value(ids.thrust),
+            turn_rate: stats.value(ids.turn_rate),
+            top_speed: stats.value(ids.top_speed),
+            damping: stats.value(ids.damping),
+        }
+    }
+}
 
 nadir::scene::reflect_struct! {
     /// What a ship's pilot asks of it this tick: the one control a ship
@@ -219,8 +229,9 @@ pub(crate) fn steer_player(world: &World, _tick: &Tick) {
 /// its velocity, which the engine's movement moves it by. A ship that
 /// steers, a raider, is left to the engine's steering (`Steering`).
 pub(crate) fn fly(world: &World, tick: &Tick) {
+    let ids = world.resource::<Tables>().ids;
     let helms = world.read::<Helm>();
-    let flights = world.read::<Flight>();
+    let stats = world.read::<Stats>();
     let steered = world.read::<Steering>();
     let mut transforms = world.write::<Transform>();
     let mut velocities = world.write::<Velocity>();
@@ -228,15 +239,15 @@ pub(crate) fn fly(world: &World, tick: &Tick) {
         if steered.get(ship).is_some() {
             continue;
         }
-        let (Some(flight), Some(transform), Some(velocity)) = (
-            flights.get(ship),
+        let (Some(stats), Some(transform), Some(velocity)) = (
+            stats.get(ship),
             transforms.get_mut(ship),
             velocities.get_mut(ship),
         ) else {
             continue;
         };
         let (rotation, moved) = step(
-            flight,
+            &Flight::of(stats, ids),
             helm,
             transform.position,
             transform.rotation,
@@ -290,10 +301,15 @@ pub(crate) fn draw_headings(world: &World, _tick: &Tick) {
 
 #[cfg(test)]
 mod tests {
+    use nadir::stats::{Modifier, Op, SourceId};
+
     use super::*;
+    use crate::battle::Opening;
+    use crate::tests::{battle, player};
 
     const DT: f32 = 1.0 / 60.0;
 
+    /// The flight of the player's ship as it starts.
     fn ship() -> Flight {
         Flight {
             thrust: 260.0,
@@ -309,6 +325,34 @@ mod tests {
             turn,
             ..Helm::default()
         }
+    }
+
+    #[test]
+    fn a_ship_flies_as_its_stats_say() {
+        let app = battle(Opening::Quiet);
+        let ids = app.world().resource::<Tables>().ids;
+        let stats = app.world().read::<Stats>();
+        let stats = stats.get(player(&app)).expect("the ship's stats");
+        assert_eq!(Flight::of(stats, ids), ship());
+        // Whatever changes them: the thrust's skill counts 40 more by its
+        // quarter too.
+        let mut stats = stats.clone();
+        for (stat, more) in [
+            (ids.thrust, 40.0),
+            (ids.turn_rate, 0.5),
+            (ids.top_speed, 30.0),
+            (ids.damping, 0.25),
+        ] {
+            let storm = SourceId(999);
+            stats.0.add(Modifier::new(stat, Op::Flat, more, storm));
+        }
+        let changed = Flight {
+            thrust: 310.0,
+            turn_rate: 3.7,
+            top_speed: 200.0,
+            damping: 0.85,
+        };
+        assert_eq!(Flight::of(&stats, ids), changed);
     }
 
     #[test]

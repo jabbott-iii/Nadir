@@ -1,0 +1,4 @@
+item,stat,op,value
+heavy_cannon,turn_rate,Percent,-15
+repeater,turn_rate,Percent,5
+cutter,shield,Flat,-8

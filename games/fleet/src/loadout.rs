@@ -20,17 +20,15 @@
 //! in the nose, which takes a beam. Its hold is a grid of [`CELLS`] cells,
 //! each empty or with one [`Item`]. The [`Loadout`] is the game's, not the
 //! ship's: a ship that comes back after it broke up has the weapons the
-//! last one had. What each weapon does is here, until the game's tables of
-//! items are data (roadmap M17.6).
+//! last one had. What each item is, and what the ship starts with, are
+//! rows of the game's tables (`tables.rs`).
 //!
 //! Every change is a move from one [`Place`] to another
 //! ([`Loadout::shift`]), which swaps what the two hold, so nothing is ever
 //! lost: `refit.rs` asks for the moves, and puts the weapons on the ship.
 
-use nadir::prelude::*;
-
-use crate::beam::{Beam, NOSE};
-use crate::weapons::{Side, Turret};
+use crate::beam::Beam;
+use crate::weapons::Turret;
 
 /// The hold's columns and rows.
 pub(crate) const COLUMNS: u8 = 5;
@@ -66,44 +64,44 @@ impl Slot {
         }
     }
 
-    /// Where its turret's pivot is on the ship, in the ship's own pixels:
-    /// from its middle, its nose to +X, as its hull's parts give their
-    /// points. A beam comes from the nose itself, and has no turret.
-    pub(crate) fn mount(self) -> Vec2 {
+    /// The point of the ship's sprite where its weapon sits: a gun's
+    /// turret's pivot, or where a beam starts.
+    pub(crate) fn point(self) -> &'static str {
         match self {
-            Self::PortWing => Vec2::new(-3.0, -7.0),
-            Self::StarboardWing => Vec2::new(-3.0, 7.0),
-            Self::Nose => Vec2::new(NOSE, 0.0),
+            Self::PortWing => "port_wing",
+            Self::StarboardWing => "starboard_wing",
+            Self::Nose => "nose",
         }
     }
 
     /// Whether `item` fits in it: a gun on a wing, and a beam in the nose.
     pub(crate) fn takes(self, item: Item) -> bool {
-        match (self, item.fitting()) {
-            (Self::PortWing | Self::StarboardWing, Fitting::Gun(_))
-            | (Self::Nose, Fitting::Beam(_)) => true,
-            (_, Fitting::Gun(_) | Fitting::Beam(_) | Fitting::Goods) => false,
+        match (self, item.sort) {
+            (Self::PortWing | Self::StarboardWing, Sort::Gun) | (Self::Nose, Sort::Beam) => true,
+            (_, Sort::Gun | Sort::Beam | Sort::Goods) => false,
         }
     }
 }
 
-/// Something the ship carries: a weapon, or goods.
+/// Something the ship carries: a row of `items.csv`, whose
+/// `Tables::item` says what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Item {
-    /// The gun the ship starts with on each wing.
-    Autocannon,
-    /// A gun that hits hard, seldom, and turns slowly.
-    HeavyCannon,
-    /// A gun that fires fast, near.
-    Repeater,
-    /// The beam the ship starts with.
-    Lance,
-    /// A beam that is stronger, and shorter.
-    Cutter,
+pub(crate) struct Item {
+    /// Its row, from 0.
+    pub(crate) row: u16,
+    /// What it is, which says where it fits.
+    pub(crate) sort: Sort,
+}
+
+/// The sorts of item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sort {
+    /// A gun, for a wing.
+    Gun,
+    /// A beam, for the nose.
+    Beam,
     /// Goods, which no slot takes.
-    Ore,
-    Medicine,
-    Parts,
+    Goods,
 }
 
 /// What an item does in a slot.
@@ -115,103 +113,6 @@ pub(crate) enum Fitting {
     Beam(Beam),
     /// Nothing: it stays in the hold.
     Goods,
-}
-
-impl Item {
-    /// Every item, in order.
-    pub(crate) const ALL: [Self; 8] = [
-        Self::Autocannon,
-        Self::HeavyCannon,
-        Self::Repeater,
-        Self::Lance,
-        Self::Cutter,
-        Self::Ore,
-        Self::Medicine,
-        Self::Parts,
-    ];
-
-    /// What the screen calls it.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Autocannon => "Autocannon",
-            Self::HeavyCannon => "Heavy cannon",
-            Self::Repeater => "Repeater",
-            Self::Lance => "Lance",
-            Self::Cutter => "Cutter",
-            Self::Ore => "Ore",
-            Self::Medicine => "Medicine",
-            Self::Parts => "Machine parts",
-        }
-    }
-
-    /// The name of its sprite, among `games/fleet/assets/sprites/`.
-    pub(crate) fn sprite(self) -> &'static str {
-        match self {
-            Self::Autocannon => "sprites/item_autocannon",
-            Self::HeavyCannon => "sprites/item_heavy_cannon",
-            Self::Repeater => "sprites/item_repeater",
-            Self::Lance => "sprites/item_lance",
-            Self::Cutter => "sprites/item_cutter",
-            Self::Ore => "sprites/item_ore",
-            Self::Medicine => "sprites/item_medicine",
-            Self::Parts => "sprites/item_parts",
-        }
-    }
-
-    /// The color its turret is tinted, on the ship: its icon's.
-    pub(crate) fn tint(self) -> Color {
-        match self {
-            Self::HeavyCannon => Color::rgb(255, 184, 104),
-            Self::Repeater => Color::rgb(132, 196, 255),
-            Self::Autocannon
-            | Self::Lance
-            | Self::Cutter
-            | Self::Ore
-            | Self::Medicine
-            | Self::Parts => Color::WHITE,
-        }
-    }
-
-    /// What it does in a slot.
-    pub(crate) fn fitting(self) -> Fitting {
-        // How far a gun reaches, how fast it turns, the ticks between its
-        // shots, their speed, and what each takes off a hull. A shot flies
-        // `SHOT_TICKS`, 50: far enough at each of these speeds.
-        let gun = |reach, turn_rate, cooldown, shot_speed, damage| {
-            Fitting::Gun(Turret {
-                side: Side::Player,
-                reach,
-                turn_rate,
-                cooldown,
-                cooling: false,
-                shot_speed,
-                damage,
-                sighted_only: false,
-            })
-        };
-        // How far a beam reaches from the nose, what it takes off each tick
-        // it touches, the most ticks it fires at once, and the ticks it
-        // cools for after.
-        let beam = |reach, damage, most, cooldown| {
-            Fitting::Beam(Beam {
-                reach,
-                damage,
-                most,
-                cooldown,
-                fired: 0,
-                cooling: false,
-                length: 0.0,
-            })
-        };
-        match self {
-            Self::Autocannon => gun(280.0, 6.0, 10, 520.0, 4.0),
-            Self::HeavyCannon => gun(320.0, 2.5, 45, 420.0, 20.0),
-            Self::Repeater => gun(180.0, 10.0, 5, 600.0, 2.5),
-            Self::Lance => beam(240.0, 0.75, 60, 180),
-            Self::Cutter => beam(150.0, 2.0, 40, 150),
-            Self::Ore | Self::Medicine | Self::Parts => Fitting::Goods,
-        }
-    }
 }
 
 /// Where the ship carries an item.
@@ -226,6 +127,14 @@ pub(crate) enum Place {
 }
 
 impl Place {
+    /// Whether `item` fits there, whatever is there now.
+    fn takes(self, item: Item) -> bool {
+        match self {
+            Self::Slot(slot) => slot.takes(item),
+            Self::Cell(cell) => cell < CELLS,
+        }
+    }
+
     /// It as a byte, for a replay: the slots, then the cells.
     pub(crate) fn to_byte(self) -> u8 {
         match self {
@@ -255,29 +164,20 @@ pub(crate) struct Loadout {
 }
 
 impl Loadout {
-    /// What the ship starts with: an autocannon on each wing, a lance in
-    /// the nose, a spare weapon of each other kind, and some goods.
-    pub(crate) fn starting() -> Self {
-        let mut hold = [None; CELLS as usize];
-        for (cell, item) in [
-            (0, Item::HeavyCannon),
-            (1, Item::Repeater),
-            (2, Item::Cutter),
-            (5, Item::Ore),
-            (6, Item::Ore),
-            (7, Item::Medicine),
-            (8, Item::Parts),
-        ] {
-            hold[cell] = Some(item);
+    /// Nothing anywhere.
+    pub(crate) const EMPTY: Self = Self {
+        slots: [None; Slot::ALL.len()],
+        hold: [None; CELLS as usize],
+    };
+
+    /// Puts `item` at `place`: `false`, with nothing changed, if there is
+    /// something there or `place` does not take it.
+    pub(crate) fn stow(&mut self, place: Place, item: Item) -> bool {
+        let free = place.takes(item) && self.at(place).is_none();
+        if free {
+            self.put(place, Some(item));
         }
-        Self {
-            slots: [
-                Some(Item::Autocannon),
-                Some(Item::Autocannon),
-                Some(Item::Lance),
-            ],
-            hold,
-        }
+        free
     }
 
     /// What each slot holds, in the order of [`Slot::ALL`].
@@ -297,13 +197,9 @@ impl Loadout {
     /// is another place that takes it, and `from` takes what `to` holds, if
     /// anything, as the two swap.
     pub(crate) fn takes(&self, from: Place, to: Place) -> bool {
-        let fits = |place, item| match place {
-            Place::Slot(slot) => slot.takes(item),
-            Place::Cell(cell) => cell < CELLS,
-        };
         from != to
-            && self.at(from).is_some_and(|item| fits(to, item))
-            && self.at(to).is_none_or(|item| fits(from, item))
+            && self.at(from).is_some_and(|item| to.takes(item))
+            && self.at(to).is_none_or(|item| from.takes(item))
     }
 
     /// Moves what is at `from` to `to`, and what `to` held to `from`:
@@ -333,12 +229,38 @@ impl Loadout {
 
 #[cfg(test)]
 mod tests {
+    use nadir::prelude::*;
+
     use super::*;
-    use crate::weapons::SHOT_TICKS;
 
     const PORT: Place = Place::Slot(Slot::PortWing);
     const STARBOARD: Place = Place::Slot(Slot::StarboardWing);
     const NOSE: Place = Place::Slot(Slot::Nose);
+
+    /// Items of three guns, two beams and three goods: where one may go
+    /// depends on its sort alone.
+    const ITEMS: [Item; 8] = [
+        AUTOCANNON,
+        HEAVY_CANNON,
+        REPEATER,
+        LANCE,
+        CUTTER,
+        ORE,
+        MEDICINE,
+        PARTS,
+    ];
+    const AUTOCANNON: Item = item(0, Sort::Gun);
+    const HEAVY_CANNON: Item = item(1, Sort::Gun);
+    const REPEATER: Item = item(2, Sort::Gun);
+    const LANCE: Item = item(3, Sort::Beam);
+    const CUTTER: Item = item(4, Sort::Beam);
+    const ORE: Item = item(5, Sort::Goods);
+    const MEDICINE: Item = item(6, Sort::Goods);
+    const PARTS: Item = item(7, Sort::Goods);
+
+    const fn item(row: u16, sort: Sort) -> Item {
+        Item { row, sort }
+    }
 
     /// Every place there is.
     fn places() -> impl Iterator<Item = Place> {
@@ -346,34 +268,57 @@ mod tests {
         slots.chain((0..CELLS).map(Place::Cell))
     }
 
+    /// A gun on each wing, a beam in the nose, and spares and goods in the
+    /// hold.
+    fn stocked() -> Loadout {
+        let mut loadout = Loadout::EMPTY;
+        for (place, item) in [
+            (PORT, AUTOCANNON),
+            (STARBOARD, AUTOCANNON),
+            (NOSE, LANCE),
+            (Place::Cell(0), HEAVY_CANNON),
+            (Place::Cell(1), REPEATER),
+            (Place::Cell(2), CUTTER),
+            (Place::Cell(5), ORE),
+            (Place::Cell(6), ORE),
+            (Place::Cell(7), MEDICINE),
+            (Place::Cell(8), PARTS),
+        ] {
+            assert!(loadout.stow(place, item), "{item:?} at {place:?}");
+            assert_eq!(loadout.at(place), Some(item));
+        }
+        loadout
+    }
+
     #[test]
-    fn the_ship_starts_with_its_guns_its_beam_the_spares_and_some_goods() {
-        let loadout = Loadout::starting();
-        assert_eq!(loadout.at(PORT), Some(Item::Autocannon));
-        assert_eq!(loadout.at(STARBOARD), Some(Item::Autocannon));
-        assert_eq!(loadout.at(NOSE), Some(Item::Lance));
-        let held: Vec<(u8, Item)> = (0..CELLS)
-            .filter_map(|cell| Some((cell, loadout.at(Place::Cell(cell))?)))
-            .collect();
-        assert_eq!(
-            held,
-            [
-                (0, Item::HeavyCannon),
-                (1, Item::Repeater),
-                (2, Item::Cutter),
-                (5, Item::Ore),
-                (6, Item::Ore),
-                (7, Item::Medicine),
-                (8, Item::Parts),
-            ]
-        );
+    fn an_item_is_stowed_only_in_an_empty_place_that_takes_it() {
+        assert!(places().all(|place| Loadout::EMPTY.at(place).is_none()));
+        let before = stocked();
+        for (place, item, why) in [
+            (PORT, REPEATER, "a gun is there"),
+            (Place::Cell(5), ORE, "ore is there"),
+            (Place::Cell(CELLS), ORE, "no such cell"),
+        ] {
+            let mut loadout = before;
+            assert!(!loadout.stow(place, item), "{why}");
+            assert_eq!(loadout, before, "{why}");
+        }
+        for (place, item, why) in [
+            (PORT, ORE, "goods on a wing"),
+            (STARBOARD, LANCE, "a beam on a wing"),
+            (NOSE, REPEATER, "a gun in the nose"),
+        ] {
+            let mut loadout = Loadout::EMPTY;
+            assert!(!loadout.stow(place, item), "{why}");
+            assert_eq!(loadout, Loadout::EMPTY, "{why}");
+        }
     }
 
     #[test]
     fn a_wing_takes_a_gun_the_nose_a_beam_and_no_slot_takes_goods() {
-        let guns = [Item::Autocannon, Item::HeavyCannon, Item::Repeater];
-        let beams = [Item::Lance, Item::Cutter];
-        for item in Item::ALL {
+        let guns = [AUTOCANNON, HEAVY_CANNON, REPEATER];
+        let beams = [LANCE, CUTTER];
+        for item in ITEMS {
             assert_eq!(Slot::PortWing.takes(item), guns.contains(&item), "{item:?}");
             assert_eq!(
                 Slot::StarboardWing.takes(item),
@@ -386,26 +331,26 @@ mod tests {
 
     #[test]
     fn a_move_swaps_what_the_two_places_hold() {
-        let mut loadout = Loadout::starting();
+        let mut loadout = stocked();
         // A spare onto a fitted gun, a gun into an empty cell, goods among
         // the cells, and the guns of the two wings.
         assert!(loadout.shift(Place::Cell(0), PORT));
-        assert_eq!(loadout.at(PORT), Some(Item::HeavyCannon));
-        assert_eq!(loadout.at(Place::Cell(0)), Some(Item::Autocannon));
+        assert_eq!(loadout.at(PORT), Some(HEAVY_CANNON));
+        assert_eq!(loadout.at(Place::Cell(0)), Some(AUTOCANNON));
         assert!(loadout.shift(STARBOARD, Place::Cell(19)));
         assert_eq!(loadout.at(STARBOARD), None);
-        assert_eq!(loadout.at(Place::Cell(19)), Some(Item::Autocannon));
+        assert_eq!(loadout.at(Place::Cell(19)), Some(AUTOCANNON));
         assert!(loadout.shift(Place::Cell(5), Place::Cell(7)));
-        assert_eq!(loadout.at(Place::Cell(7)), Some(Item::Ore));
-        assert_eq!(loadout.at(Place::Cell(5)), Some(Item::Medicine));
+        assert_eq!(loadout.at(Place::Cell(7)), Some(ORE));
+        assert_eq!(loadout.at(Place::Cell(5)), Some(MEDICINE));
         assert!(loadout.shift(PORT, STARBOARD));
         assert_eq!(loadout.at(PORT), None);
-        assert_eq!(loadout.at(STARBOARD), Some(Item::HeavyCannon));
+        assert_eq!(loadout.at(STARBOARD), Some(HEAVY_CANNON));
     }
 
     #[test]
     fn a_move_that_either_place_refuses_changes_nothing() {
-        let before = Loadout::starting();
+        let before = stocked();
         for (from, to, why) in [
             (Place::Cell(5), PORT, "goods on a wing"),
             (Place::Cell(2), PORT, "a beam on a wing"),
@@ -428,13 +373,13 @@ mod tests {
     #[test]
     fn no_moves_lose_or_copy_an_item_or_misplace_one() {
         let count = |loadout: &Loadout| {
-            Item::ALL.map(|item| {
+            ITEMS.map(|item| {
                 places()
                     .filter(|&place| loadout.at(place) == Some(item))
                     .count()
             })
         };
-        let mut loadout = Loadout::starting();
+        let mut loadout = stocked();
         let stock = count(&loadout);
         let places: Vec<Place> = places().collect();
         let mut random = Pcg32::new(16, 6);
@@ -464,16 +409,6 @@ mod tests {
         assert_eq!(bytes, (0..23).collect::<Vec<u8>>());
         for byte in 23..=u8::MAX {
             assert_eq!(Place::from_byte(byte), None, "{byte}");
-        }
-    }
-
-    #[test]
-    fn each_guns_shots_fly_as_far_as_it_reaches() {
-        for item in Item::ALL {
-            if let Fitting::Gun(gun) = item.fitting() {
-                let range = gun.shot_speed * SHOT_TICKS as f32 / 60.0;
-                assert!(range >= gun.reach, "{item:?}: {range}");
-            }
         }
     }
 }

@@ -1,0 +1,49 @@
+// The kinds of ship: the player's, `ship`, and a `raider`, which the game
+// spawns by these ids (games/fleet/src/battle.rs). Its sprite's sidecar
+// gives its outline, the shape `hull`, and its points: `engine`, where its
+// flame burns; for the player's, a point for each slot, `port_wing`,
+// `starboard_wing` and `nose`; and for one with a gun of its own, `turret`.
+{
+  "id": "id",
+  "fields": {
+    "id": { "type": "string" },
+    // What the refit screen calls it.
+    "name": { "type": "string" },
+    "sprite": { "type": "string" },
+
+    // Its stats before anything changes them (`stats.csv`). The skills of
+    // `skills.csv` add to the player's, so its own are lower than what it
+    // flies with.
+    //
+    // How fast its engine speeds it up ahead, in pixels a second each
+    // second: astern, half of that.
+    "thrust": { "type": "number", "min": 0 },
+    // How fast it turns, in radians a second.
+    "turn_rate": { "type": "number", "min": 0 },
+    // The fastest it goes, in pixels a second.
+    "top_speed": { "type": "number", "min": 0 },
+    // The share of its speed it loses each second.
+    "damping": { "type": "number", "min": 0, "max": 1 },
+    // What its hull and its shield take before they give out.
+    "integrity": { "type": "number", "min": 1 },
+    "shield": { "type": "number", "min": 1 },
+
+    // Its shield: how wide its arc is round the nose, in radians, how far
+    // it is from the ship's middle, in pixels, and the ticks from the last
+    // hit it took to its coming back full.
+    "shield_arc": { "type": "number", "min": 0, "max": 6.2831855 },
+    "shield_radius": { "type": "number", "min": 0 },
+    "shield_recharge": { "type": "integer", "min": 0, "max": 4294967295 },
+
+    // The gun on its back, if it has one of its own. The player's guns are
+    // the items in its slots.
+    "gun": { "type": "reference", "table": "guns", "required": false },
+
+    // The color of its engine's flame and of the trail it leaves, white if
+    // it is left empty; and how many ticks long and how many pixels wide
+    // the trail is.
+    "flame": { "type": "string", "required": false },
+    "trail_ticks": { "type": "integer", "min": 1, "max": 3600 },
+    "trail_width": { "type": "number", "min": 0 }
+  }
+}

@@ -1,0 +1,15 @@
+// The beams, which `items.csv` makes items of.
+{
+  "id": "id",
+  "fields": {
+    "id": { "type": "string" },
+    // How far it reaches from its ship's nose, in pixels.
+    "reach": { "type": "number", "min": 0 },
+    // What it takes off the hull or the shield it touches, each tick: 60
+    // make a second.
+    "damage": { "type": "number", "min": 0 },
+    // The most ticks it fires at once, and the ticks it cools for after.
+    "most": { "type": "integer", "min": 1, "max": 4294967295 },
+    "cooldown": { "type": "integer", "min": 0, "max": 4294967295 }
+  }
+}

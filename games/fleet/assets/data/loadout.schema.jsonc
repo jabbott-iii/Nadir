@@ -1,0 +1,9 @@
+// What the player's ship starts with. A row puts an item in a slot, or in a
+// cell of the hold, 5 to a row, from 0: one of the two, and not both.
+{
+  "fields": {
+    "slot": { "type": "enum", "values": ["PortWing", "StarboardWing", "Nose"], "required": false },
+    "cell": { "type": "integer", "min": 0, "max": 19, "required": false },
+    "item": { "type": "reference", "table": "items" }
+  }
+}

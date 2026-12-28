@@ -695,9 +695,6 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
 - **The sandbox and the fleet (M22.7)** take `--schedule serial|parallel`:
   serial by default, and parallel with a worker for each core but one. Their
   systems declare their access, but for these, which run alone:
-  - the fleet's `run_battle`, which spawns ships of their prefabs:
-    `loading_context` reads a resource that the facade keeps to itself, so a
-    game can't declare it;
   - the sandbox's `report`, which counts the main thread's allocations under
     `dev`;
   - in both games, the systems that hash the world for a recording or a

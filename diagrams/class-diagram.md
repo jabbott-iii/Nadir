@@ -839,6 +839,7 @@ classDiagram
     class Font["render::Font"]
     class Level["scene::Level"]
     class PrefabAsset["scene::PrefabAsset"]
+    class DataFile["scene::DataFile"]
     class Sound["audio::Sound"]
     class Music["audio::Music"]
     Asset <|.. Texture : qoi
@@ -846,6 +847,7 @@ classDiagram
     Asset <|.. Font : font.kbj
     Asset <|.. Level : klvl
     Asset <|.. PrefabAsset : kbj
+    Asset <|.. DataFile : kbj
     Asset <|.. Sound : kpcm, qoa
     Asset <|.. Music : qoa
     Asset ..> DecodeCtx : decode

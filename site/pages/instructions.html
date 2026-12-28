@@ -159,6 +159,7 @@ nadir-cook assets cooked</code></pre>
     <tr><td>A BMFont font in the text format, <code>.fnt</code>, and its pages</td><td>The font's glyphs in its folder's atlas, and its font file, <code>atlas/&lt;folder&gt;/&lt;name&gt;.font.kbj</code></td></tr>
     <tr><td>A WAV file below <code>audio/</code></td><td>A sound, <code>audio/&lt;path&gt;.kpcm</code>; below <code>audio/music/</code>, a music track, <code>audio/music/&lt;name&gt;.qoa</code>, compressed. A sidecar <code>&lt;name&gt;.sound.jsonc</code> can set its format, its rate, and whether it loops.</td></tr>
     <tr><td>A JSONC file below <code>data/</code> (JSON with comments)</td><td>The same data in the engine's binary JSON, <code>data/&lt;path&gt;.kbj</code>; one below <code>data/prefabs/</code> is checked as a prefab, and one below <code>data/ui/</code> as a UI style</td></tr>
+    <tr><td>A table below <code>data/</code>, in CSV or as a JSONC list of objects, with its <em>schema</em> beside it: <code>&lt;name&gt;.schema.jsonc</code>, which gives each column's type and limits</td><td>Its rows in the same binary JSON, <code>data/&lt;path&gt;.kbj</code>. The cook fails if a value breaks its column's type or limits, or names a row that another table does not have</td></tr>
     <tr><td>An LDtk 1.5.3 project, <code>.ldtk</code>, and its level files</td><td>A level file of each level, <code>levels/&lt;name&gt;.klvl</code> (see <a href="#levels">Levels and prefabs</a>)</td></tr>
   </tbody>
 </table>
@@ -170,7 +171,7 @@ nadir-cook assets cooked</code></pre>
 <ul>
   <li><code>server.load::&lt;Texture&gt;(path)</code> returns a <em>handle</em> at once: a small ID that stands for the asset. A worker thread reads and decodes the file, and the main loop finishes it, a couple of milliseconds' worth each frame. A sprite whose texture has not loaded yet is not drawn.</li>
   <li><code>server.load_now</code> makes the asset before it returns, for what the game needs to set up. Before the window opens there is no GPU, so only an asset that needs none, such as an <code>Atlas</code> but not a <code>Texture</code>, can be made then.</li>
-  <li>The asset types are <code>Texture</code> (a QOI image), <code>Atlas</code>, <code>nadir::render::Font</code>, <code>Sound</code> and <code>Music</code>, and <code>nadir::scene</code>'s <code>Level</code> and <code>PrefabAsset</code>.</li>
+  <li>The asset types are <code>Texture</code> (a QOI image), <code>Atlas</code>, <code>nadir::render::Font</code>, <code>Sound</code> and <code>Music</code>, and <code>nadir::scene</code>'s <code>Level</code>, <code>PrefabAsset</code>, and <code>DataFile</code>: any other file cooked from <code>data/</code>, such as a table of a game's weapons, which <code>DataFile::read</code> turns into the game's own structs.</li>
   <li>Assets load in a <code>Scope</code>, <code>Global</code>, <code>Level</code>, or <code>Transient</code>, and <code>unload_scope</code> frees those of one: a level's assets go when the next level replaces it.</li>
 </ul>
 <p>Loads finish only in drawn frames, at no frame known in advance, so a tick system must not depend on whether an asset has loaded yet.</p>

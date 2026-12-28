@@ -2664,7 +2664,8 @@ column) and written as the same value in KBJ at `data/<path>.kbj`. What the valu
 where the game loads it: the button prompts' table, `data/input/prompts.kbj`,
 by the facade's `ButtonPrompts` asset, which refuses a table that lacks a
 family's label for a button, trigger, or stick, or has a name it does not
-know (ADR-0074).
+know (ADR-0074). A game reads its own files, tables or not, through
+nadir-scene's `DataFile` asset (`scene.md`, "Data files", M17.6).
 
 ### Table schemas
 
@@ -2761,7 +2762,9 @@ nothing can refer to it. Each field has a `type`:
 - **The schemas are the cook's alone:** they are not written to the output
   folder or the pack. They need none of the game's types, so the cook
   keeps its place in the dependency matrix. What the values mean is still
-  checked where the game loads them; a test in the game loads every table.
+  checked where the game loads them, through `DataFile`; a test in the game
+  loads every table, as one of the fleet's does (`games/fleet/src/tables.rs`,
+  M17.6).
 - **No fuzz target reads a schema or checks a table**, as `xtask` may not
   depend on the cook: the readers under them, `json` and `csv`, have
   theirs, and a test in `table.rs` reads 4,000 damaged schemas and 8,000

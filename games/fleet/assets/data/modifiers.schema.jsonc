@@ -1,0 +1,14 @@
+// What a weapon changes of the ship while it is in a slot, a row for each
+// change: two of one weapon change it twice. Cargo changes nothing, so a row
+// for some stops the game as it starts.
+{
+  "fields": {
+    "item": { "type": "reference", "table": "items" },
+    "stat": { "type": "reference", "table": "stats" },
+    // How `value` changes the stat, in the order these apply: `Flat` adds
+    // it, `Percent` adds that percent of the ship's own number and its flat
+    // changes, and `Multiply` multiplies what came before.
+    "op": { "type": "enum", "values": ["Flat", "Percent", "Multiply"] },
+    "value": { "type": "number" }
+  }
+}

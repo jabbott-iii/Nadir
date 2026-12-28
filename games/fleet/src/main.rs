@@ -25,7 +25,7 @@
 //! nearest raider in their reach; Space, the pad's `A` or the left mouse
 //! button fires them, each as often as its cooldown lets it. Each shot
 //! glows, and meets a shield's arc or a hull's outline, the convex parts
-//! of its prefab's hull, not a circle round it (`weapons.rs`). Shift, the
+//! that its sprite gives, not a circle round it (`weapons.rs`). Shift, the
 //! right mouse button or the pad's `B` fires the ship's beam from its nose,
 //! for up to a second, and then it cools for three (`beam.rs`).
 //!
@@ -50,11 +50,20 @@
 //! Tab, or the pad's `Back`, holds the battle still and opens the refit
 //! screen (`refit.rs`): the ship's three slots, a gun on each wing and a
 //! beam in its nose, beside its hold, with a few spare weapons and some
-//! goods (`loadout.rs`). The player drags an item from one place to another
-//! with the mouse, or carries it with the arrows and Enter, or a pad's
-//! stick or D-pad and `A`; an item under the pointer or the focus says what
-//! it does. Back in the battle, the ship fights with what it now carries.
-//! The screen's look is a UI style the game cooks (`look.rs`).
+//! goods (`loadout.rs`), and the ship's stats. The player drags an item
+//! from one place to another with the mouse, or carries it with the arrows
+//! and Enter, or a pad's stick or D-pad and `A`; an item under the pointer
+//! or the focus says what it does, and a stat where its number comes from:
+//! the ship's own, the weapons, some of which make it turn slower or its
+//! shield weaker, and the pilot's three skills. Back in the battle, the
+//! ship fights with what it now carries. The screen's look is a UI style
+//! the game cooks (`look.rs`).
+//!
+//! The ships, the guns, the beams, the items and what they change, the
+//! skills, and what the ship starts with are rows of the tables in
+//! `games/fleet/assets/data/`, which the cook checks (`tables.rs`,
+//! ADR-0138): a ship's outline, and where its weapons sit, come with its
+//! sprite.
 //!
 //! - `--fps N`: at most `N` frames a second; 0 for no limit (default 60)
 //! - `--no-vsync`: do not wait for the display's refresh
@@ -69,9 +78,9 @@
 //! - `--headless`, with `--replay`: plays it with no window and no sound,
 //!   as fast as it runs, then quits
 //!
-//! The sprites, the hulls' prefabs and the sounds are cooked from
-//! `games/fleet/assets/`, which `make_sprites.py` and `make_sounds.py`,
-//! beside `src/`, made, by `cargo xtask cook` into `target/cooked-fleet`
+//! The sprites and the sounds, which `make_sprites.py` and
+//! `make_sounds.py`, beside `src/`, made, and the tables are cooked from
+//! `games/fleet/assets/` by `cargo xtask cook` into `target/cooked-fleet`
 //! (ADR-0120). They are read from `assets` beside the executable, or else
 //! from there: without `dev`, from the cook's pack, `game.kpak`; with it,
 //! from the loose files.
@@ -93,27 +102,31 @@ mod raiders;
 mod refit;
 mod replay;
 mod shields;
+mod tables;
 mod weapons;
 
 use std::env;
 use std::error::Error;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use nadir::cli::Args;
 use nadir::log::info;
 use nadir::prelude::*;
+use nadir::stats::StatDefs;
 use nadir::{PlayerCommands, VirtualResolution, WindowSize};
 
-use crate::art::Art;
+use crate::art::{Art, Sheet};
 use crate::battle::{Battle, Next, Opening};
 use crate::beam::{Beam, Cooled};
-use crate::flight::{Flight, Helm, Triggers};
+use crate::flight::{Helm, Triggers};
 use crate::hud::Hud;
 use crate::loadout::Loadout;
 use crate::look::Look;
 use crate::raiders::Raider;
 use crate::refit::{Mount, Order, Refit};
 use crate::shields::{Recharge, Shield};
+use crate::tables::Tables;
 use crate::weapons::{Flame, Hit, Integrity, LAYERS, Reload, ShieldHit, Shot, Turret};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -386,9 +399,9 @@ fn actions() -> Result<ActionMap<Act>, nadir::input::InputError> {
 }
 
 /// Sets the game up in `app`: its collision layers, its components, its
-/// timers' keys, its art, prefabs and look, its actions and orders, and its
-/// systems, in the game from the first frame, which opens the battle as
-/// `opening` says.
+/// timers' keys, its art, its tables, with the stats they name, and its
+/// look, its actions and orders, and its systems, in the game from the first
+/// frame, which opens the battle as `opening` says.
 ///
 /// A tick first hears the timers that fired, after the engine's
 /// `nadir::timers`: the turrets and the beam that may fire again, and the
@@ -409,13 +422,11 @@ fn actions() -> Result<ActionMap<Act>, nadir::input::InputError> {
 ///
 /// # Errors
 ///
-/// If the cooked assets cannot be loaded ([`Art::load`], [`Look::load`]),
-/// or the action map cannot be made.
+/// If the cooked assets cannot be loaded ([`Sheet::load`], [`Art::load`],
+/// [`Tables::load`], [`Look::load`]), or the action map cannot be made.
 fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
-    // The prefabs' components must be known before the prefabs load.
     let app = app
         .collision_layers(&LAYERS)
-        .register_component::<Flight>()
         .register_component::<Helm>()
         .register_component::<Integrity>()
         .register_component::<Raider>()
@@ -429,17 +440,21 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
         .add_timers::<Recharge>()
         .add_timers::<Cooled>()
         .add_timers::<Next>();
-    let art = Art::load(&app)?;
+    let sheet = Sheet::load(&mut app.world().resource_mut())?;
+    let art = Art::load(&app, &sheet)?;
+    let (tables, stats) = Tables::load(&mut app.world().resource_mut(), &sheet)?;
     let look = Look::load(&app)?;
     let app = app
+        .add_stats(stats)
         .add_actions(actions()?)
         .add_player_commands::<Order>()
         .insert_resource(art)
         .insert_resource(look)
         .insert_resource(Battle::new(opening))
-        .insert_resource(Loadout::starting())
+        .insert_resource::<Loadout>(tables.starting)
         .insert_resource(Triggers::default())
-        .insert_resource(Refit::new())
+        .insert_resource(Refit::new(&tables))
+        .insert_resource(tables)
         .insert_resource(Hud::new())
         .insert_resource(StateMachine::new(GameState::InGame))
         .add_event::<Hit>()
@@ -447,6 +462,18 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
         .on_enter(StateKind::InGame, "open_battle", battle::open_battle)
         .on_enter(StateKind::InGame, "refit_closed", refit::closed)
         .on_enter(StateKind::Paused, "refit_opened", refit::opened);
+    #[cfg(feature = "dev")]
+    let app = app.insert_resource(sheet).add_frame_system_with(
+        FrameStage::Ui,
+        "follow_tables",
+        tables::follow_tables,
+        Access::new()
+            .reads_resource::<Arc<StatDefs>>()
+            .writes_resource::<AssetServer>()
+            .writes_resource::<Sheet>()
+            .writes_resource::<Tables>()
+            .writes_resource::<Refit>(),
+    );
     let app = battle_systems(app)
         .add_fixed_system_in_with(
             StateKind::Paused,
@@ -458,8 +485,11 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
                 .reads_resource::<Input>()
                 .reads_resource::<WindowSize>()
                 .reads_resource::<VirtualResolution>()
-                .reads_resource::<Art>()
+                .reads_resource::<Tables>()
+                .reads_resource::<Arc<StatDefs>>()
                 .reads_resource::<Loadout>()
+                .reads::<Player>()
+                .reads::<Stats>()
                 .writes_resource::<Look>()
                 .writes_resource::<Refit>()
                 .writes_resource::<PlayerCommands<Order>>(),
@@ -472,12 +502,16 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
             Access::new()
                 .reads_resource::<PlayerCommands<Order>>()
                 .reads_resource::<Art>()
+                .reads_resource::<Tables>()
                 .reads::<Player>()
                 .reads::<Transform>()
                 .reads::<Mount>()
                 .writes_resource::<Loadout>()
                 .writes_resource::<StateMachine>()
                 .writes_resource::<Timers>()
+                .writes::<Stats>()
+                .writes::<Integrity>()
+                .writes::<Shield>()
                 .spawns(),
         )
         .add_frame_system_with(
@@ -519,7 +553,9 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
                 .reads_resource::<Input>()
                 .reads_resource::<WindowSize>()
                 .reads_resource::<VirtualResolution>()
+                .reads_resource::<Tables>()
                 .reads::<Integrity>()
+                .reads::<Stats>()
                 .reads::<Transform>()
                 .reads::<PrevTransform>()
                 .writes_resource::<Look>()
@@ -541,7 +577,9 @@ fn game(app: App, opening: Opening) -> Result<App, Box<dyn Error>> {
             shields::draw_shields,
             Access::new()
                 .reads_resource::<Art>()
+                .reads_resource::<Tables>()
                 .reads::<Shield>()
+                .reads::<Stats>()
                 .reads::<Player>()
                 .reads::<Transform>()
                 .reads::<PrevTransform>()
@@ -582,7 +620,7 @@ type TickSystem = fn(&World, &Tick);
 /// runs those that share none at the same time. They run while the game is
 /// `InGame` alone, so that the battle holds still behind the refit screen.
 fn battle_systems(app: App) -> App {
-    let systems: [(FixedStage, &'static str, TickSystem, Access); 14] = [
+    let systems: [(FixedStage, &'static str, TickSystem, Access); 15] = [
         (
             FixedStage::Gameplay,
             "open_refit",
@@ -605,6 +643,8 @@ fn battle_systems(app: App) -> App {
             shields::recharge,
             Access::new()
                 .reads_events::<TimerFired<Recharge>>()
+                .reads_resource::<Tables>()
+                .reads::<Stats>()
                 .writes::<Shield>(),
         ),
         (
@@ -636,8 +676,9 @@ fn battle_systems(app: App) -> App {
             "pilot_raiders",
             raiders::pilot_raiders,
             Access::new()
+                .reads_resource::<Tables>()
                 .reads::<Player>()
-                .reads::<Flight>()
+                .reads::<Stats>()
                 .reads::<Velocity>()
                 .writes::<Raider>()
                 .writes::<Transform>()
@@ -649,8 +690,9 @@ fn battle_systems(app: App) -> App {
             "fly",
             flight::fly,
             Access::new()
+                .reads_resource::<Tables>()
                 .reads::<Helm>()
-                .reads::<Flight>()
+                .reads::<Stats>()
                 .reads::<Steering>()
                 .writes::<Transform>()
                 .writes::<Velocity>(),
@@ -740,26 +782,35 @@ fn battle_systems(app: App) -> App {
                 .writes::<Parent>()
                 .spawns(),
         ),
+        (
+            FixedStage::Cleanup,
+            "run_battle",
+            battle::run_battle,
+            Access::new()
+                .reads_events::<TimerFired<Next>>()
+                .reads_resource::<Art>()
+                .reads_resource::<Tables>()
+                .reads_resource::<Arc<StatDefs>>()
+                .reads_resource::<Loadout>()
+                .reads::<Raider>()
+                .reads::<Player>()
+                .reads::<Transform>()
+                .writes_resource::<Battle>()
+                .writes_resource::<Timers>()
+                .spawns(),
+        ),
     ];
     systems
         .into_iter()
         .fold(app, |app, (stage, name, system, access)| {
             app.add_fixed_system_in_with(StateKind::InGame, stage, name, system, access)
         })
-        // With no access, so it runs alone: it spawns ships of their
-        // prefabs, and `loading_context` reads a resource of the engine's
-        // own, which a game cannot declare.
-        .add_fixed_system_in(
-            StateKind::InGame,
-            FixedStage::Cleanup,
-            "run_battle",
-            battle::run_battle,
-        )
 }
 
 #[cfg(test)]
 mod tests {
     use std::f32::consts::PI;
+    use std::path::Path;
     use std::time::Duration;
 
     use nadir::collision::Shape;
@@ -769,12 +820,14 @@ mod tests {
     use crate::battle::{
         Kind, RESPAWN, STARS, WAVE_PAUSE, WAVE_RADIUS, spawn_ship, wave_bearing, wave_size,
     };
-    use crate::beam::NOSE;
     use crate::flight::{heading, wrap};
+    use crate::loadout::Item;
     use crate::raiders::{CLEARANCE, ENGAGE, FIRING_RANGE, RING, Way, v_slot};
     use crate::replay::TICK;
     use crate::shields::FLASH_TICKS;
-    use crate::weapons::{FLAME_LAYER, SHIELD_LAYER, SHOT_LAYER, SPARK_LAYER, Side, Weapon};
+    use crate::weapons::{
+        FLAME_LAYER, HULL_LAYER, SHIELD_LAYER, SHOT_LAYER, SPARK_LAYER, Side, Weapon,
+    };
 
     /// Both schedules, for the tests of what must be the same under each.
     pub(crate) const SCHEDULES: [ScheduleMode; 2] = [ScheduleMode::Serial, ScheduleMode::Parallel];
@@ -789,9 +842,19 @@ mod tests {
     /// [`battle`], under `schedule`: the parallel one with four workers,
     /// however many cores there are.
     pub(crate) fn battle_under(opening: Opening, schedule: ScheduleMode) -> App {
+        battle_of(COOKED.as_ref(), opening, schedule)
+    }
+
+    /// [`battle`], from the cooked files in `assets`.
+    #[cfg(feature = "dev")]
+    pub(crate) fn battle_from(assets: &Path, opening: Opening) -> App {
+        battle_of(assets, opening, ScheduleMode::Serial)
+    }
+
+    fn battle_of(assets: &Path, opening: Opening, schedule: ScheduleMode) -> App {
         let mut app = game(
             App::new(Config {
-                assets: COOKED.into(),
+                assets: assets.into(),
                 threads: match schedule {
                     ScheduleMode::Serial => Workers::Count(0),
                     ScheduleMode::Parallel => Workers::Count(4),
@@ -832,6 +895,12 @@ mod tests {
             .read::<Transform>()
             .get(entity)
             .expect("a transform")
+    }
+
+    /// The item whose id is `id`.
+    pub(crate) fn item(app: &App, id: &str) -> Item {
+        let item = app.world().resource::<Tables>().find(id);
+        item.unwrap_or_else(|| panic!("no item `{id}`"))
     }
 
     /// The children of `ship` with a `T`.
@@ -937,7 +1006,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_timers_and_the_waves_declare_no_access() {
+    fn only_the_timers_declare_no_access() {
         let app = battle(Opening::Quiet);
         let alone: Vec<_> = app
             .schedule()
@@ -945,7 +1014,7 @@ mod tests {
             .filter(|system| system.access.is_none())
             .map(|system| system.name)
             .collect();
-        assert_eq!(alone, ["nadir::timers", "run_battle"]);
+        assert_eq!(alone, ["nadir::timers"]);
     }
 
     #[test]
@@ -987,12 +1056,12 @@ mod tests {
             assert!(close(at.position, lead + slot.rotate(facing)), "{at:?}");
             assert_eq!(at.rotation, facing);
         }
-        // Each ship has its shield, from its prefab; the player's ship has
-        // its beam; each raider steers; and each flame leaves a trail.
+        // Each ship has its shield, from its row and its stats; the
+        // player's ship has its beam; each raider steers; and each flame
+        // leaves a trail.
         let shields = world.read::<Shield>();
         let strong = Shield {
             points: 40.0,
-            max: 40.0,
             arc: PI,
             radius: 22.0,
             recharge: 240,
@@ -1001,7 +1070,6 @@ mod tests {
         assert_eq!((shields.len(), shields.get(ship)), (4, Some(&strong)));
         let weak = Shield {
             points: 12.0,
-            max: 12.0,
             arc: 2.0944,
             radius: 20.0,
             recharge: 300,
@@ -1012,6 +1080,7 @@ mod tests {
         }
         let beams = world.read::<Beam>();
         let beam = Beam {
+            from: Vec2::new(15.0, 0.0),
             reach: 240.0,
             damage: 0.75,
             most: 60,
@@ -1123,6 +1192,29 @@ mod tests {
         assert_eq!(trail(&app).color.a, 60, "dim at rest");
     }
 
+    #[test]
+    fn each_kind_of_ship_has_a_flame_and_a_trail_of_its_own_under_its_hull() {
+        let mut app = battle(Opening::Quiet);
+        let raider = raider_at(&mut app, Vec2::new(300.0, 0.0), 0.0);
+        let world = app.world();
+        let (sprites, trails) = (world.read::<Sprite>(), world.read::<Trail>());
+        for (ship, color, ticks, width) in [
+            (player(&app), Color::rgb(110, 200, 255), 30, 5.0),
+            (raider, Color::rgb(255, 120, 60), 20, 4.0),
+        ] {
+            assert_eq!(sprites.get(ship).expect("a sprite").layer, HULL_LAYER);
+            let flames = children::<Flame>(&app, ship);
+            assert_eq!(flames.len(), 1);
+            let flame = sprites.get(flames[0]).expect("a sprite");
+            assert_eq!((flame.layer, flame.color), (FLAME_LAYER, color));
+            let trail = trails.get(flames[0]).expect("a trail");
+            assert_eq!(
+                (trail.color, trail.ticks(), trail.width),
+                (color, ticks, width)
+            );
+        }
+    }
+
     /// A quiet battle with the player's ship gone, with its turrets and
     /// its flame, so that a raider sits still: its pilot, with no ship to
     /// chase, asks nothing of it. The ship comes back after [`RESPAWN`]
@@ -1150,7 +1242,7 @@ mod tests {
         let world = app.world();
         let raider = spawn_ship(world, &mut world.commands(), Kind::Raider, at, rotation);
         app.world_mut().apply_commands();
-        raider.expect("a raider")
+        raider
     }
 
     /// `ship`'s shield.
@@ -1615,12 +1707,15 @@ mod tests {
     }
 
     /// A raider at `at`, turned by `rotation`, that stays there: its
-    /// flight lets it go and turn at no speed.
+    /// stats let it go and turn at no speed.
     fn moored_raider(app: &mut App, at: Vec2, rotation: f32) -> Entity {
         let raider = raider_at(app, at, rotation);
-        let mut flights = app.world_mut().write::<Flight>();
-        let flight = flights.get_mut(raider).expect("a flight");
-        (flight.top_speed, flight.turn_rate) = (0.0, 0.0);
+        let ids = app.world().resource::<Tables>().ids;
+        let mut stats = app.world_mut().write::<Stats>();
+        let stats = stats.get_mut(raider).expect("stats");
+        for still in [ids.top_speed, ids.turn_rate] {
+            stats.0.set_base(still, 0.0);
+        }
         raider
     }
 
@@ -1699,7 +1794,7 @@ mod tests {
         let xs = vertices.iter().map(|it| it.position.x);
         let (near, far) = xs.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
         assert!(
-            (near - NOSE).abs() < 1e-3 && (far - 100.0).abs() < 1e-3,
+            (near - 15.0).abs() < 1e-3 && (far - 100.0).abs() < 1e-3,
             "{vertices:?}"
         );
         // Its texture repeats each 16 pixels along it.

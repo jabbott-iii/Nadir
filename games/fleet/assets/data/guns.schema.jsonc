@@ -1,0 +1,22 @@
+// The guns, each a turret: the player's, which `items.csv` makes items of,
+// and the raiders' own, which `hulls.csv` gives them.
+{
+  "id": "id",
+  "fields": {
+    "id": { "type": "string" },
+    // How far it looks for a foe, in pixels. A shot flies for 50 ticks, so
+    // its speed must take it as far as this: a test checks that.
+    "reach": { "type": "number", "min": 0 },
+    // How fast it turns on its ship, in radians a second.
+    "turn_rate": { "type": "number", "min": 0 },
+    // The ticks from one shot to the next: 60 make a second.
+    "cooldown": { "type": "integer", "min": 1, "max": 4294967295 },
+    // How fast its shots fly, in pixels a second, on top of its ship's
+    // speed, and what each takes off a hull or a shield.
+    "shot_speed": { "type": "number", "min": 0 },
+    "damage": { "type": "number", "min": 0 },
+    // Whether it fires only with a foe in its sights, and not wherever it
+    // points.
+    "sighted_only": { "type": "boolean", "default": false }
+  }
+}

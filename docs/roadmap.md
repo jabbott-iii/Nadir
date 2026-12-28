@@ -10180,8 +10180,14 @@ or traced from them; stats with modifiers.
   - Verify: `cargo test -p nadir-stats -p nadir_engine`;
     `cargo xtask layers`
 
-- [ ] **M17.6 — fleet: hulls and weapons as checked tables**
+- [x] **M17.6 — fleet: hulls and weapons as checked tables**
   - Note (2026-12-11): the fleet game pulls in M17 (ADR-0104).
+  - Note (2026-12-27): the user played `cargo run -p fleet` on Linux, was
+    asked whether a refit feels right in a fight, and answered that it feels
+    good, which closed the check by hand this task was waiting on. That
+    session's log shows the refit screen open for 26 s during the first
+    wave, then the fight again, and no second wave. It doesn't say what was
+    fitted, or whether the real Xbox-family pad that was connected was used.
   - Note (from M16.6): the weapons' stats are in `Item::fitting`, and the
     slots' places in `Slot::mount`, both in `games/fleet/src/loadout.rs`;
     the player's beam is no longer in `ship.jsonc`. The tooltips' text is
@@ -10203,6 +10209,50 @@ or traced from them; stats with modifiers.
     takes them all off when it is unfitted. A save keeps the number, so it
     must mean the same after a load. `StatBlock::contributions` lists a
     stat's sources for a tooltip, and `nadir::stats` holds the types.
+  - Note (2026-12-27): the user's choices, asked on that date (ADR-0138): a
+    weapon changes the ship's stats while it is in a slot, and the slots and
+    the hold's stock stay as they were; three skills from a table are always
+    on, until the campaign has the pilot earn them (M18.9); Rust builds a
+    ship from its row and its sprite, so the fleet's four prefab files went,
+    and a prefab still cannot name a shape; and a game reads its tables
+    through a small engine asset, `nadir::scene::DataFile`.
+  - Note (2026-12-27): built in `games/fleet/assets/data/`, eight CSV files,
+    each beside its schema: `stats`, `hulls`, `guns`, `beams`, `items`,
+    `modifiers`, `skills` and `loadout`. `games/fleet/src/tables.rs`, new,
+    reads and checks them. The refit screen, in `refit.rs`, lists the ship's
+    stats, each with a tooltip of where it comes from, and an item's tooltip
+    says what it changes. `Item::fitting`, `Slot::mount` and `ship.jsonc`,
+    which the notes above name, are gone.
+  - Note (2026-12-27): `make_sprites.py` writes each ship's points and its
+    outline into its sidecar. The outline is the three convex parts that the
+    ship is drawn from, and that its prefab had, not a traced one.
+  - Note (2026-12-27): the ship that the player starts with has the numbers
+    it had, as the hull's dropped to match the skills. Four fights of 3,600
+    ticks each came out the same as before the task, byte for byte: every
+    ship's place, hull and shield, the shots, the turrets and the beams on
+    each tick, and the frame drawn every 30 ticks.
+  - Note (2026-12-27): what the weapons change is a first guess, for the
+    user to balance: the heavy cannon takes 15% off the turn rate, the
+    repeater adds 5% to it, and the cutter takes 8 points off the shield.
+  - Note (2026-12-27): `run_battle` declares what it uses now, as it spawns
+    ships without a prefab, so no system of the battle runs alone under
+    `--schedule parallel`.
+  - Note (2026-12-27): checked by 37 new tests. With the older ones, they
+    catch all 76 bugs planted by hand, 25 of them by an independent review:
+    nine of those got past the tests until some were added. A script also
+    drove the built game on Linux. With the mouse, it put the heavy cannon on
+    the port wing (turn rate 3.2 to 2.72) and the cutter in the nose (shield
+    40 to 30), read the tooltips that say so, and fought. Two sessions
+    recorded from the window, one under each schedule, replayed with no
+    window to the same hash under both.
+  - Note (2026-12-27): under `dev`, checked with the real cook over a copy of
+    the assets: an edited table, or a slot's place moved in the ship's
+    sidecar, reached the next weapon fitted; the cook refused a broken
+    reference, and the game played on; and an item's row waited for its icon.
+    The facade takes the list of the atlases that were read again before a
+    game can (`AssetServer::drain_swapped`), so the fleet compares the atlas
+    itself. A turret's, a shot's and a star's sprite still go by the atlas
+    that the game started with.
   - Depends: M16.6, M17.2, M17.4, M17.5
   - Do: hulls, weapons and items in CSV tables with schemas; weapon
     slots and engine points from sprites' points; hull outlines traced
@@ -10372,6 +10422,15 @@ graph, a camera that zooms out, and rules for encounters and dialog.
 
 - [ ] **M18.9 — fleet: a campaign map with routes, encounters and battles**
   - Note (2026-12-11): the fleet game pulls in M18 (ADR-0104).
+  - Note (from M17.6, ADR-0138): no prefab describes a fleet ship, so after
+    a load the game has to put each ship's sprite, outline and turrets back
+    from its `Tables`. A save keeps the number of each modifier's source: 0
+    to 2 for the slots, and 16 and up for the skills, by their rows. So add
+    a slot after the last one, and a skill after the last row.
+  - Note (from M17.6): the pilot's three skills are always on until this task
+    has the pilot earn them. The ship's thrust, hull and shield in
+    `hulls.csv` were lowered to match them: without the skills, the ship is
+    weaker than it was.
   - Depends: M17.6, M18.2, M18.4, M18.5, M18.7, M18.8
   - Do: a campaign map of star systems in a mode of its own, which zooms
     out and in; speed buttons; routes on a graph; encounters that open a

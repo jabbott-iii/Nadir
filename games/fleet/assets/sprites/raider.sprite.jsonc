@@ -1,2 +1,18 @@
 // Written by games/fleet/make_sprites.py.
-{"pivot": [15, 13]}
+{
+  "pivot": [15, 13],
+  "points": [
+    { "name": "turret", "at": [-3, 0] },
+    { "name": "engine", "at": [-11, 0] }
+  ],
+  "shapes": [
+    {
+      "name": "hull",
+      "parts": [
+        { "polygon": [[2, 5], [-8, 5], [-10, 0], [-8, -5], [2, -5], [10, 0]] },
+        { "polygon": [[-2, -4], [-6, -7], [10, -12], [14, -9]] },
+        { "polygon": [[14, 9], [10, 12], [-6, 7], [-2, 4]] }
+      ]
+    }
+  ]
+}

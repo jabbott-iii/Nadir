@@ -925,7 +925,9 @@ path there is found from the folder the game runs in.
   `atlas/<font>.font.kbj`, which `Font::load_now_in` loads with its atlas
   and pages, `nadir::audio`'s `Sound`, a `.kpcm` or `.qoa`, and
   `Music`, a `.qoa`, and `nadir::scene`'s `Level` and `PrefabAsset`,
-  which `App::load_level` and the `PrefabLibrary` load. Asset paths are
+  which `App::load_level` and the `PrefabLibrary` load, and `DataFile`,
+  any other file cooked from `data/`, such as a table of a game's weapons,
+  which `DataFile::read` makes the game's own structs of. Asset paths are
   lowercase.
 - Assets load in a `Scope`, `Global`, `Level` or `Transient`, and
   `unload_scope` frees those of one.

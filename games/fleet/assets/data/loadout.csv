@@ -1,0 +1,11 @@
+slot,cell,item
+PortWing,,autocannon
+StarboardWing,,autocannon
+Nose,,lance
+,0,heavy_cannon
+,1,repeater
+,2,cutter
+,5,ore
+,6,ore
+,7,medicine
+,8,parts

@@ -1,0 +1,5 @@
+id,reach,turn_rate,cooldown,shot_speed,damage,sighted_only
+autocannon,280,6,10,520,4,
+heavy_cannon,320,2.5,45,420,20,
+repeater,180,10,5,600,2.5,
+raider_gun,240,3,90,300,4,true

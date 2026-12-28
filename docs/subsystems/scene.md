@@ -1,7 +1,7 @@
 # Subsystem: `nadir-scene`
 
-Reflection, prefabs, levels, saves and game states. This is where our
-"serde + reflection" replacement lives (ADR-0007).
+Reflection, prefabs, levels, data files, saves and game states. This is
+where our "serde + reflection" replacement lives (ADR-0007).
 
 ## Reflection via `macro_rules!`
 
@@ -313,6 +313,51 @@ As built in M5.11 (ADR-0038):
   (`PrefabLibrary::remove`), so that the level reads them, and the hot
   reload watches them, again; without `dev` the library keeps them.
 
+## Data files
+
+Built in M17.6 as described here (`crates/scene/src/data_file.rs`,
+ADR-0138). A game's own data, such as its weapons, is a table or any other
+JSONC file below `assets/data/`. The cook writes it as KBJ, a table after
+checking it by its schema (`assets-and-codecs.md`, "Data `data/<path>.kbj`"
+and "Table schemas"). `DataFile` is that file as an asset, and `read` makes
+the game's own structs of it:
+
+```rust
+nadir_scene::reflect_struct! {
+    /// A row of `assets/data/guns.csv`.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct GunRow {
+        pub id: String,
+        pub damage: f32,
+        pub sound: Option<String>,
+    }
+}
+
+let guns = server.load_now::<DataFile>("data/guns.kbj", &mut ctx)?;
+let guns = server.get(guns).ok_or("the guns did not load")?;
+let rows: Vec<GunRow> = guns.read()?;
+```
+
+- **A table is a list of its rows**, so it reads as a `Vec` of a struct with
+  the table's fields. A row leaves out a field with no value, whose schema
+  says `"required": false`, and the struct keeps its default there: make
+  such a field an `Option`.
+- **An error** names the file, the row, counted from 0, and the field:
+  ``data/guns.kbj: at `[1].damage`: expected a number, found a string``.
+- **A column that has no field** is left out, with a warning in the log. A
+  field that has no column keeps its default, with no warning, as in any
+  reflected value. So a game should have a test that compares the two, as
+  the fleet does (`games/fleet/src/tables.rs`).
+- **What the rows mean is the game's to check.** The cook has checked their
+  types, their ranges, their ids and their references. A reference is the
+  other row's id, a string, and the game finds the row.
+- **Reloaded, under `dev`:** the asset server reads a changed file again, as
+  any asset's. What the game made of it stays as it was until the game reads
+  it again, and `AssetServer::drain_swapped::<DataFile>()` gives the handles
+  of the files that changed. The fleet makes its tables again then, and when
+  its atlas changed too, as they hold their sprites' places, outlines and
+  points.
+
 ## Saves
 
 - Format `.ksav`:
@@ -591,6 +636,11 @@ and interiors, needs states of its own.
     it, spawning none; the budget is checked before an override that does
     not fit is read; and the default refuses the 21st entity of a prefab of
     100,000 integers
+- **Data files** (`crates/scene/tests/data_files.rs`, M17.6): a table's rows,
+  with a field of each type that a schema has, and defaults where one is
+  missing; a file that is not a table; the file, row and field of an error;
+  the warnings, in a context of the game's own; and a file that is not KBJ,
+  or not of its extension.
 - **Saves** (`crates/scene/tests/saves.rs`, M9.4):
   - write/read round-trip
   - a corrupted main file falls back to `.bak`

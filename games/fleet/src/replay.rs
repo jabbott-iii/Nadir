@@ -272,10 +272,11 @@ mod tests {
 
     use super::*;
     use crate::battle::Opening;
-    use crate::loadout::{Item, Loadout, Place, Slot};
+    use crate::loadout::{Loadout, Place, Slot};
     use crate::raiders::Raider;
     use crate::refit::tests::{dragging, pixel, windowed_under};
-    use crate::tests::{SCHEDULES, battle, battle_under, key, strips};
+    use crate::tables::Tables;
+    use crate::tests::{SCHEDULES, battle, battle_under, item, key, strips};
     use crate::weapons::{FLAME_LAYER, Integrity, SHIELD_LAYER, SHOT_LAYER};
 
     /// A file for a test's replay, which the test removes.
@@ -324,11 +325,13 @@ mod tests {
         let world = app.world();
         let raiders = world.read::<Raider>();
         let integrity = world.read::<Integrity>();
+        let stats = world.read::<Stats>();
+        let whole = world.resource::<Tables>().ids.integrity;
         raiders.len() < 3
-            || raiders
-                .entities()
-                .iter()
-                .any(|&raider| integrity.get(raider).is_some_and(|it| it.points < it.max))
+            || raiders.entities().iter().any(|&raider| {
+                let left = integrity.get(raider).expect("an integrity").points;
+                left < stats.get(raider).expect("stats").value(whole)
+            })
     }
 
     #[test]
@@ -500,12 +503,11 @@ mod tests {
         let path = replay_file("refit");
         let seen = record_a_refit(&path);
         let last = seen[seen.len() - 1].1;
-        assert_eq!(
-            last.at(Place::Slot(Slot::PortWing)),
-            Some(Item::HeavyCannon)
-        );
-        assert_eq!(last.at(Place::Slot(Slot::Nose)), Some(Item::Cutter));
-        assert_eq!(last.at(Place::Cell(5)), Some(Item::Ore), "put back");
+        let app = battle(Opening::Quiet);
+        let holds = |place, id| last.at(place) == Some(item(&app, id));
+        assert!(holds(Place::Slot(Slot::PortWing), "heavy_cannon"));
+        assert!(holds(Place::Slot(Slot::Nose), "cutter"));
+        assert!(holds(Place::Cell(5), "ore"), "put back");
 
         for schedule in SCHEDULES {
             // Played in a window, over live input that drags other things:

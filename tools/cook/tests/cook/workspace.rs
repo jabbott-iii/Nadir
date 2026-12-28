@@ -18,6 +18,10 @@
 //! game's reader takes; the field's LDtk project cooks to its level file,
 //! and its prefabs to theirs; its sounds, mono at 48 kHz, are not
 //! resampled. The sandbox's tests check the level against its map.
+//!
+//! And the fleet game's tables, `games/fleet/assets/data/`: each reference
+//! from one to another is checked (roadmap M17.6). The fleet's tests check
+//! what the game makes of them.
 
 use std::fs;
 use std::path::Path;
@@ -29,6 +33,7 @@ use nadir_cook::{Counts, JobState, SoundEncoding};
 
 use crate::common::{
     clips, cook, dir, files, frame_pixels, frames, int, kbj, qoi as read_qoi, round_trip, sprite,
+    write,
 };
 
 fn assets() -> &'static Path {
@@ -427,4 +432,128 @@ fn the_sandbox_s_check_names_every_file_a_job_reads_or_skips() {
         "{roles:?}"
     );
     assert!(!out.join("cooked").exists());
+}
+
+/// The fleet's tables and their schemas, by their paths below its assets.
+fn fleet_tables() -> Vec<(String, String)> {
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/fleet/assets/data");
+    let files = files(Path::new(data)).into_iter();
+    let tables =
+        files.filter(|(name, _)| name.ends_with(".csv") || name.ends_with(".schema.jsonc"));
+    tables
+        .map(|(name, bytes)| {
+            let text = String::from_utf8(bytes).expect("text");
+            (format!("data/{name}"), text)
+        })
+        .collect()
+}
+
+#[test]
+fn a_broken_reference_in_any_of_the_fleet_s_tables_fails_the_cook() {
+    let root = dir("workspace_fleet");
+    let (source, out) = (root.join("source"), root.join("out"));
+    let tables = fleet_tables();
+    for (path, text) in &tables {
+        write(&source, path, text);
+    }
+    let report = cook(&source, &out).expect("the fleet's tables cook");
+    let csv = tables.iter().filter(|(path, _)| path.ends_with(".csv"));
+    assert_eq!(report.jobs.len(), csv.count());
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+    // A cell of each column that refers to another table, given an id that
+    // the table does not have; and an id that is referred to, given another
+    // name.
+    let broken = [
+        (
+            "hulls",
+            ",raider_gun,",
+            ",railgun,",
+            "gun",
+            "railgun",
+            "guns",
+        ),
+        (
+            "items",
+            "item_autocannon,autocannon,",
+            "item_autocannon,railgun,",
+            "gun",
+            "railgun",
+            "guns",
+        ),
+        (
+            "items",
+            "item_lance,,lance",
+            "item_lance,,maser",
+            "beam",
+            "maser",
+            "beams",
+        ),
+        (
+            "modifiers",
+            "\ncutter,",
+            "\nmaser,",
+            "item",
+            "maser",
+            "items",
+        ),
+        (
+            "modifiers",
+            "repeater,turn_rate",
+            "repeater,luck",
+            "stat",
+            "luck",
+            "stats",
+        ),
+        ("skills", ",thrust,", ",luck,", "stat", "luck", "stats"),
+        (
+            "loadout",
+            "Nose,,lance",
+            "Nose,,maser",
+            "item",
+            "maser",
+            "items",
+        ),
+    ];
+    let references = tables
+        .iter()
+        .map(|(_, text)| text.matches(r#""type": "reference""#).count());
+    assert_eq!(references.sum::<usize>(), broken.len(), "each has its case");
+    for (table, cell, wrong, column, id, to) in broken {
+        let path = format!("data/{table}.csv");
+        let (_, text) = tables.iter().find(|(at, _)| *at == path).expect("a table");
+        assert_eq!(text.matches(cell).count(), 1, "{path}: {cell}");
+        let changed = text.replace(cell, wrong);
+        let line = 1 + changed[..changed.find(id).expect("the wrong id")]
+            .matches('\n')
+            .count();
+        write(&source, &path, &changed);
+        assert_eq!(
+            cook(&source, &out)
+                .expect_err("a broken reference")
+                .to_string(),
+            format!(
+                "`{path}`: line {line}, column `{column}`: `{id}` is not an id of `data/{to}.csv`"
+            )
+        );
+        write(&source, &path, text);
+    }
+    let (_, guns) = tables
+        .iter()
+        .find(|(at, _)| at == "data/guns.csv")
+        .expect("the guns");
+    write(
+        &source,
+        "data/guns.csv",
+        guns.replace("\nrepeater,", "\npulse,"),
+    );
+    let error = cook(&source, &out).expect_err("a gun that an item needs is gone");
+    assert!(
+        error
+            .to_string()
+            .ends_with("column `gun`: `repeater` is not an id of `data/guns.csv`"),
+        "{error}"
+    );
+    write(&source, "data/guns.csv", guns);
+    assert!(cook(&source, &out).is_ok(), "and they cook again");
 }

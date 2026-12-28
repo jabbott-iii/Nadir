@@ -1,0 +1,19 @@
+// What the player's ship carries: weapons, which its slots take, and goods.
+// `loadout.csv` says what it starts with.
+{
+  "id": "id",
+  "fields": {
+    "id": { "type": "string" },
+    // What the refit screen calls it.
+    "name": { "type": "string" },
+    // Its icon, 16 x 16.
+    "sprite": { "type": "string" },
+    // What it does in a slot: a gun fits on a wing, and a beam in the nose.
+    // One with neither is cargo, which stays in the hold; one with both
+    // stops the game as it starts.
+    "gun": { "type": "reference", "table": "guns", "required": false },
+    "beam": { "type": "reference", "table": "beams", "required": false },
+    // The color its turret is tinted on the ship, white if it is left empty.
+    "tint": { "type": "string", "required": false }
+  }
+}

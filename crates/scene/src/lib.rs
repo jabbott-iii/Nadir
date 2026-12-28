@@ -20,8 +20,9 @@
 //! impls together, with no procedural macros. So far it has reflection
 //! (roadmap M4.2), the world hash (M4.7), and asset handles in data,
 //! prefabs with `extends` and a level's entities (M5.11, ADR-0038), game
-//! states (M9.1, ADR-0067), and saves, with entity references (M9.4,
-//! ADR-0068). `docs/subsystems/scene.md` has the design.
+//! states (M9.1, ADR-0067), saves, with entity references (M9.4,
+//! ADR-0068), and a game's own data files (M17.6, ADR-0138).
+//! `docs/subsystems/scene.md` has the design.
 //!
 //! The facade crate, `nadir_engine`, re-exports this crate as
 //! `nadir::scene`. Every `App` keeps a [`TypeRegistry`] as a world
@@ -100,6 +101,10 @@
 //!   position, after [`PrefabLibrary::load_level`] loads their prefabs.
 //!   Its tile layers and grid are the facade's, whose `load_level` loads a
 //!   whole level (M5.6).
+//! - **Data files.** [`DataFile`] is any other file cooked from a game's
+//!   `data/`, such as a table that its schema checked, as an asset;
+//!   [`DataFile::read`] makes the game's own reflected structs of it, and
+//!   an error names the file, the row and the field (ADR-0138).
 //! - **Game states.** [`GameState`] is where the game is: booting,
 //!   loading a level ([`LevelId`]), in the main menu, playing or paused.
 //!   The [`StateMachine`] resource holds it and the transition queued
@@ -237,6 +242,7 @@
 //!   saving, tools and tests, not for every frame.
 
 mod builtin;
+mod data_file;
 pub mod level;
 mod macros;
 pub mod prefab;
@@ -252,6 +258,7 @@ mod tests;
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
+pub use data_file::DataFile;
 pub use level::Level;
 pub use nadir_codec::json::Value;
 pub use nadir_codec::ksav::{SaveData, SavedEntity};

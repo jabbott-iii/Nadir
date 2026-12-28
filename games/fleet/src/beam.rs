@@ -19,10 +19,11 @@
 //! A [`Beam`] is a ship's: the player's has the one its nose slot holds
 //! (`loadout.rs`), or none. While its ship's helm holds it
 //! (`Helm::beam`: Shift, the right mouse button or the pad's `B`), and it
-//! is not cooling, `fire_beam` casts a segment from the ship's nose along
-//! its heading, as far as [`Beam::reach`], against the foes' shields and
-//! hulls, as a shot's (`Foes::strike`), and stops at what it meets first,
-//! which takes [`Beam::damage`] that tick ([`ShieldHit`], [`Hit`]). After
+//! is not cooling, `fire_beam` casts a segment from the ship's nose, the
+//! point of that name on its sprite ([`Beam::from`]), along its heading, as
+//! far as [`Beam::reach`], against the foes' shields and hulls, as a shot's
+//! (`Foes::strike`), and stops at what it meets first, which takes
+//! [`Beam::damage`] that tick ([`ShieldHit`], [`Hit`]). After
 //! [`Beam::most`] ticks of firing, or once it is let go, it cools for
 //! [`Beam::cooldown`] ticks, which a timer of the engine's counts
 //! ([`Cooled`]; `Timers`, ADR-0121).
@@ -40,10 +41,6 @@ use crate::raiders::Raider;
 use crate::shields::Shield;
 use crate::weapons::{Foes, Hit, SHOT_LAYER, ShieldHit, Side, Struck, Weapon, ships_of};
 
-/// How far ahead of its ship's middle a beam starts, in pixels: the
-/// player's ship's nose.
-pub(crate) const NOSE: f32 = 15.0;
-
 /// How wide a beam is drawn, in pixels, and its color.
 const WIDTH: f32 = 5.0;
 const COLOR: Color = Color::rgb(150, 235, 255);
@@ -58,6 +55,8 @@ nadir::scene::reflect_struct! {
     /// A ship's beam, as the item in its nose slot gives it.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub(crate) struct Beam {
+        /// Where it starts, in its ship's own pixels: the ship's nose.
+        pub(crate) from: Vec2,
         /// How far it reaches from its ship's nose, in pixels.
         pub(crate) reach: f32,
         /// What it takes off the shield or the hull it touches, each tick.
@@ -145,9 +144,8 @@ pub(crate) fn fire_beam(world: &World, _tick: &Tick) {
         } else {
             Side::Raiders
         };
-        let way = heading(placed.rotation);
-        let from = placed.position + way * NOSE;
-        let to = from + way * beam.reach;
+        let from = placed.position + beam.from.rotate(placed.rotation);
+        let to = from + heading(placed.rotation) * beam.reach;
         let foe = side.foe();
         let foes = Foes {
             ships: ships_of(foe, players.entities(), raiders.entities()),
@@ -210,9 +208,8 @@ pub(crate) fn draw_beams(world: &World, frame: &Frame) {
         let Some(placed) = drawn(world, ship, frame.alpha) else {
             continue;
         };
-        let way = heading(placed.rotation);
-        let from = placed.position + way * NOSE;
-        let to = from + way * beam.length;
+        let from = placed.position + beam.from.rotate(placed.rotation);
+        let to = from + heading(placed.rotation) * beam.length;
         let points = [
             StripPoint::new(from, WIDTH, COLOR, scroll),
             StripPoint::new(to, WIDTH, COLOR, scroll + beam.length / TILE),

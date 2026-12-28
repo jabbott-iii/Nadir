@@ -1,0 +1,4 @@
+id,name,stat,percent
+burn_control,Burn control,thrust,25
+damage_control,Damage control,integrity,25
+shield_tuning,Shield tuning,shield,25

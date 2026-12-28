@@ -84,9 +84,11 @@ hold (`cargo run -p fleet`).
     doesn't overlap. The world comes out the same as with one thread, and
     both of the engine's games can run that way (`--schedule parallel`);
   - an offline cook that packs PNG images, Aseprite exports and bitmap fonts
-    into atlases, and turns LDtk levels into level files, which the game
-    loads whole, with their prefabs; and puts all it cooks in one pack
-    file, `game.kpak`, which release builds read. It can also say which
+    into atlases; turns LDtk levels into level files, which the game loads
+    whole, with their prefabs; checks a game's tables, in CSV or JSONC, by
+    the schema beside each, for the game to read as its own structs
+    (`nadir::scene::DataFile`); and puts all it cooks in one pack file,
+    `game.kpak`, which release builds read. It can also say which
     jobs are stale without writing anything (`--check`), cook each change
     as the assets are edited (`--watch`), and write what it does as lines
     of JSON for another program to read (`--report`);

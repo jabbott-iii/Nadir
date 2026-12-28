@@ -15,9 +15,10 @@
 //! Shields: an arc round a ship's nose that stops shots and beams before
 //! they reach its hull.
 //!
-//! A [`Shield`] is a ship's, from its prefab: an arc [`Shield::arc`]
-//! radians wide, centered on where the ship faces, on a circle of
-//! [`Shield::radius`] round its middle, past its hull. A shot or a beam
+//! A [`Shield`] is a ship's, from its row of `hulls.csv`: an arc
+//! [`Shield::arc`] radians wide, centered on where the ship faces, on a
+//! circle of [`Shield::radius`] round its middle, past its hull. Full, it
+//! has the points its ship's stat `shield` says. A shot or a beam
 //! that comes in through the arc while the shield has points stops on it
 //! ([`meets`]), and takes its damage off the points instead of the hull
 //! ([`take`]); one that comes from outside the arc, from the side or
@@ -36,6 +37,7 @@ use nadir::render::{StripDraw, StripShape};
 use crate::art::Art;
 use crate::battle::drawn;
 use crate::flight::heading;
+use crate::tables::Tables;
 use crate::weapons::SHIELD_LAYER;
 
 /// How many ticks a shield flashes after a hit.
@@ -45,14 +47,13 @@ pub(crate) const FLASH_TICKS: u32 = 6;
 const ARC_WIDTH: f32 = 4.0;
 
 nadir::scene::reflect_struct! {
-    /// A ship's shield, which its prefab gives.
+    /// A ship's shield: full, it has what its ship's stat `shield` says
+    /// (`StatIds::shield`).
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub(crate) struct Shield {
         /// What it has left: it is up, and stops what comes in through its
         /// arc, while this is above 0.
         pub(crate) points: f32,
-        /// What it has full.
-        pub(crate) max: f32,
         /// How wide its arc is, in radians, centered on where its ship
         /// faces: π covers the front half of its ship.
         pub(crate) arc: f32,
@@ -148,10 +149,15 @@ pub(crate) fn take(shield: &mut Shield, ship: Entity, damage: f32, timers: &mut 
 /// Each shield whose [`Recharge`] fired this tick is full again.
 pub(crate) fn recharge(world: &World, _tick: &Tick) {
     let fired = world.resource::<Events<TimerFired<Recharge>>>();
+    let full = world.resource::<Tables>().ids.shield;
+    let stats = world.read::<Stats>();
     let mut shields = world.write::<Shield>();
     for fired in fired.tick_events() {
-        if let Some(shield) = fired.key.ship.and_then(|ship| shields.get_mut(ship)) {
-            shield.points = shield.max;
+        let Some(ship) = fired.key.ship else {
+            continue;
+        };
+        if let (Some(shield), Some(stats)) = (shields.get_mut(ship), stats.get(ship)) {
+            shield.points = stats.value(full);
         }
     }
 }
@@ -168,17 +174,14 @@ const PLAYER_SHIELD: Color = Color::rgb(90, 200, 255);
 const RAIDER_SHIELD: Color = Color::rgb(255, 90, 140);
 
 /// The color a shield's arc is drawn in: its side's, brighter the more
-/// points it has; or white for the ticks it flashes.
-pub(crate) fn arc_color(shield: &Shield, player: bool) -> Color {
+/// points it has of the `full` it can have, which is above 0; or white for
+/// the ticks it flashes.
+pub(crate) fn arc_color(shield: &Shield, full: f32, player: bool) -> Color {
     if shield.flash > 0 {
         return Color::rgb(235, 248, 255);
     }
     let mut color = if player { PLAYER_SHIELD } else { RAIDER_SHIELD };
-    let share = if shield.max > 0.0 {
-        (shield.points / shield.max).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let share = (shield.points / full).clamp(0.0, 1.0);
     color.a = (70.0 + 130.0 * share).round() as u8;
     color
 }
@@ -189,7 +192,9 @@ pub(crate) fn arc_color(shield: &Shield, player: bool) -> Color {
 /// that it is brightest in its middle and fades at its ends and edges.
 pub(crate) fn draw_shields(world: &World, frame: &Frame) {
     let art = world.resource::<Art>();
+    let full = world.resource::<Tables>().ids.shield;
     let shields = world.read::<Shield>();
+    let stats = world.read::<Stats>();
     let players = world.read::<Player>();
     let mut out = world.resource_mut::<RenderFrame>();
     let mut draw = StripDraw::new(art.glow.texture);
@@ -201,7 +206,7 @@ pub(crate) fn draw_shields(world: &World, frame: &Frame) {
         if shield.points <= 0.0 {
             continue;
         }
-        let Some(placed) = drawn(world, ship, frame.alpha) else {
+        let (Some(placed), Some(stats)) = (drawn(world, ship, frame.alpha), stats.get(ship)) else {
             continue;
         };
         let half = shield.arc * 0.5;
@@ -213,7 +218,7 @@ pub(crate) fn draw_shields(world: &World, frame: &Frame) {
                 start: placed.rotation - half,
                 end: placed.rotation + half,
                 width: ARC_WIDTH,
-                color: arc_color(shield, players.get(ship).is_some()),
+                color: arc_color(shield, stats.value(full), players.get(ship).is_some()),
             },
         );
     }
@@ -225,10 +230,10 @@ mod tests {
 
     use super::*;
 
-    /// A raider's shield, as its prefab gives it: a third of a turn wide.
+    /// A raider's shield, as the game's tables give it, full: a third of a
+    /// turn wide.
     const WEAK: Shield = Shield {
         points: 12.0,
-        max: 12.0,
         arc: 2.0944,
         radius: 20.0,
         recharge: 300,
@@ -305,16 +310,23 @@ mod tests {
 
     #[test]
     fn an_arc_is_drawn_brighter_the_more_points_it_has_and_white_as_it_flashes() {
-        let full = arc_color(&WEAK, false);
+        let full = arc_color(&WEAK, 12.0, false);
         assert_eq!(full, Color::rgba(255, 90, 140, 200));
         let half = Shield {
             points: 6.0,
             ..WEAK
         };
-        assert_eq!(arc_color(&half, true), Color::rgba(90, 200, 255, 135));
-        let none = Shield { max: 0.0, ..WEAK };
-        assert_eq!(arc_color(&none, true).a, 70);
+        assert_eq!(arc_color(&half, 12.0, true), Color::rgba(90, 200, 255, 135));
+        // The same points are less of a stronger shield, and more than it
+        // can have are all of a weaker one.
+        assert_eq!(arc_color(&half, 24.0, true).a, 103);
+        assert_eq!(arc_color(&half, 5.0, true).a, 200);
+        let none = Shield {
+            points: 0.0,
+            ..WEAK
+        };
+        assert_eq!(arc_color(&none, 12.0, true).a, 70);
         let flashing = Shield { flash: 1, ..WEAK };
-        assert_eq!(arc_color(&flashing, false), Color::rgb(235, 248, 255));
+        assert_eq!(arc_color(&flashing, 12.0, false), Color::rgb(235, 248, 255));
     }
 }

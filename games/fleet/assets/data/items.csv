@@ -1,0 +1,9 @@
+id,name,sprite,gun,beam,tint
+autocannon,Autocannon,sprites/item_autocannon,autocannon,,
+heavy_cannon,Heavy cannon,sprites/item_heavy_cannon,heavy_cannon,,#ffb868
+repeater,Repeater,sprites/item_repeater,repeater,,#84c4ff
+lance,Lance,sprites/item_lance,,lance,
+cutter,Cutter,sprites/item_cutter,,cutter,
+ore,Ore,sprites/item_ore,,,
+medicine,Medicine,sprites/item_medicine,,,
+parts,Machine parts,sprites/item_parts,,,

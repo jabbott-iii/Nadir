@@ -3,7 +3,8 @@
 Reflection for Nadir: macros that define a type together with the code that
 walks its fields by name and turns it into a JSON value and back, a registry
 of reflected component types, and a hash of a world's components. On it are
-built prefabs, a level's entities, game states, and saves.
+built prefabs, a level's entities, a game's own data files, game states, and
+saves.
 
 It is part of [Nadir](https://github.com/jabbott-iii/Nadir), a 2D engine for
 top-down games on Windows, macOS and Linux, written in Rust with no
@@ -37,6 +38,10 @@ Built today:
   unless `set_work_budget` changes it;
 - `Level`, the cooked level file as an asset, whose entities
   `PrefabLibrary::spawn_level` spawns through their prefabs;
+- `DataFile`, a table or another data file of a game's own, as the cook
+  writes it to `data/<path>.kbj`, as an asset: `read` makes the game's
+  reflected structs of it, such as a `Vec` of a table's rows, and an error
+  names the file, the row and the field;
 - game states: `GameState` (booting, loading a level, the main menu,
   playing, paused) in a `StateMachine` resource, run conditions by
   `StateKind`, and `StateSystems`, the systems that run on entering and

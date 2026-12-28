@@ -152,10 +152,15 @@ and D, or the arrows, fly the ship, Space fires its turrets at the
 nearest raider, and Shift fires its beam for up to a second, which then
 cools for three. Tab, or a gamepad's `Back`, holds the battle still and
 opens the refit screen, where the mouse drags weapons between the ship's
-slots and its hold, or the arrows and Enter carry them. `cargo xtask cook`
-cooks its assets, `games/fleet/assets/`, into `target/cooked-fleet`
-(ADR-0120); with `--features dev`, F1 and F4 work as in the sandbox, and
-F4's window has the overlay `headings`.
+slots and its hold, or the arrows and Enter carry them; a stat of the ship
+under the pointer says where its number comes from. Its ships, weapons,
+items and skills are tables in `games/fleet/assets/data/`, each a CSV file
+beside a schema that explains its columns (ADR-0138). `cargo xtask cook`
+checks them and cooks the game's assets, `games/fleet/assets/`, into
+`target/cooked-fleet` (ADR-0120). With `--features dev`, F1 and F4 work as in
+the sandbox, F4's window has the overlay `headings`, and a table, or a
+ship's sidecar, edited while `cargo xtask cook --game fleet --watch` runs
+changes the ships and weapons that come next.
 
 Both games take `-- --schedule parallel`, which runs their systems on
 worker threads, at the same time where they use different data

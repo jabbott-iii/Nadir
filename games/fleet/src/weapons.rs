@@ -46,7 +46,7 @@ use crate::raiders::Raider;
 use crate::shields::{self, Shield};
 
 /// The collision layers' names, bit by bit: the player's hull's, then the
-/// raiders', as the hulls' prefabs name them.
+/// raiders'. The debug drawing of the colliders (`dev`) shows them.
 pub(crate) const LAYERS: [&str; 2] = ["Player", "Raiders"];
 
 /// How long a shot flies before it fades out, in ticks.
@@ -63,13 +63,14 @@ const SIGHTS: f32 = 0.08;
 /// what it touches every tick, and a burst each tick would hide it.
 pub(crate) const BEAM_SPARKS: u64 = 4;
 
-/// The sprite layers: stars, then flames and trails, hulls (2, which the
-/// hulls' prefabs give), turrets, shots and beams, shields, and the
-/// particles of hits and explosions. Each effect drawn added has a layer of
-/// its own, as a batch breaks where the blend changes. The last is the
-/// marks' of the map, which its view alone shows (`hud.rs`).
+/// The sprite layers: stars, then flames and trails, hulls, turrets, shots
+/// and beams, shields, and the particles of hits and explosions. Each
+/// effect drawn added has a layer of its own, as a batch breaks where the
+/// blend changes. The last is the marks' of the map, which its view alone
+/// shows (`hud.rs`).
 pub(crate) const STAR_LAYER: u8 = 0;
 pub(crate) const FLAME_LAYER: u8 = 1;
+pub(crate) const HULL_LAYER: u8 = 2;
 pub(crate) const TURRET_LAYER: u8 = 3;
 pub(crate) const SHOT_LAYER: u8 = 4;
 pub(crate) const SHIELD_LAYER: u8 = 5;
@@ -171,13 +172,12 @@ nadir::scene::reflect_struct! {
 impl Component for Shot {}
 
 nadir::scene::reflect_struct! {
-    /// What a ship can take before it breaks up.
+    /// What a ship can take before it breaks up: whole, what its stat
+    /// `integrity` says (`StatIds::integrity`).
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub(crate) struct Integrity {
         /// What is left: at 0 or below, it breaks up.
         pub(crate) points: f32,
-        /// What it has whole.
-        pub(crate) max: f32,
     }
 }
 

@@ -1,0 +1,13 @@
+// The skills of the player's pilot, who has all of them: each adds a percent
+// to a stat of the ship. Add a skill after the last one, and take none away
+// from between: a save would name them by their rows.
+{
+  "id": "id",
+  "fields": {
+    "id": { "type": "string" },
+    // What the refit screen calls it.
+    "name": { "type": "string" },
+    "stat": { "type": "reference", "table": "stats" },
+    "percent": { "type": "number" }
+  }
+}

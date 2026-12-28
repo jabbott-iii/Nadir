@@ -36,6 +36,7 @@ use crate::battle::drawn;
 use crate::flight::ARENA;
 use crate::look::Look;
 use crate::raiders::Raider;
+use crate::tables::Tables;
 use crate::weapons::{Integrity, MAP_LAYER};
 
 /// The map's size, in its view's pixels, one a unit of the UI: the arena's,
@@ -139,8 +140,14 @@ pub(crate) fn draw_hud(world: &World, frame: &Frame) {
     };
     let mut pass = hud.ui.begin(&input, style, measure);
     let white = world.resource::<Art>().white;
+    let whole = world.resource::<Tables>().ids.integrity;
+    let stats = world.read::<Stats>();
     for (ship, integrity) in world.read::<Integrity>().iter() {
-        if integrity.points >= integrity.max || integrity.max <= 0.0 {
+        // More than 0, as the table of stats must say.
+        let Some(whole) = stats.get(ship).map(|stats| stats.value(whole)) else {
+            continue;
+        };
+        if integrity.points >= whole {
             continue;
         }
         let Some(placed) = drawn(world, ship, frame.alpha) else {
@@ -148,7 +155,7 @@ pub(crate) fn draw_hud(world: &World, frame: &Frame) {
         };
         let over = placed.position - Vec2::new(0.0, BAR_ABOVE);
         let anchor = Anchor::world(over, &to_screen, &space, Vec2::splat(0.5));
-        let share = (integrity.points / integrity.max).clamp(0.0, 1.0);
+        let share = (integrity.points / whole).clamp(0.0, 1.0);
         bar(&mut pass, ship, anchor, share, white);
     }
     pass.panel(

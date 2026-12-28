@@ -1,0 +1,7 @@
+id,name,min,max
+thrust,Thrust,0,
+turn_rate,Turn rate,0,
+top_speed,Top speed,0,
+damping,Damping,0,1
+integrity,Hull,1,
+shield,Shield,1,

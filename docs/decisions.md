@@ -13961,7 +13961,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0135 — A sprite's sidecar lists its points and shapes by name, a slice's point is its pivot or its box's center, and prefabs don't name them yet
 
 - **Status:** Accepted: the user chose the first three points of the decision
-  on 2026-12-26; the rest is how M17.3 built them.
+  on 2026-12-26; the rest is how M17.3 built them. ADR-0138 looked again at
+  prefabs that name a shape, for the fleet's ships, and left them out.
 - **Date:** 2026-12-26
 - **Context:**
   - Roadmap task M17.3 has a sprite carry named points and hit shapes, from
@@ -14168,3 +14169,91 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** M17.6's balance needs a second flat step; a game's saves
   must outlive a stat's name; or a profile shows stats worked out many times
   a tick for one block.
+
+## ADR-0138 — A game reads its cooked tables through `DataFile`, and the fleet builds its ships in Rust from a row and a sprite, so prefabs still name no shapes
+
+- **Status:** Accepted: the user chose the first four points of the decision
+  on 2026-12-27; the rest is how M17.6 built them.
+- **Date:** 2026-12-27
+- **Context:**
+  - Roadmap task M17.6 puts the hulls, weapons and items of the fleet, the
+    second game (ADR-0104), in tables that the cook checks (ADR-0134). It
+    takes its ships' outlines and weapon slots from their sprites (ADR-0135),
+    and gives them stats that refits and skills change (ADR-0137). Until
+    then, a ship's numbers and its outline were in prefabs, and the weapons'
+    numbers and places were in Rust.
+  - Four things were open:
+    - What a refit changes of the ship. The three slots and the hold's stock
+      were the user's choice on 2026-12-21, and only weapons fit a slot.
+    - Which skills there are, as nothing in the game earns one before its
+      campaign (M18.9).
+    - Whether a prefab can name a sprite's shape, which ADR-0135 left to this
+      task. The ships' prefabs repeated what their sprites' shapes say.
+    - How a game reads a cooked table. The fleet may depend on the facade
+      alone, which had no type for one.
+- **Decision** (the user chose the first four on 2026-12-27):
+  - A weapon can change the ship that carries it. `modifiers.csv` has a row
+    for each change: the item, the stat, the operation and the value. The
+    slots and the hold's stock stay as they were.
+  - The pilot has three skills, from `skills.csv`, always on, each a percent
+    on one stat. The hull's own numbers drop to match, so the ship that the
+    player starts with flies and fights as before.
+  - Rust builds a ship from its row of `hulls.csv` and the sprite that the row
+    names, whose shape `hull` is its outline and whose points are its slots
+    and its engine. The fleet's four prefab files go. Prefabs still cannot
+    name a shape.
+  - `nadir::scene::DataFile`, a new asset, is any file that the cook wrote
+    from `assets/data/`. `DataFile::read` makes the game's own reflected
+    structs of it, and its errors name the file, the row and the field.
+  - A ship's `Stats` hold its thrust, turn rate, top speed, damping, hull and
+    shield, and nothing else does. `Integrity` and `Shield` keep only what is
+    left of the last two.
+  - Each source of modifiers has a number that must stay the same: a slot's
+    from 0, and a skill's from 16, by its row.
+  - A refit that changes how much hull or shield the ship can have leaves it
+    the share that it had, so that swapping weapons never mends it.
+  - The game checks what the cook cannot, as it starts: that the stats it
+    reads are there, that a ship's sprite has its shape and its points, that
+    no item is both a gun and a beam, and that no place starts with two
+    items, or with one that it does not take. An error names the table or the
+    sprite, and stops the game.
+  - Under `dev`, the game makes its tables again when the cook writes one of
+    them, or the sprites' atlas, anew while it runs. The ships and weapons
+    that come next follow them. It refuses tables that change the stats, the
+    id, the place or the kind of an item it has, or the id or the place of a
+    skill. What an item or a skill does may change.
+- **Consequences:**
+  - Good:
+    - A ship, a weapon, or what the ship starts with changes in a spreadsheet,
+      and a mistake fails the cook with its line and column.
+    - A tooltip lists where each of the ship's numbers comes from, and cannot
+      disagree with the number.
+    - A weapon's strength can have a price elsewhere, so a refit is a choice.
+    - Any game reads its tables in a few lines.
+  - Bad:
+    - A new weapon needs a row in two tables, `guns` or `beams` and `items`,
+      and one in `modifiers` for each change. A new kind of effect still needs
+      Rust.
+    - A level or a save cannot make a ship by a prefab's name. When battles
+      are saved, the game will have to put its ships' sprites and outlines
+      back after a load, as it will its turrets.
+    - A struct for each table repeats its schema's fields. A column that has
+      no field is only a warning in the log, and a field that has no column
+      keeps its default, so a game needs a test that compares the two.
+    - The skills change nothing in play yet, as the hull's numbers dropped to
+      match them.
+  - Follow-up: M18.9 saves battles, and has the pilot earn skills.
+- **Alternatives considered:**
+  - Modules in a fourth slot: more to choose from, but a new kind of item, a
+    new place on the ship and on the screen, for what a weapon's row can say.
+  - Skills earned by waves, or picked on the refit screen: rules and a screen
+    that the campaign would replace.
+  - A prefab that names a shape: levels and saves could name the ships, but
+    reading it needs the atlas, and a prefab and a row would both describe
+    each ship.
+  - A table type in the engine, with ids and references resolved: less code in
+    each game, but a larger API to settle on the strength of one game.
+  - Letting the fleet use `nadir-codec`: no new type, but a game that uses the
+    facade alone would still have no way to read its tables.
+- **Revisit when:** a second game's tables repeat the fleet's lookups by id; a
+  level has to place a ship; or a game's prefabs repeat their sprites' shapes.

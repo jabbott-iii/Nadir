@@ -20,28 +20,33 @@
 //! of the engine's ([`Next`]; `Timers`, ADR-0121). The camera follows the
 //! player's ship.
 //!
-//! Each ship is its prefab, `data/prefabs/ship.jsonc` or `raider.jsonc`,
-//! with its turrets and its engine's flame spawned as its children
-//! (`Parent`), placed in its own frame, so that they go and turn with it.
-//! The player's ship has the weapons of the game's `Loadout`
-//! (`loadout.rs`), which the refit screen changes.
-//! Its flame leaves its trail (`Trail`, ADR-0125), and a raider steers
-//! (`Steering`, ADR-0126).
+//! Each ship is made of its row of `hulls.csv` and its sprite, which gives
+//! its outline (`Tables::class`, ADR-0138), with its turrets and its
+//! engine's flame spawned as its children (`Parent`), placed in its own
+//! frame, so that they go and turn with it. The player's ship has the
+//! weapons of the game's `Loadout` (`loadout.rs`), which the refit screen
+//! changes. Its flame leaves its trail (`Trail`, ADR-0125), and a raider
+//! steers (`Steering`, ADR-0126).
 
 use std::f32::consts::PI;
+use std::sync::Arc;
 
-use nadir::assets::Scope;
-use nadir::log::{error, info};
+use nadir::log::info;
 use nadir::prelude::*;
 use nadir::render::StripDraw;
-use nadir::scene::{PrefabLibrary, Transition, TypeRegistry};
+use nadir::scene::Transition;
+use nadir::stats::StatDefs;
 
-use crate::art::{Art, RAIDER, SHIP};
-use crate::flight::{ARENA, heading, wrap};
+use crate::art::Art;
+use crate::flight::{ARENA, Helm, heading, wrap};
 use crate::loadout::{Loadout, Slot};
 use crate::raiders::{CLEARANCE, Raider, Way, v_slot};
 use crate::refit::{Weapons, fit};
-use crate::weapons::{FLAME_LAYER, Flame, Reload, STAR_LAYER, Side, TURRET_LAYER, Turret};
+use crate::shields::Shield;
+use crate::tables::Tables;
+use crate::weapons::{
+    FLAME_LAYER, Flame, Integrity, Reload, STAR_LAYER, Side, TURRET_LAYER, Turret,
+};
 
 /// How many stars the sky has, over the arena and a margin round it.
 pub(crate) const STARS: usize = 900;
@@ -123,50 +128,22 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Its prefab.
-    fn prefab(self) -> &'static str {
+    /// The id of its row of `hulls.csv`.
+    pub(crate) fn id(self) -> &'static str {
         match self {
-            Kind::Ship => SHIP,
-            Kind::Raider => RAIDER,
+            Self::Ship => "ship",
+            Self::Raider => "raider",
         }
     }
 
-    /// Its trail: how many ticks long, and how wide at its flame, in
-    /// pixels.
-    fn trail(self) -> (u32, f32) {
+    /// Whose it is.
+    pub(crate) fn side(self) -> Side {
         match self {
-            Kind::Ship => (30, 5.0),
-            Kind::Raider => (20, 4.0),
-        }
-    }
-
-    /// Where its engine's flame is, in its own pixels, and its color.
-    fn flame(self) -> (Vec2, Color) {
-        match self {
-            Kind::Ship => (Vec2::new(-14.0, 0.0), Color::rgb(110, 200, 255)),
-            Kind::Raider => (Vec2::new(-11.0, 0.0), Color::rgb(255, 120, 60)),
+            Self::Ship => Side::Player,
+            Self::Raider => Side::Raiders,
         }
     }
 }
-
-/// A raider's turret, on its back. It fires a slower shot than the
-/// player's guns, and less often, and waits a second and a half after the
-/// raider comes, so that the player has time to fly out of its way.
-const RAIDER_GUN: Mounting = Mounting {
-    at: Vec2::new(-3.0, 0.0),
-    turret: Turret {
-        side: Side::Raiders,
-        reach: 240.0,
-        turn_rate: 3.0,
-        cooldown: 90,
-        cooling: false,
-        shot_speed: 300.0,
-        damage: 4.0,
-        sighted_only: true,
-    },
-    tint: Color::WHITE,
-    wait: 90,
-};
 
 /// As the game enters its first state: spawns the stars and the player's
 /// ship, and, in a battle, the first wave.
@@ -207,52 +184,61 @@ fn spawn_stars(commands: &mut Commands<'_>, art: &Art) {
     }
 }
 
-/// Spawns a ship of `kind`'s prefab at `position`, turned by `rotation`,
-/// with its turrets and its flame as its children, through `commands`:
-/// `None`, logged, if its prefab does not make it, which its load at setup
-/// leaves for a value that does not fit its type.
+/// Spawns a ship of `kind` at `position`, turned by `rotation`, whole, as
+/// the game's [`Tables`] give it, with its turrets and its flame as its
+/// children, through `commands`.
 ///
-/// The player's has the weapons of the [`Loadout`], ready to fire, and a
-/// raider a gun of its own. Its flame leaves a trail: a strip of the glow's
-/// right half, brightest at the flame, drawn added under the hulls, in the
-/// flame's color, which `burn_flames` dims with the thrust. A raider
-/// steers, round the other hulls ([`CLEARANCE`]).
+/// The player's has the weapons of the [`Loadout`], ready to fire, and what
+/// they and the pilot's skills change of its stats; a raider has the gun of
+/// its kind. Its flame leaves a trail: a strip of the glow's right half,
+/// brightest at the flame, drawn added under the hulls, in the flame's
+/// color, which `burn_flames` dims with the thrust. A raider steers, round
+/// the other hulls ([`CLEARANCE`]).
 pub(crate) fn spawn_ship(
     world: &World,
     commands: &mut Commands<'_>,
     kind: Kind,
     position: Vec2,
     rotation: f32,
-) -> Option<Entity> {
+) -> Entity {
     let art = *world.resource::<Art>();
-    let library = world.resource::<PrefabLibrary>();
-    let registry = world.resource::<TypeRegistry>();
-    let source = PrefabLibrary::path(kind.prefab());
-    let spawned = nadir::loading_context(world, &source, Scope::Global, |mut cx| {
-        library.spawn(kind.prefab(), &[], &registry, commands, &mut cx)
-    });
-    let ship = match spawned {
-        Ok(ship) => ship,
-        Err(problem) => {
-            error!("a ship cannot be spawned of `{}`: {problem}", kind.prefab());
-            return None;
-        }
-    };
+    let tables = world.resource::<Tables>();
+    let loadout = world.resource::<Loadout>();
+    let class = tables.class(kind);
+    let stats = tables.stats(kind, &loadout, &world.resource::<Arc<StatDefs>>());
     let placed = Transform { position, rotation };
-    commands.insert(ship, placed);
+    let ship = commands
+        .spawn()
+        .with(placed)
+        .with(class.sprite)
+        .with(class.hull.clone())
+        .with(Velocity(Vec2::ZERO))
+        .with(Helm::default())
+        .with(Integrity {
+            points: stats.value(tables.ids.integrity),
+        })
+        .with(Shield {
+            points: stats.value(tables.ids.shield),
+            ..class.shield
+        })
+        .with(stats)
+        .id();
     match kind {
         Kind::Ship => {
-            let loadout = world.resource::<Loadout>();
+            commands.insert(ship, Player);
             for (slot, item) in Slot::ALL.into_iter().zip(loadout.slots()) {
                 fit(world, commands, (ship, placed), slot, item, Weapons::Ready);
             }
         }
         Kind::Raider => {
+            commands.insert(ship, Raider::default());
             commands.insert(ship, Steering::new(CLEARANCE));
-            mount_turret(world, commands, (ship, placed), RAIDER_GUN);
         }
     }
-    let (tail, color) = kind.flame();
+    if let Some(gun) = class.gun {
+        mount_turret(world, commands, (ship, placed), gun);
+    }
+    let (tail, color) = class.flame;
     let mut flame = art.glow;
     flame.layer = FLAME_LAYER;
     flame.blend = SpriteBlend::Additive;
@@ -262,7 +248,7 @@ pub(crate) fn spawn_ship(
     draw.uv = Rect::new(Vec2::new(middle, art.glow.uv.min.y), art.glow.uv.max);
     draw.layer = FLAME_LAYER;
     draw.blend = SpriteBlend::Additive;
-    let (ticks, width) = kind.trail();
+    let (ticks, width) = class.trail;
     commands
         .spawn()
         .with(Transform::at(position + tail.rotate(rotation)))
@@ -274,7 +260,7 @@ pub(crate) fn spawn_ship(
         })
         .with(Flame)
         .with(Trail::new(draw, ticks, width, color));
-    Some(ship)
+    ship
 }
 
 /// A turret to put on a ship.
@@ -360,9 +346,7 @@ fn spawn_wave(world: &World, commands: &mut Commands<'_>, wave: u32, center: Vec
     for k in 0..count {
         let slot = v_slot(k);
         let at = (lead + slot.rotate(facing)).clamp(inside.min, inside.max);
-        let Some(raider) = spawn_ship(world, commands, Kind::Raider, at, facing) else {
-            continue;
-        };
+        let raider = spawn_ship(world, commands, Kind::Raider, at, facing);
         let way = if k % 2 == 0 {
             Way::Clockwise
         } else {

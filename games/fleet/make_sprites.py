@@ -18,7 +18,8 @@
     python3 games/fleet/make_sprites.py [ASSETS]
 
 writes, into ASSETS (`games/fleet/assets/` if none is given), each sprite as
-a PNG and its sidecar, which gives its pivot:
+a PNG and its sidecar, which gives its pivot and, for a ship, its points and
+its hull:
 
   sprites/ship.png     the player's ship, 32 x 26, nose to +X: a fuselage
                        and two swept wings, with a notch between each wing's
@@ -48,19 +49,22 @@ the frames of the game's UI, which its style, `data/ui/fleet.jsonc`, names:
   fonts/button.png     a button's, 8 x 8 with a border of 3, light, as the
                        style's colors tint it
 
-and the two hulls, as prefabs that the ships' own prefabs extend:
+A ship's sidecar names what `src/tables.rs` looks for on its sprite, in
+pixels from the sprite's pivot, the ship's middle, with +X forward and +Y
+down:
 
-  data/prefabs/ship_hull.jsonc     the ship's sprite, and its hull: the
-                                   three convex parts its pixels are drawn
-                                   from, on the collision layer `Player`
-  data/prefabs/raider_hull.jsonc   the raider's, on the layer `Raiders`
+  the shape `hull`     its outline, for the engine's colliders: the convex
+                       parts its pixels are drawn from
+  the point `engine`   where its flame burns
+  the ship's points `port_wing`, `starboard_wing` and `nose`
+                       where the weapon of each of its slots sits
+  the raider's `turret`
+                       where its gun sits
 
-A hull's parts are its polygons, in pixels from the sprite's pivot, the
-ship's middle, with +X forward and +Y down, as the engine's colliders take
-them. A pixel is drawn where its center lies inside one of them, so a shot
-that meets the hull's outline meets the ship's pixels. The ships' other
-values, how they fly and how much they take, are in their own prefabs,
-`ship.jsonc` and `raider.jsonc`, which are written by hand.
+A pixel is drawn where its center lies inside one of the hull's parts, so a
+shot that meets the hull's outline meets the ship's pixels. The ships' other
+values, how they fly and how much they take, are in the table
+`data/hulls.csv`, which is written by hand.
 
 The sprites have no image editor's files: this script is how they were made,
 run by hand to make them again, never by a build. It writes the same bytes
@@ -85,12 +89,19 @@ SHIP = [
     [(4, 4), (-10, 12), (-13, 12), (-8, 4)],
 ]
 
+# Where its slots' weapons sit, and its flame burns.
+SHIP_POINTS = [("port_wing", (-3, -7)), ("starboard_wing", (-3, 7)), ("nose", (15, 0)),
+               ("engine", (-14, 0))]
+
 # A raider: a body, then the prong above it and the one below.
 RAIDER = [
     [(10, 0), (2, -5), (-8, -5), (-10, 0), (-8, 5), (2, 5)],
     [(14, -9), (10, -12), (-6, -7), (-2, -4)],
     [(14, 9), (10, 12), (-6, 7), (-2, 4)],
 ]
+
+# Where its gun sits, and its flame burns.
+RAIDER_POINTS = [("turret", (-3, 0)), ("engine", (-11, 0))]
 
 
 # Writing
@@ -106,12 +117,28 @@ def png(width, height, pixels):
             + chunk(b"IEND", b""))
 
 
+NOTE = "// Written by games/fleet/make_sprites.py.\n"
+
+
 def sidecar(pivot, trim=True):
     """A sprite's sidecar: its pivot, and whether the cook trims it."""
     values = {"pivot": list(pivot)}
     if not trim:
         values["trim"] = False
-    return "// Written by games/fleet/make_sprites.py.\n" + json.dumps(values) + "\n"
+    return NOTE + json.dumps(values) + "\n"
+
+
+def ship_sidecar(pivot, points, parts):
+    """A ship's sidecar: its pivot; its points, each a name and a place; and
+    the shape `hull`, of the convex `parts`. Each is on a line of its own."""
+    def listed(lines):
+        return ",\n".join(lines) + "\n"
+
+    points = [f'    {{ "name": "{name}", "at": {json.dumps(at)} }}' for name, at in points]
+    parts = [f'        {{ "polygon": {json.dumps(clockwise(part))} }}' for part in parts]
+    return (NOTE + f'{{\n  "pivot": {json.dumps(pivot)},\n  "points": [\n' + listed(points)
+            + '  ],\n  "shapes": [\n    {\n      "name": "hull",\n      "parts": [\n' + listed(parts)
+            + "      ]\n    }\n  ]\n}\n")
 
 
 # Drawing
@@ -319,60 +346,31 @@ def frame(size, edge, inner, fill):
     return pixels
 
 
-def prefab(name, sprite, parts, layer, note):
-    """A hull's prefab: its sprite in layer 2, and its parts, solid on
-    `layer`, colliding with nothing, as a hull's parts stop no one; each
-    part's points on a line of their own."""
-    lines = [f"// {line}" for line in note]
-    lines += [
-        "{",
-        f'  "name": "{name}",',
-        '  "components": {',
-        f'    "Sprite": {{ "atlas": "atlas/sprites.kbj", "sprite": "{sprite}", "frame": 0, '
-        '"layer": 2 },',
-        '    "Hull": {',
-        '      "parts": [',
-    ]
-    for index, part in enumerate(parts):
-        points = ", ".join(f"[{x}, {y}]" for x, y in clockwise(part))
-        comma = "," if index + 1 < len(parts) else ""
-        lines += [
-            "        {",
-            f'          "shape": {{ "Polygon": {{ "points": [{points}] }} }},',
-            f'          "layer": ["{layer}"],',
-            '          "mask": []',
-            "        }" + comma,
-        ]
-    lines += ["      ]", "    }", "  }", "}"]
-    return "\n".join(lines) + "\n"
-
-
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "assets")
     sprites = os.path.join(root, "sprites")
     fonts = os.path.join(root, "fonts")
-    prefabs = os.path.join(root, "data", "prefabs")
     os.makedirs(sprites, exist_ok=True)
     os.makedirs(fonts, exist_ok=True)
-    os.makedirs(prefabs, exist_ok=True)
+    # Each image, and its sidecar if it has one.
     images = [
-        ("ship", ship(), (16, 13), True),
-        ("raider", raider(), (15, 13), True),
-        ("turret", turret(), (3, 3), True),
-        ("shot", shot(), (4, 1), True),
-        ("glow", glow(), (8, 8), True),
-        ("beam", beam(), (0, 3), False),
-        ("star", star(), (2, 2), False),
-        ("white", [[(255, 255, 255, 255)]], None, True),
+        ("ship", ship(), ship_sidecar((16, 13), SHIP_POINTS, SHIP)),
+        ("raider", raider(), ship_sidecar((15, 13), RAIDER_POINTS, RAIDER)),
+        ("turret", turret(), sidecar((3, 3))),
+        ("shot", shot(), sidecar((4, 1))),
+        ("glow", glow(), sidecar((8, 8))),
+        ("beam", beam(), sidecar((0, 3), False)),
+        ("star", star(), sidecar((2, 2), False)),
+        ("white", [[(255, 255, 255, 255)]], None),
     ]
-    images += [(f"item_{name}", pixels, (8, 8), False) for name, pixels in items().items()]
-    for name, pixels, pivot, trim in images:
+    images += [(f"item_{name}", pixels, sidecar((8, 8), False)) for name, pixels in items().items()]
+    for name, pixels, beside in images:
         with open(os.path.join(sprites, f"{name}.png"), "wb") as out:
             out.write(png(len(pixels[0]), len(pixels), pixels))
-        if pivot is not None:
+        if beside is not None:
             with open(os.path.join(sprites, f"{name}.sprite.jsonc"), "w", encoding="utf-8") as out:
-                out.write(sidecar(pivot, trim))
+                out.write(beside)
     # The frames' corners are clear, and a frame is cut whole.
     frames = [
         ("panel", frame(12, (92, 132, 184, 255), (34, 52, 84, 255), (12, 18, 34, 255))),
@@ -383,21 +381,6 @@ def main():
             out.write(png(len(pixels[0]), len(pixels), pixels))
         with open(os.path.join(fonts, f"{name}.sprite.jsonc"), "w", encoding="utf-8") as out:
             out.write(sidecar((0, 0), False))
-    hulls = [
-        ("ship_hull", "sprites/ship", SHIP, "Player",
-         ["The player's ship's sprite and hull, written by games/fleet/make_sprites.py",
-          "from the polygons its pixels are drawn from: a fuselage, then the wing",
-          "above it and the one below, in pixels from the ship's middle, nose to +X.",
-          "`ship.jsonc` extends it."]),
-        ("raider_hull", "sprites/raider", RAIDER, "Raiders",
-         ["A raider's sprite and hull, written by games/fleet/make_sprites.py from",
-          "the polygons its pixels are drawn from: a body, then the prong above it",
-          "and the one below, in pixels from the raider's middle, nose to +X.",
-          "`raider.jsonc` extends it."]),
-    ]
-    for name, sprite, parts, layer, note in hulls:
-        with open(os.path.join(prefabs, f"{name}.jsonc"), "w", encoding="utf-8") as out:
-            out.write(prefab(name, sprite, parts, layer, note))
 
 
 if __name__ == "__main__":

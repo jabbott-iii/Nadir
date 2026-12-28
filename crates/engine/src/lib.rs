@@ -509,7 +509,7 @@
 //! | [`input`] | `nadir-input` | Actions, bindings, their state, rebinding, replays |
 //! | [`menu`] | this crate | The menu kit: pages of buttons, sliders, toggles and bindings |
 //! | [`render`] | `nadir-render` | The frame to draw, sprites, tiles, the camera, textures, atlases |
-//! | [`scene`] | `nadir-scene` | Reflection: the macros that define reflected types, and the type registry; prefabs, levels and game states |
+//! | [`scene`] | `nadir-scene` | Reflection: the macros that define reflected types, and the type registry; prefabs, levels, data files and game states |
 //! | [`stats`] | `nadir-stats` | Stats and modifiers: the table of a game's stats, stacking groups, and where a value comes from |
 //! | [`ui`] | `nadir-ui` | The game UI toolkit: ids, containers laid out in one pass, anchors, focus by direction, and widgets |
 //! | [`log`] | `nadir-core` | The log macros, `error!` to `trace!` |

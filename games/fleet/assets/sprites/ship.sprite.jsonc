@@ -1,2 +1,20 @@
 // Written by games/fleet/make_sprites.py.
-{"pivot": [16, 13]}
+{
+  "pivot": [16, 13],
+  "points": [
+    { "name": "port_wing", "at": [-3, -7] },
+    { "name": "starboard_wing", "at": [-3, 7] },
+    { "name": "nose", "at": [15, 0] },
+    { "name": "engine", "at": [-14, 0] }
+  ],
+  "shapes": [
+    {
+      "name": "hull",
+      "parts": [
+        { "polygon": [[8, 4], [-10, 4], [-13, 2], [-13, -2], [-10, -4], [8, -4], [15, 0]] },
+        { "polygon": [[-8, -4], [-13, -12], [-10, -12], [4, -4]] },
+        { "polygon": [[4, 4], [-10, 12], [-13, 12], [-8, 4]] }
+      ]
+    }
+  ]
+}

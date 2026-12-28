@@ -191,7 +191,7 @@ flowchart TB
     end
     subgraph L3["Layer 3: composed subsystems"]
         n_render["nadir-render<br/>sprite batching, y-sort, tilemap chunks, camera, bitmap text, the UI pass, particle pools, texture, atlas and font assets"]
-        n_scene["nadir-scene<br/>reflection macros, type registry, world hash, prefabs, a level's entities, game states, saves"]
+        n_scene["nadir-scene<br/>reflection macros, type registry, world hash, prefabs, a level's entities, data files, game states, saves"]
         n_audio["nadir-audio<br/>the mixer: voices, buses, resampling, positional sound, QOA music streamed a frame at a time, the command and return queues; the Sound and Music assets, played by handle"]
     end
     subgraph L2["Layer 2: base subsystems"]

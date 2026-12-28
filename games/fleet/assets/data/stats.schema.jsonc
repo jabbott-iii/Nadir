@@ -1,0 +1,17 @@
+// The stats of a ship, which `hulls.csv` gives each kind of ship a base
+// for, and `skills.csv` and `modifiers.csv` change. The game reads the six
+// here by their ids (games/fleet/src/tables.rs), and its refit screen lists
+// them in this order. A save would name a stat by its id.
+{
+  "id": "id",
+  "fields": {
+    "id": { "type": "string" },
+    // What the refit screen calls it.
+    "name": { "type": "string" },
+    // The least and the most it can be, whatever changes it; left empty, it
+    // has no such limit. A ship must have some hull and some shield, or it
+    // could not be told how much of them it has left.
+    "min": { "type": "number", "required": false },
+    "max": { "type": "number", "required": false }
+  }
+}
