@@ -16,6 +16,14 @@
 
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::Duration;
+
+use nadir_core::log;
+
+/// How long a dialog waits for the thread that may write the log to stderr
+/// ([`log::Writer`]), so that its line comes after what was logged before
+/// it: only for the order, so not for long.
+const ORDER_WAIT: Duration = Duration::from_secs(5);
 
 /// Tells the player about an error that stops the game, such as a window
 /// that will not open. `title` names the game, and `message` says what went
@@ -25,9 +33,12 @@ use std::path::Path;
 /// that is all: the game never starts another program, such as `zenity`, to
 /// show it. On Windows a message box shows it as well, and on macOS an alert
 /// (from the main thread only); this returns when the player closes it.
+///
+/// The line comes after what was logged before it. Where threads write the
+/// log ([`Writer`](nadir_core::log::Writer)), this waits for them first, for
+/// up to 5 s.
 pub fn show_error_dialog(title: &str, message: &str) {
-    // There is nowhere left to report a failure to write to stderr.
-    let _ = write_error(&mut io::stderr().lock(), title, message);
+    print_error(title, message);
     #[cfg(target_os = "macos")]
     crate::macos::alert(title, message);
     #[cfg(target_os = "windows")]
@@ -51,8 +62,7 @@ pub fn show_error_dialog(title: &str, message: &str) {
 pub fn show_error_dialog_with_folder(title: &str, message: &str, folder: &Path) {
     #[cfg(target_os = "windows")]
     {
-        // There is nowhere left to report a failure to write to stderr.
-        let _ = write_error(&mut io::stderr().lock(), title, message);
+        print_error(title, message);
         crate::windows::message_box_with_folder(title, message, folder);
     }
     #[cfg(not(target_os = "windows"))]
@@ -63,6 +73,13 @@ pub fn show_error_dialog_with_folder(title: &str, message: &str, folder: &Path) 
     }
 }
 
+/// Writes the error to stderr, after what was logged before it.
+fn print_error(title: &str, message: &str) {
+    log::flush(ORDER_WAIT);
+    // There is nowhere left to report a failure to write to stderr.
+    let _ = write_error(&mut io::stderr().lock(), title, message);
+}
+
 /// Writes the error as one line of text.
 fn write_error(out: &mut impl Write, title: &str, message: &str) -> io::Result<()> {
     writeln!(out, "{title}: {message}")
@@ -70,7 +87,82 @@ fn write_error(out: &mut impl Write, title: &str, message: &str) -> io::Result<(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_os = "windows"))]
+    use std::{
+        env, fs,
+        process::{self, Command, Stdio},
+        thread,
+        time::Instant,
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    use nadir_core::log::info;
+
     use super::*;
+
+    /// Set in the child process of
+    /// [`the_message_comes_after_what_was_logged_before_it`]: the folder of
+    /// the file it makes once it has logged.
+    #[cfg(not(target_os = "windows"))]
+    const CHILD: &str = "NADIR_PLATFORM_DIALOG_TEST_FOLDER";
+
+    /// The child logs more than a pipe holds, about 200 KB, so the thread
+    /// that writes stderr is stuck until this process reads it. Not on
+    /// Windows, whose message box would wait for a click.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn the_message_comes_after_what_was_logged_before_it() {
+        const LINES: usize = 3000;
+        const PATIENCE: Duration = Duration::from_secs(30);
+        if let Some(folder) = env::var_os(CHILD) {
+            let _writer = log::Writer::start().expect("start the log's threads");
+            for number in 0..LINES {
+                info!("the child's line {number}");
+            }
+            fs::write(Path::new(&folder).join("logged"), "").expect("say that it logged");
+            // On macOS, the alert would wait for a click too, and only the
+            // main thread shows it: so this is another, whatever thread the
+            // test runs on.
+            thread::scope(|scope| {
+                scope.spawn(|| show_error_dialog("Test", "an error after the lines"));
+            });
+            return;
+        }
+        let folder = env::temp_dir().join(format!("nadir-platform-dialog-{}", process::id()));
+        fs::create_dir_all(&folder).expect("make the test folder");
+        let test = "dialog::tests::the_message_comes_after_what_was_logged_before_it";
+        let mut child = Command::new(env::current_exe().expect("the test binary"))
+            .args([test, "--exact", "--nocapture", "--test-threads", "1"])
+            .env(CHILD, &folder)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run the child");
+        let start = Instant::now();
+        while !folder.join("logged").exists()
+            && child.try_wait().expect("the child's state").is_none()
+        {
+            if start.elapsed() > PATIENCE {
+                child.kill().expect("end the child");
+                child.wait().expect("the child ended");
+                panic!("the child had not logged in {PATIENCE:?}");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let output = child.wait_with_output().expect("read the child's stderr");
+        fs::remove_dir_all(&folder).expect("remove the test folder");
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let lines: Vec<&str> = stderr.lines().collect();
+        let (message, logged) = lines.split_last().expect("the child's lines");
+        assert_eq!(*message, "Test: an error after the lines");
+        assert_eq!(logged.len(), LINES);
+        for (number, line) in logged.iter().enumerate() {
+            let ends = format!(": the child's line {number}");
+            assert!(line.ends_with(&ends), "{line}, not {ends}");
+        }
+    }
 
     #[test]
     fn the_message_follows_the_title_on_one_line() {

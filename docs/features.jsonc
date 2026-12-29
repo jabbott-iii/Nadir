@@ -92,7 +92,7 @@
     {
       "name": "Log files and fatal errors",
       "area": "Platform",
-      "summary": "On Linux and Windows the game finds its folders where the system expects them, writes each run's log there and keeps the last three, and logs and reports an error that ends the game before it exits. macOS will follow, with its window.",
+      "summary": "On Linux and Windows the game finds its folders where the system expects them, writes each run's log there and keeps the last three, and logs and reports an error that ends the game before it exits. A thread of its own writes the log, so a busy disk never holds up the game. macOS will follow, with its window.",
       "tasks": ["M1.4", "M1.5", "M1.6"],
       "ticked": ["M1.4", "M1.5"]
     },

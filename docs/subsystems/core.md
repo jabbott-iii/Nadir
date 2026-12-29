@@ -10,7 +10,7 @@ OS calls, no dependencies.
 | `math` | `Vec2`, `IVec2`, `UVec2`, `Mat3` (2D affine), `Affine2`, `Rect`, `IRect`, `lerp`, `approx_eq`, `clamp`, angle helpers; `sin_cos`, the same bits on every system, which `Vec2::rotate` turns by (M14.1, ADR-0106); `convex_winding`, whether points are the corners of a convex outline and which way round, the one rule for the collision world, the atlas file and the cook (M17.3, ADR-0135). `#[repr(C)]` where used in GPU data |
 | `color` | `Color` (sRGB `u8` RGBA), `LinearColor` (`f32`), conversion with exact sRGB transfer functions, hex parsing |
 | `time` | `FixedClock` (accumulator, hitch clamp, `alpha`; a frame begun at a speed, `begin_frame_at`, and a cap on the ticks due, `cap_ticks`, for the facade's game speed: M18.1, ADR-0139), `Tick` (index, dt), `Frame` (dt, alpha), `Stopwatch` |
-| `log` | Macros `error!`, `warn!`, `info!`, `debug!`, `trace!` with a module target; sinks: stderr, rotating file, in-memory ring buffer (last 1000 lines, for console and crash reports: `tail`, or a record at a time from a cursor with `since`, which allocates nothing); a level filter per target, set with `set_target_level` (the debug console's `log level` command), and from the facade's settings file as the game starts, with the default level (M9.3, ADR-0077) |
+| `log` | Macros `error!`, `warn!`, `info!`, `debug!`, `trace!` with a module target; sinks: stderr, rotating file, in-memory ring buffer (last 1000 lines, for console and crash reports: `tail`, or a record at a time from a cursor with `since`, which allocates nothing); a log call writes stderr and the file itself, or hands its record to threads that do while a `Writer` lives (ADR-0140; see "The log's threads"); a level filter per target, set with `set_target_level` (the debug console's `log level` command), and from the facade's settings file as the game starts, with the default level (M9.3, ADR-0077) |
 | `rng` | `Pcg32` (seedable, `next_u32`, `next_f32`, `range`, `shuffle`, `choose`); per-system streams derived from a world seed |
 | `hash` | `fnv1a64`; `FxLikeHasher` with `FastHashMap` / `FastHashSet` aliases (deterministic, non-cryptographic); `crc32` (IEEE, table-driven), shared by `codec` (PNG chunks, pack integrity) and `cook` (the pack writer) |
 | `handle` | `GenIndex { index: u32, generation: NonZeroU32 }`, `GenArena<T>` (insert/remove/get/iter, free list), typed `Handle<T>` built on it |
@@ -169,6 +169,63 @@ impl<T> BackgroundJob<T> {
   out of loops until it is done. Inviting allocates nothing, and a panic in
   the work is logged and leaves the worker running.
 
+## The log's threads
+
+Built on December 28, 2026, for ADR-0140 (threads write the log while a game
+runs, so that no log call waits for a disk). By default, a log call writes
+its own record to stderr and to the file. That takes about a microsecond,
+but it can take seconds where another program keeps the disk busy. A program
+that must not wait starts a `Writer`, as the facade does while `App::run`
+runs.
+
+```rust
+/// Threads that write the log while this lives.
+pub struct Writer(/* private */);
+
+impl Writer {
+    pub fn start() -> io::Result<Self>;   // or shares the threads of a writer that lives
+}
+
+impl Drop for Writer { /* the last one waits for the threads, 30 s at most */ }
+
+/// Waits until the records logged before this call are written, and returns whether they are.
+pub fn flush(limit: Duration) -> bool;
+```
+
+- **Two threads.** `nadir-log` writes the file and `nadir-log-err` stderr,
+  so that neither holds up the other. A stderr that is a terminal gets no
+  thread: it is no disk, and its lines stay in order with what else the
+  program prints.
+- **A queue for each** (`log/queue.rs`). A log call formats its record and
+  adds it to the ring buffer, as it does without a `Writer`, then copies it
+  behind the records that wait. The thread takes all that wait by swapping
+  the queue's buffer for an empty one, and writes them with the queue's lock
+  released, so a slow write holds up no log call. Once both buffers have
+  grown to what a burst needs, logging allocates nothing.
+- **At most 1 MiB waits**, about 10,000 lines. A record that finds no room
+  is left out and counted, and so is each one after it until the thread has
+  taken those that wait. The thread then writes one line in their place, such
+  as `WARN  nadir_core::log: 12 records are missing here: records came faster
+  than they could be written`. The ring buffer misses none.
+- **In order.** `open_file` and `close_file` first wait for the records
+  logged before them, so that each is in the file that was open when it was
+  logged. As the last `Writer` goes, it holds the logger's lock until the
+  threads are done, so a log call made meanwhile waits, and the record it
+  then writes itself comes after theirs. A thread that is not done after 30 s
+  stays at work and gets the later records too.
+- **Locks.** The queues and the open file each have a lock of their own, and
+  whoever takes one of them and the logger's takes the logger's first. The
+  threads never take the logger's lock. Nor does `flush`: a panic can come
+  while its thread holds that lock, and the panic hook flushes.
+- **What can be lost.** What the threads have not written when the process
+  ends, as when a game is killed. So a program calls `flush` before
+  `std::process::exit` and in its panic hook. The facade does the second, and
+  flushes after a crash dump too.
+- **What it costs.** On an i7-11800H (Linux, NVMe SSD; December 28, 2026), a
+  log call takes 0.7 µs in the median, against 1.2 µs without a `Writer`.
+  While another program kept the disk busy for 28 s, the longest call took
+  0.22 ms, against 8.6 s.
+
 ## Invariants
 
 - `GenArena` never hands out an index whose generation matches a removed
@@ -203,6 +260,9 @@ impl<T> BackgroundJob<T> {
   thread.
 - A background job runs once at most, and `BackgroundJob::wait` returns
   whatever the number of workers.
+- While a `log::Writer` lives, no log call waits for a write. What the
+  threads write is every record whole and in the order they were logged, but
+  for those that found no room, whose number stands in their place.
 
 ## Tests
 
@@ -213,6 +273,17 @@ impl<T> BackgroundJob<T> {
 - `GenArena` stress test: random insert/remove sequences against a reference
   model.
 - Logger rotation, using a temporary directory under `target/`.
+- The log's threads (`log.rs`, `log/queue.rs` and `tests/log.rs`): log calls
+  that return while the writes of the file and of stderr are stuck; the
+  records of four threads, whole and in order; the queue's limit, and the
+  line that counts what it left out; the same rotation as when the calls
+  write; files opened and closed while a `Writer` lives; a last `Writer`
+  whose thread is stuck; `flush`'s limit, and that it returns while the
+  logger is locked; and a child process that logs on although nobody reads
+  its stderr. The facade's tests (`crates/engine/src/log_file.rs`,
+  `crash.rs`) add a log file that takes nothing, that the file and stderr
+  are whole after a normal end and after a panic, and that a panic on a
+  thread that holds stderr's lock still writes its crash report.
 - `sin_cos` (`math/trig.rs`): within one unit in the last place of the
   platform's `f64` sine and cosine, rounded, over 3.4 million angles up to
   100,000 radians and around every multiple of π/4 to ±500π; on the unit

@@ -142,7 +142,8 @@ layer), the ECS world and rendering.
 // counter are left out.
 pub fn run(mut app: App) -> Result<(), Error> {
     crash::install(&app.config);                            // the panic hook: a report for each panic
-    log_file::start(&app.config.studio, &app.config.game);  // nadir.log, the last three kept
+    let _log = log_file::start(&app.config.studio, &app.config.game); // nadir.log, the last three kept, and the
+                                                            // threads that write the log, done last (ADR-0140)
     crash::tell_of_unseen(&app.config.title);               // the reports since the last launch
     let mut settings = SettingsFile::load(path, &mut app.config, &app.world, bindings); // settings.jsonc (ADR-0077)
     let mut platform = Platform::new(&app.config.window())?;
@@ -485,6 +486,7 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Workers (N = clamp(cores − 2, 1, 4), the asset server's, ADR-0030) | File reads, decode (QOI, QOA, data) | `std::sync::mpsc` jobs in, results out, at most `read_ahead` files (2N unless set) held until main makes them (ADR-0103); GPU uploads happen on main |
 | Hot-reload watcher, `nadir-assets-watch` (M5.16; the facade starts it under `dev` in `App::new`, M5.8, ADR-0042) | Polling of the mtimes of the loaded cooked files every 250 ms; `cargo xtask cook --watch` cooks, in its own process | Channel of changed paths to main |
 | Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
+| Log writers, `nadir-log` and, unless stderr is a terminal, `nadir-log-err` (`nadir_core::log::Writer`'s, which the facade keeps while `App::run` runs, ADR-0140) | `nadir.log`, and the standard error | A queue each, of at most 1 MiB of lines, behind a lock that is held only to copy a line in or to take those that wait. No thread that logs waits on it: a line with no room is left out and counted. `App::run` waits for them at its end, and the panic hook after a report, for 30 s at most |
 | Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output, locked for one line at a time: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
 | Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
 | Job workers, `nadir-jobs-N`: those of the app's `nadir_core::jobs::JobPool` (M22.1, ADR-0128), a resource that `App::new` makes with as many as `Config::threads` asks for, none by default (M22.2) | Chunks of a loop: `nadir::steering`'s from 128 entities, `nadir::triggers`' from 1,000 triggers, and those a game's systems split; and background jobs, those a game starts with `Jobs` and the searches of a `Navigation` made for them (M22.3). Under the parallel schedule, which `Config::schedule` chooses, whole systems (M22.5, M22.6) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. A queue of background jobs behind a lock; the tick that a job lands on waits for it, or runs it there if no worker has begun it |
@@ -706,7 +708,9 @@ against 391 µs. The min-spec machine is not named yet (M11.5).
   atomically (see `docs/subsystems/scene.md`).
 - Logs: `nadir.log` plus 3 rotated copies, in the user data directory
   (on macOS, in `~/Library/Logs`). Each run starts a new file. If none can
-  be opened, the game runs without one, after a warning.
+  be opened, the game runs without one, after a warning. A thread writes
+  the file, so that a busy disk never holds up the game; a game that is
+  killed can lose its last lines (ADR-0140).
 - The folders are named after `Config::game`; on Windows they sit inside a
   folder named after `Config::studio` (`nadir_platform::user_dirs`). Both
   must be valid folder names on every OS.

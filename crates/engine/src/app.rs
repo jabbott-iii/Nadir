@@ -1955,6 +1955,13 @@ impl App {
     /// last three runs' files beside it, as `nadir.log.1` to `nadir.log.3`.
     /// If the file cannot be opened, the game goes on without it.
     ///
+    /// While it runs, threads write that file, and stderr unless it is a
+    /// terminal ([`log::Writer`](nadir_core::log::Writer)), so that a busy
+    /// disk never holds up the game as it logs. Before it returns, it waits
+    /// until they are done, for up to 30 s. What they have not written when
+    /// the process ends is lost, as when the game is killed. Before
+    /// [`std::process::exit`], call [`log::flush`](nadir_core::log::flush).
+    ///
     /// Where the system has no OpenGL device yet (macOS, until roadmap
     /// M2.7), the error is logged and the game runs
     /// without drawing.
@@ -1994,7 +2001,9 @@ impl App {
     /// `2026-11-19_12-34-56.txt`. It has the panic's message and place, a
     /// backtrace, the engine's version, the system, the GPU and the log's
     /// last 200 records, the message and each record cut to 4 KiB; the hook
-    /// set before it runs first. A later panic gets no report, and the first
+    /// set before it runs first. The hook waits until the log is written, for
+    /// up to 5 s before the one set before it runs, and for up to 30 s after
+    /// the report. A later panic gets no report, and the first
     /// of them logs that. A panic that ends `run` is shown to the player
     /// with [`show_error_dialog`] once the window has closed, with where its
     /// report is, or why it has none, and goes on unwinding. The next launch
@@ -2018,7 +2027,9 @@ impl App {
 
     /// [`App::run`]'s work, after the panic hook is set.
     fn run_window(mut self) -> Result<(), Error> {
-        log_file::start(&self.config.studio, &self.config.game);
+        // However the run ends, dropping this waits until the log is
+        // written, once the window has closed.
+        let _log = log_file::start(&self.config.studio, &self.config.game);
         // First, so that the studio hears of the start as it happens: the
         // log's records since the process started come with it.
         #[cfg(feature = "diagnostics")]

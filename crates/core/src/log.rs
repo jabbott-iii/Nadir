@@ -37,22 +37,35 @@
 //! filter has a default level ([`set_level`], initially [`Level::Info`]) and
 //! optional per-target overrides ([`set_target_level`]).
 //!
+//! # Who writes
+//!
+//! By default a log call writes its record to stderr and to the file itself,
+//! and returns once the system has it. That takes microseconds, but it can
+//! take seconds where another program keeps the disk busy. A program that
+//! must not wait, such as a game while it draws, starts a [`Writer`]: while
+//! it lives, threads write the records, and a log call only hands them over.
+//! [`flush`] waits for what they have not written yet.
+//!
 //! There is one logger per process. It can be used from any thread, but it
-//! takes a lock and may write to a file, so do not log from the audio
-//! callback.
+//! takes a lock, and it writes where no [`Writer`] does, so do not log from
+//! the audio callback.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
+use std::io::{self, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::civil::DateTime;
+
+use queue::Queue;
+
+mod queue;
 
 /// How many records the in-memory ring buffer keeps.
 pub const RING_CAPACITY: usize = 1000;
@@ -214,17 +227,158 @@ pub fn set_stderr(enabled: bool) {
 /// another program holds one of the files, logging continues in the current
 /// file.
 ///
+/// While a [`Writer`] lives, this waits until the records logged before it
+/// are in the file they were meant for, however long the disk takes.
+///
 /// Returns an error if the file cannot be opened, in which case the
 /// previous file sink (if any) stays in place.
 pub fn open_file(path: impl AsRef<Path>, config: FileConfig) -> io::Result<()> {
+    wait_for_file();
     let file = RotatingFile::open(path.as_ref(), config)?;
-    logger().file = Some(file);
+    *lock(&FILE) = Some(file);
     Ok(())
 }
 
 /// Stops writing records to a file. Does nothing if no file is open.
+///
+/// The file has every record logged before this call once it returns. While
+/// a [`Writer`] lives, this waits for that, however long the disk takes.
 pub fn close_file() {
-    logger().file = None;
+    wait_for_file();
+    *lock(&FILE) = None;
+}
+
+/// Waits until the records logged so far are in the file, if a thread writes
+/// them.
+fn wait_for_file() {
+    let [file, _] = lock(&QUEUES).clone();
+    if let Some(queue) = file {
+        queue.wait_written(Duration::MAX);
+    }
+}
+
+/// How long the last [`Writer`] waits, as it is dropped, for what its
+/// threads have not written yet. A busy disk was seen to hold up one write
+/// for 8.6 s (ADR-0140), so only what takes nothing at all, such as a pipe
+/// that nobody reads, should reach this limit.
+const LAST_WAIT: Duration = Duration::from_secs(30);
+
+/// Threads that write the log while this lives, so that no log call waits
+/// for a disk.
+///
+/// Without one, each log call writes its own record, and waits as long as
+/// that takes: seconds, where another program keeps the disk busy. While one
+/// lives, a log call hands its record over and returns:
+///
+/// - One thread writes the file, and another stderr, so that neither holds
+///   up the other. Where stderr is a terminal, log calls still write it
+///   themselves: a terminal is no disk, and its lines stay in order with
+///   what else the program prints. Elsewhere, call [`flush`] before you
+///   print to stderr something that must come after the log so far.
+/// - Log calls still fill the ring buffer themselves: [`tail`] and [`since`]
+///   miss nothing.
+/// - Where a thread cannot keep up, up to 1 MiB of records waits, about
+///   10,000 lines. The records after those are left out of what that thread
+///   writes, and a line in their place says how many are missing.
+///
+/// Writers that overlap share the threads. Dropping the last one waits until
+/// the threads have written what was logged, and then log calls write their
+/// own records again. It waits for 30 s at most: a thread that takes longer
+/// stays at work.
+///
+/// # What a crash can lose
+///
+/// A record is in the file a fraction of a millisecond after its log call,
+/// or once a busy disk takes it. A process that ends before then, without
+/// dropping the writer, loses it: one that is killed, or that crashes with
+/// no panic. Call [`flush`] before [`std::process::exit`], and at the end of
+/// a panic hook, after which a program built with `panic = "abort"` ends.
+///
+/// ```
+/// use nadir_core::log::{self, FileConfig, info};
+///
+/// # fn main() -> std::io::Result<()> {
+/// # log::set_stderr(false);
+/// # let path = std::env::temp_dir().join(format!("nadir-core-doc-{}.log", std::process::id()));
+/// log::open_file(&path, FileConfig::default())?;
+/// let writer = log::Writer::start()?;
+/// info!("written by a thread");
+/// drop(writer);
+/// info!("written by this call");
+///
+/// let text = std::fs::read_to_string(&path)?;
+/// assert_eq!(text.lines().count(), 2);
+/// # log::close_file();
+/// # std::fs::remove_file(&path)
+/// # }
+/// ```
+#[derive(Debug)]
+#[must_use = "the threads write the log only while the writer lives"]
+pub struct Writer(());
+
+impl Writer {
+    /// Starts the threads, or shares those of a writer that lives.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the system refuses a thread. Then log calls go on writing
+    /// their own records.
+    pub fn start() -> io::Result<Self> {
+        let mut logger = logger();
+        logger.add_writer(io::stderr().is_terminal())?;
+        *lock(&QUEUES) = logger.queues();
+        Ok(Self(()))
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let mut logger = logger();
+        logger.remove_writer(LAST_WAIT);
+        *lock(&QUEUES) = logger.queues();
+    }
+}
+
+/// Waits until the records logged before this call are written, for `limit`
+/// at most, and returns whether they are. Without a [`Writer`], each log
+/// call has written its record already.
+///
+/// Written means that the system has them: they outlive the process, but not
+/// a power cut in the seconds before the system puts them on the disk.
+///
+/// It never waits for a log call, so a panic hook can call it, wherever the
+/// panic was. A thread that holds stderr's lock ([`std::io::Stderr::lock`])
+/// can wait for the whole `limit`: the thread that writes stderr needs that
+/// lock.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use nadir_core::log::{self, info};
+///
+/// # fn main() -> std::io::Result<()> {
+/// # log::set_stderr(false);
+/// let _writer = log::Writer::start()?;
+/// info!("the last words");
+/// // Before `std::process::exit`, which drops nothing.
+/// assert!(log::flush(Duration::from_secs(5)));
+/// # Ok(())
+/// # }
+/// ```
+pub fn flush(limit: Duration) -> bool {
+    let queues = lock(&QUEUES).clone();
+    wait_written(queues, limit)
+}
+
+/// Waits until the threads have written what each of the `queues` holds, for
+/// `limit` at most, and returns whether they have.
+fn wait_written(queues: [Option<Arc<Queue>>; 2], limit: Duration) -> bool {
+    let start = Instant::now();
+    let mut written = true;
+    for queue in queues.into_iter().flatten() {
+        written &= queue.wait_written(limit.saturating_sub(start.elapsed()));
+    }
+    written
 }
 
 /// Returns up to `max_records` of the most recent records, oldest first,
@@ -240,9 +394,9 @@ pub fn tail(max_records: usize) -> Vec<String> {
 /// holds; records that left the ring before they were read are skipped. It
 /// allocates nothing, so a reader can call it every frame.
 ///
-/// `each` runs with the logger's lock held: if it logs, or calls another
-/// function of this module (`enabled`, `tail`, `since`, the setters,
-/// `open_file`, `close_file`), it deadlocks or panics.
+/// `each` runs with the logger's lock held, so it must not log, call another
+/// function of this module, or start or drop a [`Writer`]: that deadlocks or
+/// panics, except in [`flush`].
 ///
 /// ```
 /// use nadir_core::log::{self, warn};
@@ -303,11 +457,27 @@ static MOST_VERBOSE: AtomicU8 = AtomicU8::new(Level::Info as u8);
 
 static LOGGER: Mutex<Logger> = Mutex::new(Logger::new());
 
+/// The file that records go to, if one is open. It has a lock of its own, so
+/// that the thread that writes it, which never takes the logger's, holds up
+/// no log call. Whoever takes both takes the logger's first.
+static FILE: Mutex<Option<RotatingFile>> = Mutex::new(None);
+
+/// The logger's queues, the file's first, for those who wait for them. They
+/// are here too because [`flush`] must not take the logger's lock: a panic
+/// can come while its thread holds that, and the panic hook would wait
+/// forever. This one is held only to read or set it, by whoever sets it
+/// while they hold the logger's.
+static QUEUES: Mutex<[Option<Arc<Queue>>; 2]> = Mutex::new([None, None]);
+
 fn logger() -> MutexGuard<'static, Logger> {
+    lock(&LOGGER)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic while the lock was held (say, in the panic hook's own
     // logging) must not silence the log for good: the state behind the
     // lock is still usable.
-    LOGGER.lock().unwrap_or_else(PoisonError::into_inner)
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn publish_most_verbose(filter: &Filter) {
@@ -317,7 +487,13 @@ fn publish_most_verbose(filter: &Filter) {
 struct Logger {
     filter: Filter,
     stderr: bool,
-    file: Option<RotatingFile>,
+    /// How many [`Writer`]s live.
+    writers: usize,
+    /// Where the file's records wait for the thread that writes them, while
+    /// a [`Writer`] lives. Without it, a log call writes the file.
+    file_queue: Option<Arc<Queue>>,
+    /// The same for stderr, unless it is a terminal.
+    stderr_queue: Option<Arc<Queue>>,
     ring: Ring,
     /// Reused buffer for the line being written.
     line: String,
@@ -328,7 +504,9 @@ impl Logger {
         Self {
             filter: Filter::new(),
             stderr: true,
-            file: None,
+            writers: 0,
+            file_queue: None,
+            stderr_queue: None,
             ring: Ring::new(),
             line: String::new(),
         }
@@ -336,20 +514,109 @@ impl Logger {
 
     fn write(&mut self, time: SystemTime, level: Level, target: &str, message: &str) {
         self.line.clear();
-        // Writing to a `String` cannot fail.
-        let _ = writeln!(
-            self.line,
-            "{} {level:<5} {target}: {message}",
-            DateTime::from_system_time(time)
-        );
+        format_line(&mut self.line, time, level, target, message);
         if self.stderr {
-            // If stderr is closed or full there is nowhere to report it.
-            let _ = io::stderr().lock().write_all(self.line.as_bytes());
+            match &self.stderr_queue {
+                Some(queue) => queue.push(&self.line),
+                None => write_stderr(&self.line),
+            }
         }
-        if let Some(file) = &mut self.file {
-            file.write_line(&self.line);
+        match &self.file_queue {
+            Some(queue) => queue.push(&self.line),
+            None => write_file(&self.line),
         }
         self.ring.push(self.line.trim_end_matches('\n'));
+    }
+
+    /// The file's queue and stderr's, as [`QUEUES`] has them.
+    fn queues(&self) -> [Option<Arc<Queue>>; 2] {
+        [self.file_queue.clone(), self.stderr_queue.clone()]
+    }
+
+    /// Has threads write the file and stderr, unless that is a `terminal`,
+    /// for one more [`Writer`].
+    fn add_writer(&mut self, terminal: bool) -> io::Result<()> {
+        self.writers += 1;
+        let started = self.start_threads(terminal);
+        if started.is_err() {
+            // One of the two may have started.
+            self.remove_writer(Duration::ZERO);
+        }
+        started
+    }
+
+    /// Starts the threads that are not there yet. One that is belongs to
+    /// another [`Writer`], or was stuck as the last one was dropped.
+    fn start_threads(&mut self, terminal: bool) -> io::Result<()> {
+        if self.file_queue.is_none() {
+            self.file_queue = Some(Queue::start("nadir-log", write_file)?);
+        }
+        if self.stderr_queue.is_none() && !terminal {
+            self.stderr_queue = Some(Queue::start("nadir-log-err", write_stderr)?);
+        }
+        Ok(())
+    }
+
+    /// After the last [`Writer`], waits until the threads have written what
+    /// they were handed, for `limit` at most, and has log calls write their
+    /// own records again. A thread that takes longer goes on, and gets the
+    /// records after those too, so that they stay in order and no log call
+    /// waits for what holds it up.
+    ///
+    /// The logger's lock is held throughout: no record comes between the
+    /// last that a thread writes and the first that a log call does.
+    fn remove_writer(&mut self, limit: Duration) {
+        self.writers -= 1;
+        if self.writers > 0 {
+            return;
+        }
+        let start = Instant::now();
+        for slot in [&mut self.file_queue, &mut self.stderr_queue] {
+            let left = limit.saturating_sub(start.elapsed());
+            if let Some(queue) = slot.take_if(|queue| queue.wait_written(left)) {
+                queue.close();
+            }
+        }
+    }
+}
+
+/// Writes a record into `line`, as every sink shows it.
+fn format_line(line: &mut String, time: SystemTime, level: Level, target: &str, message: &str) {
+    // Writing to a `String` cannot fail.
+    let _ = writeln!(
+        line,
+        "{} {level:<5} {target}: {message}",
+        DateTime::from_system_time(time)
+    );
+}
+
+/// The record that a thread writes in place of `missing` others, which came
+/// while [`queue::CAPACITY`] bytes of them already waited.
+fn missing_line(missing: u64) -> String {
+    let records = match missing {
+        1 => "1 record is".to_string(),
+        n => format!("{n} records are"),
+    };
+    let mut line = String::new();
+    format_line(
+        &mut line,
+        SystemTime::now(),
+        Level::Warn,
+        module_path!(),
+        &format!("{records} missing here: records came faster than they could be written"),
+    );
+    line
+}
+
+fn write_stderr(record: &str) {
+    // If stderr is closed or full there is nowhere to report it.
+    let _ = io::stderr().lock().write_all(record.as_bytes());
+}
+
+/// Writes `record` to the file, if one is open.
+fn write_file(record: &str) {
+    if let Some(file) = lock(&FILE).as_mut() {
+        file.write_line(record);
     }
 }
 
@@ -531,6 +798,7 @@ fn ignore_not_found(result: io::Result<()>) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::queue::tests::{PATIENCE, Stuck};
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -664,6 +932,119 @@ mod tests {
             records,
             ["1970-01-01T00:00:00.000Z WARN  game: first\nsecond"]
         );
+    }
+
+    /// The record `message` as [`write_message`] logs it.
+    fn line_of(message: &str) -> String {
+        format!("1970-01-01T00:00:00.000Z INFO  game: {message}\n")
+    }
+
+    fn write_message(logger: &mut Logger, message: &str) {
+        logger.write(UNIX_EPOCH, Level::Info, "game", message);
+    }
+
+    #[test]
+    fn a_log_call_returns_while_the_file_and_stderr_are_stuck() {
+        let (file, mut stderr) = (Stuck::new(), Stuck::new());
+        let mut logger = Logger::new();
+        logger.file_queue = Some(Arc::clone(&file.queue));
+        logger.stderr_queue = Some(Arc::clone(&stderr.queue));
+        write_message(&mut logger, "one");
+        assert_eq!(file.writing(), line_of("one"));
+        assert_eq!(stderr.writing(), line_of("one"));
+        // Both writes are stuck.
+        logger.stderr = false;
+        write_message(&mut logger, "two");
+        logger.stderr = true;
+        write_message(&mut logger, "three");
+        assert_eq!(
+            logger.ring.tail(3),
+            ["one", "two", "three"].map(|message| line_of(message).trim_end().to_string())
+        );
+        // The file goes on by itself.
+        file.go_on();
+        assert_eq!(file.writing(), line_of("two"));
+        file.go_on();
+        assert_eq!(file.writing(), line_of("three"));
+        // Stderr was off for the second.
+        stderr.let_go();
+        assert_eq!(stderr.writing(), line_of("three"));
+    }
+
+    #[test]
+    fn waiting_takes_both_threads_and_ends_at_its_limit() {
+        let (mut file, mut stderr) = (Stuck::new(), Stuck::new());
+        let mut logger = Logger::new();
+        assert!(wait_written(logger.queues(), Duration::ZERO));
+        logger.file_queue = Some(Arc::clone(&file.queue));
+        logger.stderr_queue = Some(Arc::clone(&stderr.queue));
+        assert!(wait_written(logger.queues(), Duration::ZERO));
+        write_message(&mut logger, "one");
+        assert!(!wait_written(logger.queues(), Duration::from_millis(5)));
+        file.let_go();
+        assert!(file.queue.wait_written(PATIENCE));
+        assert!(!wait_written(logger.queues(), Duration::from_millis(5)));
+        stderr.let_go();
+        assert!(wait_written(logger.queues(), PATIENCE));
+
+        // The file's thread alone is stuck.
+        let mut file = Stuck::new();
+        logger.file_queue = Some(Arc::clone(&file.queue));
+        write_message(&mut logger, "two");
+        assert!(stderr.queue.wait_written(PATIENCE));
+        assert!(!wait_written(logger.queues(), Duration::from_millis(5)));
+        file.let_go();
+        assert!(wait_written(logger.queues(), PATIENCE));
+    }
+
+    #[test]
+    fn writers_share_their_threads_and_the_last_one_ends_them() {
+        let mut logger = quiet_logger();
+        logger.add_writer(false).expect("start the threads");
+        let queues = |logger: &Logger| logger.queues().map(|queue| queue.as_ref().map(Arc::as_ptr));
+        let started = queues(&logger);
+        assert!(started.iter().all(Option::is_some));
+        logger.add_writer(false).expect("share the threads");
+        assert_eq!(queues(&logger), started);
+        logger.remove_writer(PATIENCE);
+        assert_eq!(queues(&logger), started);
+        logger.remove_writer(PATIENCE);
+        assert_eq!(queues(&logger), [None, None]);
+        // And again, after the last.
+        logger.add_writer(false).expect("start new threads");
+        assert!(queues(&logger).iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_terminal_gets_no_thread() {
+        let mut logger = quiet_logger();
+        logger.add_writer(true).expect("start the thread");
+        assert!(logger.file_queue.is_some());
+        assert!(logger.stderr_queue.is_none());
+    }
+
+    #[test]
+    fn a_thread_stuck_as_the_last_writer_goes_keeps_the_records_after_it_too() {
+        let mut stuck = Stuck::new();
+        let mut logger = quiet_logger();
+        logger.file_queue = Some(Arc::clone(&stuck.queue));
+        logger.add_writer(false).expect("start the other thread");
+        write_message(&mut logger, "one");
+        assert_eq!(stuck.writing(), line_of("one"));
+        logger.remove_writer(Duration::from_millis(5));
+        // The other thread had nothing left to write.
+        assert!(logger.stderr_queue.is_none());
+        write_message(&mut logger, "two");
+        // The next writer takes it over, and ends it once it goes on.
+        logger.add_writer(false).expect("start the other thread");
+        assert!(logger.stderr_queue.is_some());
+        write_message(&mut logger, "three");
+        stuck.let_go();
+        assert_eq!(stuck.writing(), line_of("two"));
+        assert_eq!(stuck.writing(), line_of("three"));
+        logger.remove_writer(PATIENCE);
+        assert!(logger.file_queue.is_none());
+        assert!(stuck.has_ended());
     }
 
     #[test]

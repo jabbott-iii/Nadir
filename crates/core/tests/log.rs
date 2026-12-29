@@ -18,14 +18,22 @@
 //! Everything here shares one logger, so each test takes `LOGGER_LOCK` and
 //! leaves the logger as it found it.
 
+use std::env;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use nadir_core::log::{self, FileConfig, Level, debug, error, info, trace, warn};
+use nadir_core::log::{self, FileConfig, Level, Writer, debug, error, info, trace, warn};
 
 static LOGGER_LOCK: Mutex<()> = Mutex::new(());
+
+/// How long a test waits for what should come at once.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Serializes the tests, silences stderr and restores the default filter.
 /// A test that fails while holding the lock must not fail the others.
@@ -391,4 +399,194 @@ fn opening_a_file_in_a_missing_directory_fails_and_keeps_the_old_sink() {
     info!("still going to the first file");
     log::close_file();
     assert_eq!(messages(&read(&path)), ["still going to the first file"]);
+}
+
+/// Starts a [`Writer`], whose threads write the log.
+fn writer() -> Writer {
+    Writer::start().expect("start the log's threads")
+}
+
+/// `<what> 0` to `<what> <count - 1>`.
+fn numbered(what: &str, count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("{what} {n}")).collect()
+}
+
+#[test]
+fn a_writer_s_thread_writes_every_record_whole_and_each_thread_s_in_order() {
+    let _guard = exclusive_logger();
+    let path = scratch_dir("writer_threads").join("nadir.log");
+    log::open_file(&path, FileConfig::default()).expect("open the log file");
+    let writer = writer();
+    thread::scope(|scope| {
+        for thread in 0..4 {
+            scope.spawn(move || {
+                for n in 0..1000 {
+                    info!("thread {thread} record {n}");
+                }
+            });
+        }
+    });
+    // Waits until all of them are written.
+    drop(writer);
+
+    let text = read(&path);
+    let seen = messages(&text);
+    assert_eq!(seen.len(), 4000);
+    for thread in 0..4 {
+        let what = format!("thread {thread} record");
+        let its: Vec<&str> = seen
+            .iter()
+            .copied()
+            .filter(|message| message.starts_with(&what))
+            .collect();
+        assert_eq!(its, numbered(&what, 1000));
+    }
+    log::close_file();
+}
+
+#[test]
+fn the_file_rotates_the_same_by_a_writer_s_thread_as_by_the_log_calls() {
+    let _guard = exclusive_logger();
+    let config = FileConfig {
+        max_bytes: 400,
+        keep: 3,
+        rotate_on_open: false,
+    };
+    let fill = |test: &str, by_thread: bool| {
+        let dir = scratch_dir(test);
+        log::open_file(dir.join("nadir.log"), config).expect("open the log file");
+        let writer = by_thread.then(writer);
+        for n in 0..100 {
+            info!("record {n:03}");
+        }
+        drop(writer);
+        log::close_file();
+        let files = file_names(&dir).into_iter().map(|name| {
+            let text = read(&dir.join(&name));
+            let messages: Vec<String> = messages(&text).into_iter().map(String::from).collect();
+            (name, messages)
+        });
+        files.collect::<Vec<_>>()
+    };
+    let by_calls = fill("rotate_by_calls", false);
+    assert_eq!(by_calls.len(), 4);
+    assert_eq!(fill("rotate_by_a_thread", true), by_calls);
+}
+
+#[test]
+fn log_calls_write_their_own_records_again_after_the_last_writer() {
+    let _guard = exclusive_logger();
+    let path = scratch_dir("writers").join("nadir.log");
+    log::open_file(&path, FileConfig::default()).expect("open the log file");
+    let (first, second) = (writer(), writer());
+    drop(first);
+    info!("while the second lives");
+    assert!(log::flush(PATIENCE));
+    assert_eq!(messages(&read(&path)), ["while the second lives"]);
+
+    drop(second);
+    info!("after both");
+    // Nothing to wait for: the call wrote it.
+    assert!(log::flush(Duration::ZERO));
+    assert_eq!(
+        messages(&read(&path)),
+        ["while the second lives", "after both"]
+    );
+    log::close_file();
+}
+
+#[test]
+fn a_file_gets_what_was_logged_while_it_was_open_and_no_more_when_a_thread_writes_it() {
+    let _guard = exclusive_logger();
+    let dir = scratch_dir("writer_files");
+    let [one, two] = ["one.log", "two.log"].map(|name| dir.join(name));
+    let _writer = writer();
+    let log_numbered = |what: &str| {
+        for message in numbered(what, 500) {
+            info!("{message}");
+        }
+    };
+    log_numbered("before");
+    log::open_file(&one, FileConfig::default()).expect("open the first file");
+    log_numbered("one");
+    log::open_file(&two, FileConfig::default()).expect("open the second file");
+    assert_eq!(messages(&read(&one)), numbered("one", 500));
+    log_numbered("two");
+    log::close_file();
+    assert_eq!(messages(&read(&two)), numbered("two", 500));
+    log_numbered("after");
+    assert!(log::flush(PATIENCE));
+    assert_eq!(messages(&read(&one)), numbered("one", 500));
+    assert_eq!(messages(&read(&two)), numbered("two", 500));
+}
+
+#[test]
+fn a_flush_returns_while_the_logger_is_locked() {
+    let _guard = exclusive_logger();
+    let _writer = writer();
+    info!("a record to read");
+    let (flushed, returns) = mpsc::channel();
+    let mut last = String::new();
+    log::since(0, |record| {
+        // The logger is locked in here. A panic could come here too, and its
+        // hook flushes on this thread: another stands for it, so that a
+        // flush that waits fails the test, and does not hang it.
+        if last.is_empty() {
+            let flushed = flushed.clone();
+            thread::spawn(move || flushed.send(log::flush(PATIENCE)));
+            assert_eq!(returns.recv_timeout(PATIENCE), Ok(true));
+        }
+        last = record.to_string();
+    });
+    assert!(last.ends_with("a record to read"), "{last}");
+}
+
+/// Set in the child process of
+/// [`no_log_call_waits_for_a_stderr_that_nobody_reads`]: the folder of the
+/// file it makes once its log calls have returned.
+const CHILD: &str = "NADIR_CORE_LOG_TEST_FOLDER";
+
+/// The full name of that test, for the child to run alone.
+const CHILD_TEST: &str = "no_log_call_waits_for_a_stderr_that_nobody_reads";
+
+/// A pipe that nobody reads holds up whoever writes to it once it is full,
+/// as a busy disk does for a while. The child's records are about 180 KB,
+/// more than a pipe holds.
+#[test]
+fn no_log_call_waits_for_a_stderr_that_nobody_reads() {
+    let records = numbered("the child's record", 3000);
+    if let Some(dir) = env::var_os(CHILD) {
+        let _writer = writer();
+        for record in &records {
+            info!("{record}");
+        }
+        // The thread is stuck until the parent reads.
+        assert!(!log::flush(Duration::from_millis(5)));
+        fs::write(Path::new(&dir).join("logged"), "").expect("say that the calls returned");
+        return;
+    }
+    let dir = scratch_dir("stderr_that_nobody_reads");
+    let mut child = Command::new(env::current_exe().expect("the test binary"))
+        .args([CHILD_TEST, "--exact", "--nocapture", "--test-threads", "1"])
+        .env(CHILD, &dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run the child");
+    let start = Instant::now();
+    while !dir.join("logged").exists() {
+        if start.elapsed() > PATIENCE {
+            child.kill().expect("end the child");
+            child.wait().expect("the child ended");
+            panic!("the log calls had not returned in {PATIENCE:?}");
+        }
+        if child.try_wait().expect("the child's state").is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let output = child.wait_with_output().expect("read the child's stderr");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(messages(&stderr), records);
 }

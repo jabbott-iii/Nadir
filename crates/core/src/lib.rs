@@ -64,7 +64,9 @@
 //!   ([`log::set_target_level`]); and three sinks: stderr
 //!   ([`log::set_stderr`]), a file that rotates by size ([`log::open_file`]
 //!   with a [`log::FileConfig`]), and a ring buffer of the last
-//!   [`log::RING_CAPACITY`] lines ([`log::tail`]).
+//!   [`log::RING_CAPACITY`] lines ([`log::tail`]). While a [`log::Writer`]
+//!   lives, threads write the first two, so that no log call waits for a
+//!   disk, and [`log::flush`] waits for them.
 //! - **Random numbers**, in [`rng`]: [`Pcg32`], with [`Pcg32::range`] over
 //!   `u32`, `i32` and `f32` ranges ([`rng::SampleRange`]),
 //!   [`Pcg32::shuffle`] and [`Pcg32::choose`].
@@ -186,6 +188,8 @@
 //!         ..FileConfig::default()
 //!     };
 //!     log::open_file("game.log", config)?;
+//!     // Threads write the log, so that a busy disk never holds up a frame.
+//!     let _writer = log::Writer::start()?;
 //!
 //!     let mut clock = FixedClock::new(60, Duration::from_millis(250));
 //!     let mut stopwatch = Stopwatch::start();
@@ -214,7 +218,8 @@
 //! - Only parsing fails. [`Color::from_hex`] and the methods of
 //!   [`cli::Args`] return a [`CoreError`], which implements `Display` and
 //!   [`std::error::Error`]. [`log::open_file`] returns the
-//!   [`std::io::Error`] it met.
+//!   [`std::io::Error`] it met, and [`log::Writer::start`] the one that
+//!   refused it a thread.
 //! - Other functions give an answer for any input, rather than fail:
 //!   [`Affine2::inverse`] and [`Mat3::inverse`] return `None` for a
 //!   transform that cannot be undone, [`GenArena::get`] returns `None` for
@@ -265,10 +270,16 @@
 //! # Threads and allocation
 //!
 //! - There is one logger per process, and any thread can log. It takes a
-//!   lock and may write to a file, so do not log from the audio callback.
+//!   lock, and writes to stderr and to the file itself where no
+//!   [`log::Writer`] lives, so do not log from the audio callback.
 //!   It formats into reused buffers, and once its ring buffer is full each
 //!   new line reuses the oldest line's allocation. [`log::tail`] returns
 //!   new strings.
+//! - A [`log::Writer`] has a thread write the log file, and another stderr
+//!   unless it is a terminal. At most 1 MiB of lines waits for each; the
+//!   lines after those are left out, and one line says how many. What waits
+//!   when the process ends is lost: call [`log::flush`] before
+//!   [`std::process::exit`]. The last writer's drop waits for the threads.
 //! - Profile scopes are recorded per thread. [`profile::take_frame`]
 //!   collects the calling thread's, and those of the workers of each
 //!   [`jobs::JobPool`] that thread made. Each thread keeps at most

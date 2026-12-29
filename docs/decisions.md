@@ -14356,3 +14356,103 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** a game needs more than 32 times real time at 60 frames a
   second; M18.9's campaign map holds a frame over 33 ms at its fastest speed;
   or a slowed ship's steering visibly misjudges its way.
+
+## ADR-0140 — While a game runs, threads write its log file and its stderr, so that no log call waits for a disk; a full queue leaves lines out and counts them, and a killed game can lose its last ones
+
+- **Status:** Accepted: the user chose the first three points of the decision
+  on 2026-12-28; the rest is how they were built.
+- **Date:** 2026-12-28
+- **Context:**
+  - Since M1.4, each log call wrote its own line, to stderr and to
+    `nadir.log`, while it held the lock of the process's one logger. So the
+    thread that logged waited for the disk, and so did every other thread
+    that logged meanwhile.
+  - That takes about 1 µs on a quiet disk. While another program kept the
+    same disk busy, one `info!` took up to 8.6 s, measured on 2026-12-28 on
+    an i7-11800H laptop (Linux, ext4 on an NVMe SSD), with files of 400 MB
+    being written and forced to the disk. A frame at 60 frames a second has
+    16.7 ms.
+  - nadir-core is published, and programs that use it without the facade
+    expect a line to be in the file once its log call has returned. It has
+    no `unsafe`, and no code for one system alone.
+- **Decision** (the user chose the first three on 2026-12-28):
+  - While `App::run` runs, a thread writes the log file. A log call copies
+    its line into a queue and goes on. What is left is written as the run
+    ends, when something panics, and once a crash dump is written.
+  - At most 1 MiB of lines, about 10,000, wait for that thread. The lines
+    after those are left out of the file, and one line in their place says
+    how many are missing. The ring buffer, which the console, the crash
+    reports and the studio read, still gets every line.
+  - A second thread, with a queue of its own, writes stderr in the same
+    way, except where stderr is a terminal: log calls write that
+    themselves, as before.
+  - nadir-core offers this as `log::Writer`, whose threads write while it
+    lives and whose drop waits for them, and `log::flush`, which waits for
+    them for a given time. Without a `Writer`, each log call writes its own
+    line as before, so a program that starts none is not affected.
+  - After a line that finds no room, no other gets in until the thread has
+    taken all that wait. So all that are missing are missing at one place.
+  - The wait as the run ends, and the one after a panic's report or a crash
+    dump, last 30 s at most, over three times the longest write measured. A
+    panic also waits first, for up to 5 s, so that stderr shows its message,
+    which the hook set before the engine's prints, after the lines that led
+    to it. So does `show_error_dialog`, whose message is a line on stderr
+    too.
+  - `log::flush` doesn't take the logger's lock, so that a panic hook can
+    call it even where the panic came while its thread held that lock.
+  - `log::open_file` and `log::close_file` wait for the lines logged before
+    them, however long the disk takes, so that each line is in the file
+    that was open when it was logged.
+- **Consequences:**
+  - Good:
+    - No log call waits for a disk. With the disk kept busy for 18 s, the
+      longest log call of a game with a window took 0.08 ms, and its
+      longest frame 17 ms. The same game without this change, beside it,
+      waited 7.0 s in one call and had three frames over 34 ms. Every line
+      was in both files.
+    - A log call got cheaper on a quiet disk too: 0.7 µs in the median, from
+      1.2 µs.
+    - A game whose stderr is a pipe that nobody reads no longer stops for
+      good once the pipe is full.
+  - Bad:
+    - What the threads have not written when the process ends is lost. That
+      happens to a game that is killed, and on Linux and macOS to one that
+      crashes with no panic. It loses the last fraction of a millisecond, or
+      on a busy disk all since the disk stopped taking lines. Until now, the
+      file had each line once its log call returned.
+    - The same goes for a game that ends itself with `std::process::exit`,
+      unless it calls `nadir::log::flush` first.
+    - The end of a run, and a panic, can take up to 30 s longer. In a run
+      of 28 s on a busy disk, the end waited 2.1 s. A thread that logs while
+      the end of a run waits, waits with it.
+    - Where stderr is not a terminal, what a program prints there itself can
+      come before lines logged earlier, unless it calls `log::flush` first.
+    - Where stderr is not a terminal, a thread that panics while it holds
+      stderr's lock spends both waits for nothing, as stderr's thread needs
+      that lock. That is so when a `Display` that `eprintln!` calls panics.
+      Its report comes after 5 s, and the game goes on, or ends, after 35 s.
+    - A run has one or two more threads. Each keeps two buffers of the size
+      that its largest burst of lines needed, under 2 MiB each.
+- **Alternatives considered:**
+  - A thread for every file that `log::open_file` opens: no program would
+    ever wait, but one that uses nadir-core alone and never calls `flush`
+    would lose its last lines, and so would what is logged after
+    `App::run`.
+  - A log call that waits for the thread for a short, bounded time: on a
+    quiet disk nothing would be lost, but each call would take 78 µs in the
+    median (measured), as the two threads have to wake each other.
+  - Waiting for room when the queue is full: no line would be missing, but
+    the game would freeze again after 1 MiB of lines.
+  - A queue with no limit: no line would be missing, but a game that logs
+    faster than its disk writes would fill the memory.
+  - `std::sync::mpsc` with a `String` for each line: less code, but each
+    log call would allocate, and the channel's limit would count lines, not
+    bytes.
+  - stderr as it was: one thread less, but a game that the studio, a CI job
+    or a desktop starts, whose stderr is a file or a pipe, could still
+    freeze.
+  - Changing only the documents: a game that logs while something else
+    writes to the disk would go on freezing.
+- **Revisit when:** a crash cannot be explained because its log lacks the
+  lines before it; a game's log says that records are missing, outside a
+  test; or log calls show up in a frame's profile.

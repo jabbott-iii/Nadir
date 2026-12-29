@@ -676,6 +676,9 @@
 //!   message box on Windows or an alert on macOS. The [`log`] macros write to standard
 //!   error, and [`App::run`] also writes the log to `nadir.log` in the
 //!   game's logs folder, named by [`Config::studio`] and [`Config::game`].
+//!   While it runs, threads do that writing, so that a busy disk never holds
+//!   up the game; a game that is killed can lose its last lines, and so can
+//!   one that calls [`std::process::exit`] without [`log::flush`] before it.
 //!   From [`App::run`] on, each of a run's first 8 panics writes a crash
 //!   report into `crashes` in the game's data folder, which the player is
 //!   told of when it ends the game and again at the next launch

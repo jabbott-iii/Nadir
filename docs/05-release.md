@@ -417,6 +417,10 @@ M11.2. Until then the workflow publishes the engine's releases above.
     on that worker (M22.6). A
     panic on another thread, such as an asset worker's or the audio
     thread's, which the engine survives, gets its report and no box.
+  - The hook waits for the threads that write the log (ADR-0140): for up to
+    5 s before the hook set before it runs, so that stderr shows that hook's
+    message after the lines that led to the panic, and for up to 30 s after
+    the report, so that `nadir.log` is whole even where the panic aborts.
   - A panic before `App::run`, in a game's setup, gets no report. With
     `panic = "abort"` the report is written, and no box shows until the
     next launch.
@@ -441,6 +445,9 @@ M11.2. Until then the workflow publishes the engine's releases above.
     purpose.
   - macOS: rely on the system crash reporter (`~/Library/Logs/DiagnosticReports/*.ips`).
   - Linux: rely on core dumps or `systemd-coredump`.
+  - On macOS and Linux, such a crash can lose the last lines of `nadir.log`,
+    which a thread writes (ADR-0140). On Windows, the crash dump's handler
+    waits for that thread, for up to 30 s.
   - Document for players where to find these files.
 - **Upload:**
   - There is no automatic upload.

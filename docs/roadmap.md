@@ -110,6 +110,9 @@ enforced by tooling from day one.
     thread only, and each thread keeps at most 65 536 records. Collecting
     from other threads is left to M7.3.
   - Note: the stderr sink has no automated test.
+  - Note (2026-12-28): it has one now. `crates/core/tests/log.rs` reads the
+    stderr of a child process that logs through a `log::Writer`, whose
+    threads write the log so that no log call waits for a disk (ADR-0140).
   - Note: `assert_approx!` and the golden comparison helpers from
     `core.md`'s `testing` row are not part of this task. The golden
     helpers fit M2.4 (golden harness); no task lists either explicitly.
@@ -373,6 +376,10 @@ loop on Linux, Windows and macOS. No GPU yet.
   - Note: on Windows and macOS, `user_dirs` returns
     `PlatformError::Unsupported` until M1.5 and M1.6, so the game runs
     without a log file there.
+  - Note (2026-12-28): a thread now writes the log file while `App::run`
+    runs, and another stderr unless it is a terminal, so that a busy disk
+    can't freeze a game that logs (ADR-0140). A game that is killed can lose
+    its last lines.
   - Depends: M1.3
   - Do:
     - `platform::user_dirs` (Linux first, with XDG env var handling)

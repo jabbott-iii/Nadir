@@ -32,7 +32,9 @@ What is built:
   factor, at real time or at any speed, and can cap the ticks a frame runs;
   and `Stopwatch`;
 - logging macros with a level filter per module, and three sinks: stderr, a
-  file that rotates by size, and a ring buffer of the last 1000 lines;
+  file that rotates by size, and a ring buffer of the last 1000 lines; and
+  `log::Writer`, threads that write the first two, so that no log call waits
+  for a disk;
 - `Pcg32`, a seeded generator that gives the same numbers on every OS;
 - FNV-1a, CRC-32, and `FastHashMap` / `FastHashSet` with a hasher that has
   no random state;
@@ -108,6 +110,27 @@ while let Some(tick) = clock.consume_tick() {
 assert_eq!(clock.ticks(), 3);
 // Then draw, blending the last two ticks by `frame.alpha`.
 assert_eq!(frame.alpha, 0.0);
+```
+
+By default, each log call writes its own line, and waits as long as that
+takes: seconds, where another program keeps the disk busy. While a
+`log::Writer` lives, threads write the lines instead. Dropping it waits until
+they are done. A process that is killed, or that ends through
+`std::process::exit` without `log::flush` before it, loses what they had not
+written yet.
+
+```rust
+use std::time::Duration;
+
+use nadir_core::log::{self, info};
+
+fn main() -> std::io::Result<()> {
+    let _writer = log::Writer::start()?;
+    info!("handed to a thread, which writes it");
+    // Before something that must find the log written:
+    assert!(log::flush(Duration::from_secs(5)));
+    Ok(())
+}
 ```
 
 A heavy loop shared by worker threads. The input is copied to the workers

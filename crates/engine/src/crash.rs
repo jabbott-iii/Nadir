@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError, TryLockError};
 use std::thread::{self, ThreadId};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use nadir_core::civil::DateTime;
 use nadir_core::log::{self, error, warn};
@@ -95,6 +95,18 @@ const MAX_SAME_SECOND: u32 = 100;
 /// The engine's version: the workspace's (`docs/05-release.md`,
 /// "Versioning").
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How long a panic or a crash waits for the log's threads to write what
+/// was logged ([`log::Writer`]), as the process can end right after: as long
+/// as the end of [`App::run`](crate::App::run) does.
+const LOG_WAIT: Duration = Duration::from_secs(30);
+
+/// How long a panic waits for them before the hook set before the engine's
+/// prints its message, only so that stderr shows it after the records that
+/// led to it. It is shorter because the report is written after it, and
+/// stderr's thread may get nowhere: the thread that panics holds stderr's
+/// lock itself when a `Display` that `eprintln!` calls panics.
+const ORDER_WAIT: Duration = Duration::from_secs(5);
 
 /// The build's git hash, if whatever built it said (roadmap M11.1).
 const BUILD_HASH: Option<&str> = option_env!("NADIR_BUILD_HASH");
@@ -258,14 +270,21 @@ fn install_context(context: Context) {
     *lock() = Some(context);
     HOOK.call_once(|| {
         let previous = panic::take_hook();
-        panic::set_hook(Box::new(move |info| {
-            previous(info);
-            report(info);
-        }));
+        panic::set_hook(Box::new(move |info| hook(info, &previous, ORDER_WAIT)));
         if let Err(error) = set_crash_dump_handler(write_dump) {
             warn!("crashes that no panic reports will write no crash dump: {error}");
         }
     });
+}
+
+/// The panic hook: runs `previous`, the one set before it, once the log is
+/// written or after `order_wait`, then writes the report.
+fn hook(info: &PanicHookInfo<'_>, previous: &dyn Fn(&PanicHookInfo<'_>), order_wait: Duration) {
+    log::flush(order_wait);
+    previous(info);
+    report(info);
+    // Where the panic aborts, nothing runs after its hook.
+    log::flush(LOG_WAIT);
 }
 
 /// Sets what the reports say of the GPU: its renderer, maker and version,
@@ -608,6 +627,8 @@ fn write_dump(dump: &CrashDump<'_>) {
         Ok(path) => error!("the game crashed; its crash dump is {}", path.display()),
         Err(why) => error!("the game crashed, and its crash dump was not written: {why}"),
     }
+    // The process ends once this returns.
+    log::flush(LOG_WAIT);
 }
 
 /// What a crash dump says of the game and the system, as its comment, at the
@@ -776,14 +797,16 @@ fn unseen_notice(files: &[PathBuf]) -> Option<String> {
 mod tests {
     use std::env;
     use std::hint;
-    use std::process::{self, Command};
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{self, Command, Stdio};
     use std::sync::Barrier;
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::{Duration, Instant, UNIX_EPOCH};
 
     use nadir_core::Tick;
     use nadir_ecs::{Access, FixedStage, World};
 
     use super::*;
+    use crate::log_file::tests::{has_the_lines, log_lines, start_in_folder, wait_for};
     use crate::regular_file::tests::{make_fifo, within_a_while};
     use crate::{App, ScheduleMode, Workers};
 
@@ -820,6 +843,28 @@ mod tests {
     /// That test, as the test binary names it.
     const TOLD_CHILD_TEST: &str =
         "crash::tests::the_player_is_told_of_the_report_of_the_thread_that_panicked";
+
+    /// Set in the child processes of
+    /// [`a_panic_leaves_the_log_whole_and_in_order`]: the folder for the log
+    /// file and the report.
+    const LOG_CHILD: &str = "NADIR_CRASH_LOG_TEST_FOLDER";
+
+    /// That test, as the test binary names it.
+    const LOG_CHILD_TEST: &str = "crash::tests::a_panic_leaves_the_log_whole_and_in_order";
+
+    /// Set besides in the child process that ends as the panic's hook
+    /// returns, with the exit code [`ENDED_AT_HOOK`].
+    const LOG_CHILD_ENDS: &str = "NADIR_CRASH_LOG_TEST_ENDS";
+    const ENDED_AT_HOOK: i32 = 7;
+
+    /// Set in the child process of
+    /// [`a_panic_that_holds_stderr_writes_its_report_all_the_same`]: the
+    /// folder for the log file and the report.
+    const HOLDS_CHILD: &str = "NADIR_CRASH_HOLDS_TEST_FOLDER";
+
+    /// That test, as the test binary names it.
+    const HOLDS_CHILD_TEST: &str =
+        "crash::tests::a_panic_that_holds_stderr_writes_its_report_all_the_same";
 
     /// Windows's `STATUS_STACK_OVERFLOW`, the exit code of a process that a
     /// stack overflow ended (`ntstatus.h`).
@@ -1900,6 +1945,137 @@ mod tests {
         fs::write(folder.join("hook.out"), hook.join("\n")).expect("write the records");
     }
 
+    /// A panic leaves the log whole, in its file and on stderr, where the
+    /// records before it come before its message, however far the threads
+    /// that write them are behind: when it unwinds out of
+    /// [`run_reporting_with`], and when the process ends as its hook returns,
+    /// as a build with `panic = "abort"` does. The hook is the whole
+    /// process's, so each panics in a child process, which runs this test
+    /// alone with [`LOG_CHILD`] set ([`log_and_panic_in_child`]).
+    #[test]
+    fn a_panic_leaves_the_log_whole_and_in_order() {
+        if let Some(folder) = env::var_os(LOG_CHILD) {
+            log_and_panic_in_child(Path::new(&folder));
+            return;
+        }
+        for (name, code) in [("log-unwinds", 101), ("log-ends", ENDED_AT_HOOK)] {
+            let folder = test_folder(name);
+            let mut child = Command::new(env::current_exe().expect("the test binary"));
+            child
+                .arg(LOG_CHILD_TEST)
+                .args(["--exact", "--nocapture", "--test-threads", "1"])
+                .env(LOG_CHILD, &folder)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            if code == ENDED_AT_HOOK {
+                child.env(LOG_CHILD_ENDS, "1");
+            }
+            let mut child = child.spawn().expect("run the child");
+            let mut stderr = BufReader::new(child.stderr.take().expect("a pipe"));
+            // Stderr is full of the lines, and takes no more until it is
+            // read: a message that did not wait would come among them.
+            wait_for(&folder.join("logged"), &mut child);
+            let mut before = String::new();
+            while !before.ends_with("a panic after the lines\n") {
+                let read = stderr.read_line(&mut before).expect("read stderr");
+                assert_ne!(read, 0, "{name}: no message in:\n{before}");
+            }
+            assert!(has_the_lines(&before, 1), "{name}: {before}");
+            // It is full again, of what the hook set before logged, as the
+            // report is written: a process that did not wait would end now.
+            wait_for(&folder.join(UNSEEN), &mut child);
+            let mut after = String::new();
+            stderr.read_to_string(&mut after).expect("read stderr");
+            let status = child.wait().expect("the child ended");
+            assert_eq!(status.code(), Some(code), "{name}: {after}");
+            assert!(has_the_lines(&after, 1), "{name}: {after}");
+
+            let unseen = read(&folder.join(UNSEEN));
+            let report = folder.join(unseen.trim_end()).display().to_string();
+            let reported = format!("the game panicked; its crash report is {report}\n");
+            assert!(after.contains(&reported), "{name}: {after}");
+            // The player is told only where the panic unwinds, and last.
+            let told = format!("Test: The game crashed. Its crash report is {report}.\n");
+            assert_eq!(after.ends_with(&told), code == 101, "{name}: {after}");
+            let log = read(&folder.join("nadir.log"));
+            assert!(has_the_lines(&log, 2), "{name}: {log}");
+            assert!(log.ends_with(&reported), "{name}: {log}");
+            fs::remove_dir_all(&folder).expect("remove the test folder");
+        }
+    }
+
+    /// What a child process of [`a_panic_leaves_the_log_whole_and_in_order`]
+    /// does: it logs as a game does while [`App::run`] runs, then panics. The
+    /// hook set before the engine's prints the message, and logs as well.
+    fn log_and_panic_in_child(folder: &Path) {
+        fs::create_dir_all(folder).expect("make the folder");
+        let standard = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            standard(info);
+            log_lines();
+        }));
+        install_context(context(folder));
+        if env::var_os(LOG_CHILD_ENDS).is_some() {
+            let hook = panic::take_hook();
+            panic::set_hook(Box::new(move |info| {
+                hook(info);
+                process::exit(ENDED_AT_HOOK);
+            }));
+        }
+        run_reporting_with(tell, "Test", || {
+            let _log = start_in_folder(folder);
+            log_lines();
+            fs::write(folder.join("logged"), "").expect("say that the lines are logged");
+            panic!("a panic after the lines");
+        });
+    }
+
+    #[test]
+    fn a_panic_that_holds_stderr_writes_its_report_all_the_same() {
+        if let Some(folder) = env::var_os(HOLDS_CHILD) {
+            hold_stderr_and_panic_in_child(Path::new(&folder));
+        }
+        let folder = test_folder("holds-stderr");
+        let start = Instant::now();
+        let mut child = Command::new(env::current_exe().expect("the test binary"))
+            .arg(HOLDS_CHILD_TEST)
+            .args(["--exact", "--nocapture", "--test-threads", "1"])
+            .env(HOLDS_CHILD, &folder)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("run the child");
+        wait_for(&folder.join(UNSEEN), &mut child);
+        let took = start.elapsed();
+        // The hook still waits for the record it logged after the report,
+        // which stderr's thread cannot write either.
+        child.kill().expect("end the child");
+        child.wait().expect("the child ended");
+        assert!(took < LOG_WAIT / 2, "the report came after {took:?}");
+        let unseen = read(&folder.join(UNSEEN));
+        let report = read(&folder.join(unseen.trim_end()));
+        assert!(report.contains("a panic that holds stderr"), "{report}");
+        fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
+
+    /// What the child process of
+    /// [`a_panic_that_holds_stderr_writes_its_report_all_the_same`] does: it
+    /// logs and panics while it holds stderr's lock, which the thread that
+    /// writes the log to stderr then waits for. The hook is the engine's, but
+    /// for a shorter wait, which the test takes as long as.
+    fn hold_stderr_and_panic_in_child(folder: &Path) -> ! {
+        fs::create_dir_all(folder).expect("make the folder");
+        *lock() = Some(context(folder));
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            hook(info, &previous, Duration::from_millis(50));
+        }));
+        let _log = start_in_folder(folder);
+        let _held = io::stderr().lock();
+        log_lines();
+        panic!("a panic that holds stderr");
+    }
+
     /// The address of a frame of a full backtrace, as `   7:     0x5e48d24930cf
     /// - name` gives it, or `None` if `line` is not such a frame.
     fn frame_address(line: &str) -> Option<u64> {
@@ -1928,8 +2104,9 @@ mod tests {
     /// A child process that overflows its stack, a crash that no panic
     /// reports, writes a crash dump on Windows: a minidump named in
     /// `unseen.txt`, which holds the dump's comment and names the program by
-    /// its file alone, and which the next launch tells of. Linux and macOS
-    /// keep such crashes themselves, and write nothing here to check.
+    /// its file alone, and which the next launch tells of; and the log file
+    /// ends with where the dump is. Linux and macOS keep such crashes
+    /// themselves, and write nothing here to check.
     #[test]
     fn a_native_crash_writes_a_dump_on_windows() {
         if let Some(folder) = env::var_os(DUMP_CHILD) {
@@ -1991,6 +2168,10 @@ mod tests {
         assert!(holds(name), "{name} is not in the dump");
         let full = exe.to_string_lossy();
         assert!(!holds(&full), "{full} is in the dump");
+        // The log's thread wrote the last record before the process ended.
+        let log = read(&folder.join("nadir.log"));
+        let crashed = format!("the game crashed; its crash dump is {}\n", path.display());
+        assert!(log.ends_with(&crashed), "{crashed:?} in:\n{log}");
         // The next launch tells of it.
         assert_eq!(take_unseen(&folder), unseen_notice(&[path]));
         fs::remove_dir_all(&folder).expect("remove the test folder");
@@ -2009,6 +2190,7 @@ mod tests {
             |address| format!("{address:#x}"),
         );
         fs::write(folder.join("loaded.txt"), loaded).expect("write the load address");
+        let _log = start_in_folder(folder);
         let depth = overflow(0);
         // Not reached: the stack overflows first.
         fs::write(folder.join("returned.txt"), depth.to_string()).expect("write the depth");

@@ -1061,6 +1061,15 @@ default), on Windows `%LOCALAPPDATA%\<studio>\<game>`, and on macOS
 `~/Library/Logs/<game>`. If the file cannot be opened, the game goes on
 without it.
 
+While `App::run` runs, a thread writes the file, and another writes standard
+error unless it is a terminal, so a busy disk never holds up a frame that
+logs. `App::run` waits for them before it returns, for up to 30 s, and so does
+a panic. A game that is killed can lose the lines of its last moments. So can
+one that ends itself with `std::process::exit`: call `nadir::log::flush`
+first. If the disk falls more than 1 MiB of lines behind, about 10,000, the
+next ones are left out of the file, and a line in their place says how many
+are missing.
+
 `App::run` returns a `nadir::Error` when the window cannot open, the
 renderer cannot start, a frame cannot be drawn, or the level of the
 `Loading` state cannot be loaded. It logs the error and

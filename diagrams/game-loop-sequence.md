@@ -123,7 +123,7 @@ sequenceDiagram
     Main->>Run: run()
     Run->>Run: crash::install: the panic hook, a report for each panic
     Run->>Run: crash::run_reporting(run_window): a panic that ends it is shown after the window closes
-    Run->>Run: log_file::start: nadir.log
+    Run->>Run: log_file::start: nadir.log, and the threads that write the log
     Run->>Run: crash::tell_of_unseen: the reports since the last launch
     Run->>Plat: Platform::new(config.window())
     Plat->>Plat: XOpenDisplay, scale from Xft.dpi
@@ -524,7 +524,8 @@ the thread that asked.
 The loop ends on a close request or on a frame's error, which is logged and
 shown before the window goes. `EngineCore` drops first, the app before the
 GPU device, then the audio output, before the error is shown, and then the
-`Platform` closes the window.
+`Platform` closes the window. Last, `App::run` waits until the threads that
+write the log, `nadir-log` and `nadir-log-err`, are done.
 
 ```mermaid
 sequenceDiagram
@@ -566,6 +567,7 @@ sequenceDiagram
     Run->>Plat: drop the Platform
     Plat->>Plat: release EGL, destroy the window
     Plat->>Plat: eglTerminate, XCloseDisplay
+    Run->>Run: drop the log's Writer: wait up to 30 s for its threads
     Run-->>Main: Ok, or the Err
     opt the record option
         Main->>Main: report the ticks and the hash

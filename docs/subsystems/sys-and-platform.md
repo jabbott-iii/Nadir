@@ -232,7 +232,7 @@ impl AudioStream {
 }
 
 pub fn user_dirs(studio: &str, game: &str) -> Result<UserDirs, PlatformError>;  // config, data, logs
-pub fn show_error_dialog(title: &str, message: &str);
+pub fn show_error_dialog(title: &str, message: &str);  // its line on stderr comes after the log so far, waited for up to 5 s (ADR-0140)
 pub fn os_description() -> String;  // one line, for crash reports: system, its version where known, architecture
 pub fn program_load_address() -> Option<usize>;  // where the program's file starts in memory, for crash reports; Linux and Windows so far
 pub fn set_crash_dump_handler(handler: impl Fn(&CrashDump<'_>) + Send + Sync + 'static)
