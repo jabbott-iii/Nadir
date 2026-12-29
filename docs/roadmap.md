@@ -531,6 +531,11 @@ loop on Linux, Windows and macOS. No GPU yet.
     - `cargo xtask symbolicate` reading a macOS report with
       `atos -o <dSYM> -l <load address>`, checked on a `--debug-panic`
       report from a release build.
+  - Note (from ADR-0141, 2026-12-28): check there too that the window leaves
+    the screen as soon as the game quits while a save is still being written.
+    `App::run` closes the window, and then waits for the thread that writes the
+    saves without pumping any events. To see it, keep the disk busy, walk onto
+    the sandbox's save point, and quit at once.
   - Note: written on Linux on 2026-10-17, without a macOS target or SDK
     headers. A copy of the workspace with the OS `cfg`s swapped compiled the
     macOS code on Linux, on its x86_64 path only (the arm64 `BOOL` and the
@@ -6243,6 +6248,9 @@ by the batched sprite renderer.
     - Not run on Windows or macOS: there the folder comes from
       `user_dirs` (M1.4), and the reads, writes and rename are `std::fs`.
       M9's exit criteria check that settings persist on each OS.
+  - Note (2026-12-28): a thread now writes the file while `App::run` runs, as
+    it does the saves, so that a busy disk can't freeze a game whose settings
+    change (ADR-0141).
   - Note (from M6.6, ADR-0048): the bus volumes, which M6.6 puts in the
     facade's `Config`, come from the settings file here.
   - Note (from M4.2): apply settings field by field (`fields()` and
@@ -6521,6 +6529,15 @@ by the batched sprite renderer.
       `user_dirs` (M1.4), and the writes are nadir-scene's `std::fs`. Not
       checked in the window: the sandbox saves nothing until M9.7's save
       point.
+  - Note (2026-12-28): a thread now writes the saves while `App::run` runs, so
+    that a busy disk can't freeze a game that saves (ADR-0141). A save's event
+    comes once its file is on the disk, not always in the next tick.
+    `App::run` returns once every save is written, and a game that is killed
+    keeps the save before. Checked in a window on Linux: with the disk kept
+    busy, the longest frame of a game that saved every 3 s was 17 ms, and 25 s
+    without this change. The runs of a game take turns to write, so that a game
+    started again at once can't lose a save to the run before it. `Saved` waits
+    until the save's folder is flushed too, except on Windows.
   - Note (from M9.4, ADR-0068): nadir-scene saves, but the facade does not
     yet. For the save point:
     - give every `App` a `SaveIds`, and save and load a slot in the user
@@ -6595,6 +6612,10 @@ by the batched sprite renderer.
     with the keys and with a gamepad, including a catch, a save point and
     Continue after quitting, and writes playtest notes per OS. macOS waits
     for M1.6, M2.7, M6.5 and M8.3 (its window, OpenGL, sound and pads).
+  - Note (2026-12-28): a save's event now comes once its file is on the disk
+    (ADR-0141). The save point plays its sound and says "Saved" then, whatever
+    state the game is in. A person caught before that already goes back to the
+    new save. The main menu says so when a save could not be written.
   - Note (from M9.8, ADR-0078), for the save point:
     - `Saves::save("slot")` at the save point, `Saves::load` on a catch and
       for "Continue" (`Saves::exists` shows it), and `SaveEvent` to tell
@@ -10487,8 +10508,9 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     `InGame`, so what must work while the map stands still, its speed buttons
     first, has to run in a frame stage, from the `UiEvents` resource:
     `read_ui_input` reads the actions, which only a tick latches. A quick
-    save made then sends its `SaveEvent` with the next tick, and a map that
-    starts at 0 has no colliders to pick with, so stop it in its first tick.
+    save made then sends its `SaveEvent` once ticks run again and its file is
+    on the disk (ADR-0141), and a map that starts at 0 has no colliders to
+    pick with, so stop it in its first tick.
     A screen in the `Paused` state, as the refit screen is, ticks in real
     time at any speed.
   - Depends: M17.6, M18.2, M18.4, M18.5, M18.7, M18.8

@@ -480,8 +480,38 @@ nadir-scene's functions are unchanged:
   the transition they queued, and neither while a level is loading.
 - **A save** checks that each saved entity's `Parent` has a `SaveId`,
   names the level the world holds in the saved resource `SavedLevel`,
-  then `capture`s the world and `write_file`s it, with `Config::version`
-  as the game's version.
+  then `capture`s the world, and has it `write_file`d, with
+  `Config::version` as the game's version.
+- **The write** is a thread's while `App::run` runs (built on December 28,
+  2026, for ADR-0141: a thread writes the saves and the settings file, so
+  that no frame waits for a disk). `write_file` returns once the disk has the
+  file, which took up to 24.4 s while another program kept the disk busy.
+  - The thread, `nadir-disk` (`crates/engine/src/disk.rs`), makes one write
+    at a time, from a line. At most one waits there for each file: a later save
+    of a slot takes the place of one that has not begun.
+  - Once `write_file` has renamed the file into place, the thread flushes the
+    folder, so that a power cut can't undo the rename. On Windows, `File::open`
+    opens no folder, so there a power cut in the moments after can still bring
+    back the save before.
+  - The runs of a game take turns to write, because a player can start the game
+    again while a closed run still writes. The thread holds the lock of
+    `saves.lock`, an empty file in the game's data folder, from its first write
+    until none waits. A run that can't have the lock warns once, and writes
+    without turns.
+  - A save is kept in memory until it is written, so at most 16 slots may
+    have one that is not. A save of one slot more fails.
+  - Until then, the slot has its new save all the same: `Saves::exists` says
+    so, and a load restores it from memory.
+  - `App::run` waits for the thread once the window has closed, for as long
+    as it takes. A game started again meanwhile finds the save before until the
+    new one is written. A game that ends any other way, killed or by
+    `std::process::exit`, loses the saves that are not written. Their slots
+    keep the save before, as `write_file` puts the new file in place last.
+  - The time in the file's header is when it was written, which can be seconds
+    after the game saved.
+  - Without `App::run`, in `App::update` and `App::offscreen`, a save is
+    written before the frame ends, so that tests and recordings go the same
+    each time.
 - **A load** `read_file`s the slot, then goes to `Loading` of its level.
   A level name whose file's path is not an asset path (over 1,012 bytes)
   is refused at once, and an error quotes what is not a level's name by
@@ -507,7 +537,15 @@ nadir-scene's functions are unchanged:
   under way as they are (`docs/subsystems/ecs.md`, "Background jobs").
 - **The outcome** is a `SaveEvent` (`Saved`, `Loaded` with `from_backup`,
   `SaveFailed`, `LoadFailed` with `missing`), which the engine's
-  `nadir::saves` sends in the next tick, to its readers and the frame's.
+  `nadir::saves` sends to a tick's readers and the frame's. A load's comes in
+  the next tick. A save's comes in the first tick after its file is on the
+  disk, or its write failed: often the next one, but seconds later on a busy
+  disk, in whatever state the game is in then. Which tick that is differs
+  from run to run, so nothing that a replay must repeat may depend on it. A
+  save of a slot takes the place of one that the game has not heard of yet,
+  and only the later one's event comes. One that the engine refuses at once,
+  as while a level loads, takes no place, so both events come. A slot's events
+  come in the order in which its saves and loads ended.
 
 ### Content that changes
 
@@ -648,4 +686,13 @@ and interiors, needs states of its own.
   - a corrupted main file falls back to `.bak`
   - migrations from stored fixtures
   - fuzz the reader (`cargo xtask fuzz-smoke --target ksav`)
+  - the facade's (`crates/engine/src/saves/tests.rs` and
+    `disk/tests.rs`): saves and loads through the level; and, with a write
+    held back as a busy disk holds it, that the game goes on, when its event
+    comes, a later save of the slot, a load of it from memory, the 16 slots,
+    a write that fails or panics, two runs that take turns, and that the thread
+    ends only once every write is made. No test runs `App::run`, which opens a
+    window, or cuts the power: on Linux, a game with a window and `strace` (a
+    tool that lists a program's system calls) showed the wait, the turns and
+    the folder's flush
 - **States:** enter/exit ordering; no transition mid-tick.

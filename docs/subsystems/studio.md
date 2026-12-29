@@ -522,7 +522,9 @@ items.
   report, at most 1 MiB, and shows it.
 - **Launch**, or F5, stops the demo that runs and launches it again;
   **Stop**, or Command+F5, kills it. Opening another project, and
-  quitting, stop it too.
+  quitting, stop it too. A save that the demo has not finished writing is
+  lost then, and its slot keeps the one before (ADR-0141: a thread writes the
+  saves while the game goes on).
 
 Its status dot says where it is:
 

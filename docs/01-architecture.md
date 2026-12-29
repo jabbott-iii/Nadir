@@ -144,8 +144,12 @@ pub fn run(mut app: App) -> Result<(), Error> {
     crash::install(&app.config);                            // the panic hook: a report for each panic
     let _log = log_file::start(&app.config.studio, &app.config.game); // nadir.log, the last three kept, and the
                                                             // threads that write the log, done last (ADR-0140)
+    let disk = DiskThread::start(lock);                     // the thread that writes the saves and the settings, in turn
+                                                            // with the game's other runs, by the lock of saves.lock; as
+                                                            // the run ends, waited for once the window closed (ADR-0141)
+    app.world.resource_mut::<Saves>().write_on(disk.disk());
     crash::tell_of_unseen(&app.config.title);               // the reports since the last launch
-    let mut settings = SettingsFile::load(path, &mut app.config, &app.world, bindings); // settings.jsonc (ADR-0077)
+    let mut settings = SettingsFile::load(path, disk.disk(), &mut app.config, &app.world, bindings); // settings.jsonc (ADR-0077)
     let mut platform = Platform::new(&app.config.window())?;
     let mut gfx = Device::new(platform.gpu_surface())?;     // keeps no borrow (ADR-0016)
     let render = RenderConfig { virtual_resolution: app.config.virtual_resolution };
@@ -190,7 +194,7 @@ pub fn run(mut app: App) -> Result<(), Error> {
         }
         if app.world.resource::<Quit>().requested() { break; }  // a main menu's Quit (ADR-0076)
         apply_display(&mut platform, &mut display, asked);   // DisplaySettings changed: fullscreen, vsync (ADR-0076)
-        settings.save_if_changed(&app.world, bindings);      // settings.jsonc, after a frame that changed one (ADR-0077)
+        settings.save_if_changed(&app.world, bindings);      // settings.jsonc, handed to `disk` after a frame that changed one (ADR-0077)
         events.clear();
 
         if let Some(due) = limiter.end_of_frame(Instant::now()) {
@@ -318,7 +322,7 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | Stage | Engine system | Does |
   | :- | :- | :- |
   | tick `Input` | `nadir::snapshot` | copies `Transform` into `PrevTransform` |
-  | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each save or load that `Saves` made between ticks since the last tick (M9.8, ADR-0078) |
+  | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each load that `Saves` made between ticks, and each save whose file was written, since the last tick (M9.8, ADR-0078, ADR-0141) |
   | tick `Input` | `nadir::jobs` | lands the background jobs of `Jobs` due this tick, waiting for those not finished, and gives `Navigation` the paths among them (M22.3, ADR-0128) |
   | tick `Input` | `nadir::trails` | keeps where the last tick left each entity with a `Trail` in its ring of places (M15.5, ADR-0125) |
   | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M15.1, ADR-0121) |
@@ -487,6 +491,7 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Hot-reload watcher, `nadir-assets-watch` (M5.16; the facade starts it under `dev` in `App::new`, M5.8, ADR-0042) | Polling of the mtimes of the loaded cooked files every 250 ms; `cargo xtask cook --watch` cooks, in its own process | Channel of changed paths to main |
 | Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
 | Log writers, `nadir-log` and, unless stderr is a terminal, `nadir-log-err` (`nadir_core::log::Writer`'s, which the facade keeps while `App::run` runs, ADR-0140) | `nadir.log`, and the standard error | A queue each, of at most 1 MiB of lines, behind a lock that is held only to copy a line in or to take those that wait. No thread that logs waits on it: a line with no room is left out and counted. `App::run` waits for them at its end, and the panic hook after a report, for 30 s at most |
+| Disk writer, `nadir-disk` (the facade's, while `App::run` runs, ADR-0141) | The writes of the saves and of `settings.jsonc`, one at a time, each forced to the disk | A queue behind a lock that is never held during a write, with at most one write waiting for each file: the settings, and the saves of at most 16 slots. How a write went comes back in a cell that is set once, which main looks at each tick. The lock of the file `saves.lock`, held from the first write until none waits, so that the runs of a game take turns. `App::run` waits for the thread once the window has closed, for as long as it takes |
 | Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output, locked for one line at a time: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
 | Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
 | Job workers, `nadir-jobs-N`: those of the app's `nadir_core::jobs::JobPool` (M22.1, ADR-0128), a resource that `App::new` makes with as many as `Config::threads` asks for, none by default (M22.2) | Chunks of a loop: `nadir::steering`'s from 128 entities, `nadir::triggers`' from 1,000 triggers, and those a game's systems split; and background jobs, those a game starts with `Jobs` and the searches of a `Navigation` made for them (M22.3). Under the parallel schedule, which `Config::schedule` chooses, whole systems (M22.5, M22.6) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. A queue of background jobs behind a lock; the tick that a job lands on waits for it, or runs it there if no worker has begun it |
@@ -681,9 +686,11 @@ against 391 µs. The min-spec machine is not named yet (M11.5).
     window opens, and applies it. Only `App::run` reads or writes it, so
     tests, headless runs, and recordings never see a player's settings.
   - **Written as they change:** after each frame that changed one of those
-    resources, `App::run` writes the whole file again, through a temporary
-    file renamed over it, so that a crash leaves the old file or the new.
-    A frame that changed nothing costs a comparison and no allocation.
+    resources, `App::run` has the whole file written again, through a
+    temporary file renamed over it, so that a crash leaves the old file or
+    the new. A thread writes it, so that no frame waits for the disk
+    (ADR-0141). A frame that changed nothing costs a comparison and no
+    allocation.
 - The file is versioned (version 1). A setting that is missing, of the
   wrong type, or out of its range falls back to its default alone, with a
   logged warning, never a crash. Members the engine does not know, and the
@@ -705,7 +712,10 @@ against 391 µs. The min-spec machine is not named yet (M11.5).
   `debug_ui.jsonc` beside it, which only `App::run` reads and writes
   (M7.10, ADR-0058).
 - Saves live in the user data directory: binary format, versioned, written
-  atomically (see `docs/subsystems/scene.md`).
+  atomically (see `docs/subsystems/scene.md`), by the same thread as the
+  settings. `App::run` returns once all are written; a game that is killed
+  keeps the files it had before. The runs of a game take turns to write both,
+  by the lock of `saves.lock`, an empty file in that directory (ADR-0141).
 - Logs: `nadir.log` plus 3 rotated copies, in the user data directory
   (on macOS, in `~/Library/Logs`). Each run starts a new file. If none can
   be opened, the game runs without one, after a warning. A thread writes

@@ -73,7 +73,8 @@ so they can fill them in.
   the window, the GPU context, the ECS world, and the renderer; the audio thread, the asset
   server's workers, and the `dev` file watchers talk to it through channels, a command queue, and
   atomics ("Threading model" in `docs/01-architecture.md`). Every thread hands its log lines to
-  the threads that write the log, through bounded queues (ADR-0140). The simulation is
+  the threads that write the log, through bounded queues (ADR-0140), and the main thread hands
+  the saves and the settings file to the thread that writes them (ADR-0141). The simulation is
   single-threaded by default (ADR-0006). `nadir_core::jobs::JobPool` splits a heavy loop across
   worker threads (M22.1), as many as `Config::threads` asks for, and the engine's steering and
   triggers use it (M22.2). Its workers also run background jobs, whose results the facade's

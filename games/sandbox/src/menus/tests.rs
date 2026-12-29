@@ -19,6 +19,7 @@ use nadir::{Event, GamepadId, Quit, WindowSize};
 
 use super::*;
 use crate::COOKED;
+use crate::level::tests::{fail_all, on_a_busy_disk};
 use crate::tests::{TICK, player, position};
 use crate::{Scene, Start, game};
 
@@ -625,6 +626,39 @@ fn a_continue_whose_save_will_not_load_says_so_on_the_main_menu() {
         "The save could not be loaded"
     );
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_that_fails_once_the_game_is_in_its_main_menu_is_told_there() {
+    let mut app = on_a_busy_disk(menu_app());
+    let folder =
+        std::env::temp_dir().join(format!("nadir-sandbox-save-fails-{}", std::process::id()));
+    // A folder an earlier run of the test left, if any.
+    let _ = std::fs::remove_dir_all(&folder);
+    app.world().resource_mut::<Saves>().set_folder(&folder);
+    tap(&mut app, Key::Enter);
+    until(&mut app, StateKind::InGame, 3);
+    crate::tests::put(&mut app, Vec2::new(328.0, 64.0));
+    frame(&mut app, &[]);
+    to_main_menu(&mut app);
+    frame(&mut app, &[]);
+    assert_eq!(texts(&app)[2], "Continue", "the slot has the save");
+    // The write fails, and leaves no file.
+    std::fs::remove_dir_all(&folder).expect("the save is gone");
+    fail_all(&app);
+    frame(&mut app, &[]);
+    frame(&mut app, &[]);
+    assert_eq!(
+        texts(&app),
+        [
+            "Sandbox",
+            "A walk in a field",
+            "Play",
+            "Settings",
+            "Quit",
+            "The save could not be written"
+        ]
+    );
 }
 
 #[test]

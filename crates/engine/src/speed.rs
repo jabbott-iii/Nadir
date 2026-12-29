@@ -69,7 +69,7 @@ pub const MAX_TICKS_PER_FRAME: u32 = 32;
 ///     wheel turns adds up until then.
 ///   - The [`PlayerCommands`](crate::PlayerCommands) sent are carried out
 ///     then, and the [`SaveEvent`](crate::SaveEvent) of a save or a load is
-///     sent then, though the save itself is made at once.
+///     sent then at the earliest, though the save itself is made at once.
 ///   - What is spawned gets its colliders in
 ///     [`Collisions`](crate::Collisions) then. So to start a level stopped,
 ///     set 0 in its first tick, not before it.

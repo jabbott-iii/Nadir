@@ -91,10 +91,10 @@
 //! - **The settings file**, `settings.jsonc` in the game's settings folder
 //!   (on Linux `~/.config/<game>`), keeps those, the pads' deadzones, the
 //!   game's bindings and the log's levels from one run to the next:
-//!   [`App::run`] reads it as the game starts, and writes it after each
-//!   frame that changed one. Each setting the file gets wrong falls back to
-//!   the game's default alone, with a warning, and what the file holds that
-//!   the engine does not know is written back as it was.
+//!   [`App::run`] reads it as the game starts, and has a thread write it
+//!   after each frame that changed one. Each setting the file gets wrong
+//!   falls back to the game's default alone, with a warning, and what the
+//!   file holds that the engine does not know is written back as it was.
 //! - The resources [`WindowSize`] and [`VirtualResolution`] are the
 //!   window's size and the virtual image's, which map the pointer to the
 //!   UI's units.
@@ -220,7 +220,11 @@
 //!   every entity with a [`SaveId`]: a level's entity is made of its
 //!   prefab, the level's overrides and its saved components, and one the
 //!   save lacks, one killed before the save, stays gone.
-//! - A [`SaveEvent`] says how each went, in the next tick.
+//! - While [`App::run`] runs, a thread writes the save's file and the game
+//!   goes on, as a busy disk can take seconds (ADR-0141). `run` returns once
+//!   every save is written.
+//! - A [`SaveEvent`] says how each went: a load's comes in the next tick, and
+//!   a save's in the first tick after its file is on the disk.
 //!
 //! # Game states
 //!
@@ -645,9 +649,10 @@
 //!   background jobs a system starts through [`Jobs`], for work that takes
 //!   longer than a tick, each of whose results lands on a tick fixed when it
 //!   starts. The asset server reads and
-//!   decodes files on 1 to 4 worker threads of its own, and the mixer runs
+//!   decodes files on 1 to 4 worker threads of its own, the mixer runs
 //!   on the audio output's thread, which [`Audio`](audio::Audio)'s commands
-//!   reach through a queue. Call [`App::run`] on the main thread: macOS
+//!   reach through a queue, and a thread of [`App::run`]'s writes the saves
+//!   and the settings file. Call [`App::run`] on the main thread: macOS
 //!   opens windows only there.
 //! - **What a world holds.** Components, resources, events, timer keys,
 //!   player commands and action sets are `Send` and `Sync`, so that threads
@@ -659,9 +664,10 @@
 //! - **Determinism.** Ticks have a fixed length, and the clock counts
 //!   frames' lengths exactly, so the same frames give the same ticks. Keep
 //!   gameplay in tick systems. What frames set, such as an
-//!   [`Animator`]'s time, whether an asset has loaded, and the pointer and
-//!   the wheel differ from run to run: [`world_hash`] gives the conditions
-//!   under which a replay reproduces the world.
+//!   [`Animator`]'s time, whether an asset has loaded, the tick in which a
+//!   save's [`SaveEvent`] comes, and the pointer and the wheel differ from
+//!   run to run: [`world_hash`] gives the conditions under which a replay
+//!   reproduces the world.
 //! - **Assets.** Loads finish only in drawn frames, so [`App::update`]
 //!   finishes none, and a tick system must not depend on whether an asset
 //!   has loaded. Before the window opens there is no GPU device, so only
@@ -742,6 +748,7 @@ mod debug_draw;
 mod debug_ui;
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics;
+mod disk;
 mod display;
 mod entity_stats;
 mod error;

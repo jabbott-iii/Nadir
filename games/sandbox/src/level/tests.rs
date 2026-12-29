@@ -16,10 +16,12 @@
 //! gate, its save points and the enemies' catches.
 
 use std::fs;
+use std::mem;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use nadir::render::UiDraw;
+use nadir::scene::{SaveData, SavedEntity, Value};
 
 use super::*;
 use crate::enemies::NavGrid;
@@ -42,6 +44,75 @@ fn with_saves(test: &str) -> (App, PathBuf) {
     let app = sandbox();
     app.world().resource_mut::<Saves>().set_folder(&folder);
     (app, folder)
+}
+
+/// A disk that other programs keep busy, as the game sees one: while it is,
+/// it holds back the outcomes of the saves. `nadir_engine`'s own tests keep a
+/// real write waiting.
+struct BusyDisk {
+    busy: bool,
+    held: Vec<SaveEvent>,
+}
+
+/// `app` with a [`BusyDisk`].
+pub(crate) fn on_a_busy_disk(app: App) -> App {
+    let disk = BusyDisk {
+        busy: true,
+        held: Vec::new(),
+    };
+    app.insert_resource(disk)
+        .add_fixed_system(FixedStage::Input, "busy_disk", |world, _| {
+            let mut disk = world.resource_mut::<BusyDisk>();
+            let mut events = world.resource_mut::<Events<SaveEvent>>();
+            if !disk.busy {
+                for event in disk.held.drain(..) {
+                    events.send(event);
+                }
+                return;
+            }
+            let sent = mem::replace(&mut *events, Events::new());
+            for event in sent.tick_events() {
+                match event {
+                    SaveEvent::Saved { .. } | SaveEvent::SaveFailed { .. } => {
+                        disk.held.push(event.clone());
+                    }
+                    _ => events.send(event.clone()),
+                }
+            }
+        })
+}
+
+/// The disk of `app` writes what it was given: the next tick hears of it.
+fn write_all(app: &App) {
+    app.world().resource_mut::<BusyDisk>().busy = false;
+}
+
+/// The disk of `app` is busy again.
+fn be_busy(app: &App) {
+    app.world().resource_mut::<BusyDisk>().busy = true;
+}
+
+/// The disk of `app` fails to write what it was given, which the next tick
+/// hears of.
+pub(crate) fn fail_all(app: &App) {
+    let mut disk = app.world().resource_mut::<BusyDisk>();
+    disk.busy = false;
+    for event in &mut disk.held {
+        let SaveEvent::Saved { slot } = event else {
+            panic!("no save has failed yet: {event:?}");
+        };
+        *event = SaveEvent::SaveFailed {
+            slot: mem::take(slot),
+            reason: "the disk is full".to_string(),
+        };
+    }
+}
+
+/// What the play knows of its saves: whether the slot holds one of its own,
+/// whether it waits to hear of one, and what the line at the bottom says.
+fn saves_of(app: &App) -> (bool, bool, &'static str) {
+    let play = app.world().resource::<Play>();
+    (play.saved, play.saving, play.message)
 }
 
 /// Where the feet of the level's gem in `cell` are.
@@ -496,8 +567,7 @@ fn caught_the_person_goes_back_to_the_last_save_point_with_the_gems_then_found()
             from_backup: None
         }]
     );
-    let play = app.world().resource::<Play>();
-    assert_eq!((play.message, play.saved), (BACK_TO_SAVE, true));
+    assert_eq!(saves_of(&app), (true, false, BACK_TO_SAVE));
     let _ = fs::remove_dir_all(&folder);
 }
 
@@ -522,6 +592,29 @@ fn a_new_game_is_not_taken_back_to_an_old_game_s_save() {
 }
 
 #[test]
+fn a_play_that_went_on_from_the_slot_is_taken_back_to_it() {
+    let (mut app, folder) = with_saves("went-on");
+    let at = save_point_at(map::SAVE_POINTS[0]);
+    put(&mut app, at);
+    ticks(&mut app, 2);
+    drop(app);
+    // The game is started again, and the main menu's Continue loads the slot.
+    let mut app = sandbox();
+    app.world().resource_mut::<Saves>().set_folder(&folder);
+    app.world().resource_mut::<Saves>().load(SLOT);
+    ticks(&mut app, 1);
+    back_in_the_field(&mut app);
+    ticks(&mut app, 1);
+    assert_eq!((saves_of(&app).0, saves_of(&app).1), (true, false));
+    caught_by_the_guard(&mut app);
+    back_in_the_field(&mut app);
+    let person = player(&app);
+    assert_eq!(position(&app, person), at);
+    assert_eq!(app.world().resource::<Play>().message, BACK_TO_SAVE);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn a_catch_whose_save_will_not_load_starts_the_field_afresh() {
     let (mut app, folder) = with_saves("catch-fails");
     put(&mut app, save_point_at(map::SAVE_POINTS[0]));
@@ -538,6 +631,225 @@ fn a_catch_whose_save_will_not_load_starts_the_field_afresh() {
     assert_eq!(position(&app, person), PLAYER_START);
     let play = app.world().resource::<Play>();
     assert_eq!((play.message, play.saved), (NOT_LOADED, false));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn caught_while_the_save_is_being_written_the_person_goes_back_to_it() {
+    let (app, folder) = with_saves("catch-while-saving");
+    let mut app = on_a_busy_disk(app);
+    let point = save_point_at(map::SAVE_POINTS[0]);
+    put(&mut app, point);
+    ticks(&mut app, 2);
+    // Nothing says that it is saved before it is.
+    assert_eq!(saves_of(&app), (false, true, START));
+    caught_by_the_guard(&mut app);
+    back_in_the_field(&mut app);
+    let person = player(&app);
+    assert_eq!(position(&app, person), point);
+    assert_eq!(saves_of(&app), (false, true, BACK_TO_SAVE));
+    // Written at last, it is this play's, and is said to be saved.
+    write_all(&app);
+    ticks(&mut app, 2);
+    assert_eq!(saves_of(&app), (true, false, SAVED));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_written_while_the_game_is_paused_is_said_as_it_goes_on() {
+    let (app, folder) = with_saves("saved-while-paused");
+    let mut app = on_a_busy_disk(app);
+    put(&mut app, save_point_at(map::SAVE_POINTS[0]));
+    ticks(&mut app, 2);
+    let go = |app: &mut App, to: GameState| {
+        app.world().resource_mut::<StateMachine>().set(to.clone());
+        ticks(app, 1);
+        assert_eq!(state(app), to);
+    };
+    go(&mut app, GameState::Paused);
+    write_all(&app);
+    ticks(&mut app, 2);
+    assert_eq!(saves_of(&app), (true, false, SAVED));
+    go(&mut app, GameState::InGame);
+    ticks(&mut app, 1);
+    assert_eq!(texts(&app)[2..], [SAVED, SAVED]);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_written_once_a_new_game_has_begun_is_not_the_new_game_s() {
+    let (app, folder) = with_saves("saved-late");
+    let mut app = on_a_busy_disk(app);
+    put(&mut app, save_point_at(map::SAVE_POINTS[0]));
+    ticks(&mut app, 2);
+    app.world()
+        .resource_mut::<StateMachine>()
+        .set(GameState::Loading(LevelId::new(crate::FIELD_LEVEL)));
+    back_in_the_field(&mut app);
+    write_all(&app);
+    ticks(&mut app, 2);
+    assert_eq!(saves_of(&app), (false, false, START));
+    caught_by_the_guard(&mut app);
+    back_in_the_field(&mut app);
+    let person = player(&app);
+    assert_eq!(position(&app, person), PLAYER_START);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_that_fails_after_the_game_went_on_from_it_is_not_gone_back_to() {
+    // It fails while the field loads, in which no tick runs, so that the
+    // first one hears of the load and of the failure; or it fails later.
+    for later in [false, true] {
+        let (app, folder) = with_saves("failed-late");
+        let mut app = on_a_busy_disk(app);
+        put(&mut app, save_point_at(map::SAVE_POINTS[0]));
+        ticks(&mut app, 2);
+        // As the main menu's Continue loads it.
+        app.world().resource_mut::<Saves>().load(SLOT);
+        ticks(&mut app, 1);
+        assert_eq!(
+            state(&app),
+            GameState::Loading(LevelId::new(crate::FIELD_LEVEL))
+        );
+        if later {
+            back_in_the_field(&mut app);
+            ticks(&mut app, 1);
+            assert!(saves_of(&app).1, "it waits to hear of the save");
+            fail_all(&app);
+        } else {
+            fail_all(&app);
+            back_in_the_field(&mut app);
+        }
+        ticks(&mut app, 1);
+        assert_eq!(saves_of(&app), (false, false, NOT_SAVED), "{later}");
+        caught_by_the_guard(&mut app);
+        back_in_the_field(&mut app);
+        let person = player(&app);
+        assert_eq!(position(&app, person), PLAYER_START, "{later}");
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_save_gone_on_from_after_a_new_game_began_is_waited_for_too() {
+    let (app, folder) = with_saves("new-game-then-continue");
+    let mut app = on_a_busy_disk(app);
+    put(&mut app, save_point_at(map::SAVE_POINTS[0]));
+    ticks(&mut app, 2);
+    // The main menu's New game, then its Continue.
+    app.world()
+        .resource_mut::<StateMachine>()
+        .set(GameState::Loading(LevelId::new(crate::FIELD_LEVEL)));
+    back_in_the_field(&mut app);
+    assert_eq!((saves_of(&app).0, saves_of(&app).1), (false, false));
+    app.world().resource_mut::<Saves>().load(SLOT);
+    ticks(&mut app, 1);
+    back_in_the_field(&mut app);
+    assert_eq!((saves_of(&app).0, saves_of(&app).1), (false, true));
+    // Not written after all, it is not gone back to.
+    fail_all(&app);
+    ticks(&mut app, 1);
+    assert_eq!(saves_of(&app), (false, false, NOT_SAVED));
+    caught_by_the_guard(&mut app);
+    back_in_the_field(&mut app);
+    let person = player(&app);
+    assert_eq!(position(&app, person), PLAYER_START);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_that_fails_after_the_person_went_back_to_it_leaves_the_play_its_earlier_one() {
+    let (app, folder) = with_saves("failed-after-a-catch");
+    let mut app = on_a_busy_disk(app);
+    let [first, second] = map::SAVE_POINTS.map(save_point_at);
+    put(&mut app, first);
+    ticks(&mut app, 2);
+    write_all(&app);
+    ticks(&mut app, 1);
+    assert_eq!(saves_of(&app), (true, false, SAVED));
+    let slot = app.world().resource::<Saves>().path(SLOT).expect("a file");
+    let kept = fs::read(&slot).expect("the first save");
+
+    // Caught while the second is being written, the person goes back to it.
+    be_busy(&app);
+    put(&mut app, second);
+    ticks(&mut app, 2);
+    caught_by_the_guard(&mut app);
+    back_in_the_field(&mut app);
+    let person = player(&app);
+    assert_eq!(position(&app, person), second);
+    ticks(&mut app, 1);
+    // Its write fails, and leaves the slot the first.
+    fail_all(&app);
+    fs::write(&slot, kept).expect("written");
+    ticks(&mut app, 1);
+    assert_eq!(saves_of(&app), (true, false, NOT_SAVED));
+    caught_by_the_guard(&mut app);
+    back_in_the_field(&mut app);
+    let person = player(&app);
+    assert_eq!(position(&app, person), first);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_that_will_not_load_is_not_the_new_start_s() {
+    // Written before the catch, or after its load failed.
+    for before in [true, false] {
+        let (app, folder) = with_saves("load-fails-late");
+        let mut app = on_a_busy_disk(app);
+        put(&mut app, save_point_at(map::SAVE_POINTS[0]));
+        ticks(&mut app, 2);
+        if before {
+            write_all(&app);
+            ticks(&mut app, 1);
+        }
+        assert_eq!((saves_of(&app).0, saves_of(&app).1), (before, !before));
+        // Its level will load, but it cannot be restored: no prefab has the
+        // name.
+        let slot = app.world().resource::<Saves>().path(SLOT).expect("a file");
+        let mut save = SaveData::new(2);
+        let level = Value::String(crate::FIELD_LEVEL.to_string());
+        save.globals.push(("SavedLevel".to_string(), level));
+        save.entities.push(SavedEntity::new(1));
+        save.entities[0].prefab = Some("nobody".to_string());
+        nadir::scene::write_file(&slot, &save, "0.0.0").expect("written");
+        caught_by_the_guard(&mut app);
+        back_in_the_field(&mut app);
+        ticks(&mut app, 1);
+        assert_eq!(saves_of(&app), (false, false, NOT_LOADED), "{before}");
+        write_all(&app);
+        ticks(&mut app, 1);
+        assert_eq!(saves_of(&app), (false, false, NOT_LOADED), "{before}");
+        caught_by_the_guard(&mut app);
+        back_in_the_field(&mut app);
+        assert_eq!(app.world().resource::<Play>().message, BACK_TO_START);
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_later_save_that_fails_leaves_the_play_its_earlier_one() {
+    let (mut app, folder) = with_saves("failed-second");
+    let first = save_point_at(map::SAVE_POINTS[0]);
+    put(&mut app, first);
+    ticks(&mut app, 2);
+    assert_eq!(saves_of(&app), (true, false, SAVED));
+    // The slot is out of reach of the second, and back for the catch.
+    let mut saves = app.world().resource_mut::<Saves>();
+    let kept = saves.folder().map(PathBuf::from).expect("a folder");
+    fs::write(folder.join("file"), b"no folder").expect("written");
+    saves.set_folder(folder.join("file"));
+    drop(saves);
+    put(&mut app, save_point_at(map::SAVE_POINTS[1]));
+    ticks(&mut app, 2);
+    assert_eq!(saves_of(&app), (true, false, NOT_SAVED));
+    app.world().resource_mut::<Saves>().set_folder(kept);
+    caught_by_the_guard(&mut app);
+    back_in_the_field(&mut app);
+    let person = player(&app);
+    assert_eq!(position(&app, person), first);
+    assert_eq!(saves_of(&app), (true, false, BACK_TO_SAVE));
     let _ = fs::remove_dir_all(&folder);
 }
 

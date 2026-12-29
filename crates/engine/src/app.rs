@@ -47,6 +47,7 @@ use nadir_scene::{
 };
 
 use crate::animation::AnimationClock;
+use crate::disk::{Disk, DiskThread, LOCK_FILE};
 use crate::limiter::FrameLimiter;
 use crate::player_commands::{CommandHooks, PlayerCommand, PlayerCommands};
 use crate::replay::{PlayReplay, ReplayInput};
@@ -610,7 +611,7 @@ impl EngineCore {
 ///   [`PrevTransform`], and gives one to every entity with a [`Sprite`] or
 ///   a [`Trail`](crate::Trail) and to the root of every drawn child;
 /// - `nadir::saves` (tick `Input`): sends a [`SaveEvent`](crate::SaveEvent)
-///   for each save or load made since the last tick
+///   for each load made, and each save written, since the last tick
 ///   ([`Saves`](crate::Saves));
 /// - `nadir::jobs` (tick `Input`): lands the background jobs of
 ///   [`Jobs`](crate::Jobs) due this tick, waiting for those not finished;
@@ -1935,8 +1936,8 @@ impl App {
     ///   written; one a newer game wrote, of a newer version, is never
     ///   written over, so the settings changed in the run last for the run.
     /// - After each frame that changed one of those resources or the
-    ///   action map, and after the one that quits, it writes the whole
-    ///   file again, through a temporary file renamed over it. Members of
+    ///   action map, and after the one that quits, it has the whole file
+    ///   written again, through a temporary file renamed over it. Members of
     ///   the file it does not know, an action's bindings that the game does
     ///   not have, and the log's levels stay as they were; comments do not.
     ///   A frame that changed nothing allocates nothing for it. A write that
@@ -1949,6 +1950,15 @@ impl App {
     /// It gives the [`Saves`](crate::Saves) their folder, `saves` in the
     /// game's data folder (on Linux `~/.local/share/<game>/saves`), unless
     /// the game set one before.
+    ///
+    /// While it runs, a thread writes the settings file and the saves, so
+    /// that the game goes on while the disk is busy. Before it returns, once
+    /// the window has closed, it waits until they are written, however long
+    /// that takes. A game that ends without returning from it, killed or by
+    /// [`std::process::exit`], loses those that are not written yet, and
+    /// keeps the files it had. A run that is started meanwhile writes its own
+    /// after them: the runs of a game take turns by the lock of `saves.lock`,
+    /// an empty file in the game's data folder.
     ///
     /// The log file is `nadir.log`, in the game's logs folder: on Linux
     /// `~/.local/share/<game>`. Each run starts a new file and keeps the
@@ -2030,16 +2040,24 @@ impl App {
         // However the run ends, dropping this waits until the log is
         // written, once the window has closed.
         let _log = log_file::start(&self.config.studio, &self.config.game);
+        let dirs = nadir_platform::user_dirs(&self.config.studio, &self.config.game);
+        // Dropped once the window has closed, too, and before the log ends,
+        // whose last lines say how it went: it waits until the saves and the
+        // settings are written.
+        let lock = dirs.as_ref().ok().map(|dirs| dirs.data.join(LOCK_FILE));
+        let disk = DiskThread::start(lock);
+        self.world
+            .resource_mut::<crate::Saves>()
+            .write_on(disk.disk());
         // First, so that the studio hears of the start as it happens: the
         // log's records since the process started come with it.
         #[cfg(feature = "diagnostics")]
         let stdio = self.diagnostics.start_stdio();
         crash::tell_of_unseen(&self.config.title);
-        let dirs = nadir_platform::user_dirs(&self.config.studio, &self.config.game);
         // Before the window opens, which takes its fullscreen and vsync.
         match &dirs {
             Ok(dirs) => {
-                self.load_settings(dirs.config.join(crate::settings::FILE_NAME));
+                self.load_settings(dirs.config.join(crate::settings::FILE_NAME), disk.disk());
                 self.world
                     .resource_mut::<crate::Saves>()
                     .default_folder(dirs.data.join(SAVES_FOLDER));
@@ -2346,10 +2364,12 @@ impl App {
     }
 
     /// Reads the settings file at `path`, applies it, and keeps it, to
-    /// write as the settings change. The buses go to its volumes at once.
-    fn load_settings(&mut self, path: PathBuf) {
+    /// write on `disk` as the settings change. The buses go to its volumes at
+    /// once.
+    fn load_settings(&mut self, path: PathBuf, disk: Disk) {
         let file = SettingsFile::load(
             path,
+            disk,
             &mut self.config,
             &self.world,
             self.actions.bindings.as_deref_mut(),
@@ -2358,8 +2378,8 @@ impl App {
         self.follow_volumes(0);
     }
 
-    /// Writes the settings file, if the game has one and a setting changed
-    /// since it was read or last written.
+    /// Has the settings file written, if the game has one and a setting
+    /// changed since it was read or last written.
     fn keep_settings(&mut self) {
         if let Some(settings) = &mut self.settings {
             settings.save_if_changed(&self.world, self.actions.bindings.as_deref_mut());
@@ -2456,6 +2476,7 @@ mod tests {
     use nadir_platform::GamepadId;
 
     use super::*;
+    use crate::disk::tests::BusyDisk;
     use crate::sync_cells::{SyncCell, SyncRefCell};
 
     /// One tick's length, as a frame: it runs one tick.
@@ -3532,13 +3553,53 @@ mod tests {
                 }
             });
         app.config.frame_rate_limit = None;
-        app.load_settings(path.clone());
+        app.load_settings(path.clone(), Disk::default());
         let mut window = SettingsWindow::default();
         app.run_loop(&mut window, None)
             .expect("no error without a device");
         assert_eq!(*log.seen.borrow(), ["true"], "written after frame 2");
         let text = fs::read_to_string(&path).expect("written");
         assert!(text.contains("\"scale\": 2.0"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_last_frame_saves_is_written_after_the_loop_has_ended() {
+        use std::{env, fs, process};
+        let dir = env::temp_dir().join(format!("nadir-engine-loop-saves-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let settings = dir.join(crate::settings::FILE_NAME);
+        // Frame 2 saves the game, turns the music down and quits.
+        let mut app = app().insert_resource(FrameCount(0)).add_frame_system(
+            FrameStage::Ui,
+            "save_and_quit",
+            |world, _| {
+                let mut count = world.resource_mut::<FrameCount>();
+                count.0 += 1;
+                if count.0 == 2 {
+                    world.resource_mut::<crate::Saves>().save("slot1");
+                    world.resource_mut::<Volumes>().music = 30;
+                    world.resource_mut::<crate::Quit>().request();
+                }
+            },
+        );
+        app.config.frame_rate_limit = None;
+        let busy = BusyDisk::start();
+        app.load_settings(settings.clone(), busy.disk());
+        {
+            let mut saves = app.world().resource_mut::<crate::Saves>();
+            saves.set_folder(&dir);
+            saves.write_on(busy.disk());
+        }
+        app.run_loop(&mut SettingsWindow::default(), None)
+            .expect("no error without a device");
+        // The loop and the app are gone, and the window may close, while the
+        // disk is still busy.
+        assert!(!dir.exists(), "nothing is written yet");
+        drop(busy.free());
+        assert!(dir.join("slot1.ksav").is_file());
+        let text = fs::read_to_string(&settings).expect("written");
+        assert!(text.contains("\"music\": 30"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 

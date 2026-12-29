@@ -14,12 +14,12 @@
 
 //! The settings file, `settings.jsonc` in the game's config folder
 //! (ADR-0077), which [`App::run`](crate::App::run) reads as the game starts
-//! and writes after each frame that changed a setting. nadir-codec's
-//! `settings` module reads and writes its text, each setting falling back
-//! to its default alone; this module finds the file, applies what it holds
-//! to the engine's resources, sees them change, and writes the file whole,
-//! through a temporary file, so that a crash leaves the old file or the
-//! new.
+//! and writes after each frame that changed a setting, on a thread of its
+//! own (ADR-0141, `disk.rs`). nadir-codec's `settings` module reads and
+//! writes its text, each setting falling back to its default alone; this
+//! module finds the file, applies what it holds to the engine's resources,
+//! sees them change, and writes the file whole, through a temporary file, so
+//! that a crash leaves the old file or the new.
 //!
 //! The settings live where the engine already keeps them: the window's in
 //! [`DisplaySettings`], the buses' in [`Volumes`], the interface's in
@@ -31,6 +31,8 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nadir_codec::json::Value;
 use nadir_codec::settings as file;
@@ -39,6 +41,7 @@ use nadir_core::log::{self, debug, info, warn};
 use nadir_ecs::World;
 use nadir_input::{ActionMap, ActionSet, AxisSign, Binding, Deadzones, Input, Stick};
 
+use crate::disk::{Disk, Outcome};
 use crate::{Config, DisplaySettings, Volumes, regular_file};
 
 /// The file's name, in the game's config folder.
@@ -242,13 +245,14 @@ fn from_file(binding: file::Binding) -> Binding {
 }
 
 /// What became of the file that was there as the game started.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum OldFile {
     /// There was none, or it was read: it is written over.
     Read,
     /// It could not be read: the first write keeps it beside, as
     /// `settings.jsonc.bad`, so that a hand edit gone wrong is not lost.
-    Unreadable,
+    /// `kept` says that one has, to the writes after it.
+    Unreadable { kept: Arc<AtomicBool> },
     /// A newer game wrote it: it is never written over, and the settings
     /// changed in this run last for the run. `warned` once a change said so.
     Newer { warned: bool },
@@ -325,12 +329,14 @@ impl Snapshot {
 /// what was last written to it.
 pub(crate) struct SettingsFile {
     path: PathBuf,
+    disk: Disk,
     /// The file as it was read, written over so that what it holds and the
     /// engine does not know stays; `None` if there was none, or it could not
     /// be read.
     source: Option<Value>,
     /// The log's levels, as read: written back as they were.
     log: file::Log,
+    /// The settings as they were read, or last handed to the disk.
     written: Snapshot,
     old: OldFile,
 }
@@ -346,8 +352,11 @@ impl SettingsFile {
     /// not there is the defaults, quietly; one that cannot be read, the
     /// defaults, with a warning. The buses are the caller's to set to the
     /// [`Volumes`].
+    ///
+    /// The file is written on `disk`.
     pub(crate) fn load(
         path: PathBuf,
+        disk: Disk,
         config: &mut Config,
         world: &World,
         bindings: Option<&mut (dyn KeptBindings + 'static)>,
@@ -359,7 +368,9 @@ impl SettingsFile {
                 "{shown}: {cause}; the game starts with its default settings, and keeps this file \
                  as {FILE_NAME}.bad when it next writes them"
             );
-            OldFile::Unreadable
+            OldFile::Unreadable {
+                kept: Arc::default(),
+            }
         };
         let (settings, source, old) = match read_text(&path) {
             Ok(None) => {
@@ -398,6 +409,7 @@ impl SettingsFile {
         apply(&settings, config, world, bindings, &path);
         Self {
             path,
+            disk,
             source,
             log: settings.log,
             written: Snapshot::of(world),
@@ -405,11 +417,12 @@ impl SettingsFile {
         }
     }
 
-    /// After a frame: writes the file if a setting changed since it was
+    /// After a frame: has the file written if a setting changed since it was
     /// read or last written. It allocates nothing when none did.
     ///
-    /// A write that fails is a warning, and is tried again at the next
-    /// change, not at each frame.
+    /// The disk's thread writes it, if there is one: settings that still wait
+    /// for it give way to these. A write that fails is a warning, and is tried
+    /// again at the next change, not at each frame.
     pub(crate) fn save_if_changed(
         &mut self,
         world: &World,
@@ -432,37 +445,62 @@ impl SettingsFile {
             }
             return;
         }
-        if self.old == OldFile::Unreadable {
-            let mut bad = self.path.clone();
-            bad.as_mut_os_string().push(".bad");
-            match fs::rename(&self.path, &bad) {
-                Ok(()) => info!(
-                    "the settings file that could not be read is kept as {}",
-                    bad.display()
-                ),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    warn!(
-                        "the settings are not written: {} cannot be kept as {}, and would be \
-                         lost: {error}",
-                        self.path.display(),
-                        bad.display()
-                    );
-                    return;
-                }
-            }
-            self.old = OldFile::Read;
-        }
         let settings = self.written.to_file(bindings, &self.log);
         let text = file::write(&settings, self.source.as_ref());
-        match write_whole(&self.path, &text) {
-            Ok(()) => debug!("the settings are written to {}", self.path.display()),
-            Err(cause) => warn!(
-                "the settings are not kept: {} cannot be written: {cause}",
-                self.path.display()
-            ),
+        let path = self.path.clone();
+        let old = self.old.clone();
+        // It logs how it went, and no one waits to hear.
+        let _ = self.disk.write(&self.path, move || {
+            if let OldFile::Unreadable { kept } = &old {
+                keep_aside(&path, kept)?;
+            }
+            write_logged(&path, &text)
+        });
+    }
+}
+
+/// Renames the settings file at `path`, which could not be read, to
+/// `settings.jsonc.bad`, unless `kept` says that a write before did. If it
+/// cannot be renamed, there is a warning, and it must not be written over.
+fn keep_aside(path: &Path, kept: &AtomicBool) -> Outcome {
+    // Relaxed: the writes are made one after another, each handed over under
+    // the lock of the disk's queue, so no two use the flag at once.
+    if kept.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let mut bad = path.to_path_buf();
+    bad.as_mut_os_string().push(".bad");
+    match fs::rename(path, &bad) {
+        Ok(()) => info!(
+            "the settings file that could not be read is kept as {}",
+            bad.display()
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            warn!(
+                "the settings are not written: {} cannot be kept as {}, and would be lost: {error}",
+                path.display(),
+                bad.display()
+            );
+            return Err(error.to_string());
         }
     }
+    kept.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Writes `text` to the settings file at `path` ([`write_whole`]), and logs
+/// how it went.
+fn write_logged(path: &Path, text: &str) -> Outcome {
+    let written = write_whole(path, text);
+    match &written {
+        Ok(()) => debug!("the settings are written to {}", path.display()),
+        Err(cause) => warn!(
+            "the settings are not kept: {} cannot be written: {cause}",
+            path.display()
+        ),
+    }
+    written.map_err(|cause| cause.to_string())
 }
 
 /// The settings the engine holds now, for the file's reader to fall back
@@ -592,6 +630,8 @@ mod tests {
 
     use super::*;
     use crate::App;
+    use crate::disk::DiskThread;
+    use crate::disk::tests::{BusyDisk, caught_up};
     use crate::regular_file::tests::{make_fifo, within_a_while};
 
     /// A game's actions: one of each kind of binding the tests need.
@@ -678,11 +718,17 @@ mod tests {
 
     impl Run {
         fn start(path: &Path) -> Self {
+            Self::start_on(path, Disk::default())
+        }
+
+        /// A run whose file is written on `disk`.
+        fn start_on(path: &Path, disk: Disk) -> Self {
             let app = App::new(Config::default()).add_actions(defaults_map());
             let mut kept = Kept::new(defaults_map());
             let mut config = Config::default();
             let file = SettingsFile::load(
                 path.to_path_buf(),
+                disk,
                 &mut config,
                 app.world(),
                 Some(&mut kept),
@@ -1222,6 +1268,61 @@ mod tests {
         run.world().resource_mut::<Volumes>().music = 6;
         run.end_frame();
         assert_eq!(Run::start(&path).config.volumes.music, 6);
+    }
+
+    /// Turns the music to `volume`, as a frame of the game does.
+    fn turn_music(run: &mut Run, volume: u8) {
+        run.world().resource_mut::<Volumes>().music = volume;
+        run.end_frame();
+    }
+
+    #[test]
+    fn while_the_disk_is_busy_the_game_goes_on_and_the_last_change_is_written() {
+        let folder = Folder::new("busy");
+        let path = folder.file();
+        let busy = BusyDisk::start();
+        let mut run = Run::start_on(&path, busy.disk());
+        for volume in [40, 30, 20] {
+            turn_music(&mut run, volume);
+        }
+        assert!(!path.exists(), "the disk has not come to it");
+        // However long the disk takes, one write waits for it.
+        assert_eq!(busy.waiting(), 1);
+        // The game ends before the disk is free: its last settings are kept.
+        drop(run);
+        drop(busy.free());
+        assert_eq!(Run::start(&path).config.volumes.music, 20);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept_aside_once_by_the_disk_s_thread() {
+        let folder = Folder::new("busy_unreadable");
+        let path = folder.file();
+        fs::write(&path, "not settings").expect("written");
+        let mut bad = path.clone();
+        bad.as_mut_os_string().push(".bad");
+        // It cannot be kept aside while a folder that holds something is in
+        // the way, and is not written over.
+        fs::create_dir_all(bad.join("in the way")).expect("made");
+        let thread = DiskThread::start(None);
+        let mut run = Run::start_on(&path, thread.disk());
+        turn_music(&mut run, 40);
+        caught_up(&thread.disk());
+        assert_eq!(read(&path), "not settings");
+        let shown = bad.display().to_string();
+        assert_eq!(logged(&["the settings are not written", &shown]), 1);
+
+        // The next change tries again. The one after it finds the file the
+        // game's own, and writes over it.
+        fs::remove_dir_all(&bad).expect("out of the way");
+        turn_music(&mut run, 30);
+        caught_up(&thread.disk());
+        assert_eq!(read(&bad), "not settings");
+        assert_eq!(Run::start(&path).config.volumes.music, 30);
+        turn_music(&mut run, 20);
+        drop(thread);
+        assert_eq!(read(&bad), "not settings", "it is still there");
+        assert_eq!(Run::start(&path).config.volumes.music, 20);
     }
 
     #[cfg(feature = "dev")]

@@ -410,7 +410,8 @@ M11.2. Until then the workflow publishes the engine's releases above.
     the ninth logs one line saying that it and later panics get none
     (M11.10).
   - A panic that ends `App::run` is shown, once unwinding has closed the
-    window, in a native message box (`MessageBoxW` / `NSAlert` / stderr on
+    window and the saves and the settings are written (ADR-0141: a thread
+    writes them), in a native message box (`MessageBoxW` / `NSAlert` / stderr on
     Linux, `show_error_dialog`) pointing to the file, or saying why it has
     none, then unwinds on. A system's panic on a worker, under the parallel
     schedule, ends `App::run` too, and the box points to the report written
@@ -448,6 +449,8 @@ M11.2. Until then the workflow publishes the engine's releases above.
   - On macOS and Linux, such a crash can lose the last lines of `nadir.log`,
     which a thread writes (ADR-0140). On Windows, the crash dump's handler
     waits for that thread, for up to 30 s.
+  - On every system, such a crash loses a save that is still being written,
+    and the slot keeps the one before (ADR-0141).
   - Document for players where to find these files.
 - **Upload:**
   - There is no automatic upload.

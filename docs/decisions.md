@@ -6283,7 +6283,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   (the scope, scene-level saves with the facade left to M9.7; and spawns
   that record their prefab), and accepted it as written the same day;
   ADR-0112 has `ksav::read` refuse a payload's members out of the order
-  `SaveData::to_value` writes them
+  `SaveData::to_value` writes them; ADR-0141 has the facade flush the save's
+  folder too, once the file is renamed into place
 - **Date:** 2026-11-18
 - **Context:**
   - M9.4 asks for the `.ksav` format, an atomic write with a `.bak`, a
@@ -7492,7 +7493,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   UI scale, the pads' deadzones, the log's levels and a language; bindings
   written as objects; and saving automatic, from the engine comparing its
   resources after each frame. The user accepted the rest, the agent's
-  design, as written the same day.
+  design, as written the same day. ADR-0141 has a thread write the file
+  while the game runs.
 - **Date:** 2026-11-23
 - **Context:**
   - M9.3 asks for `settings.jsonc` loaded, validated and saved, unknown
@@ -7647,7 +7649,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   a gate in the south, whose crossing wins, and enemies whose catch
   sends the person back to the last save point); and the determinism
   test's hashes blessed again for `Parent`'s registration. The user
-  accepted the rest, the agent's design, as written the same day.
+  accepted the rest, the agent's design, as written the same day. ADR-0141
+  has a thread write the saves while the game runs, so a save's event comes
+  once its file is on the disk.
 - **Date:** 2026-11-24
 - **Context:**
   - M9.7 asked for one complete level: LDtk and Aseprite content,
@@ -14456,3 +14460,138 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** a crash cannot be explained because its log lacks the
   lines before it; a game's log says that records are missing, outside a
   test; or log calls show up in a frame's profile.
+
+## ADR-0141 — While a game runs, a thread writes its saves and its settings file, so that no frame waits for a disk; `Saved` comes once the file is on the disk, the end of a run waits until all are written, and a killed game keeps the save before
+
+- **Status:** Accepted: the user chose the first three points of the decision
+  on 2026-12-28; the rest is how they were built.
+- **Date:** 2026-12-28
+- **Context:**
+  - Since M9.8 (ADR-0078), the engine wrote a save's file on the main thread,
+    between two ticks. `write_file` makes the file's bytes, writes them to a
+    temporary file, has the system force that to the disk (`sync_all`), and
+    renames it over the save before, which it keeps as a backup. Since M9.3
+    (ADR-0077), the engine wrote `settings.jsonc` there too, after each frame
+    that changed a setting. Both records say to look again once a write shows
+    as a spike in a frame's time.
+  - It does. On a quiet disk, the frame that saved 200 entities took 8.3 ms in
+    the median, and one that saved 5,000 took 23 ms, where a frame at 60
+    frames a second has 16.7 ms. While another program wrote files of 400 MB
+    and forced each to the disk, four saves of 200 entities took 12.6 s in the
+    median and 24.4 s at most, and the game stood still meanwhile. All of it
+    was measured on 2026-12-28 on an i7-11800H laptop (Linux, ext4 on an NVMe
+    SSD).
+  - Forcing the file to the disk can't be left out: without it, a power cut
+    soon after a save can leave an empty or damaged file in its place.
+  - `write_file` ends by renaming the new file into place. ADR-0068, the
+    record of M9.4's saves, left out flushing the folder after that, so a
+    power cut just after a save could bring back the save before.
+  - nadir-scene is published, and a program that calls its `write_file`
+    expects the save to be on the disk once the call returns.
+- **Decision** (the user chose the first three on 2026-12-28):
+  - While `App::run` runs, a thread, `nadir-disk`, writes the saves. The
+    engine still takes what it saves from the world between ticks, and then
+    hands it over. `SaveEvent::Saved` comes in the first tick after the file
+    is on the disk, and `SaveFailed` in the first after its write failed.
+  - As a run ends, its window closes, and `App::run` returns once every save
+    and the settings are written, however long that takes.
+  - The same thread writes the settings file.
+  - At most one write waits for each file: a later one takes the place of one
+    that has not begun. So of the saves of a slot that wait for the disk, only
+    the last is written, and the game hears of that one alone.
+  - At most 16 slots may have a save that is not written yet, as each is kept
+    in memory until it is. A save of one slot more fails, and its `SaveFailed`
+    says why.
+  - `Saved` comes once the thread has flushed the save's folder too, so that a
+    power cut can't undo the rename. On Windows, `File::open` opens no folder,
+    so there the rename reaches the disk when the system writes it, moments
+    later.
+  - The runs of a game take turns to write, because a player can start the game
+    again while a closed run still writes. From its first write until none
+    waits, the thread holds the lock of `saves.lock`, an empty file in the
+    game's data folder. The system frees the lock when the process ends,
+    however it ends. If the lock can't be had, a warning says so once, and the
+    writes are made without turns.
+  - A slot has its new save at once: `Saves::exists` says so, and
+    `Saves::load` restores it from memory until it is written.
+  - Without `App::run`, as in `App::update` and `App::offscreen`, a write is
+    made before the frame ends, so that tests and recordings go the same each
+    time. So it is in a run whose thread the system refuses, after a warning.
+  - A write that panics counts as one that failed, and the thread goes on
+    with the next.
+  - The public API gains nothing, and nadir-scene's `write_file` is as it was.
+- **Consequences:**
+  - Good:
+    - No frame waits for these writes. With the disk kept busy for 24 s, a
+      game with a window that saved 200 entities every 3 s, and changed a
+      volume in between, had no frame over 17 ms in its 16 s. The same game
+      without this change, beside it, had one of 25 s, and stood still for
+      35 s in all. After both runs, the disk had their last save and their
+      last volume.
+    - A save takes less of a frame on a quiet disk too, as the thread makes
+      the file's bytes: 0.11 ms for 200 entities, from 8.3 ms, and 2.0 ms for
+      5,000, from 23 ms.
+    - A game started again while the last run still writes can't lose a save to
+      that run. Two runs with a window were checked, the first with each of its
+      flushes made 5 s longer. Without turns, the first moved the second's newer
+      save aside, and lost its own. With them, the slot ended with the second's
+      save, and with the first's as its backup.
+  - Bad:
+    - What is not written when the process ends is lost, where a save used to
+      be on the disk before the next frame. That happens to a game that is
+      killed, which is how the studio stops a demo; to one that crashes with
+      no panic; and to one that ends itself with `std::process::exit`. Each
+      keeps the save before: a game that was killed while it wrote its second
+      save still had its first, whole.
+    - The end of a run takes as long as the disk does: 22 s in the run above,
+      with the window closed and nothing on the screen to say that the game
+      still runs. The dialog that tells of a panic that ended the run comes
+      after the wait.
+    - A game started again meanwhile finds the save before until the new one is
+      written, and may read the settings from before the last change. So a
+      player who continues at once goes on from the older save.
+    - A run that is stopped while it writes, or whose disk never answers, keeps
+      the next run's saves waiting too.
+    - The folder's flush made a save 2.7 ms longer in the median on a quiet
+      disk, on the thread. On a busy one it waits as the file's does.
+    - The time in a save's header is when its file was written, which can be
+      seconds after the game saved.
+    - A save's event can come seconds after the save, with the game paused, in
+      its main menu or in another play. A game that heard of its saves only
+      while it plays now has to hear of them in every state, as the sandbox
+      does. That breaks what `SaveEvent` promised: the next tick.
+    - Which tick the event comes in differs from one run to the next, so
+      nothing that a replay must repeat may depend on it.
+    - A load still reads its file on the main thread, and so waits for a busy
+      disk. A development build still writes `debug_ui.jsonc` there.
+    - On a quiet disk, dragging a volume's slider still writes the settings
+      about once a frame, though now on the thread.
+- **Alternatives considered:**
+  - `Saved` in the next tick, always: the same tick in every run, but before
+    the file is safe. A player who reads "Saved" and switches the machine off
+    could still lose that save.
+  - A wait of at most 30 s as a run ends, as for the log (ADR-0140): a write
+    that takes longer would be lost, and the longest one measured took 24.4 s.
+  - Moving only the saves: a settings menu could still freeze the game.
+  - A thread for each write: no queue, but two writes of one file at the same
+    time could leave the older one in place.
+  - A temporary file of its own for each run, and no turns: two runs could no
+    longer mix their files, but the older save could still replace the newer.
+  - On Windows, a rename that returns once it is on the disk (`MoveFileExW`
+    with `MOVEFILE_WRITE_THROUGH`): it takes a new OS binding, and so new
+    `unsafe` code, to close a gap of moments.
+  - A new run that opens its window only once the last one has written: it
+    would find the newest save, but the player would wait for the disk with
+    nothing on the screen.
+  - The job pool, or the asset server's workers: the pool has no threads
+    unless a game asks for them, and a write that waits for seconds would hold
+    up the loops or the loads that share them.
+  - Making the file's bytes on the main thread, and only writing them on the
+    other: for 5,000 entities, making them takes longer than a quiet disk
+    takes to write them.
+- **Revisit when:** a load shows as a spike in a frame's time, or players
+  report that a game started again at once loaded an old save (then the thread
+  reads the file too, in its turn); taking what a save keeps from the world
+  shows as a spike (then it is taken over several ticks); players report that a
+  game they closed still runs; or a game needs more than 16 slots written at a
+  time.

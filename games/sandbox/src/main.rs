@@ -1860,6 +1860,7 @@ mod tests {
                 "tick  PostMovement: nadir::parent_offsets (conditional) [reads StateMachine, Parent; writes Transform]",
                 "tick  PostMovement: nadir::triggers (conditional) [reads StateMachine, JobPool, Transform; writes Collisions, Events<TriggerEnter>, Events<TriggerExit>]",
                 "tick  PostMovement: nadir::navigation (conditional) [reads StateMachine, Collisions; writes Navigation, Jobs]",
+                "tick  PostMovement: heed_saves [reads Events<SaveEvent>, AssetServer; writes Play, Audio]",
                 "tick  PostMovement: play_field (conditional) [reads Events<SaveEvent>, Events<TriggerEnter>, AssetServer, Player, Transform, Gem, SavePoint, Gate, Guard, PackMember; writes Play, Saves, Menus, StateMachine, Audio, Collider, Animator]",
                 "tick  Cleanup: count_ticks [writes Report]",
                 "tick  Cleanup: footsteps [reads AssetServer, Player, Transform, PrevTransform; writes Footsteps, Audio]",

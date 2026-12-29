@@ -13,20 +13,25 @@
 // limitations under the License.
 
 //! The saves of an app: a game saved and loaded through its level, a
-//! backup read when the file is damaged, and the saves and loads that
-//! fail.
+//! backup read when the file is damaged, the saves and loads that fail, and
+//! the saves that a thread writes while the game goes on.
 
 use std::fs;
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 use nadir_codec::level::MIN_ID;
 use nadir_core::Vec2;
 use nadir_core::time::Frame;
 use nadir_ecs::{Component, FixedStage, FrameStage};
-use nadir_scene::SaveIds;
+use nadir_scene::{SaveIds, temp_path};
 
 use super::*;
+use crate::disk::tests::{BusyDisk, begun, caught_up, waits_its_turn};
+use crate::disk::{DiskThread, LOCK_FILE};
 use crate::level::tests::app as level_app;
+use crate::regular_file::tests::{make_fifo, within_a_while};
 use crate::{App, Collider, Config, Facing, Player, TimeScale, Transform, Velocity, unload_level};
 
 /// A frame of one tick.
@@ -859,5 +864,449 @@ fn a_slowed_entity_comes_back_slowed_from_a_save() {
     }
     assert_eq!(scale_of(plain.0), None);
     drop(scales);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+/// A [`game`] whose saves are written on `disk`, which has begun to play.
+fn game_on(test: &str, disk: &Disk) -> (App, PathBuf) {
+    let (mut app, folder) = game(test);
+    saves(&app).write_on(disk.clone());
+    play(&mut app);
+    assert_eq!(heard(&app), []);
+    (app, folder)
+}
+
+/// Puts the hero `at` a place, and sets their gold.
+fn put_hero(app: &App, at: Vec2, gold: i32) {
+    let world = app.world();
+    let &[hero] = &heroes(app)[..] else {
+        panic!("one hero");
+    };
+    let mut places = world.write::<Transform>();
+    places.get_mut(hero).expect("a place").position = at;
+    world.resource_mut::<Gold>().0 = gold;
+}
+
+/// Where the hero is, and their gold.
+fn hero_now(app: &App) -> (Vec2, i32) {
+    let world = app.world();
+    let &[hero] = &heroes(app)[..] else {
+        panic!("one hero");
+    };
+    let places = world.read::<Transform>();
+    let at = places.get(hero).expect("a place").position;
+    (at, world.resource::<Gold>().0)
+}
+
+/// What the game hears of the slot `slot` saved: in a tick, and in its
+/// frame.
+fn saved(slot: &str) -> [(&'static str, SaveEvent); 2] {
+    ["tick", "frame"].map(|reader| {
+        let slot = slot.to_string();
+        (reader, SaveEvent::Saved { slot })
+    })
+}
+
+#[test]
+fn a_game_goes_on_while_its_save_is_written_and_hears_of_it_once_it_is() {
+    let busy = BusyDisk::start();
+    let (mut app, folder) = game_on("goes_on", &busy.disk());
+    let path = folder.join("slot1.ksav");
+    put_hero(&app, Vec2::new(30.0, 40.0), 7);
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    // The world is saved as it was then, whatever the game does since.
+    put_hero(&app, Vec2::new(99.0, 99.0), 1);
+    for _ in 0..10 {
+        app.update(TICK, &[]);
+    }
+    assert!(!folder.exists(), "the disk has not come to it");
+    assert_eq!(heard(&app), [], "nothing is saved yet");
+    // Its slot counts as saved, and no other.
+    assert!(saves(&app).exists("slot1") && !saves(&app).exists("slot2"));
+
+    // The first tick after the file is written hears of it, and its frame.
+    let thread = busy.free();
+    caught_up(&thread.disk());
+    assert!(path.is_file());
+    assert_eq!(heard(&app), []);
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), saved("slot1"));
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), [], "once");
+
+    // Read from its file, it is the world as it was when it was asked for.
+    saves(&app).load("slot1");
+    play(&mut app);
+    assert_eq!(hero_now(&app), (Vec2::new(30.0, 40.0), 7));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_frame_with_no_tick_keeps_what_was_written_for_the_next_tick() {
+    let thread = DiskThread::start(None);
+    let (mut app, folder) = game_on("no_tick", &thread.disk());
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    caught_up(&thread.disk());
+    // A frame too short for a tick, as at a high frame rate.
+    app.update(Duration::ZERO, &[]);
+    assert_eq!(heard(&app), []);
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), saved("slot1"));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_slot_that_is_still_being_written_loads_from_memory() {
+    let busy = BusyDisk::start();
+    let (mut app, folder) = game_on("from_memory", &busy.disk());
+    put_hero(&app, Vec2::new(30.0, 40.0), 7);
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    put_hero(&app, Vec2::new(99.0, 99.0), 1);
+    app.update(TICK, &[]);
+
+    // Through its level, as any load.
+    saves(&app).load("slot1");
+    play(&mut app);
+    assert!(!folder.exists(), "there is no file to read");
+    assert_eq!(app.world().resource::<Entered>().0.len(), 2);
+    assert_eq!(hero_now(&app), (Vec2::new(30.0, 40.0), 7));
+    app.update(TICK, &[]);
+    let loaded = SaveEvent::Loaded {
+        slot: "slot1".to_string(),
+        from_backup: None,
+    };
+    assert_eq!(heard(&app), [("tick", loaded.clone()), ("frame", loaded)]);
+
+    // The write goes on, and is heard of.
+    drop(busy.free());
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), saved("slot1"));
+    assert!(folder.join("slot1.ksav").is_file());
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_written_while_its_slot_loads_is_heard_of_before_the_load() {
+    let busy = BusyDisk::start();
+    let (mut app, folder) = game_on("while_it_loads", &busy.disk());
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    saves(&app).load("slot1");
+    app.update(TICK, &[]);
+    assert!(
+        app.world()
+            .resource::<StateMachine>()
+            .is(StateKind::Loading)
+    );
+    // No tick runs while the level loads.
+    drop(busy.free());
+    play(&mut app);
+    app.update(TICK, &[]);
+    let loaded = SaveEvent::Loaded {
+        slot: "slot1".to_string(),
+        from_backup: None,
+    };
+    let [in_tick, in_frame] = saved("slot1");
+    let expected = [
+        in_tick,
+        ("tick", loaded.clone()),
+        in_frame,
+        ("frame", loaded),
+    ];
+    assert_eq!(heard(&app), expected);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_later_save_of_a_slot_takes_the_place_of_one_that_is_not_written() {
+    let busy = BusyDisk::start();
+    let (mut app, folder) = game_on("later", &busy.disk());
+    let places = [1.0, 2.0, 3.0].map(|x| Vec2::new(x, 40.0));
+    for (at, gold) in places.into_iter().zip(1..) {
+        put_hero(&app, at, gold);
+        saves(&app).save("slot1");
+        app.update(TICK, &[]);
+    }
+    assert_eq!(busy.waiting(), 1, "the last alone");
+    // It is the one a load gets, from memory too.
+    saves(&app).load("slot1");
+    play(&mut app);
+    assert_eq!(hero_now(&app), (places[2], 3));
+    app.update(TICK, &[]);
+    heard(&app);
+
+    drop(busy.free());
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), saved("slot1"), "one event, for the last");
+    // Only the last was written: it is no save's backup.
+    let path = folder.join("slot1.ksav");
+    assert!(path.is_file() && !backup_path(&path).exists());
+    put_hero(&app, Vec2::ZERO, 0);
+    saves(&app).load("slot1");
+    play(&mut app);
+    assert_eq!(hero_now(&app), (places[2], 3));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+/// Opens `fifo` for reading in 10 seconds, unless what this returns is
+/// dropped before: so that a game which writes into it, and not a thread,
+/// fails its test, and does not wait for good.
+fn open_unless_done(fifo: &Path) -> mpsc::Sender<()> {
+    let (done, waits) = mpsc::channel();
+    let fifo = fifo.to_path_buf();
+    thread::spawn(move || {
+        if waits.recv_timeout(Duration::from_secs(10)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let _ = fs::read(fifo);
+        }
+    });
+    done
+}
+
+#[test]
+fn a_save_that_fails_after_a_later_one_was_asked_for_is_not_told() {
+    // A FIFO where the first save's temporary file goes: the write waits
+    // for a reader, as for a busy disk, and fails once it has one, as a
+    // FIFO cannot be flushed.
+    let thread = DiskThread::start(None);
+    let (mut app, folder) = game_on("late_failure", &thread.disk());
+    fs::create_dir_all(&folder).expect("the folder is made");
+    let path = folder.join("slot1.ksav");
+    let fifo = temp_path(&path);
+    if !make_fifo(&fifo) {
+        // Windows has none.
+        let _ = fs::remove_dir_all(&folder);
+        return;
+    }
+    let playing = open_unless_done(&fifo);
+    put_hero(&app, Vec2::new(1.0, 40.0), 1);
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    // So that the next one cannot take its place in the line.
+    begun(&thread.disk());
+    put_hero(&app, Vec2::new(2.0, 40.0), 2);
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), []);
+    drop(playing);
+    let read = fifo.clone();
+    let first = within_a_while(&fifo, move || fs::read(read)).expect("it reads");
+    assert!(first.starts_with(b"KSAV"), "the first save went into it");
+    drop(thread);
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), saved("slot1"));
+    saves(&app).load("slot1");
+    play(&mut app);
+    assert_eq!(hero_now(&app), (Vec2::new(2.0, 40.0), 2));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_that_the_disk_refuses_is_told_and_leaves_the_slot_as_it_was() {
+    let busy = BusyDisk::start();
+    let (mut app, folder) = game_on("refused", &busy.disk());
+    // A folder where the temporary file goes.
+    let path = folder.join("slot1.ksav");
+    let temporary = temp_path(&path);
+    fs::create_dir_all(&temporary).expect("the folder is made");
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    assert!(saves(&app).exists("slot1"), "until it fails");
+    drop(busy.free());
+    assert!(!saves(&app).exists("slot1"), "as soon as it has");
+    app.update(TICK, &[]);
+    let heard = heard(&app);
+    let [
+        (
+            "tick",
+            SaveEvent::SaveFailed {
+                slot,
+                reason: in_tick,
+            },
+        ),
+        (
+            "frame",
+            SaveEvent::SaveFailed {
+                reason: in_frame, ..
+            },
+        ),
+    ] = &heard[..]
+    else {
+        panic!("one failure, in the tick and its frame: {heard:?}");
+    };
+    assert_eq!((slot.as_str(), in_tick), ("slot1", in_frame));
+    let named = temporary.display().to_string();
+    assert!(in_tick.contains(&named), "{in_tick}");
+    // Nothing is left of it to load.
+    saves(&app).load("slot1");
+    app.update(TICK, &[]);
+    app.update(TICK, &[]);
+    assert!(
+        matches!(
+            &self::heard(&app)[..],
+            [(_, SaveEvent::LoadFailed { missing: true, .. }), _]
+        ),
+        "the slot is empty"
+    );
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_write_that_fails_leaves_the_slot_the_last_save_that_was_written() {
+    let thread = DiskThread::start(None);
+    let (mut app, folder) = game_on("keeps_the_last", &thread.disk());
+    put_hero(&app, Vec2::new(1.0, 40.0), 1);
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    caught_up(&thread.disk());
+    // The game saves again before it hears of that one, in a frame with no
+    // tick, and a folder is where the temporary file goes.
+    let path = folder.join("slot1.ksav");
+    fs::create_dir(temp_path(&path)).expect("the folder is made");
+    put_hero(&app, Vec2::new(2.0, 40.0), 2);
+    saves(&app).save("slot1");
+    app.update(Duration::ZERO, &[]);
+    caught_up(&thread.disk());
+    app.update(TICK, &[]);
+    let heard = heard(&app);
+    assert!(
+        matches!(
+            &heard[..],
+            [
+                ("tick", SaveEvent::SaveFailed { .. }),
+                ("frame", SaveEvent::SaveFailed { .. })
+            ]
+        ),
+        "one event for both, the later one's: {heard:?}"
+    );
+    saves(&app).load("slot1");
+    play(&mut app);
+    assert_eq!(hero_now(&app), (Vec2::new(1.0, 40.0), 1));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_refused_at_once_is_heard_of_after_the_one_before_it() {
+    let thread = DiskThread::start(None);
+    let (mut app, folder) = game_on("refused_at_once", &thread.disk());
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    caught_up(&thread.disk());
+    // A saved child of an entity that is not saved: no save can hold it, so
+    // the disk is given none.
+    let unsaved = app.world_mut().spawn().id();
+    let id = app.world().resource_mut::<SaveIds>().assign();
+    app.world_mut().spawn().with(id).with(Parent {
+        entity: unsaved,
+        offset: Vec2::ZERO,
+        rotation: 0.0,
+    });
+    saves(&app).save("slot1");
+    app.update(Duration::ZERO, &[]);
+    app.update(TICK, &[]);
+    let heard = heard(&app);
+    let [first, ("tick", refused), next, ("frame", again)] = &heard[..] else {
+        panic!("two events, in the tick and its frame: {heard:?}");
+    };
+    assert_eq!([first.clone(), next.clone()], saved("slot1"));
+    assert_eq!(refused, again);
+    let SaveEvent::SaveFailed { slot, reason } = refused else {
+        panic!("the second is refused: {refused:?}");
+    };
+    assert_eq!(slot, "slot1");
+    assert!(reason.contains("has a `Parent`"), "{reason}");
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_is_not_undone_by_the_run_before_it_that_still_writes() {
+    // The player saves and closes the game while the disk is busy, starts it
+    // again, and saves again.
+    let folder = std::env::temp_dir().join(format!("nadir-saves-runs-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    let lock = folder.join(LOCK_FILE);
+    let last = BusyDisk::start_in(Some(&lock));
+    let (mut closed, slots) = game_on("closed", &last.disk());
+    put_hero(&closed, Vec2::new(1.0, 40.0), 1);
+    saves(&closed).save("slot1");
+    closed.update(TICK, &[]);
+    drop(closed);
+
+    let thread = DiskThread::start(Some(lock.clone()));
+    let (mut app, _) = game_on("started_again", &thread.disk());
+    saves(&app).set_folder(&slots);
+    put_hero(&app, Vec2::new(2.0, 40.0), 2);
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    waits_its_turn(&lock);
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), [], "the other run writes first");
+    drop(last.free());
+    caught_up(&thread.disk());
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), saved("slot1"));
+
+    // Its save is the slot's, and the other run's is the one before it.
+    let load = |app: &mut App| {
+        put_hero(app, Vec2::ZERO, 0);
+        saves(app).load("slot1");
+        play(app);
+        hero_now(app)
+    };
+    assert_eq!(load(&mut app), (Vec2::new(2.0, 40.0), 2));
+    let path = slots.join("slot1.ksav");
+    fs::rename(backup_path(&path), &path).expect("the save before");
+    assert_eq!(load(&mut app), (Vec2::new(1.0, 40.0), 1));
+    let _ = fs::remove_dir_all(&slots);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn sixteen_slots_may_wait_for_the_disk_and_a_seventeenth_may_not() {
+    let busy = BusyDisk::start();
+    let (mut app, folder) = game_on("sixteen", &busy.disk());
+    let slots: Vec<String> = (1..=16).map(|n| format!("slot{n}")).collect();
+    for slot in &slots {
+        saves(&app).save(slot);
+        app.update(TICK, &[]);
+    }
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), [], "they all wait");
+    saves(&app).save("slot17");
+    app.update(TICK, &[]);
+    app.update(TICK, &[]);
+    let failed = SaveEvent::SaveFailed {
+        slot: "slot17".to_string(),
+        reason: "the saves of 16 slots wait for the disk".to_string(),
+    };
+    assert_eq!(heard(&app), [("tick", failed.clone()), ("frame", failed)]);
+    // One of a slot that waits takes no more room.
+    saves(&app).save("slot3");
+    app.update(TICK, &[]);
+    app.update(TICK, &[]);
+    assert_eq!(heard(&app), []);
+
+    let thread = busy.free();
+    caught_up(&thread.disk());
+    // There is room again as soon as they are written, before the game has
+    // heard of any.
+    saves(&app).save("slot17");
+    app.update(Duration::ZERO, &[]);
+    caught_up(&thread.disk());
+    app.update(TICK, &[]);
+    let told: Vec<String> = heard(&app)
+        .into_iter()
+        .filter_map(|event| match event {
+            ("tick", SaveEvent::Saved { slot }) => Some(slot),
+            _ => None,
+        })
+        .collect();
+    // In the order they were asked for, the last time each was.
+    let mut every = slots;
+    let again = every.remove(2);
+    every.extend([again, "slot17".to_string()]);
+    assert_eq!(told, every);
     let _ = fs::remove_dir_all(&folder);
 }

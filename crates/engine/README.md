@@ -131,10 +131,10 @@ Built:
   panics, on any thread, writes a report into the game's data folder, and on Windows a
   crash that no panic reports writes a crash dump there (roadmap task
   M11.3, not yet run on Windows); the next launch tells the player;
-- saves: slots in the game's data folder, written between ticks through a
-  temporary file beside a backup of the save before, and loaded through
-  the save's level, a level's entities found again by the ids the cook
-  gives them;
+- saves: slots in the game's data folder, taken between ticks, and written by
+  a thread while the game goes on, through a temporary file beside a backup of
+  the save before; they load through the save's level, whose entities are
+  found again by the ids the cook gives them;
 - timers that schedule a game's work by tick, once or repeating, keyed by
   the game's own values: they pause with the game, fire as events, drop a
   despawned entity's, and are saved with the game;
@@ -145,8 +145,8 @@ Built:
   expire at a tick, and a list of where each value comes from; saves keep
   them;
 - a settings file, `settings.jsonc` in the game's settings folder, which
-  `App::run` reads as the game starts and writes after each frame that
-  changes a setting: fullscreen and vsync, the buses' volumes, the UI
+  `App::run` reads as the game starts and a thread writes after each frame
+  that changes a setting: fullscreen and vsync, the buses' volumes, the UI
   scale and language, the pads' deadzones, the bindings, and the log's
   levels, each falling back to its default alone, with what the file holds
   that the engine does not know kept;
@@ -523,7 +523,7 @@ adds its own first in their stages:
 | Stage | Engine system | What it does |
 | :- | :- | :- |
 | tick `Input` | `nadir::snapshot` | Copies each `Transform` into its `PrevTransform` |
-| tick `Input` | `nadir::saves` | Sends a `SaveEvent` for each save or load that `Saves` made since the last tick |
+| tick `Input` | `nadir::saves` | Sends a `SaveEvent` for each load that `Saves` made, and each save that was written, since the last tick |
 | tick `Input` | `nadir::jobs` | Lands the background jobs of `Jobs` due this tick |
 | tick `Movement` | `nadir::movement` | Moves each entity with a `Velocity`, at its `TimeScale` if it has one; one with a `Collider` slides along what it meets |
 | tick `PostMovement` | `nadir::parent_offsets` | Puts each entity with a `Parent` at its parent's position, plus its offset turned by the parent's rotation, and turns it with its parent |
@@ -574,7 +574,7 @@ fn is_behind(world: &World) -> bool {
 - At 0 no tick runs, so only a frame system can set the speed again. It
   reads the keys from the resource `nadir::input::UiEvents`, not from the
   actions, which are read once a tick. A save made then tells how it went
-  (`SaveEvent`) with the next tick.
+  (`SaveEvent`) once ticks run again.
 - A frame runs at most 32 ticks (`MAX_TICKS_PER_FRAME`). `SimLag` is the
   game's time that the last frame left out, beyond those or beyond 250 ms.
 - `TimeScale` is reflected, so a prefab can give it, and saved. The engine
@@ -1033,7 +1033,7 @@ fn continue_game(world: &World, _tick: &Tick) {
     world.resource_mut::<Saves>().load("slot1");
 }
 
-/// How each went, a tick later.
+/// How each went: a load a tick later, a save once its file is written.
 fn tell_the_player(world: &World, _frame: &Frame) {
     for event in world.resource::<Events<SaveEvent>>().frame_events() {
         if let SaveEvent::Loaded { from_backup: Some(why), .. } = event {
@@ -1050,6 +1050,25 @@ transition the tick queued. A load goes through `Loading` of the save's
 level; once the game enters `InGame` and its enter systems have run, the
 save replaces every entity with a `SaveId`. A load gives the saved
 entities new `Entity` values: keep their `SaveId`s across one.
+
+A save can take seconds to reach the disk while other programs keep it busy.
+So while `App::run` runs, a thread writes the file, and the game goes on:
+
+- `SaveEvent::Saved` comes in the first tick after the file is on the disk. By
+  then the game may be paused or in its main menu, so run the system that
+  hears of saves in every state. Which tick it comes in differs from one run
+  to the next, so let nothing that a replay must repeat depend on it.
+- The slot has its new save at once: until the file is written, a load of the
+  slot restores the save from memory. If the slot is saved again meanwhile,
+  one event comes, about the later save.
+- As the game ends, the window closes, and `App::run` returns once every save
+  is written, however long that takes. A game that is killed, or that ends
+  itself with `std::process::exit`, loses the saves that are not written yet,
+  and each of their slots keeps the save it had.
+- If the player starts the game again before the last run has written its
+  saves, the new run finds the save before until then, and writes its own after
+  them. The runs take turns by the lock of `saves.lock`, an empty file in the
+  game's data folder.
 
 ### Logs and errors
 
@@ -1105,8 +1124,8 @@ of the live input. `App::world_hash` hashes the reflected components. After
 the same ticks of the same replay, from the same start, it is the same
 however the frames fell, as long as frame systems change no reflected
 component and spawn or despawn nothing, and tick systems decide nothing by
-what frames set, by whether an asset has loaded, or by the pointer or the
-wheel.
+what frames set, by whether an asset has loaded, by when a save's event
+comes, or by the pointer or the wheel.
 
 What a game's UI changes by the pointer or typed text, such as an item
 dropped into a slot, replays as a player command: a value of the game's

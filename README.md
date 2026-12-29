@@ -68,10 +68,10 @@ hold (`cargo run -p fleet`).
     from other cameras, such as a minimap, inside a panel; its look and the
     menus' come from one file of fonts, frames, sizes and colors, which
     development builds reload while the game runs;
-  - saves: slots in the game's data folder, which the engine writes
-    between ticks, atomically with a backup, and reads back strictly,
-    through the save's level, finding the level's entities again by the
-    ids the cook gives them;
+  - saves: slots in the game's data folder, which the engine takes between
+    ticks and a thread writes while the game goes on, atomically with a
+    backup; it reads them back strictly, through the save's level, finding
+    the level's entities again by the ids the cook gives them;
   - timers that schedule a game's work by tick, once or repeating: they
     pause with the game, fire as events, and are saved with it;
   - stats with modifiers (`nadir::stats`): flat, percent and multiplying

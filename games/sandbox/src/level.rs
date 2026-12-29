@@ -23,9 +23,10 @@
 //! - Two save points ([`SavePoint`]) save the game into the slot [`SLOT`]
 //!   as the person steps onto one, with the engine's saves (ADR-0078): the
 //!   person, where they stand and the way they face, and which of the
-//!   level's entities are left, so the gems found stay found. The engine's
-//!   [`SaveEvent`]s say how it went, and the line at the bottom of the
-//!   screen tells the player.
+//!   level's entities are left, so the gems found stay found. The game goes
+//!   on while the file is written; then the engine's [`SaveEvent`] says how
+//!   it went, in whichever state the game is by then, and the line at the
+//!   bottom of the screen tells the player.
 //! - A guard or one of the pack that comes within [`CATCH`] of the person
 //!   catches them: they stand still for [`CAUGHT_TICKS`], then the game
 //!   loads the slot, if this play saved into it or loaded it, or else
@@ -44,6 +45,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::mem;
 
 use nadir::VirtualResolution;
 use nadir::assets::Scope;
@@ -164,10 +166,16 @@ pub(crate) struct Play {
     /// The gate's clips.
     opening: Handle<Clip>,
     open: Handle<Clip>,
-    /// Whether the slot holds this play's save: one it saved, or the one
-    /// it loaded. A catch loads the slot only then, so that a new game is
-    /// not taken back to an old game's save.
+    /// Whether the slot's file holds this play's save: one it saved, or the
+    /// one it loaded. A catch loads the slot only then, or while `saving`, so
+    /// that a new game is not taken back to an old game's save.
     pub(crate) saved: bool,
+    /// Whether a save is being written, of this play or of one before it. Until
+    /// the game hears how that went, a load of the slot gives that save.
+    writing: bool,
+    /// Whether the save that is being written is this play's: one it saved, or
+    /// the one it loaded.
+    saving: bool,
     pub(crate) catch: Catch,
     /// What the line at the bottom says, and for how many more ticks.
     pub(crate) message: &'static str,
@@ -232,11 +240,23 @@ pub(crate) fn add(app: App) -> Result<App, Box<dyn Error>> {
             opening,
             open,
             saved: false,
+            writing: false,
+            saving: false,
             catch: Catch::Free,
             message: "",
             message_ticks: 0,
         })
         .on_enter(StateKind::InGame, "start_play", start_play)
+        .add_fixed_system_with(
+            FixedStage::PostMovement,
+            "heed_saves",
+            heed_saves,
+            Access::new()
+                .reads_events::<SaveEvent>()
+                .reads_resource::<AssetServer>()
+                .writes_resource::<Play>()
+                .writes_resource::<Audio>(),
+        )
         .add_fixed_system_in_with(
             StateKind::InGame,
             FixedStage::PostMovement,
@@ -317,19 +337,51 @@ fn start_play(world: &World, transition: &Transition) {
             play.say(START);
         }
     }
-    play.saved = loading;
+    // A load gives the save that is being written, if one is. The slot's file
+    // holds what it did until the game hears how that went.
+    play.saving = loading && play.writing;
+    if !play.saving {
+        play.saved = loading;
+    }
     play.catch = Catch::Free;
 }
 
+/// Hears how the saves went, in every state: a save's write can end once the
+/// game is paused, in its main menu, or in another play. Says so, and keeps
+/// whether the slot holds this play's save.
+fn heed_saves(world: &World, _tick: &Tick) {
+    let mut play = world.resource_mut::<Play>();
+    for event in world.resource::<Events<SaveEvent>>().tick_events() {
+        match event {
+            SaveEvent::Saved { .. } => {
+                play.writing = false;
+                // One of a play before this one is not this play's.
+                if mem::take(&mut play.saving) {
+                    play.saved = true;
+                    sound(world, play.sounds.saved);
+                    play.say(SAVED);
+                }
+            }
+            // The slot's file holds what it did.
+            SaveEvent::SaveFailed { .. } => {
+                play.writing = false;
+                play.saving = false;
+                play.say(NOT_SAVED);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The level's tick, in `PostMovement`, after the engine's triggers: hears
-/// how the saves went, finds the gems the person walked onto, saves at a
+/// how the loads went, finds the gems the person walked onto, saves at a
 /// save point, opens the gate once no gem is left, wins in its gateway,
 /// and catches the person or takes them back.
 pub(crate) fn play_field(world: &World, tick: &Tick) {
     let mut play = world.resource_mut::<Play>();
     let play = &mut *play;
     play.message_ticks = play.message_ticks.saturating_sub(1);
-    let loaded_now = heed_saves(world, play);
+    let loaded_now = heed_loads(world, play);
     let Some(person) = world.read::<Player>().entities().first().copied() else {
         return;
     };
@@ -368,6 +420,8 @@ pub(crate) fn play_field(world: &World, tick: &Tick) {
     }
     if save {
         world.resource_mut::<Saves>().save(SLOT);
+        play.writing = true;
+        play.saving = true;
     }
     if won {
         sound(world, play.sounds.win);
@@ -380,30 +434,24 @@ pub(crate) fn play_field(world: &World, tick: &Tick) {
     catch(world, play, person, tick);
 }
 
-/// Hears the saves' and loads' outcomes of this tick: says how each went,
-/// and keeps whether the slot is this play's. A load that failed before
-/// its level loaded leaves the game where it was: one that a catch asked
-/// for starts the field afresh instead. Returns whether a load was
-/// restored in this tick.
-fn heed_saves(world: &World, play: &mut Play) -> bool {
+/// Hears the loads' outcomes of this tick, and says how each went. After one
+/// that failed, the slot is not this play's, nor is a save that is still being
+/// written. If it failed before its level loaded, the game is where it was: one
+/// that a catch asked for starts the field afresh instead. Returns whether a
+/// load was restored in this tick.
+fn heed_loads(world: &World, play: &mut Play) -> bool {
     let mut loaded = false;
     for event in world.resource::<Events<SaveEvent>>().tick_events() {
         match event {
-            SaveEvent::Saved { .. } => {
-                play.saved = true;
-                sound(world, play.sounds.saved);
-                play.say(SAVED);
-            }
-            SaveEvent::SaveFailed { .. } => play.say(NOT_SAVED),
             SaveEvent::Loaded { from_backup, .. } => {
                 loaded = true;
-                play.saved = true;
                 if from_backup.is_some() {
                     play.say(FROM_BACKUP);
                 }
             }
             SaveEvent::LoadFailed { .. } => {
                 play.saved = false;
+                play.saving = false;
                 play.say(NOT_LOADED);
                 if play.catch == Catch::Returning {
                     world
@@ -411,7 +459,8 @@ fn heed_saves(world: &World, play: &mut Play) -> bool {
                         .set(GameState::Loading(LevelId::new(FIELD_LEVEL)));
                 }
             }
-            // The engine may add outcomes in a later version.
+            // The saves' are `heed_saves`'s, and the engine may add outcomes
+            // in a later version.
             _ => {}
         }
     }
@@ -471,7 +520,7 @@ fn catch(world: &World, play: &mut Play, person: Entity, tick: &Tick) {
         }
         Catch::Caught { at } if tick.index.saturating_sub(at) >= CAUGHT_TICKS => {
             play.catch = Catch::Returning;
-            if play.saved {
+            if play.saved || play.saving {
                 world.resource_mut::<Saves>().load(SLOT);
                 play.say(BACK_TO_SAVE);
             } else {
@@ -536,4 +585,4 @@ fn shadowed(ui: &mut UiList, draw: TextDraw, args: fmt::Arguments<'_>) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

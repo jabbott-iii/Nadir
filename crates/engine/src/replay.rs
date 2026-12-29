@@ -32,7 +32,9 @@ use crate::player_commands::CommandHooks;
 /// change no reflected component and spawn or despawn nothing, and no tick
 /// system reads what frames set (an [`Animator`](crate::Animator)'s time,
 /// the `Sprite` fields that `nadir::animate` writes, [`TickStats`](crate::TickStats)),
-/// whether an asset has loaded, or the pointer or the wheel (ADR-0025).
+/// whether an asset has loaded, or the pointer or the wheel (ADR-0025), and
+/// none goes by the tick in which a save's [`SaveEvent`](crate::SaveEvent)
+/// comes, which depends on the disk (ADR-0141).
 ///
 /// # Panics
 ///

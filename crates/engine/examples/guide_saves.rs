@@ -79,7 +79,8 @@ fn save_or_load(world: &World, _tick: &Tick) {
     }
 }
 
-/// How each save and load went, a tick after it was asked for.
+/// How each save and load went. A save's event comes once its file is
+/// written, while the game goes on.
 fn tell_the_player(world: &World, _frame: &Frame) {
     for event in world.resource::<Events<SaveEvent>>().frame_events() {
         match event {

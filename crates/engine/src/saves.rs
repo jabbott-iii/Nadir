@@ -13,13 +13,16 @@
 // limitations under the License.
 
 //! Saves in the game (roadmap M9.8, ADR-0078): the [`Saves`] resource,
-//! whose slots are save files in the game's data folder, written and read
-//! with nadir-scene's [`write_file`] and [`read_file`] between ticks; a
-//! load that loads its level first, then restores the save over it; and
-//! the [`SaveEvent`]s that say how each went.
+//! whose slots are save files in the game's data folder, taken from the
+//! world and put back into it between ticks, written and read with
+//! nadir-scene's [`write_file`] and [`read_file`]; the files' writes, which
+//! a thread makes while the game goes on (ADR-0141, `disk.rs`); a load that
+//! loads its level first, then restores the save over it; and the
+//! [`SaveEvent`]s that say how each went.
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 use nadir_assets::{AssetPath, AssetServer, Scope};
 use nadir_codec::Limits;
@@ -28,16 +31,21 @@ use nadir_core::log::{info, warn};
 use nadir_core::time::Tick;
 use nadir_ecs::{Entity, Events, World};
 use nadir_scene::{
-    GameState, LevelId, LoadedSave, PrefabLibrary, SaveData, SaveId, StateKind, StateMachine,
-    Transition, TypeRegistry, backup_path, capture, read_file, restore, write_file,
+    GameState, LevelId, PrefabLibrary, SaveData, SaveId, StateKind, StateMachine, Transition,
+    TypeRegistry, backup_path, capture, read_file, restore, write_file,
 };
 
+use crate::disk::{Disk, Outcome, Write};
 use crate::level::level_path;
 use crate::quote::quoted_value;
 use crate::{CurrentLevel, Parent, loading_context, reflect_context};
 
 /// The longest name a save slot may have, in bytes.
 const MAX_SLOT_NAME: usize = 64;
+
+/// The most slots whose saves may wait for the disk at a time: each keeps
+/// what it saves in memory until its file is written.
+const MOST_UNWRITTEN: usize = 16;
 
 /// The game's save slots: a resource of every [`App`](crate::App).
 ///
@@ -54,9 +62,9 @@ const MAX_SLOT_NAME: usize = 64;
 /// ([`StateMachine`]), so that a tick runs to its end on the world it
 /// started with:
 ///
-/// - [`Saves::save`] writes the world, as nadir-scene's [`capture`] takes
-///   it, at the end of the tick that asked, or of the frame stages, before
-///   the transition they queued: so a system that saves and goes to the main
+/// - [`Saves::save`] takes the world, as nadir-scene's [`capture`] does, at
+///   the end of the tick that asked, or of the frame stages, before the
+///   transition they queued: so a system that saves and goes to the main
 ///   menu in one tick saves the world it played in. Each entity with a
 ///   [`SaveId`] is saved, with its components of the types registered as
 ///   saved ([`App::register_saved_component`](crate::App::register_saved_component)),
@@ -74,8 +82,7 @@ const MAX_SLOT_NAME: usize = 64;
 ///   it, then its saved components. A save of no level is restored at once,
 ///   between ticks.
 ///
-/// The outcome of each comes as a [`SaveEvent`], to the readers of the next
-/// tick and of its frame.
+/// The outcome of each comes as a [`SaveEvent`].
 ///
 /// A load gives the saved entities new [`Entity`]s: a game that holds an
 /// entity across one holds its [`SaveId`] instead, or finds it again by a
@@ -85,8 +92,40 @@ const MAX_SLOT_NAME: usize = 64;
 /// The writes go through a temporary file and keep the save before as a
 /// backup, and a damaged file is read from its backup, with
 /// [`SaveEvent::Loaded`]'s `from_backup` saying why ([`write_file`],
-/// [`read_file`]). A save or load is made on the main thread, in the frame
-/// that asks: a save waits for the disk to flush its file.
+/// [`read_file`]). A load reads its file on the main thread, in the frame
+/// that asks.
+///
+/// # While a save is written
+///
+/// A write waits for the disk: usually milliseconds, but seconds while other
+/// programs keep the disk busy. So while [`App::run`](crate::App::run) runs,
+/// a thread writes the files, and the game goes on:
+///
+/// - [`SaveEvent::Saved`] comes once the file is on the disk, where a power
+///   cut can't undo it. On Windows, one can for a few moments more.
+/// - The slot has its new save at once: [`Saves::exists`] says so, and
+///   [`Saves::load`] restores it from memory until the file is written.
+/// - A save of a slot takes the place of one that the game has not heard of
+///   yet, and one event comes for both, the later one's. A save that the
+///   engine refuses at once, such as one asked for while a level loads, takes
+///   no place, and both are heard of.
+/// - The time in a save's header is when its file was written.
+/// - When the game ends, the window closes, and `run` returns once each save
+///   is written, however long that takes. A game that wants to tell the
+///   player of a save that fails as they quit waits for its event before it
+///   asks to quit ([`Quit`](crate::Quit)).
+/// - If the player starts the game again meanwhile, that run finds the save
+///   before until the new one is written, and its own saves are written
+///   after it. The two take turns by the lock of `saves.lock`, an empty file
+///   in the game's data folder.
+/// - A game that ends without returning from `run`, killed or by
+///   [`std::process::exit`], loses the saves that are not written, and each
+///   of those slots keeps the save it had.
+///
+/// Without `run`, as in a test ([`App::update`](crate::App::update)) or a
+/// recording ([`App::offscreen`](crate::App::offscreen)), a save is written
+/// before the frame that asked ends, and its event comes in the next tick, so
+/// that every run goes the same.
 #[derive(Debug)]
 pub struct Saves {
     folder: Option<PathBuf>,
@@ -94,6 +133,10 @@ pub struct Saves {
     request: Option<Request>,
     waiting: Option<Waiting>,
     outbox: Vec<SaveEvent>,
+    disk: Disk,
+    /// The saves handed to the disk that the game has not heard of yet, in
+    /// the order they were asked for, each of another file.
+    unwritten: Vec<Unwritten>,
 }
 
 /// A save or load asked for, to be made between ticks.
@@ -109,16 +152,51 @@ struct Waiting {
     slot: String,
     path: PathBuf,
     level: String,
-    save: LoadedSave,
+    save: Found,
+}
+
+/// The save a load found in its slot.
+#[derive(Debug)]
+struct Found {
+    data: SaveData,
+    /// Why it is the backup's, if it is.
+    from_backup: Option<String>,
+}
+
+/// A save that the disk was given.
+#[derive(Debug)]
+struct Unwritten {
+    slot: String,
+    path: PathBuf,
+    /// What it saves, for a load of the slot meanwhile. The write owns it, so
+    /// that its memory is freed as soon as the file is written, and not only
+    /// once the game hears of it.
+    data: Weak<SaveData>,
+    write: Write,
 }
 
 /// How a save or a load went: an event of every [`App`](crate::App)
-/// ([`Events`]), sent in the tick after the one that asked
-/// ([`Saves`]), so that both that tick's readers and the frame's see it.
+/// ([`Events`]), sent at the start of a tick, so that both the tick's
+/// readers and the frame's see it.
+///
+/// A load's comes in the tick after it was restored or failed. A save's
+/// comes in the first tick after its file is on the disk, or could not be
+/// written: often the next one, but seconds later while other programs keep
+/// the disk busy ([`Saves`]). By then the game may be paused, in its main
+/// menu, or in another play. So:
+///
+/// - A system that hears of saves runs in every state, not only in
+///   [`GameState::InGame`], and before the one that asks for them. Else it
+///   could take the event of an earlier save for that of the save asked for
+///   in the same tick.
+/// - Which tick it comes in differs from one run to the next. Tell the
+///   player, but let nothing that a replay must repeat depend on it.
+///
+/// A slot's events come in the order in which its saves and loads ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SaveEvent {
-    /// The slot was written.
+    /// The slot was written, and its file is on the disk.
     Saved {
         /// The slot.
         slot: String,
@@ -132,7 +210,9 @@ pub enum SaveEvent {
         /// one before it loaded.
         from_backup: Option<String>,
     },
-    /// The slot was not written: the save before it, if any, is as it was.
+    /// The save was not written: the slot keeps the last one that was, if any.
+    /// That can be one that this save took the place of, of which no event
+    /// comes ([`Saves`]).
     SaveFailed {
         /// The slot.
         slot: String,
@@ -171,7 +251,15 @@ impl Saves {
             request: None,
             waiting: None,
             outbox: Vec::new(),
+            disk: Disk::default(),
+            unwritten: Vec::new(),
         }
+    }
+
+    /// Has the saves written by the thread of `disk`, while the game goes on:
+    /// [`App::run`](crate::App::run)'s.
+    pub(crate) fn write_on(&mut self, disk: Disk) {
+        self.disk = disk;
     }
 
     /// The folder of the slots: none until [`App::run`](crate::App::run) or
@@ -196,21 +284,29 @@ impl Saves {
     }
 
     /// The file of the slot `slot`: `<folder>/<slot>.ksav`. `None` if there
-    /// is no folder or `slot` is not a slot's name.
+    /// is no folder or `slot` is not a slot's name. While a save of the slot
+    /// is written, the file is still the one before it, if any: a game that
+    /// copies or removes the file itself waits for the save's event first.
     pub fn path(&self, slot: &str) -> Option<PathBuf> {
         slot_path(self.folder.as_deref(), slot).ok()
     }
 
-    /// Whether the slot `slot` has a save to load: its file or its backup
-    /// is there. A load of it may still fail, if neither reads.
+    /// Whether the slot `slot` has a save to load: one that is being
+    /// written, its file or its backup. A load of it may still fail, if
+    /// neither file reads.
     pub fn exists(&self, slot: &str) -> bool {
-        self.path(slot)
-            .is_some_and(|path| path.is_file() || backup_path(&path).is_file())
+        self.path(slot).is_some_and(|path| {
+            self.unwritten(&path).is_some() || path.is_file() || backup_path(&path).is_file()
+        })
     }
 
     /// Asks for the world to be saved in the slot `slot` at the end of this
     /// tick, or of the frame stages, in place of any save or load asked for
-    /// before it there. A [`SaveEvent`] says how it went.
+    /// before it there. A [`SaveEvent`] says how it went, once the file is
+    /// written.
+    ///
+    /// It fails while the saves of 16 other slots wait for the disk, as each
+    /// is kept in memory until then.
     pub fn save(&mut self, slot: &str) {
         self.request = Some(Request::Save(slot.to_string()));
     }
@@ -229,6 +325,123 @@ impl Saves {
     /// save brings back.
     pub fn loading(&self) -> Option<&str> {
         self.waiting.as_ref().map(|waiting| waiting.slot.as_str())
+    }
+
+    /// The save of the file `path` that is still to be written, if any.
+    fn unwritten(&self, path: &Path) -> Option<Arc<SaveData>> {
+        let save = self.unwritten.iter().find(|save| save.path == path)?;
+        save.data.upgrade()
+    }
+
+    /// Puts the outcomes of the saves that the disk has made in the outbox.
+    fn collect_written(&mut self) {
+        let Self {
+            outbox, unwritten, ..
+        } = self;
+        unwritten.retain(|save| {
+            let Some(outcome) = save.write.outcome() else {
+                return true;
+            };
+            outbox.push(SaveEvent::written(save.slot.clone(), outcome));
+            false
+        });
+    }
+
+    /// Has the game hear of `event`, after the saves that were written before
+    /// it.
+    fn tell(&mut self, event: SaveEvent) {
+        self.collect_written();
+        self.outbox.push(event);
+    }
+
+    /// Fails if the saves of as many other files as may wait for the disk do.
+    /// One of the file `path` takes no room: the next takes its place.
+    fn check_room(&self, path: &Path) -> Result<(), String> {
+        let waiting = self
+            .unwritten
+            .iter()
+            .filter(|save| save.path != path && save.write.outcome().is_none())
+            .count();
+        if waiting >= MOST_UNWRITTEN {
+            return Err(format!("the saves of {waiting} slots wait for the disk"));
+        }
+        Ok(())
+    }
+
+    /// Hands the disk the save `data` of the slot `slot`, for the file `path`,
+    /// in place of one of that file that is still to be written. Returns the
+    /// outcome, or `None` while a thread writes it.
+    fn write(&mut self, slot: String, path: PathBuf, data: SaveData) -> Option<SaveEvent> {
+        let data = Arc::new(data);
+        let kept = Arc::downgrade(&data);
+        let write = {
+            let (slot, file) = (slot.clone(), path.clone());
+            let version = self.game_version.clone();
+            self.disk
+                .write(&path, move || write_slot(&slot, &file, &data, &version))
+        };
+        self.unwritten.retain(|save| save.path != path);
+        if let Some(outcome) = write.outcome() {
+            return Some(SaveEvent::written(slot, outcome));
+        }
+        self.unwritten.push(Unwritten {
+            slot,
+            path,
+            data: kept,
+            write,
+        });
+        None
+    }
+}
+
+impl SaveEvent {
+    /// What the game hears of a save of the slot `slot` whose write went as
+    /// `outcome` says.
+    fn written(slot: String, outcome: &Outcome) -> Self {
+        match outcome {
+            Ok(()) => Self::Saved { slot },
+            Err(reason) => Self::SaveFailed {
+                slot,
+                reason: reason.clone(),
+            },
+        }
+    }
+}
+
+/// Writes `data`, the save of the slot `slot`, to the file `path`, whose
+/// folder it makes, as the game's version `version`.
+fn write_slot(slot: &str, path: &Path, data: &SaveData, version: &str) -> Outcome {
+    let folder = path.parent().map_or(Ok(()), |folder| {
+        fs::create_dir_all(folder)
+            .map_err(|error| format!("{} cannot be made: {error}", folder.display()))
+    });
+    let outcome =
+        folder.and_then(|()| write_file(path, data, version).map_err(|error| error.to_string()));
+    match &outcome {
+        Ok(()) => {
+            flush_folder(path);
+            info!("saved the slot `{slot}` in {}", path.display());
+        }
+        Err(reason) => warn!("the slot `{slot}` was not saved: {reason}"),
+    }
+    outcome
+}
+
+/// Flushes the folder of the save file `path` to the disk. [`write_file`]
+/// ends by renaming the new file into place, and a power cut soon after can
+/// undo a rename that is not flushed, which brings the save before back.
+///
+/// On Windows, [`File::open`] opens no folder, so nothing is flushed: the
+/// rename reaches the disk when the system writes it, moments later.
+fn flush_folder(path: &Path) {
+    let Some(Ok(folder)) = path.parent().map(File::open) else {
+        return;
+    };
+    if let Err(error) = folder.sync_all() {
+        warn!(
+            "a power cut could still undo the save {}: its folder cannot be flushed: {error}",
+            path.display()
+        );
     }
 }
 
@@ -262,10 +475,11 @@ fn slot_path(folder: Option<&Path>, slot: &str) -> Result<PathBuf, String> {
 }
 
 /// The engine's system `nadir::saves`, first in each tick: sends the
-/// outcomes of the saves and loads made since the last tick, as
-/// [`SaveEvent`]s.
+/// outcomes of the saves and loads made since the last tick, and of the
+/// saves whose files were written since, as [`SaveEvent`]s.
 pub(crate) fn send_events(world: &World, _tick: &Tick) {
     let mut saves = world.resource_mut::<Saves>();
+    saves.collect_written();
     if saves.outbox.is_empty() {
         return;
     }
@@ -282,29 +496,28 @@ pub(crate) fn make_requested(world: &mut World) {
         return;
     };
     let outcome = match request {
-        Request::Save(slot) => Some(match save(world, &slot) {
-            Ok(path) => {
-                info!("saved the slot `{slot}` in {}", path.display());
-                SaveEvent::Saved { slot }
-            }
+        Request::Save(slot) => match take(world, &slot) {
+            Ok((path, data)) => world.resource_mut::<Saves>().write(slot, path, data),
             Err(reason) => {
                 warn!("the slot `{slot}` was not saved: {reason}");
-                SaveEvent::SaveFailed { slot, reason }
+                Some(SaveEvent::SaveFailed { slot, reason })
             }
-        }),
+        },
         Request::Load(slot) => load(world, slot),
     };
     if let Some(outcome) = outcome {
-        world.resource_mut::<Saves>().outbox.push(outcome);
+        world.resource_mut::<Saves>().tell(outcome);
     }
 }
 
-/// Saves `world` in the slot `slot`, and returns its file.
-fn save(world: &World, slot: &str) -> Result<PathBuf, String> {
+/// Takes what a save of the slot `slot` keeps of `world`, and returns it
+/// with the slot's file.
+fn take(world: &World, slot: &str) -> Result<(PathBuf, SaveData), String> {
     if world.resource::<StateMachine>().is(StateKind::Loading) {
         return Err("the game is loading a level".to_string());
     }
     let path = slot_path(world.resource::<Saves>().folder(), slot)?;
+    world.resource::<Saves>().check_room(&path)?;
     check_parents(world)?;
     let level = world
         .resource::<CurrentLevel>()
@@ -318,13 +531,7 @@ fn save(world: &World, slot: &str) -> Result<PathBuf, String> {
         reflect_context(world, &source, |mut cx| capture(world, &registry, &mut cx))
             .map_err(|error| error.to_string())?
     };
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)
-            .map_err(|error| format!("{} cannot be made: {error}", folder.display()))?;
-    }
-    let version = world.resource::<Saves>().game_version.clone();
-    write_file(&path, &data, &version).map_err(|error| error.to_string())?;
-    Ok(path)
+    Ok((path, data))
 }
 
 /// Fails if a saved entity's [`Parent`] is an entity without a
@@ -366,9 +573,22 @@ fn load(world: &mut World, slot: String) -> Option<SaveEvent> {
         Ok(path) => path,
         Err(reason) => return failed(slot, reason, false),
     };
-    let save = match read_file(&path, Limits::default()) {
-        Ok(save) => save,
-        Err(error) => return failed(slot, error.to_string(), error.is_missing()),
+    let unwritten = world.resource::<Saves>().unwritten(&path);
+    let save = match unwritten {
+        Some(data) => {
+            info!("the slot `{slot}` is loaded from memory: its file is still being written");
+            Found {
+                data: SaveData::clone(&data),
+                from_backup: None,
+            }
+        }
+        None => match read_file(&path, Limits::default()) {
+            Ok(save) => Found {
+                data: save.data,
+                from_backup: save.from_backup.map(|error| error.to_string()),
+            },
+            Err(error) => return failed(slot, error.to_string(), error.is_missing()),
+        },
     };
     let level = match saved_level(&save.data) {
         Ok(level) => level,
@@ -451,21 +671,16 @@ pub(crate) fn transitioned(world: &mut World, transition: &Transition) {
             }
         }
     };
-    world.resource_mut::<Saves>().outbox.push(outcome);
+    world.resource_mut::<Saves>().tell(outcome);
 }
 
-/// Restores `save`, of the slot `slot` read from `path`: the outcome.
-fn restored(world: &mut World, slot: String, path: &Path, save: LoadedSave) -> SaveEvent {
-    let LoadedSave {
-        data, from_backup, ..
-    } = save;
+/// Restores `save`, of the slot `slot` whose file is `path`: the outcome.
+fn restored(world: &mut World, slot: String, path: &Path, save: Found) -> SaveEvent {
+    let Found { data, from_backup } = save;
     match restore_now(world, path, data) {
         Ok(count) => {
             info!("loaded the slot `{slot}`: {count} entities");
-            SaveEvent::Loaded {
-                slot,
-                from_backup: from_backup.map(|error| error.to_string()),
-            }
+            SaveEvent::Loaded { slot, from_backup }
         }
         Err(reason) => {
             warn!("the slot `{slot}` was not loaded: {reason}");
@@ -478,7 +693,7 @@ fn restored(world: &mut World, slot: String, path: &Path, save: LoadedSave) -> S
     }
 }
 
-/// Puts the save `data`, read from `path`, into `world`, with the
+/// Puts the save `data`, of the file `path`, into `world`, with the
 /// level's overrides of its entities under their saved values; returns how
 /// many entities it spawned.
 fn restore_now(world: &mut World, path: &Path, mut data: SaveData) -> Result<usize, String> {

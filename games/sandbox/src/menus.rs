@@ -175,7 +175,7 @@ pub(crate) struct Menus {
     pub(crate) listening: Option<usize>,
     pub(crate) note: &'static str,
     /// Whether the field's slot had a save to continue as the main menu
-    /// opened: its file or its backup was there.
+    /// opened, or as a save or a load of it failed there.
     pub(crate) can_continue: bool,
     /// Whether the game was won, for the main menu to open at the win page:
     /// the level sets it as it goes there.
@@ -461,15 +461,17 @@ fn run_menus(world: &World, _tick: &Tick) {
         prompts,
         ..
     } = menus;
-    // A Continue whose save did not load leaves the game here.
-    let failed = world
-        .resource::<Events<SaveEvent>>()
-        .tick_events()
-        .iter()
-        .any(|event| matches!(event, SaveEvent::LoadFailed { .. }));
-    if main && failed {
-        *note = "The save could not be loaded";
-        *can_continue = world.resource::<Saves>().exists(level::SLOT);
+    // A Continue whose save did not load leaves the game here, and the last
+    // play's save can fail to be written once the game is here.
+    if main {
+        for event in world.resource::<Events<SaveEvent>>().tick_events() {
+            *note = match event {
+                SaveEvent::LoadFailed { .. } => "The save could not be loaded",
+                SaveEvent::SaveFailed { .. } => "The save could not be written",
+                _ => continue,
+            };
+            *can_continue = world.resource::<Saves>().exists(level::SLOT);
+        }
     }
     let mut menu = pages[*page as usize].begin(&input, &style);
     let go = match *page {
