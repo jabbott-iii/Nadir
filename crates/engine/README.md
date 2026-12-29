@@ -1209,6 +1209,14 @@ window after it (M7.8). The engine has no asset type for the other data files ye
     checks and their categories on and off and set the log's levels, from
     the game's standard input. Its threads never hold the game up: a
     record with no room is dropped and counted.
+  - The game may print on its standard output too: what `println!` writes
+    goes out between those lines, and the studio passes over it. Print
+    nothing before `App::run`, as the studio stops a demo whose output
+    starts with anything but the channel's first line. Finish each line
+    you print, as a record written after half a line is lost with it. The
+    studio shows the log and the standard error (`eprintln!`), so use
+    those for what you want to see there. Leave the standard input to the
+    engine: a read of the game's own would never return.
   - `App::add_diagnostic` adds the game's own checks, and
     `App::connect_diagnostics` connects the checks to channels of a
     test's or a tool's, as `nadir::diagnostics` describes.

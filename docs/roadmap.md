@@ -7938,6 +7938,11 @@ ADR-0070 took from jabbott.dev's stylesheet on 2026-11-18.
     wrote lines that each parse (M12.5's note). Its tick timing is real
     time, so a busy machine makes `tick_over_budget` find ticks: the
     tests turn it off but in its own, which feeds it durations.
+  - Note (2026-12-27): a game that printed froze in a demo build. The
+    writer held the standard output's lock from `App::run` to the game's
+    end, so the game's first `println!` waited for it until then. It now
+    locks the output for one line at a time. What a game may print is in
+    the docs of `nadir::diagnostics`, "What the game prints".
   - Depends: M9.6, M12.11
   - Do:
     - A facade feature, `diagnostics`, apart from `dev`: the demo build is

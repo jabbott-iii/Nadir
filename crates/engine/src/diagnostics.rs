@@ -65,6 +65,28 @@
 //! opens the asset server, which the game's setup loads from before
 //! [`App::run`].
 //!
+//! # What the game prints
+//!
+//! A game may print on the standard output too. The channel locks it for
+//! one line at a time, so what `println!` writes goes out between two
+//! records. The studio passes over each such line, and says how many there
+//! were. Two habits would cost more than that:
+//!
+//! - **Printing before [`App::run`]**, which writes the channel's first
+//!   line. The studio stops a demo whose output starts with anything else.
+//! - **Printing part of a line**, as `print!` can. The next record goes out
+//!   on the same line, and is lost with it.
+//!
+//! To see a message in the studio, log it with `nadir::log`, which works
+//! before [`App::run`] too, or write it to the standard error with
+//! `eprintln!`. The studio shows the log, and the last 200 lines of the
+//! standard error. When it reads too slowly, a print waits for it, where a
+//! record is dropped.
+//!
+//! The game must not read its standard input. The channel's reader holds
+//! it, and the studio leaves it open for as long as the game runs, so a
+//! read of the game's own would never return.
+//!
 //! [`App::new`]: crate::App::new
 //! [`App::run`]: crate::App::run
 //! [`Config::assets`]: crate::Config::assets

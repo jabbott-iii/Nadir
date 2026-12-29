@@ -16,7 +16,9 @@
 //! starts: a thread that writes the records the main thread sends, one
 //! line each, and a thread that reads the studio's lines and sends the
 //! settings on. The main thread never waits for either: it drops what the
-//! writer has no room for (ADR-0113).
+//! writer has no room for (ADR-0113). The writer locks the standard output
+//! for one line at a time, so what the game prints there goes out between
+//! the lines.
 //!
 //! [`App::run`]: crate::App::run
 
@@ -76,7 +78,10 @@ pub(super) fn start(controls: SyncSender<Control>, records: Receiver<Record>) ->
     let writer = thread::Builder::new()
         .name("nadir-diagnostics-out".to_string())
         .spawn(move || {
-            drop(write_records(&records, io::stdout().lock()));
+            // Not `stdout().lock()`: this thread would hold the lock until
+            // the game ends, and the game's first `println!` would wait for
+            // it until then. `Stdout` locks for each write alone.
+            write_records(&records, io::stdout());
             // The game may have stopped waiting.
             let _ = done_in.send(());
         })?;
@@ -87,7 +92,8 @@ pub(super) fn start(controls: SyncSender<Control>, records: Receiver<Record>) ->
 }
 
 /// Writes each record that comes out of `records` to `out` as its line,
-/// until the game lets go of the channel or a write fails. A record the
+/// until the game lets go of the channel or a write fails. Each line is
+/// one write, so that nothing the game prints lands inside it. A record the
 /// format refuses, which the game should never send, is logged and left
 /// out. Returns `out`.
 pub(super) fn write_records<W: Write>(records: &Receiver<Record>, mut out: W) -> W {

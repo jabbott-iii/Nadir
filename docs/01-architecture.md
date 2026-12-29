@@ -485,7 +485,7 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Workers (N = clamp(cores − 2, 1, 4), the asset server's, ADR-0030) | File reads, decode (QOI, QOA, data) | `std::sync::mpsc` jobs in, results out, at most `read_ahead` files (2N unless set) held until main makes them (ADR-0103); GPU uploads happen on main |
 | Hot-reload watcher, `nadir-assets-watch` (M5.16; the facade starts it under `dev` in `App::new`, M5.8, ADR-0042) | Polling of the mtimes of the loaded cooked files every 250 ms; `cargo xtask cook --watch` cooks, in its own process | Channel of changed paths to main |
 | Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
-| Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
+| Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output, locked for one line at a time: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
 | Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
 | Job workers, `nadir-jobs-N`: those of the app's `nadir_core::jobs::JobPool` (M22.1, ADR-0128), a resource that `App::new` makes with as many as `Config::threads` asks for, none by default (M22.2) | Chunks of a loop: `nadir::steering`'s from 128 entities, `nadir::triggers`' from 1,000 triggers, and those a game's systems split; and background jobs, those a game starts with `Jobs` and the searches of a `Navigation` made for them (M22.3). Under the parallel schedule, which `Config::schedule` chooses, whole systems (M22.5, M22.6) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. A queue of background jobs behind a lock; the tick that a job lands on waits for it, or runs it there if no worker has begun it |
 
@@ -633,17 +633,20 @@ them.
 
 **The threads.** `App::run` starts two (see "Threading model"). The
 writer takes records from a channel of 1,024 and writes each as a line to
-the standard output, flushed at once. The reader reads the studio's lines
-from the standard input and passes each setting to the main thread
-through a channel of 64. It refuses, with a warning each, the lines before
-the studio's `studio` line, a second `studio` line, a line over 64 KiB or
-not UTF-8, and the lines the format refuses; it stops at a newer version.
-The main thread never waits on them: a record with no room in the channel
-is dropped and counted, and the count goes out as a `dropped` record, the
-total so far, at the end of a later second with room. Once the studio's
-end is gone, the checks stop, with a warning. As the game ends, `App::run`
-sends what the second found so far and waits up to 1 s for the writer;
-the reader, blocked on the standard input, ends with the process.
+the standard output, flushed at once. It locks the output for one line at
+a time, so that what the game prints there goes out between two lines: a
+lock held for the whole run would stop the game at its first `println!`.
+The reader reads the studio's lines from the standard input and passes
+each setting to the main thread through a channel of 64. It refuses, with
+a warning each, the lines before the studio's `studio` line, a second
+`studio` line, a line over 64 KiB or not UTF-8, and the lines the format
+refuses; it stops at a newer version. The main thread never waits on them:
+a record with no room in the channel is dropped and counted, and the count
+goes out as a `dropped` record, the total so far, at the end of a later
+second with room. Once the studio's end is gone, the checks stop, with a
+warning. As the game ends, `App::run` sends what the second found so far
+and waits up to 1 s for the writer; the reader, blocked on the standard
+input, ends with the process.
 
 **What the checks cost.** Measured on December 14, 2026, on the
 development machine (Linux, x86_64, 16 threads), in release mode and in

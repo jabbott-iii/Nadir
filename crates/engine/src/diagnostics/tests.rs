@@ -19,8 +19,10 @@
 //! of the log's records looks for its own among them.
 
 use std::collections::HashMap;
+use std::env;
 use std::io::{self, Cursor, Write};
 use std::num::NonZeroU32;
+use std::process::{self, Command};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 use std::time::Duration;
@@ -1315,6 +1317,147 @@ fn the_writer_stops_at_the_first_write_that_fails() {
     assert_eq!(broken.0, 1);
     assert_eq!(records.try_iter().count(), 2, "the rest left unread");
     drop(send);
+}
+
+/// An output that keeps apart what each write gave it.
+#[derive(Default)]
+struct Pieces(Vec<Vec<u8>>);
+
+impl Write for Pieces {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_writer_writes_each_line_in_one_piece() {
+    // The standard output is locked for one write at a time: a line written
+    // in two would let what the game prints into its middle.
+    let (send, records) = sync_channel(64);
+    for line in SESSION.lines() {
+        let record = format::read(line, Limits::default()).expect("a vector's line");
+        send.send(record).expect("room");
+    }
+    drop(send);
+    let written = channel::write_records(&records, Pieces::default());
+    let lines: Vec<&[u8]> = SESSION
+        .as_bytes()
+        .split_inclusive(|&b| b == b'\n')
+        .collect();
+    assert_eq!(written.0, lines);
+}
+
+/// Set in the child process of
+/// [`what_the_game_prints_goes_out_whole_between_the_channel_s_lines`].
+const PRINTS_CHILD: &str = "NADIR_DIAGNOSTICS_PRINTS_TEST";
+
+/// That test, as the test binary names it.
+const PRINTS_CHILD_TEST: &str =
+    "diagnostics::tests::what_the_game_prints_goes_out_whole_between_the_channel_s_lines";
+
+/// How many records the child sends, printing a line after each.
+const PRINTS: u64 = 64;
+
+/// The longest the child runs: it takes a moment, unless a print never
+/// returns.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// A record the child sends.
+fn sent(number: u64) -> Record {
+    Record::Log(Log {
+        tick: number,
+        level: Level::Info,
+        target: "game".to_string(),
+        message: format!("record {number}"),
+    })
+}
+
+/// What the child prints after the record of that number: over 128 KiB,
+/// which is more than a pipe holds (64 KiB on Linux). So each print waits
+/// for the parent in the middle of its line, where a writer that did not
+/// take the lock would write the record.
+fn printed(number: u64) -> String {
+    format!(
+        "the game's line {number}: {}",
+        "printed ".repeat(16 * 1_024)
+    )
+}
+
+/// The standard output is the whole process's, so the channel gets a child
+/// process's, which runs this test alone with [`PRINTS_CHILD`] set
+/// ([`print_in_child`]).
+#[test]
+fn what_the_game_prints_goes_out_whole_between_the_channel_s_lines() {
+    if env::var_os(PRINTS_CHILD).is_some() {
+        print_in_child();
+        return;
+    }
+    let output = Command::new(env::current_exe().expect("the test binary"))
+        .args([
+            PRINTS_CHILD_TEST,
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .env(PRINTS_CHILD, "1")
+        .output()
+        .expect("run the child");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+
+    // The game's lines and the channel's, each in their own order: which of
+    // the two threads writes first is up to the system.
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8");
+    let mut prints = stdout
+        .lines()
+        .filter(|line| line.starts_with("the game's line "));
+    let mut records = stdout.lines().filter(|line| line.starts_with('{'));
+    for number in 0..PRINTS {
+        // Too long a line to show in the message.
+        assert!(
+            prints.next() == Some(printed(number).as_str()),
+            "the game's line {number} did not go out whole"
+        );
+        let record = format::write(&sent(number)).expect("a record's line");
+        assert_eq!(records.next(), Some(record.trim_end()));
+    }
+}
+
+/// The game of [`what_the_game_prints_goes_out_whole_between_the_channel_s_lines`]:
+/// it prints a line as soon as the channel's writer has taken each record.
+#[expect(
+    clippy::print_stdout,
+    reason = "what a game's own `println!` does is what the test is about"
+)]
+fn print_in_child() {
+    // A print that never returns fails the test, and does not hang it.
+    thread::spawn(|| {
+        thread::sleep(PATIENCE);
+        let _ = writeln!(io::stderr(), "a print had not returned in {PATIENCE:?}");
+        process::exit(1);
+    });
+    // The harness has written the test's name, and no line break after it.
+    println!();
+    // A channel with no room: `send` returns once the writer has the record.
+    let (records, out) = sync_channel(0);
+    let (controls, _settings) = sync_channel(1);
+    let stdio = channel::start(controls, out).expect("the channel's threads");
+    for number in 0..PRINTS {
+        records.send(sent(number)).expect("the writer takes it");
+        println!("{}", printed(number));
+    }
+    // The writer takes one more, which the parent leaves out, only once it
+    // has written the others. `finish` alone waits a second at most, and a
+    // busy machine can take longer.
+    records.send(sent(PRINTS)).expect("the writer takes it");
+    drop(records);
+    stdio.finish();
 }
 
 /// The settings `read_controls` sends from `input`.

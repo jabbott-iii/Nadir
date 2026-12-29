@@ -505,10 +505,13 @@ items.
 
 - Its standard output holds its records, read a line at a time within
   the format's 64 KiB; a longer line, one not UTF-8 and one that is not a
-  record are passed over and noted. Its first line must be the channel's
-  first line, of a version the studio reads; if not, the studio stops the
-  demo and says why, as a newer version means a studio and a demo of two
-  releases.
+  record are passed over and noted. So is each line the game itself
+  prints, which goes out between two records; a record that follows half
+  a line of the game's is lost with it. Its first line must be the
+  channel's first line, of a version the studio reads; if not, the studio
+  stops the demo and says why, as a newer version means a studio and a
+  demo of two releases. `App::run` writes that line, so a game that prints
+  before it is stopped too.
 - Its standard input takes the settings: the studio's first line, then
   each setting that is not the game's default, then each change as it is
   made. A setting the demo has no room for, after 64 waiting, is counted
