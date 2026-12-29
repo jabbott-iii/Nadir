@@ -6735,7 +6735,7 @@ by the batched sprite renderer.
     the first release can be scripted.
   - Note (2026-12-11, the user's choice of 2026-12-10, ADR-0105): no longer
     waits for M13.8. The first release ships without scripting, which
-    comes after the space fleet milestones (M14 to M19) while Lunaferra
+    comes after the space fleet milestones (M14 to M19) while Lunite
     finishes; M21 releases scripting and mods.
   - Depends: M9.7
   - Do: `xtask package <os>`:
@@ -8130,9 +8130,9 @@ here on 2026-12-11 (ADR-0104). The user chose on 2026-12-10:
   and larger worlds (G22), and stats (L1) and rules (L2) as engine crates,
   where the study had recommended writing them in a game first;
 - the data tables (G17) kept for the game's own data, while mods and every
-  other customization go through Lunaferra files (ADR-0105, M20);
+  other customization go through Lunite files (ADR-0105, M20);
 - these milestones after the studio (M12) in this file, with scripting
-  (M13) and mods (M20) after them, as both wait for Lunaferra, and the
+  (M13) and mods (M20) after them, as both wait for Lunite, and the
   first release (M11) no longer waiting for scripting (ADR-0105).
 
 Their tasks depend only on what they use, so `/next-task` reaches them
@@ -10393,7 +10393,7 @@ graph, a camera that zooms out, and rules for encounters and dialog.
 - [ ] **M18.8 — rules: rules, dialog and scoped memory**
   - Note (2026-12-11): the study's L2, an engine crate, the user's choice
     on 2026-12-10 (ADR-0104). M20.7 adds conditions and commands written in
-    Lunaferra.
+    Lunite.
   - Note (from M15.1, ADR-0121): a save writes a timer whose key names
     an entity only if the entity has a `SaveId`, so memory at entity
     and person scopes expires across a save only for saved entities.
@@ -10573,39 +10573,39 @@ map runs at full size, and saves from its earlier builds load.
 
 ## M13 — Scripting
 
-Games will write gameplay in scripts, run inside the engine by Lunaferra,
+Games will write gameplay in scripts, run inside the engine by Lunite,
 the user's own language and interpreter in safe Rust
-(<https://github.com/jabbott-iii/Lunaferra>), so that nobody installs
+(<https://github.com/jabbott-iii/Lunite>), so that nobody installs
 anything. ADR-0075, accepted on 2026-11-22: the user asked for Lua with
 its interpreter included, and a place before the release. ADR-0079,
-accepted on 2026-11-24: the user chose Lunaferra, taken from crates.io as
+accepted on 2026-11-24: the user chose Lunite, taken from crates.io as
 first-party code behind `nadir-script`, over an interpreter written in
 Nadir, and with it Lua 5.5 in place of 5.4. ADR-0082, accepted the same
-day: the scripts are in Lunaferra's own language, derived from Lua 5.5
-with Python's operators and indexes from 0, which Lunaferra's ADR-0023
+day: the scripts are in Lunite's own language, derived from Lua 5.5
+with Python's operators and indexes from 0, which Lunite's ADR-0023
 made its language in place of Lua 5.5. ADR-0085, accepted the same day,
-takes in what Lunaferra's ADR-0025 and ADR-0026 then added: f-strings,
+takes in what Lunite's ADR-0025 and ADR-0026 then added: f-strings,
 locals by default, lists, tuples and sets, and Python's truth. Its number
 comes after the studio's, but its work comes before the release: M13.1
-starts after M9.7 and a Lunaferra release that meets ADR-0079's
+starts after M9.7 and a Lunite release that meets ADR-0079's
 requirements, and M11.1 (packaging) waits for M13.8. ADR-0086, accepted
-the same day, asks Lunaferra for such a release on crates.io after its
+the same day, asks Lunite for such a release on crates.io after its
 M4, before its JIT and its tools, so that this milestone need not wait
-for Lunaferra's last one.
+for Lunite's last one.
 
 **Note (2026-12-11, the user's choice of 2026-12-10, ADR-0105):** the order
 the paragraph above gives has changed. The release (M11.1) no longer waits
 for this milestone, and its work comes after the space fleet milestones,
-M14 to M19, near the back while Lunaferra finishes, with M20's mods after
+M14 to M19, near the back while Lunite finishes, with M20's mods after
 it. M21 releases scripting and mods, and M21.1, not M11.5, measures the
 scripting budget on the min-spec machine.
 
 **Note (2026-11-24, the user's choice, ADR-0079):** the interpreter's work
-left this roadmap for Lunaferra's. M13.1 gave up its values and its lexer
-and became the crate over Lunaferra. M13.2 (the parser and the compiler),
+left this roadmap for Lunite's. M13.1 gave up its values and its lexer
+and became the crate over Lunite. M13.2 (the parser and the compiler),
 M13.3 (the virtual machine and the garbage collector) and M13.4 (the
 standard library) were removed, and their IDs are not reused. ADR-0079
-lists what Lunaferra must give Nadir.
+lists what Lunite must give Nadir.
 
 **Note (2026-11-25, the user's choice):** Cargobay
 (<https://github.com/jabbott-iii/Cargobay>), the user's own integrated
@@ -10613,9 +10613,9 @@ development environment (IDE) in Rust, will be the IDE integrated with
 the engine. Nadir will use it for two things: writing a game's scripts,
 and modding games, that is, making mods (a player's own changes and
 additions to a game that has shipped). Cargobay is at version 0.1, and
-its own plugins are to run on Lunaferra too. ADR-0087, accepted the
+its own plugins are to run on Lunite too. ADR-0087, accepted the
 same day, keeps Cargobay a program of its own, outside the workspace
-and the game, and has it reach Nadir's scripts through Lunaferra's
+and the game, and has it reach Nadir's scripts through Lunite's
 language server and debug adapter. It leaves the integration's design
 and mods to records of their own. The backlog lists both, with their
 triggers, and no task builds either yet. Today a release build reads
@@ -10623,7 +10623,13 @@ only its pack, as ADR-0041 (every cook writes `game.kpak`, which release
 builds read) decided, and hot reload runs only in development builds
 (ADR-0042); each record names mods as a reason to revisit it.
 
-- **The language** is Lunaferra's (ADR-0082, ADR-0085): the statements,
+**Note (2026-12-29, the user's rename):** Lunite was named Lunaferra
+until 2026-12-21, and its files end in `.lit` (its ADR-0092). ADR-0082
+has the names in this plan that said Lua follow Lunite's, so scripts
+here are `.lit` files, and the console's command and the fuzz target are
+`lunite`. The step of M13.1 that waited for those names is gone.
+
+- **The language** is Lunite's (ADR-0082, ADR-0085): the statements,
   values, tables, metatables, closures, coroutines, and standard library
   of Lua 5.5, with Python's operators, `in`, `is`, chained comparisons,
   and conditional expressions, no conversion between strings and
@@ -10631,7 +10637,7 @@ builds read) decided, and hot reload runs only in development builds
   f-strings, locals that reach their whole function unless declared
   `global` or `nonlocal`, lists, tuples and sets beside tables, and
   Python's truth, in which `0`, `""` and empty collections are false.
-  Lunaferra's ADR-0023 to ADR-0026 define them, and the Lunaferra release
+  Lunite's ADR-0023 to ADR-0026 define them, and the Lunite release
   Nadir pins implements them. It goes without what ADR-0075 leaves out: the `io`,
   `os`, `package`, and `debug` libraries (but `debug.traceback`),
   `dofile`, `loadfile`, `string.dump`, and binary chunks. That way a
@@ -10652,11 +10658,11 @@ builds read) decided, and hot reload runs only in development builds
   State that must last lives in reflected components, so saves, the
   inspector, and replays see it.
 
-- [ ] **M13.1 — script: the crate over Lunaferra, its spec, and the fuzz target**
+- [ ] **M13.1 — script: the crate over Lunite, its spec, and the fuzz target**
   - Note: 2026-11-24, the user's choice (ADR-0079): this task was "the
-    crate, its spec, values, and the lexer". Lunaferra builds the values
+    crate, its spec, values, and the lexer". Lunite builds the values
     and the lexer now, with the rest of the interpreter.
-  - Note: 2026-11-24, where Lunaferra's plan stands on ADR-0079's
+  - Note: 2026-11-24, where Lunite's plan stands on ADR-0079's
     requirements: its ADR-0018 (a loop collector run by the bytes
     allocated) and ADR-0019 (object IDs, never addresses, in `tostring`)
     answer requirements 8 and 3, and its ADR-0020 with
@@ -10666,11 +10672,11 @@ builds read) decided, and hot reload runs only in development builds
     operation too. ADR-0081 replaced requirement 7 the same day: Nadir
     keeps finalizers and weak tables, and asks instead that `Lua::collect`
     charge its finalizers to that call's budget, and that bytes count
-    alike on all six targets. Lunaferra's ADR-0021, accepted the same day,
+    alike on all six targets. Lunite's ADR-0021, accepted the same day,
     plans both: an instruction limit for each call from the host,
     finalizers included, and bytes counted by fixed charges rather than
     by the target. Its ADR-0022 answers requirement 10 (no JIT linked):
-    the JIT is an optional `jit` feature of the `lunaferra` crate, off by
+    the JIT is an optional `jit` feature of the `lunite` crate, off by
     default. Its ADR-0023, accepted the same day, then made its
     language its own, with Python's operators, 0-based indexes and no
     Lua 5.5 mode; ADR-0082, accepted the same day, decides what Nadir
@@ -10681,17 +10687,17 @@ builds read) decided, and hot reload runs only in development builds
     whose first task waits for the end of its JIT work, its M11.5 (the
     optimizing JIT's budget) and its M13.6 (the JIT's CI on every
     target that has one).
-  - Note: 2026-11-24, the user's choice: ADR-0085 takes in Lunaferra's
+  - Note: 2026-11-24, the user's choice: ADR-0085 takes in Lunite's
     ADR-0025 and ADR-0026 (f-strings, locals by default for the whole
     function, lists, tuples and sets, and Python's truth), which this
-    task's spec and `lua` seeds cover; ADR-0086 asks Lunaferra for an
-    early crates.io release of the crates `lunaferra` links without its
+    task's spec and `lunite` seeds cover; ADR-0086 asks Lunite for an
+    early crates.io release of the crates `lunite` links without its
     JIT, after its M4, which this task waits for if it meets ADR-0079's
-    requirements. Lunaferra's record and task for that release are still
+    requirements. Lunite's record and task for that release are still
     to be made.
-  - Depends: M9.7, and a Lunaferra release on crates.io that meets
+  - Depends: M9.7, and a Lunite release on crates.io that meets
     ADR-0079's requirements: the early release that ADR-0086 asks for,
-    after Lunaferra's M4, if it does
+    after Lunite's M4, if it does
   - Do:
     - `crates/script`, package `nadir-script`, in layer 2 with `core` as
       its only workspace dependency: its rows in the layer table and the
@@ -10700,47 +10706,42 @@ builds read) decided, and hot reload runs only in development builds
       description, copies of `LICENSE` and `NOTICE`, a `README.md` whose
       examples `src/lib.rs` tests; ADR-0039). `xtask`'s row gains
       `script`, for the fuzz target.
-    - Lunaferra's crates, in `nadir-script`'s manifest alone, from
+    - Lunite's crates, in `nadir-script`'s manifest alone, from
       crates.io by exact versions (`= x.y.z`), each listed in
       `xtask/deps-allowlist.txt` with ADR-0079
       (`docs/02-dependency-policy.md`, "First-party crates from outside
-      the workspace"). `lunaferra`'s `jit` feature stays off, and no
+      the workspace"). `lunite`'s `jit` feature stays off, and no
       feature of `nadir-script` turns it on, since `cargo xtask test`
-      builds with `--all-features` (Lunaferra's ADR-0022). If they need a
+      builds with `--all-features` (Lunite's ADR-0022). If they need a
       newer Rust than `rust-toolchain.toml` pins, Nadir's toolchain
       moves first, in a commit of its own.
     - `cargo xtask deps`'s report, and the demo page's count of
-      third-party crates (`cargo xtask site`), count Lunaferra's crates
-      as first party; `SECURITY.md` points to Lunaferra's security policy
+      third-party crates (`cargo xtask site`), count Lunite's crates
+      as first party; `SECURITY.md` points to Lunite's security policy
       for its advisories.
     - The wrapper: a state made without what ADR-0075 leaves out, with
       its memory cap, its instruction budget, and the hash seed the
       engine gives it (ADR-0080); `math.random` and
       `math.randomseed` over nadir-core's `Pcg32`; `print` to the
       engine's log; `require` that finds only what the engine gives it
-      (M13.5); errors with their tracebacks; Lunaferra's automatic
+      (M13.5); errors with their tracebacks; Lunite's automatic
       collection runs off, a call that collects loops under a budget of
       its own, and a `collectgarbage` that answers only `"count"`
-      (ADR-0081). No Lunaferra type appears in its public API.
+      (ADR-0081). No Lunite type appears in its public API.
     - `docs/subsystems/script.md`: the design of ADR-0075, ADR-0079 to
-      ADR-0083 and ADR-0085, the limits and their defaults, the Lunaferra
+      ADR-0083 and ADR-0085, the limits and their defaults, the Lunite
       version Nadir pins and each of its crates Nadir links that allows
-      `unsafe`, every difference from Lunaferra's language, and how that
+      `unsafe`, every difference from Lunite's language, and how that
       language differs from Lua 5.5, for authors who know Lua, which
       each task of M13 keeps up to date. The scoping and truth rules
       come first among those differences, as the two that change what
       ported Lua code does without an error (ADR-0085).
-    - The fuzz target `lua`, with seeds in `fuzz/corpus/lua/`, among
-      them f-strings, list, tuple and set literals, and `global` and
+    - The fuzz target `lunite`, with seeds in `fuzz/corpus/lunite/`,
+      among them f-strings, list, tuple and set literals, and `global` and
       `nonlocal` declarations (ADR-0085): it compiles each input through
       `nadir-script`, and runs what compiles under a small budget and
       memory cap.
-    - Before work starts, the names that say Lua (the cook's
-      `assets/scripts/**/*.lua`, the console's `lua` command, the `lua`
-      fuzz target and `fuzz/corpus/lua/`, and `slime.lua` below) take
-      the name and extension that Lunaferra settles, if they differ
-      (ADR-0082).
-  - Accept: tests through `nadir-script` of what Nadir needs from Lunaferra
+  - Accept: tests through `nadir-script` of what Nadir needs from Lunite
     (ADR-0079, ADR-0080, ADR-0081, ADR-0082): a table's keys visited in
     the same order in two runs with one seed, for string keys and for
     tables and entities used as keys, and `tostring` of a table the same
@@ -10752,27 +10753,27 @@ builds read) decided, and hot reload runs only in development builds
     process, the clock, or the environment; `collectgarbage` that answers
     `"count"` and raises an error naming any other option; a collection of
     loops whose finalizers stop at its budget; a lexical and a syntax
-    error that each name the chunk, the line, and the token, in Lunaferra's
+    error that each name the chunk, the line, and the token, in Lunite's
     wording, which is PUC-Rio's where the two languages share the
-    construct (`slime.lua:3: malformed number near '0x'`); no input
-    panics; `cargo xtask deps` passes with Lunaferra's crates listed and no
-    `lunaferra-jit` in `Cargo.lock`; the crate passes `cargo xtask crates`.
+    construct (`slime.lit:3: malformed number near '0x'`); no input
+    panics; `cargo xtask deps` passes with Lunite's crates listed and no
+    `lunite-jit` in `Cargo.lock`; the crate passes `cargo xtask crates`.
   - Verify: `cargo test -p nadir-script`;
-    `cargo xtask fuzz-smoke --target lua`; `cargo xtask deps`;
+    `cargo xtask fuzz-smoke --target lunite`; `cargo xtask deps`;
     `cargo xtask layers`; `cargo xtask crates`
 
 - [ ] **M13.5 — engine and cook: script assets and the `Script` component**
   - Note: 2026-11-24 (ADR-0079): this task depended on M13.4 until that
-    task left for Lunaferra's roadmap.
+    task left for Lunite's roadmap.
   - Depends: M13.1
   - Do:
-    - The cook's script job: each `assets/scripts/**/*.lua`, under the
+    - The cook's script job: each `assets/scripts/**/*.lit`, under the
       cook's path rules, is compiled to check it, and one that fails
       stops the cook with its file, line, and column; the source is
-      packed as `scripts/<path>.lua`. `nadir-cook`'s row in the dependency
+      packed as `scripts/<path>.lit`. `nadir-cook`'s row in the dependency
       matrix gains `script`.
     - A script asset in the facade, compiled when it loads.
-      `require("enemies/slime")` finds `scripts/enemies/slime.lua`. Each
+      `require("enemies/slime")` finds `scripts/enemies/slime.lit`. Each
       module has an environment of its own, so that one script's globals
       do not leak into another's.
     - The game's Lua state: one per `App`, with its memory cap and budget
@@ -10803,7 +10804,7 @@ builds read) decided, and hot reload runs only in development builds
     `cargo xtask cook`; `cargo xtask layers`
 
 - [ ] **M13.6 — engine: the script API**
-  - Note: 2026-11-24, the user's choice (ADR-0085, Lunaferra's lists,
+  - Note: 2026-11-24, the user's choice (ADR-0085, Lunite's lists,
     tuples and sets, and Python's truth): sequences go to scripts as
     lists, the API gives `nil` where there is no value, an entity is
     true whether or not it is alive, and script state holds lists,
@@ -10831,7 +10832,7 @@ builds read) decided, and hot reload runs only in development builds
       (pressed, held, released, an axis's value); a sound played at an
       entity; the collision world's queries.
     - A sequence the engine hands a script, such as a query's results,
-      is a Lunaferra list with the indexes of its Rust slice, not a
+      is a Lunite list with the indexes of its Rust slice, not a
       table. The API gives `nil` where there is no value, never `0`,
       `""` or an empty collection in its place, and the docs say that a
       field holding `0` tests false (ADR-0085).
@@ -10856,8 +10857,8 @@ builds read) decided, and hot reload runs only in development builds
   - Verify: `cargo test -p nadir_engine`
 
 - [ ] **M13.7 — dev tools: hot reload, the console, and the profiler**
-  - Note: 2026-11-24, the user's choice (ADR-0085): under Lunaferra's
-    locals by default, the console's `lua` command keeps the names one
+  - Note: 2026-11-24, the user's choice (ADR-0085): under Lunite's
+    locals by default, the console's `lunite` command keeps the names one
     line assigns for the next, as the console's step below now says.
   - Depends: M13.6
   - Do:
@@ -10865,7 +10866,7 @@ builds read) decided, and hot reload runs only in development builds
       changed script is compiled again and its entities' hooks replaced.
       State kept in components survives. A script that no longer compiles
       leaves the old one running, and its error is logged.
-    - The console: `lua <code>` runs a chunk in the game's state and
+    - The console: `lunite <code>` runs a chunk in the game's state and
       prints its results. Each line compiles as if `global *` covered
       its top level, in an environment of the console's own that falls
       back to the state's globals, given through `load`'s environment
@@ -10878,7 +10879,7 @@ builds read) decided, and hot reload runs only in development builds
       of each tick (ADR-0081).
     - The inspector shows the `Script` component and the script state.
   - Accept: tests for the console's commands, among them a name one
-    `lua` line assigns that the next line reads, and a script that
+    `lunite` line assigns that the next line reads, and a script that
     cannot see it; a test for a reload that keeps the state; a reload
     while `cargo dev` runs (manual, recorded in the task's note).
   - Verify: `cargo test -p nadir_engine --features dev`;
@@ -10913,15 +10914,15 @@ development builds.
 
 ---
 
-## M20 — Mods and customization in Lunaferra
+## M20 — Mods and customization in Lunite
 
 **Goal:** a shipped game loads players' mods, and every customization, a
-mod's manifest, its data changes and its hooks, is a Lunaferra file, run
+mod's manifest, its data changes and its hooks, is a Lunite file, run
 under the scripts' caps.
 
 **Note (2026-12-10, the user's choice, ADR-0105):** modding uses
-Lunaferra entirely, as scripting does: all customization goes through
-Lunaferra files. A mod may still bring art and sound, which the cook
+Lunite entirely, as scripting does: all customization goes through
+Lunite files. A mod may still bring art and sound, which the cook
 builds as it does the game's. ADR-0087 left mods' design to a record of
 their own, which M20.1 writes. This milestone promotes the backlog's
 "Mods" row, whose trigger was M13.8.
@@ -10948,7 +10949,7 @@ their own, which M20.1 writes. This milestone promotes the backlog's
 - [ ] **M20.2 — script and facade: a mod's manifest and the load order**
   - Note (2026-12-11): the study's G19, second part (ADR-0105).
   - Depends: M20.1, M13.6
-  - Do: the manifest, a Lunaferra file that returns a mod's id, name,
+  - Do: the manifest, a Lunite file that returns a mod's id, name,
     version, the game versions it supports, its dependencies with
     version ranges, order hints and kind, read in a state with no API
     under small caps; the load order, a topological sort with ties
@@ -10959,14 +10960,14 @@ their own, which M20.1 writes. This milestone promotes the backlog's
     cap.
   - Verify: `cargo test -p nadir-script -p nadir_engine`
 
-- [ ] **M20.3 — facade: a mod's hooks and data changes in Lunaferra**
+- [ ] **M20.3 — facade: a mod's hooks and data changes in Lunite**
   - Note (2026-12-11): the study's G19, third part (ADR-0105).
   - Note (from M17.2): the schemas are not in the pack, and their reader
     and checks are in `nadir-cook` (`tools/cook/src/table.rs`), which no
     game links. Checking a mod's records needs both at run time
     (ADR-0134).
   - Depends: M20.2, M17.2
-  - Do: each mod's scripts as Lunaferra modules under the caps, each in
+  - Do: each mod's scripts as Lunite modules under the caps, each in
     an environment of its own; hooks the engine calls in a fixed order:
     on load, on new game, after generation, and on game load; an API
     through which a mod adds, changes, replaces or removes records of the
@@ -10993,7 +10994,7 @@ their own, which M20.1 writes. This milestone promotes the backlog's
   - Note (2026-12-11): the study's G19, fifth part (ADR-0105).
   - Depends: M20.2, M17.2
   - Do: `nadir-cook` builds a mod's folder into a pack: its art and
-    sounds as the game's are, its Lunaferra files compiled to check
+    sounds as the game's are, its Lunite files compiled to check
     them, and its manifest read; a mod's paths under the cook's rules
     (`assets-and-codecs.md`, "Mods").
   - Accept: a mod with art, a manifest and scripts cooks into a pack the
@@ -11013,20 +11014,20 @@ their own, which M20.1 writes. This milestone promotes the backlog's
     fuzz seeds if the layout changes.
   - Verify: `cargo test -p nadir-scene -p nadir_engine`
 
-- [ ] **M20.7 — facade: rule conditions and commands in Lunaferra**
+- [ ] **M20.7 — facade: rule conditions and commands in Lunite**
   - Note (2026-12-11): the study's L2, its script part (ADR-0105).
   - Depends: M18.8, M13.6
-  - Do: rule conditions and commands as Lunaferra functions, from the
+  - Do: rule conditions and commands as Lunite functions, from the
     game's own scripts and from mods, beside the Rust ones; an error in
     one stops that rule, logged with its traceback (`rules.md`).
-  - Accept: a condition and a command in Lunaferra; an error in one
+  - Accept: a condition and a command in Lunite; an error in one
     stops that rule alone; a replay with them matches.
   - Verify: `cargo test -p nadir_engine`
 
 - [ ] **M20.8 — fleet: a sample mod**
   - Note (2026-12-11): the fleet game pulls in M20 (ADR-0105).
   - Depends: M18.9, M20.3, M20.4, M20.5, M20.6, M20.7
-  - Do: a sample mod for the fleet game, all in Lunaferra files with art
+  - Do: a sample mod for the fleet game, all in Lunite files with art
     of its own: a new hull and weapon, a changed table value, a dialog
     rule and a hook after generation, loaded by a release build from the
     mods folder.
@@ -11120,7 +11121,7 @@ complete for them.
 | Opt-in crash upload | Volume of player bug reports; requires a privacy review |
 | Native file watchers (inotify, FSEvents, `ReadDirectoryChangesW`) | Polling cost on large asset trees |
 | Play-in-editor tooling: the game running inside the studio's level editor, rather than as the demo it launches (M12) | After M12, if level iteration is the bottleneck |
-| Cargobay's integration with the engine (ADR-0087): a declaration file of the script API for Lunaferra's language server, written by the cook or by `nadir-script`; whether a development build lets Lunaferra's debug adapter attach to its scripts, over what channel, and who may connect; whether Cargobay plugins run the cook, the game and the console; and what Cargobay and the studio each do. A decision record of its own comes first | M13.6 (the script API) is ticked, and Lunaferra's language server (its M9) and Cargobay's LSP client (its M6.1) both work |
+| Cargobay's integration with the engine (ADR-0087): a declaration file of the script API for Lunite's language server, written by the cook or by `nadir-script`; whether a development build lets Lunite's debug adapter attach to its scripts, over what channel, and who may connect; whether Cargobay plugins run the cook, the game and the console; and what Cargobay and the studio each do. A decision record of its own comes first | M13.6 (the script API) is ticked, and Lunite's language server (its M9) and Cargobay's LSP client (its M6.1) both work |
 | ECS change detection | A profiled need (e.g. render extract of static sprites) |
 | Lock-free audio command queue | Measured `try_lock` contention |
 | Localization pipeline (string tables, plurals) | Before the first non-English release |

@@ -49,7 +49,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0002 — Build it ourselves; zero third-party runtime crates
 
-- **Status:** Accepted; ADR-0079 counts Lunaferra's crates, the user's own
+- **Status:** Accepted; ADR-0079 counts Lunite's crates, the user's own
   Lua in Rust, as first party, and ADR-0084 every crate that only the
   user's accounts own and publish
 - **Date:** 2026-10-12
@@ -7198,11 +7198,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   beyond those choices (the parts of Lua left out, the limits, where a
   script's state lives, the crate's place in the layers) as written.
   Its Lua 5.4 and its interpreter written in `nadir-script` are
-  superseded by ADR-0079: Lua 5.5, run by Lunaferra behind
+  superseded by ADR-0079: Lua 5.5, run by Lunite behind
   `nadir-script`. Its "no random hash seed" gives way to a seed the
   engine sets from the game's seed (ADR-0080), and its leaving out of
   finalizers and weak tables to ADR-0081, which keeps both. ADR-0082
-  then makes the language Lunaferra's own, derived from Lua 5.5. Its
+  then makes the language Lunite's own, derived from Lua 5.5. Its
   place before the first release gives way to ADR-0105, on 2026-12-11:
   the first release ships without scripting, and M21 releases it.
 - **Date:** 2026-11-22
@@ -7803,29 +7803,32 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   from a field the designer sets); or a game wants more than one level in
   a save (then the save holds each level's entities, by level).
 
-## ADR-0079 — M13: Lua 5.5 run by Lunaferra, the user's own Lua in Rust, taken from crates.io as first-party code behind `nadir-script`; the interpreter's work moves to Lunaferra's roadmap; ADR-0075's parts of Lua left out, limits and engine side stay
+## ADR-0079 — M13: Lua 5.5 run by Lunite, the user's own Lua in Rust, taken from crates.io as first-party code behind `nadir-script`; the interpreter's work moves to Lunite's roadmap; ADR-0075's parts of Lua left out, limits and engine side stay
 
 - **Status:** Accepted: on 2026-11-24 the user said that Nadir's Lua
-  scripting will be based on Lunaferra, and accepted the rest, the agent's
-  draft, as written the same day. The user then said that Lunaferra is Lua
+  scripting will be based on Lunite, and accepted the rest, the agent's
+  draft, as written the same day. The user then said that Lunite is Lua
   5.5, not 5.4, so the language Nadir offers is Lua 5.5, and this record
   says so in place of the draft's 5.4. Its context and its bad
-  consequences were then brought up to date with Lunaferra's design
+  consequences were then brought up to date with Lunite's design
   documents (its commit `6cb5042`), the same day; the decision is
   otherwise as accepted. ADR-0080 settles its requirement 1: a seed the
   engine sets from the game's seed, bounded probe steps, and hashing by
   handle. ADR-0081 replaces its requirement 7 and keeps finalizers and
   weak tables, with loops collected at one point of each tick.
-  Lunaferra's ADR-0022 answers its requirement 10: the JIT is an
-  optional `jit` feature of the `lunaferra` crate, off by default.
-  ADR-0082 replaces its Lua 5.5 with Lunaferra's own language, derived
-  from Lua 5.5, and reads requirement 9 in Lunaferra's wording.
-  ADR-0083 drops the condition that a Lunaferra crate forbid `unsafe`,
+  Lunite's ADR-0022 answers its requirement 10: the JIT is an
+  optional `jit` feature of the `lunite` crate, off by default.
+  ADR-0082 replaces its Lua 5.5 with Lunite's own language, derived
+  from Lua 5.5, and reads requirement 9 in Lunite's wording.
+  ADR-0083 drops the condition that a Lunite crate forbid `unsafe`,
   and the first half of requirement 10; the JIT stays out. ADR-0084
   widens its first-party rule to every crate that only the user's
-  accounts own and publish; Lunaferra's stay in `nadir-script` alone.
-  ADR-0086 asks Lunaferra for an early crates.io release, after its M4
+  accounts own and publish; Lunite's stay in `nadir-script` alone.
+  ADR-0086 asks Lunite for an early crates.io release, after its M4
   and without its JIT, for M13.1 to wait for in place of its M12.
+  Lunite was named Lunaferra until 2026-12-21, when the user renamed it,
+  its crates and its command. This log took the new name on 2026-12-29,
+  and no decision changed.
 - **Date:** 2026-11-24
 - **Context:**
   - ADR-0075 (Lua 5.4 scripting, run by an interpreter of our own in safe
@@ -7839,12 +7842,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - ADR-0075 chose Lua 5.4. Among its triggers to revisit is a need for
     "a feature of a Lua release after 5.4".
   - On 2026-11-24 the user said that Nadir's Lua will be based around
-    Lunaferra, the user's own Lua implementation in Rust
-    (<https://github.com/jabbott-iii/Lunaferra>, MIT license), and that
-    Lunaferra is Lua 5.5. On that date it holds its rules, its design
+    Lunite, the user's own Lua implementation in Rust
+    (<https://github.com/jabbott-iii/Lunite>, MIT license), and that
+    Lunite is Lua 5.5. On that date it holds its rules, its design
     documents, its decision log and its roadmap (its commit `6cb5042`),
     but no Cargo workspace, no code, and no crate on crates.io.
-  - Lunaferra's plans, from those documents on 2026-11-24:
+  - Lunite's plans, from those documents on 2026-11-24:
     - Lua 5.5, checked against PUC-Rio Lua 5.5.1 (the reference
       interpreter) and its error messages' wording (its ADR-0001), as a
       superset: optional types, classes, `++` and compound assignment
@@ -7854,14 +7857,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       machine, the standard library, a just-in-time (JIT) compiler for
       x86-64 (one that turns bytecode into machine code while a script
       runs), the embedding API (the Rust functions a host program calls
-      to run Lua, crate `lunaferra`, which depends on the JIT's crate),
+      to run Lua, crate `lunite`, which depends on the JIT's crate),
       and analysis tools: a type checker, a linter, a formatter, and
       language and debug servers;
     - memory freed by reference counting in arenas, with no garbage
       collector, so a loop of values lives until its state is dropped;
       finalizers run at known points, and weak tables are kept (its
       ADR-0003 and `docs/specs/memory.md`);
-    - the heap in safe Rust, and `unsafe` only in `lunaferra-jit` (its
+    - the heap in safe Rust, and `unsafe` only in `lunite-jit` (its
       ADR-0011 and ADR-0013);
     - the virtual machine as the sandbox (its ADR-0014): a host picks
       each state's libraries; `io`, `package`, `debug`, the rest of
@@ -7891,34 +7894,34 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     package's owners.
   - Nadir publishes 15 crates to crates.io (ADR-0036). crates.io accepts
     a crate only if each of its normal dependencies is on crates.io, so a
-    published crate that uses Lunaferra needs Lunaferra there first.
+    published crate that uses Lunite needs Lunite there first.
   - Nadir pins Rust 1.99.0 (`rust-toolchain.toml`). Cargo refuses to
     build a crate whose `rust-version` is newer than the toolchain.
   - Nadir is Apache-2.0. A game that ships the engine carries
     `LICENSES.txt`, which lists our license, `NOTICE`, and the licenses
     of approved dependencies (`docs/05-release.md`). The MIT license asks
     that its copyright and permission notice go with every copy of the
-    code, and a game's binary would hold a copy of Lunaferra's code.
+    code, and a game's binary would hold a copy of Lunite's code.
   - What Nadir needs from its interpreter, all from ADR-0075 and M13:
     the same order of a table's keys in every run, a seeded
     `math.random`, no clock, a memory cap and an instruction budget that
     no `pcall` catches, no Lua call that recurses on the Rust stack, no
     binary chunks, no finalizers or weak tables, no allocation in a
     steady tick, and errors that name the chunk, the line and the token.
-- **Decision** (the user chose Lunaferra on 2026-11-24, and Lua 5.5 with
+- **Decision** (the user chose Lunite on 2026-11-24, and Lua 5.5 with
   it, and accepted the rest, the agent's draft, the same day):
-  - **Lunaferra runs Nadir's Lua.** Nadir no longer writes its own lexer,
+  - **Lunite runs Nadir's Lua.** Nadir no longer writes its own lexer,
     parser, compiler, virtual machine, garbage collector or standard
     library. `nadir-script` (`crates/script`, layer 2, with `core` as its
     only workspace dependency) stays, as the one Nadir crate that uses
-    Lunaferra. It wraps Lunaferra's embedding API and gives the facade the
+    Lunite. It wraps Lunite's embedding API and gives the facade the
     state that ADR-0075 describes: its caps, its seeded random generator,
     each script's own environment, and errors with tracebacks. No
-    Lunaferra type appears in another crate's public API, so replacing
-    Lunaferra changes one crate.
+    Lunite type appears in another crate's public API, so replacing
+    Lunite changes one crate.
   - **Lua 5.5, not 5.4.** The language Nadir offers is the one the Lua
     5.5 reference manual (<https://www.lua.org/manual/5.5/>) defines, as
-    Lunaferra implements it, without the parts that ADR-0075 leaves out.
+    Lunite implements it, without the parts that ADR-0075 leaves out.
   - **What stays from ADR-0075:**
     - the parts of Lua left out: finalizers (`__gc`), weak tables
       (`__mode`), the `io`, `os`, `package` and `debug` libraries (but
@@ -7931,30 +7934,30 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       profiler's scopes), the scripting budget, and the `lua` fuzz
       target, which now runs through `nadir-script`;
     - `docs/subsystems/script.md`, which lists every difference from the
-      manual, Lunaferra's included.
+      manual, Lunite's included.
   - **First party, by a narrow rule:** Nadir's allowed publishers become
     the user's own accounts (<https://github.com/jabbott-iii> and
-    <https://crates.io/users/jabbott-iii>), for Lunaferra's crates only.
-    A Lunaferra crate counts as first party only while all of these hold:
+    <https://crates.io/users/jabbott-iii>), for Lunite's crates only.
+    A Lunite crate counts as first party only while all of these hold:
     - the user is its only owner on crates.io (`cargo owner --list`);
-    - its source is the Lunaferra repository above;
-    - its own dependency tree holds only Lunaferra's crates;
+    - its source is the Lunite repository above;
+    - its own dependency tree holds only Lunite's crates;
     - and it sets `unsafe_code = "forbid"`.
 
     Any other crate of the user's needs an ADR of its own. ADR-0002's
     set of approved third-party crates stays empty.
   - **Pinned as the policy pins:** `nadir-script`'s manifest, and no
-    other, names Lunaferra's crates, from crates.io, by exact versions
+    other, names Lunite's crates, from crates.io, by exact versions
     (`= x.y.z`). Each is listed in `xtask/deps-allowlist.txt` as
     `name version ADR-0079`, so `cargo xtask deps` still names every
-    outside package. Nadir uses no Git or path dependency on Lunaferra,
+    outside package. Nadir uses no Git or path dependency on Lunite,
     even pinned, because Nadir's own crates.io release could not ship
-    it. Updating Lunaferra is a change of its own. That change runs
+    it. Updating Lunite is a change of its own. That change runs
     `cargo tree` before and after, and rereads the manifests of the
     crates Nadir links for `unsafe` and outside dependencies, since
     `cargo xtask unsafe-audit` reads only this repository's files.
-  - **What Lunaferra must give Nadir**, for Lunaferra's roadmap. Each is
-    tested in Lunaferra, and again through `nadir-script` in Nadir:
+  - **What Lunite must give Nadir**, for Lunite's roadmap. Each is
+    tested in Lunite, and again through `nadir-script` in Nadir:
     1. A table's keys come in the same order in every run and on every
        system: there is no random hash seed, or the host sets it.
     2. A host can replace or remove any library function, so that
@@ -7983,9 +7986,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     11. Every crate Nadir links builds on Nadir's six targets (x86_64
         and aarch64; Windows with MSVC, macOS and Linux) with Nadir's
         pinned toolchain.
-    12. Lunaferra fuzzes its compiler and virtual machine, as its testing
+    12. Lunite fuzzes its compiler and virtual machine, as its testing
         rule plans already.
-  - **No JIT in Nadir.** Nadir runs Lunaferra's interpreter only. The JIT
+  - **No JIT in Nadir.** Nadir runs Lunite's interpreter only. The JIT
     needs `unsafe` and memory that holds machine code, covers x86-64
     alone at first, and needs the `com.apple.security.cs.allow-jit`
     entitlement under macOS's hardened runtime (the code-signing mode
@@ -7993,63 +7996,63 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `unsafe` to `nadir-sys`, `nadir-platform` and `nadir-gfx`. Turning
     the JIT on needs an ADR of its own.
   - **The roadmap:**
-    - M13.1 becomes "script: the crate over Lunaferra, its spec, and the
+    - M13.1 becomes "script: the crate over Lunite, its spec, and the
       fuzz target": the crate and its place in the layers, the spec,
       the allowlist entries, and Nadir's tests of the requirements above
-      through `nadir-script`. It depends on M9.7 and on a Lunaferra
+      through `nadir-script`. It depends on M9.7 and on a Lunite
       release on crates.io that meets them.
-    - M13.2 to M13.4 leave Nadir's roadmap for Lunaferra's, with a dated
+    - M13.2 to M13.4 leave Nadir's roadmap for Lunite's, with a dated
       note under M13's heading. Their IDs are not reused. M13.5 depends
       on M13.1.
     - M13.5 to M13.8 stay as written.
-  - **The toolchain:** a Lunaferra crate's `rust-version` must be no newer
+  - **The toolchain:** a Lunite crate's `rust-version` must be no newer
     than Nadir's pinned toolchain. Nadir moves to the toolchain that
-    Lunaferra's first release needs, in a commit of its own before the
+    Lunite's first release needs, in a commit of its own before the
     one that adds the dependency.
-  - **The license:** each game package's `LICENSES.txt` lists Lunaferra's
+  - **The license:** each game package's `LICENSES.txt` lists Lunite's
     license and copyright notice beside ours. `NOTICE` stays as it is,
-    since the MIT license asks nothing of it. If Lunaferra's license
+    since the MIT license asks nothing of it. If Lunite's license
     changes, `LICENSES.txt` follows.
 - **Consequences:**
   - Good:
     - Nadir drops its largest planned subsystem, the XL interpreter, and
       M13 shrinks from eight tasks to five, so the release waits on less
       of Nadir's own work.
-    - The user keeps one Lua implementation, not two. Lunaferra's
+    - The user keeps one Lua implementation, not two. Lunite's
       conformance scripts, checked against PUC-Rio's output, catch
       differences that ADR-0075's tests, written from the manual alone,
       could miss.
-    - Lunaferra's analysis tools, once built, can check a game's scripts.
+    - Lunite's analysis tools, once built, can check a game's scripts.
   - Bad:
     - Nadir's first release waits on another repository's: M13.1 cannot
-      start until Lunaferra is on crates.io and meets the requirements,
-      and M11.1 waits for M13.8. Lunaferra plans its first crates.io
+      start until Lunite is on crates.io and meets the requirements,
+      and M11.1 waits for M13.8. Lunite plans its first crates.io
       release as its last milestone (M12), so Nadir waits for all of
-      Lunaferra's plan unless Lunaferra publishes earlier.
-    - As planned on 2026-11-24, Lunaferra differs from six of the
+      Lunite's plan unless Lunite publishes earlier.
+    - As planned on 2026-11-24, Lunite differs from six of the
       requirements above: its hash seed is random (1); `tostring` prints
       addresses (3); finalizers and weak tables are always there (7);
       with no collector, a loop of tables lives until its state is
-      dropped, and Nadir's one state lasts the whole game (8); `lunaferra`
+      dropped, and Nadir's one state lasts the whole game (8); `lunite`
       depends on the JIT's crate (10); and it plans only Linux on x86-64,
       with no macOS on x86-64 or Windows on AArch64 (11). Its new syntax
       also works in every chunk, beyond the Lua 5.5 manual. Each needs a
-      change to Lunaferra's plan, or a new decision here, before M13.1.
+      change to Lunite's plan, or a new decision here, before M13.1.
     - `Cargo.lock` holds packages from outside the workspace for the
       first time. A takeover of the user's crates.io account would reach
       Nadir; exact pins, and updates reviewed as their own changes, are
       the defense.
-    - Lunaferra aims wider than Nadir (all of Lua 5.5, a JIT, analysis
+    - Lunite aims wider than Nadir (all of Lua 5.5, a JIT, analysis
       tools), so the options that turn its features off are Nadir's to
       keep tested.
-    - Two projects' sandbox rules must agree. A change to Lunaferra's
+    - Two projects' sandbox rules must agree. A change to Lunite's
       embedding API means a change in `nadir-script`.
   - Follow-up work:
-    - Lunaferra (its own tasks): the requirements above, and a release on
+    - Lunite (its own tasks): the requirements above, and a release on
       crates.io.
     - Nadir, done in the change that accepted this record:
       - ADR-0075's status line (its Lua 5.4 and its interpreter written
-        in `nadir-script` superseded here) and ADR-0002's (Lunaferra's
+        in `nadir-script` superseded here) and ADR-0002's (Lunite's
         crates first party);
       - `AGENTS.md`: rule 1 and "Built from the ground up"; `CLAUDE.md`'s
         row for `dependencies.md`; `CONTRIBUTING.md`'s rule on crates;
@@ -8068,42 +8071,42 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Alternatives considered:**
   - Keep ADR-0075, with Nadir writing its own interpreter: against the
     user's direction, and two Lua interpreters by one author.
-  - Lunaferra as a Git or path dependency: `cargo xtask deps` refuses the
+  - Lunite as a Git or path dependency: `cargo xtask deps` refuses the
     path, and crates.io refuses both, so Nadir's crates could not be
     released.
-  - Lunaferra's code copied into the workspace as `crates/script`: two
+  - Lunite's code copied into the workspace as `crates/script`: two
     copies to keep in step, and Nadir's rule counts copied code as a
     dependency anyway.
-  - Lunaferra as an approved third-party exception, under the policy's
+  - Lunite as an approved third-party exception, under the policy's
     exception test: that test is for other people's code, and its
     criterion 1 asks for a capability "not central to the engine". A
     first-party rule says what is true.
   - Every crate the user publishes as first party: wider than this need;
     each other crate gets its own record.
-  - Lunaferra's JIT on in Nadir: `unsafe` and machine code made at run
+  - Lunite's JIT on in Nadir: `unsafe` and machine code made at run
     time inside the game, x86-64 only, and a macOS entitlement, before
     any measured need.
 - **Revisit when:**
-  - Lunaferra cannot meet one of the requirements above, or a later
+  - Lunite cannot meet one of the requirements above, or a later
     release drops one;
-  - a Lunaferra crate that Nadir links gains `unsafe`, a dependency from
-    outside Lunaferra, or a crates.io owner other than the user;
-  - M9.7 is ticked and no Lunaferra release on crates.io meets the
+  - a Lunite crate that Nadir links gains `unsafe`, a dependency from
+    outside Lunite, or a crates.io owner other than the user;
+  - M9.7 is ticked and no Lunite release on crates.io meets the
     requirements yet, which holds M13.1;
   - the sandbox's scripts miss the scripting budget set in M13.8 with
     the interpreter alone (the JIT question);
-  - Lunaferra moves to a Lua release after 5.5;
-  - or Lunaferra's license changes.
+  - Lunite moves to a Lua release after 5.5;
+  - or Lunite's license changes.
 
-## ADR-0080 — M13: each Lua state's hash seed set by the engine from the game's seed; Lunaferra keeps a random default, bounds the probe steps of a table lookup, and hashes tables and engine values by handle
+## ADR-0080 — M13: each Lua state's hash seed set by the engine from the game's seed; Lunite keeps a random default, bounds the probe steps of a table lookup, and hashes tables and engine values by handle
 
 - **Status:** Accepted: on 2026-11-24 the user chose the agent's three
-  recommendations: Lunaferra's default seed stays random and a host may set
-  a state's seed; Nadir sets it from the game's seed; and Lunaferra counts a
+  recommendations: Lunite's default seed stays random and a host may set
+  a state's seed; Nadir sets it from the game's seed; and Lunite counts a
   table lookup's probe steps against the instruction limit, or caps them.
   Hashing by handle was the assumption those recommendations rested on,
   and this record makes it a requirement. ADR-0079's requirement 1 takes
-  this form. Lunaferra's side: its commit `b073a43` added
+  this form. Lunite's side: its commit `b073a43` added
   `Options::hash_seed`, and its ADR-0020 records the bounded probes and
   hashing by handle.
 - **Date:** 2026-11-24
@@ -8121,7 +8124,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `docs/04-quality.md`), and M13.5 seeds the game's `Pcg32` from the
     game's seed. Saves hold no seed (ADR-0078): a loaded game runs with
     the seed of its new session.
-  - Lunaferra's plan, at its commit `6cb5042`, seeds each state's string
+  - Lunite's plan, at its commit `6cb5042`, seeds each state's string
     hashes from Rust's `RandomState`, which changes every run, so that a
     script can't choose keys that collide, and its tables' hash part uses
     open addressing on that hash (`docs/specs/vm.md`). Its instruction
@@ -8135,13 +8138,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     instruction run for seconds: a stalled tick that the instruction
     budget never sees.
   - PUC-Rio Lua hashes a table used as a key by its address, so such keys
-    change order between runs whatever the seed. Lunaferra keeps its heap
+    change order between runs whatever the seed. Lunite keeps its heap
     in arenas found by generational handles (its ADR-0011); its specs do
     not say how it hashes a table, a function, or a host's value used as
     a key.
 - **Decision** (the user chose the first three points on 2026-11-24; the
   fourth was the assumption under them):
-  - **A seed the host sets.** Lunaferra's embedding API lets a host give a
+  - **A seed the host sets.** Lunite's embedding API lets a host give a
     state its hash seed when it makes the state. Its default stays a
     random seed per state, for hosts that need no replays.
   - **Nadir's seed from the game's seed.** Every Lua state of Nadir's gets
@@ -8149,11 +8152,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     per-system streams), so seeding the hash takes nothing from
     `math.random`'s sequence. A recording's seed then fixes the order, and
     every run of a recording visits keys in the same order.
-  - **Bounded probes.** Lunaferra counts each probe step of a table's
+  - **Bounded probes.** Lunite counts each probe step of a table's
     lookups and insertions against the instruction limit, or caps how many
-    steps one probe may take; which of the two is Lunaferra's design. No set
+    steps one probe may take; which of the two is Lunite's design. No set
     of keys, even under a known seed, then makes one instruction run long.
-  - **Hashed by handle.** Lunaferra hashes a table, a function, a coroutine,
+  - **Hashed by handle.** Lunite hashes a table, a function, a coroutine,
     or a host's value used as a key by its handle or an id, never by an
     address, so the same seed gives the same order for those keys too.
 - **Consequences:**
@@ -8162,10 +8165,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       `pairs`, whatever they do with the order.
     - A mod cannot know the seed of a player's run in advance, unless the
       game fixes its seed, and bounded probes limit the damage when it can.
-    - Lunaferra's other hosts keep the random default.
+    - Lunite's other hosts keep the random default.
   - Bad:
-    - The order still depends on Lunaferra's hash function and on how its
-      tables grow. A Lunaferra update that changes either changes the
+    - The order still depends on Lunite's hash function and on how its
+      tables grow. A Lunite update that changes either changes the
       order, and can make an older recording diverge. Nadir pins exact
       versions, and the determinism test catches such a change.
     - A loaded save runs with a new session's seed, so its tables' keys
@@ -8176,7 +8179,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - A game that fixes its seed, as the determinism test does with its
       `SEED`, makes the seed known; bounded probes are then the defense.
   - Follow-up work:
-    - Lunaferra (its own tasks): the seed option, the bounded probes and
+    - Lunite (its own tasks): the seed option, the bounded probes and
       hashing by handle, in its `docs/specs/vm.md`, `docs/specs/sandbox.md`
       and roadmap.
     - Nadir: M13.1's wrapper takes the seed, and its tests check the order
@@ -8191,35 +8194,35 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     the game's seed.
   - Tables that keep their keys in the order they were added, as Python's
     dictionaries do: the order holds whatever the seed, but it is a larger
-    redesign of Lunaferra's tables. Not chosen.
+    redesign of Lunite's tables. Not chosen.
 - **Revisit when:**
-  - Lunaferra's design cannot let a host set the seed, or cannot bound the
+  - Lunite's design cannot let a host set the seed, or cannot bound the
     probe steps;
   - a replay or a test starts from a save, which then needs to hold the
     seed;
-  - or a Lunaferra update changes the order, and recordings made before it
+  - or a Lunite update changes the order, and recordings made before it
     must still replay.
 
 ## ADR-0081 — M13: finalizers and weak tables kept; the engine collects Lua's loops at one point of each tick, under a budget of its own; `collectgarbage` answers only `"count"`
 
 - **Status:** Accepted: on 2026-11-24 the user chose the agent's
   recommendation over leaving both out: keep finalizers and weak tables,
-  turn Lunaferra's automatic collection off and collect loops at one fixed
+  turn Lunite's automatic collection off and collect loops at one fixed
   point, give that collection's finalizers a budget of the engine's, let
-  `collectgarbage` answer only `"count"`, and ask Lunaferra to count bytes
+  `collectgarbage` answer only `"count"`, and ask Lunite to count bytes
   alike on every target. It replaces ADR-0079's requirement 7.
-  Lunaferra's side: its ADR-0021 counts the instruction limit for each
+  Lunite's side: its ADR-0021 counts the instruction limit for each
   call from the host, a collection's finalizers included, and counts
   bytes by fixed charges, the same on every target. ADR-0082 makes the
-  language Lunaferra's own; what this record keeps and leaves out stays.
+  language Lunite's own; what this record keeps and leaves out stays.
 - **Date:** 2026-11-24
 - **Context:**
   - ADR-0075 left finalizers (`__gc`) and weak tables (`__mode`) out of
     Nadir's Lua, "since scripts hold no OS resources for a collector to
     free", when the plan was a tracing collector of Nadir's own, which
     frees values at times a script does not control. ADR-0079 made it
-    Lunaferra's requirement 7: a state that a host can make without them.
-  - Lunaferra frees memory by reference counting, with a loop collector on
+    Lunite's requirement 7: a state that a host can make without them.
+  - Lunite frees memory by reference counting, with a loop collector on
     top (its ADR-0018 and `docs/specs/memory.md`):
     - a value is freed as soon as its last reference goes, and its
       finalizer runs at the next safe point, after the instruction that
@@ -8240,7 +8243,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Game state that depends on when loops are collected, such as a weak
     table that game logic reads, or a finalizer that changes the world,
     makes the world depend on the collector's schedule. Under a schedule
-    of bytes allocated, that is the memory settings and how Lunaferra
+    of bytes allocated, that is the memory settings and how Lunite
     counts bytes, which it promises only on one target. Nadir's
     determinism test compares the same stored hashes on Linux, Windows
     and macOS in CI (ADR-0025, `docs/04-quality.md`).
@@ -8255,7 +8258,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `debug.traceback`), `dofile`, `loadfile`, `string.dump` and binary
     chunks. ADR-0079's requirement 7 is dropped.
   - **The engine schedules the collection of loops.** Nadir turns
-    Lunaferra's automatic runs off and collects a state's loops at the end
+    Lunite's automatic runs off and collects a state's loops at the end
     of the tick's `Gameplay` stage, after every script hook of that tick:
     every tick, or every n ticks if the game sets n in `Config`. A count of
     ticks sets the schedule, not a count of bytes, so it is the same on
@@ -8263,26 +8266,26 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     the settings file a player edits never holds it.
   - **A budget of its own.** The finalizers that run during that
     collection run under an instruction budget of the engine's, set in
-    `Config`. An error in one is logged once with Lunaferra's warning, and
+    `Config`. An error in one is logged once with Lunite's warning, and
     stops no entity's script. A finalizer of a value outside any loop
-    runs where Lunaferra runs it: right after the instruction that dropped
+    runs where Lunite runs it: right after the instruction that dropped
     the value's last reference, in that hook, under that hook's budget.
   - **`collectgarbage`.** Nadir replaces it with one that answers
     `"count"` and raises an error naming any other option, so no script
     can collect, stop or restart the collector, or move its schedule.
-  - **What Lunaferra must give Nadir,** in place of requirement 7:
+  - **What Lunite must give Nadir,** in place of requirement 7:
     1. Finalizers that `Lua::collect` runs count against the instruction
        budget of that call, as requirement 5's budget does for any call
-       from the host. Lunaferra's plan already lets a host turn the
+       from the host. Lunite's plan already lets a host turn the
        automatic runs off and call `Lua::collect`.
     2. A state's allocated bytes counted the same on all six of Nadir's
-       targets, so the memory cap, and the collection that Lunaferra runs
+       targets, so the memory cap, and the collection that Lunite runs
        before the cap stops a script, fall at the same point everywhere.
 - **Consequences:**
   - Good:
     - Nadir's Lua is all of Lua 5.5 but its libraries for files, the OS
       and debugging. Lua code that caches in weak tables or cleans up in
-      `__gc` runs, and Lunaferra needs no option to turn either off.
+      `__gc` runs, and Lunite needs no option to turn either off.
     - Loops are collected at one point in each tick, so state that
       depends on it is the same in every run, at every frame pace, and on
       every OS. A loop's finalizer costs the engine's budget, not an
@@ -8290,7 +8293,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Bad:
     - Loops wait until the end of the tick, or up to n ticks, to be freed,
       so a script that makes many loops in a tick holds more memory than
-      under automatic runs. The memory cap still stops it, after Lunaferra
+      under automatic runs. The memory cap still stops it, after Lunite
       collects once, and in that case the loop finalizers run inside the
       hook that reached the cap.
     - A collection every tick takes time that grows with the number of
@@ -8303,7 +8306,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       does, gets an error. `docs/subsystems/script.md` lists the
       difference.
   - Follow-up work:
-    - Lunaferra (its own tasks): the two requirements above; its
+    - Lunite (its own tasks): the two requirements above; its
       `docs/specs/memory.md` promises the same collections only "on the
       same target".
     - Nadir: M13.1's wrapper turns the automatic runs off, collects under
@@ -8313,42 +8316,42 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       a profile scope for the collection.
 - **Alternatives considered:**
   - Leave both out, as requirement 7 had it: no game state can depend on
-    collection, but Lunaferra needs a host option, ideally one that makes
+    collection, but Lunite needs a host option, ideally one that makes
     `setmetatable` with `__gc` or `__mode` an error, and Lua code that
     relies on them breaks.
-  - Keep both under Lunaferra's automatic runs: loops are collected inside
+  - Keep both under Lunite's automatic runs: loops are collected inside
     whichever hook passes the threshold, so a finalizer costs and fails
     in an unrelated entity's script, and the points hold only on one
     target and at one setting.
-  - Collect between frames, as Lunaferra suggests for a host that cannot
+  - Collect between frames, as Lunite suggests for a host that cannot
     accept a pause inside its work: the number of frames per tick changes
     with the frame pace, so replays would diverge.
 - **Revisit when:**
   - the collection at the end of each tick costs more than its share of
     the scripting budget set in M13.8;
-  - Lunaferra cannot charge `Lua::collect`'s finalizers to a budget, or
+  - Lunite cannot charge `Lua::collect`'s finalizers to a budget, or
     cannot count bytes alike on Nadir's six targets;
   - or a game needs `collectgarbage` beyond `"count"`.
 
-## ADR-0082 — M13: scripts in Lunaferra's own language, with Python's operators and 0-based indexes, in place of Lua 5.5; what ADR-0075 and ADR-0081 leave out, and ADR-0079's requirements, stay
+## ADR-0082 — M13: scripts in Lunite's own language, with Python's operators and 0-based indexes, in place of Lua 5.5; what ADR-0075 and ADR-0081 leave out, and ADR-0079's requirements, stay
 
 - **Status:** Accepted: on 2026-11-24 the user accepted the agent's
   proposal as drafted. ADR-0085 replaces its description of the
-  language with Lunaferra's ADR-0023 to ADR-0026, which add f-strings,
+  language with Lunite's ADR-0023 to ADR-0026, which add f-strings,
   locals by default, lists, tuples and sets, and Python's truth; the
   rest of this record stays.
 - **Date:** 2026-11-24
 - **Context:**
-  - ADR-0079 chose Lunaferra to run Nadir's scripts, and with it Lua
+  - ADR-0079 chose Lunite to run Nadir's scripts, and with it Lua
     5.5: the language Nadir offers is the one the Lua 5.5 reference
-    manual defines, as Lunaferra implements it, without what ADR-0075
+    manual defines, as Lunite implements it, without what ADR-0075
     leaves out. Its requirement 9 asks for errors that name the chunk,
     the line and the token, as PUC-Rio's do, and it is to be revisited
-    when Lunaferra moves to a Lua release after 5.5. ADR-0081 keeps
+    when Lunite moves to a Lua release after 5.5. ADR-0081 keeps
     finalizers and weak tables, and calls the result Lua 5.5 without
     four libraries and a few functions.
-  - On 2026-11-24, Lunaferra's ADR-0023, accepted that day, made
-    Lunaferra's language its own, derived from Lua 5.5, with no mode that
+  - On 2026-11-24, Lunite's ADR-0023, accepted that day, made
+    Lunite's language its own, derived from Lua 5.5, with no mode that
     runs Lua 5.5 scripts unchanged:
     - Python's operators: `**` raises to a power, `!=` tests
       inequality, `^` is bitwise XOR, `+` also joins strings, and Lua's
@@ -8364,43 +8367,43 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     reserved word; no float stands in for an integer; and line numbers,
     argument numbers and stack levels still count from 1. Whether its
     files keep the `.lua` extension is still the owner's to decide.
-  - Lunaferra's language keeps Lua's statements, values, tables,
+  - Lunite's language keeps Lua's statements, values, tables,
     metatables, closures, coroutines and standard library apart from
     those changes, so ADR-0079's other requirements don't depend on it:
     key order, replaceable library functions, ids from `tostring`, the
     caps, no recursion on the Rust stack, collection by bytes, safe
-    Rust, the six targets and fuzzing. Lunaferra's ADR-0021 and ADR-0022
+    Rust, the six targets and fuzzing. Lunite's ADR-0021 and ADR-0022
     answer ADR-0081's two requests and requirement 10.
   - Nadir has no script yet: no task of M13 is ticked, the repository
     holds no `.lua` file, and `nadir-script` does not exist.
 - **Decision** (the agent's proposal, which the user accepted as drafted
   on 2026-11-24):
-  - **Scripts are in Lunaferra's language,** as Lunaferra's ADR-0023
-    defines it, with the details its ADR-0024 settles, as the Lunaferra
+  - **Scripts are in Lunite's language,** as Lunite's ADR-0023
+    defines it, with the details its ADR-0024 settles, as the Lunite
     release Nadir pins implements it. Nadir leaves out what ADR-0075 and
     ADR-0081 leave out: the `io`, `os`, `package` and `debug` libraries
     (but `debug.traceback`), `dofile`, `loadfile`, `string.dump` and
     binary chunks, with `collectgarbage` answering only `"count"`.
     Finalizers and weak tables stay, collected as ADR-0081 schedules.
   - **ADR-0079's requirements stay,** with requirement 9 read as:
-    errors name the chunk, the line and the token, in Lunaferra's
+    errors name the chunk, the line and the token, in Lunite's
     wording, which is PUC-Rio's wherever the two languages share the
     construct.
-  - **A Lunaferra release that changes the language** is a change of
-    Nadir's own, as every Lunaferra update is (ADR-0079): it updates
+  - **A Lunite release that changes the language** is a change of
+    Nadir's own, as every Lunite update is (ADR-0079): it updates
     `docs/subsystems/script.md`, the sandbox's scripts and the `lua`
     fuzz target's seeds in the same change.
-  - **Names wait for Lunaferra's.** The names in Nadir's plan that say
+  - **Names wait for Lunite's.** The names in Nadir's plan that say
     Lua (the cook's `assets/scripts/**/*.lua`, the console's `lua`
     command, the `lua` fuzz target) follow the name and extension that
-    Lunaferra settles; M13.1 renames them, before work starts, if
-    Lunaferra's differ. Where Nadir's docs say Lua 5.5 for what Nadir
-    offers, they say Lunaferra's language instead.
+    Lunite settles; M13.1 renames them, before work starts, if
+    Lunite's differ. Where Nadir's docs say Lua 5.5 for what Nadir
+    offers, they say Lunite's language instead.
   - **The non-goal** "Scripting languages other than Lua" in
-    `docs/00-overview.md` becomes "other than Lunaferra's".
+    `docs/00-overview.md` becomes "other than Lunite's".
 - **Consequences:**
   - Good:
-    - Nadir keeps Lunaferra, and the interpreter's work stays off Nadir's
+    - Nadir keeps Lunite, and the interpreter's work stays off Nadir's
       roadmap, as ADR-0079 planned. No script exists to port.
     - A game author who knows Python reads the operators, indexes and
       ranges as written, and a string that holds a number cannot change
@@ -8410,105 +8413,105 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Bad:
     - Nadir's scripts are not Lua. Lua tutorials and libraries need
       porting, and lua-language-server, StyLua and luacheck misread the
-      files; editor support waits for Lunaferra's own tools (its M7 and
+      files; editor support waits for Lunite's own tools (its M7 and
       M9).
     - The language's details are still moving (its ADR-0024 is
       proposed, and the extension open), so M13.1's spec and tests wait
-      for them, as they already wait for a Lunaferra release.
+      for them, as they already wait for a Lunite release.
     - Lua code ported in that squares with `x ^ 2` computes an XOR, with
-      no error when `x` is an integer. Lunaferra's linter reports it (its
+      no error when `x` is an integer. Lunite's linter reports it (its
       M7.2); Nadir runs no linter on scripts yet.
     - "Lua" in Nadir's docs, the demo page's feature list and the
       roadmap reads wrong until each is renamed.
   - Follow-up:
     - ADR-0079's and ADR-0081's status lines point to this record.
-    - Lua 5.5 becomes Lunaferra's language in `AGENTS.md`,
+    - Lua 5.5 becomes Lunite's language in `AGENTS.md`,
       `CONTRIBUTING.md`, `docs/00-overview.md` (the non-goal, the
-      `script` row and the Lunaferra risk), `docs/01-architecture.md`,
+      `script` row and the Lunite risk), `docs/01-architecture.md`,
       `docs/02-dependency-policy.md`, the Lua scripting feature's name
       and summary in `docs/features.jsonc`, and M13's opening, its
       language bullet and M13.1 in `docs/roadmap.md`.
     - M13.1's example error, `slime.lua:3: malformed number near
-      '0x'`, takes Lunaferra's extension and wording.
+      '0x'`, takes Lunite's extension and wording.
 - **Alternatives considered:**
-  - Ask Lunaferra for a Lua 5.5 mode: its ADR-0023 turned down a mode
+  - Ask Lunite for a Lua 5.5 mode: its ADR-0023 turned down a mode
     per chunk, because every table passed between the two modes needs
     its integer keys shifted in the VM, the JIT and every library
     function.
-  - Pin a Lunaferra release from before ADR-0023: none exists. Lunaferra
+  - Pin a Lunite release from before ADR-0023: none exists. Lunite
     has no code yet, and its first release (its M12) comes after the
     change.
   - Go back to Nadir's own Lua 5.5 interpreter, as ADR-0075 planned:
     Nadir keeps Lua, but takes back the XL interpreter that ADR-0079
-    moved to Lunaferra (the removed M13.2 to M13.4).
+    moved to Lunite (the removed M13.2 to M13.4).
   - Another Lua 5.5 interpreter: rule 1 allows no third-party crate, and
     none of the dependency policy's reasons applies.
   - No scripting: gameplay stays in Rust and data files, and M13 is
     dropped, with its hot-reloaded gameplay code.
-- **Revisit when:** Lunaferra adds a mode that runs Lua 5.5, changes its
+- **Revisit when:** Lunite adds a mode that runs Lua 5.5, changes its
   language again in a release Nadir would pin, or a game needs a Lua
   library it cannot port.
 
-## ADR-0083 — M13: Lunaferra's crates may contain `unsafe`, first party by their owners, source and tree alone; the JIT stays out of Nadir
+## ADR-0083 — M13: Lunite's crates may contain `unsafe`, first party by their owners, source and tree alone; the JIT stays out of Nadir
 
 - **Status:** Accepted: on 2026-11-24 the user asked that crates with
   `unsafe` code be usable in Nadir as long as the accounts the
-  dependency rule names own them. Keeping the rule to Lunaferra's
+  dependency rule names own them. Keeping the rule to Lunite's
   crates, keeping the JIT out, and naming each linked crate that allows
   `unsafe` at every update are the agent's details within it. The same
-  day, ADR-0084 widened the rule beyond Lunaferra's crates.
+  day, ADR-0084 widened the rule beyond Lunite's crates.
 - **Date:** 2026-11-24
 - **Context:**
-  - ADR-0079 counts a Lunaferra crate as first party only while four
+  - ADR-0079 counts a Lunite crate as first party only while four
     things hold: the user is its only owner on crates.io, its source is
-    the Lunaferra repository, its own dependency tree holds only
-    Lunaferra's crates, and it sets `unsafe_code = "forbid"`. Its
-    requirement 10 asks that Lunaferra's interpreter and collector be
+    the Lunite repository, its own dependency tree holds only
+    Lunite's crates, and it sets `unsafe_code = "forbid"`. Its
+    requirement 10 asks that Lunite's interpreter and collector be
     safe Rust, in crates that forbid `unsafe`. The dependency rule
     (`.claude/rules/dependencies.md`) and `docs/02-dependency-policy.md`
     state the same conditions.
   - Nadir's rule 3 keeps `unsafe` to `nadir-sys`, `nadir-platform` and
     `nadir-gfx` among the workspace's crates. `cargo xtask unsafe-audit`
-    reads only this repository's files, so it never checks a Lunaferra
+    reads only this repository's files, so it never checks a Lunite
     crate; the fourth condition was to be checked by reading each
     crate's manifest at every update.
-  - Lunaferra plans `unsafe` in one crate, `lunaferra-jit`, which the
-    `lunaferra` crate brings in only with its `jit` feature, off by
-    default (Lunaferra's ADR-0013, proposed, and ADR-0022). Its other
+  - Lunite plans `unsafe` in one crate, `lunite-jit`, which the
+    `lunite` crate brings in only with its `jit` feature, off by
+    default (Lunite's ADR-0013, proposed, and ADR-0022). Its other
     crates plan none, but a later release could add some, and the
     fourth condition would then bar that release from Nadir.
 - **Decision** (the user's, on 2026-11-24, with the agent's details
   that the status line names):
-  - **Ownership decides.** A Lunaferra crate is first party while the
-    user is its only owner on crates.io, its source is the Lunaferra
-    repository, and its own dependency tree holds only Lunaferra's
+  - **Ownership decides.** A Lunite crate is first party while the
+    user is its only owner on crates.io, its source is the Lunite
+    repository, and its own dependency tree holds only Lunite's
     crates, whether or not it uses `unsafe`. The condition that it set
     `unsafe_code = "forbid"` is dropped, and so is the first half of
     requirement 10: it asks only that the JIT be a crate of its own or
-    a feature off by default, as Lunaferra's ADR-0022 makes it.
-  - **Still Lunaferra's crates only.** The rule covers no other crate of
+    a feature off by default, as Lunite's ADR-0022 makes it.
+  - **Still Lunite's crates only.** The rule covers no other crate of
     the user's; each still needs an ADR of its own, as ADR-0079 says.
-  - **The JIT stays out.** Nadir still runs Lunaferra's interpreter only,
+  - **The JIT stays out.** Nadir still runs Lunite's interpreter only,
     for ADR-0079's other reasons: the JIT covers x86-64 alone at first,
     and needs memory that holds machine code and macOS's
     `com.apple.security.cs.allow-jit` entitlement. Turning it on still
     needs an ADR of its own.
   - **Each update names the `unsafe`.** The change that adds or updates
-    Lunaferra's crates rereads the manifests of the crates Nadir links,
+    Lunite's crates rereads the manifests of the crates Nadir links,
     as before, and lists each one that allows `unsafe` in its
     description and in `docs/subsystems/script.md`.
   - **Rule 3 is about this workspace.** `AGENTS.md`'s rule 3 keeps
     `unsafe` to its three crates among Nadir's own, and says that
-    Lunaferra's crates may contain it.
+    Lunite's crates may contain it.
 - **Consequences:**
-  - Good: a Lunaferra release that uses `unsafe` in its interpreter, for
+  - Good: a Lunite release that uses `unsafe` in its interpreter, for
     speed or for a call into the OS, no longer bars Nadir from taking
     it.
   - Good: the conditions left are the ones the registry and the
     manifests answer: the owners, the source and the tree.
-  - Bad: a Lunaferra crate Nadir links may hold `unsafe` code that
+  - Bad: a Lunite crate Nadir links may hold `unsafe` code that
     Nadir's audit does not read, so a memory-safety bug there would
-    reach Nadir's games. Lunaferra's own rules for `unsafe` (its
+    reach Nadir's games. Lunite's own rules for `unsafe` (its
     ADR-0013) and its tests are what guard it.
   - Bad: a game binary may contain `unsafe` outside the three crates
     that rule 3 names, which a reader of the rule alone could miss.
@@ -8516,18 +8519,18 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     dependency rule, `docs/02-dependency-policy.md`, `AGENTS.md`'s rule
     3 and M13.1's spec follow.
 - **Alternatives considered:**
-  - Keep the condition: every Lunaferra crate Nadir links stays safe
+  - Keep the condition: every Lunite crate Nadir links stays safe
     Rust, but no release that adds `unsafe` anywhere could be taken.
   - Drop it for every crate the user's accounts own, not only
-    Lunaferra's: the user's other crates would come in without an ADR
+    Lunite's: the user's other crates would come in without an ADR
     each.
   - Drop it and link the JIT too: faster scripts on x86-64, but the
     entitlement, the targets, and determinism between the interpreter
     and the JIT need a decision of their own.
-- **Revisit when:** a memory-safety bug in a Lunaferra crate reaches a
+- **Revisit when:** a memory-safety bug in a Lunite crate reaches a
   Nadir game, or Nadir wants the JIT or another crate of the user's.
 
-## ADR-0084 — Every crate that only the user's accounts own and publish counts as first party, not Lunaferra's alone; each is approved, pinned and listed as Lunaferra's are
+## ADR-0084 — Every crate that only the user's accounts own and publish counts as first party, not Lunite's alone; each is approved, pinned and listed as Lunite's are
 
 - **Status:** Accepted: on 2026-11-24, asked after ADR-0083 whether to
   widen its rule to every crate the user's accounts own, the user chose
@@ -8536,7 +8539,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   list of first-party crates are the agent's details within it.
 - **Date:** 2026-11-24
 - **Context:**
-  - ADR-0079 counts the user's crates as first party for Lunaferra's
+  - ADR-0079 counts the user's crates as first party for Lunite's
     alone, and asks an ADR of its own for any other crate of the
     user's. ADR-0083 dropped its condition that such a crate forbid
     `unsafe`, and kept that scope.
@@ -8566,22 +8569,22 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     of `docs/01-architecture.md`, and in the dependency policy's list of
     first-party crates in use. Review checks the matrix, since
     `cargo xtask layers` does not read registry packages.
-  - **Taken as Lunaferra's are:** from crates.io by an exact pin
+  - **Taken as Lunite's are:** from crates.io by an exact pin
     (`= x.y.z`), never by a Git or path dependency; listed in
-    `xtask/deps-allowlist.txt` with ADR-0084 (Lunaferra's keep ADR-0079);
+    `xtask/deps-allowlist.txt` with ADR-0084 (Lunite's keep ADR-0079);
     a `rust-version` no newer than Nadir's pinned Rust, or Nadir's
     toolchain moves first, in a commit of its own; its license in each
     game package's `LICENSES.txt`. Each addition and update is a change
     of its own that runs `cargo tree` before and after, rereads the
     manifests of the crates Nadir links, and lists each one that allows
     `unsafe`.
-  - **Lunaferra's stay where they are.** Its crates go in
+  - **Lunite's stay where they are.** Its crates go in
     `nadir-script`'s manifest alone, and its JIT stays out (ADR-0079,
     ADR-0083).
   - **Counts.** The first change that adds a first-party crate other
-    than Lunaferra's makes `cargo xtask deps`'s report and the demo
+    than Lunite's makes `cargo xtask deps`'s report and the demo
     page's count of third-party crates count it as first party, as
-    M13.1 does for Lunaferra's.
+    M13.1 does for Lunite's.
 - **Consequences:**
   - Good: a crate of the user's that serves Nadir, such as a library
     shared with another project, comes in with a reviewed change and no
@@ -8601,7 +8604,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `docs/01-architecture.md`, `AGENTS.md`, `CLAUDE.md`,
     `CONTRIBUTING.md` and the allowlist's header follow.
 - **Alternatives considered:**
-  - Keep the rule to Lunaferra's crates, as ADR-0083 has it: every other
+  - Keep the rule to Lunite's crates, as ADR-0083 has it: every other
     crate of the user's needs a decision record first.
   - Every crate the user owns, with no further conditions: one with a
     co-owner, or one that brings in a third-party crate, would come in
@@ -8612,25 +8615,25 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   Nadir links gains a co-owner, or a first-party crate brings a
   third-party one into its tree.
 
-## ADR-0085 — M13: Lunaferra's f-strings, function-wide locals, lists, tuples and sets, and Python's truth in Nadir's scripts; script state keeps the collections in an order the seed does not set; the console keeps its names between lines
+## ADR-0085 — M13: Lunite's f-strings, function-wide locals, lists, tuples and sets, and Python's truth in Nadir's scripts; script state keeps the collections in an order the seed does not set; the console keeps its names between lines
 
 - **Status:** Accepted: on 2026-11-24 the user asked for a record after
-  the agent compared Nadir's plan with Lunaferra's, and accepted the
+  the agent compared Nadir's plan with Lunite's, and accepted the
   agent's draft as written the same day. It replaces ADR-0082's
-  description of the language (Lunaferra's ADR-0023 "with the details
+  description of the language (Lunite's ADR-0023 "with the details
   its ADR-0024 settles"), and the rest of ADR-0082 stays.
 - **Date:** 2026-11-24
 - **Context:**
-  - In this record, a bare `ADR-NNNN` is Nadir's, and Lunaferra's records
-    are always called "Lunaferra's ADR-NNNN": both logs have an ADR-0025.
-  - ADR-0082 (scripts in Lunaferra's own language, with Python's
-    operators and 0-based indexes) defines Nadir's scripts as Lunaferra's
+  - In this record, a bare `ADR-NNNN` is Nadir's, and Lunite's records
+    are always called "Lunite's ADR-NNNN": both logs have an ADR-0025.
+  - ADR-0082 (scripts in Lunite's own language, with Python's
+    operators and 0-based indexes) defines Nadir's scripts as Lunite's
     ADR-0023 defines its language, "with the details its ADR-0024
-    settles, as the Lunaferra release Nadir pins implements it". Its
+    settles, as the Lunite release Nadir pins implements it". Its
     context gives ADR-0024's rule for truth: only `nil` and `false` are
-    false, as in Lua. It is to be revisited when Lunaferra "changes its
+    false, as in Lua. It is to be revisited when Lunite "changes its
     language again in a release Nadir would pin".
-  - The same day, Lunaferra's ADR-0025 and ADR-0026, both accepted,
+  - The same day, Lunite's ADR-0025 and ADR-0026, both accepted,
     changed its language again:
     - f-strings (formatted string literals): `f"{name} has {n:>3} items"`
       formats each field in braces, with Python's conversions and format
@@ -8653,14 +8656,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       false. A table or userdata (a value the host makes, such as an
       entity) whose metatable has a `__bool` that returns `false` is
       false. Every other value, `nan` included, is true. This replaces
-      the rule of Lunaferra's ADR-0024, as that record's status line
+      the rule of Lunite's ADR-0024, as that record's status line
       says.
-  - No Lunaferra release comes before these changes: Lunaferra has no code
+  - No Lunite release comes before these changes: Lunite has no code
     yet, and its first release is its M12. Nadir has no script yet, and
     `nadir-script` does not exist.
   - What Nadir's plan says that the changes touch:
     - M13's language bullet in `docs/roadmap.md` lists Lua 5.5's values
-      and Python's operators "as Lunaferra's ADR-0023 and ADR-0024 define
+      and Python's operators "as Lunite's ADR-0023 and ADR-0024 define
       them", with no f-strings, collections, scoping or truth.
     - M13.5 gives each module an environment of its own, "so that one
       script's globals do not leak into another's".
@@ -8671,11 +8674,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       (ADR-0080). That task designs the shape and records it in an ADR.
     - M13.7's console command, `lua <code>`, runs a chunk in the game's
       state. Under locals by default, a name that one chunk assigns is a
-      local of that chunk, gone when the next line runs. Lunaferra's own
+      local of that chunk, gone when the next line runs. Lunite's own
       prompt (its ADR-0033) compiles each line as if `global *` covered
       it, into a table for the session that falls back to the globals.
-      That prompt is in its command, `lunaferra-cli`, not in its
-      embedding API. Lunaferra keeps Lua 5.5's `load`, for text only,
+      That prompt is in its command, `lunite-cli`, not in its
+      embedding API. Lunite keeps Lua 5.5's `load`, for text only,
       which takes an environment (the table that holds a chunk's
       globals, which the chunk reads as `_ENV`).
     - ADR-0025 (the determinism test, one hash file for every system)
@@ -8683,14 +8686,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       a NaN could set".
 - **Decision** (the agent's proposal, which the user accepted as drafted
   on 2026-11-24):
-  - **The language is Lunaferra's ADR-0023 to ADR-0026.** Nadir's scripts
-    are in Lunaferra's language as its ADR-0023 to ADR-0026 define it,
+  - **The language is Lunite's ADR-0023 to ADR-0026.** Nadir's scripts
+    are in Lunite's language as its ADR-0023 to ADR-0026 define it,
     with its ADR-0025's truth in place of its ADR-0024's, as the
-    Lunaferra release Nadir pins implements it. What ADR-0075 and
+    Lunite release Nadir pins implements it. What ADR-0075 and
     ADR-0081 leave out stays out, and ADR-0079's requirements stay as
     ADR-0082 reads them.
   - **Sequences as lists.** A sequence the engine hands a script, such as
-    a query's results, is a Lunaferra list with the indexes of its Rust
+    a query's results, is a Lunite list with the indexes of its Rust
     slice (ADR-0082), not a table.
   - **`nil` for no value.** The script API gives `nil` where there is no
     value, never `0`, `""` or an empty collection in its place, so
@@ -8705,13 +8708,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     table's keys are (ADR-0080). M13.6's ADR settles the shape, as
     planned.
   - **The console keeps its names.** `lua <code>` compiles each line as
-    Lunaferra's prompt does: as if `global *` covered its top level, in
+    Lunite's prompt does: as if `global *` covered its top level, in
     an environment of the console's own that falls back to the state's
     globals, given through `load`'s environment argument. A name one
     line assigns is there on the next, and no script's environment
     changes.
   - **Spec and seeds.** `docs/subsystems/script.md` lists the scoping
-    and truth rules first among the ways Lunaferra's language differs
+    and truth rules first among the ways Lunite's language differs
     from Lua 5.5, as the two that change what ported Lua code does
     without an error. The `lua` fuzz target's seeds (M13.1) include
     f-strings, list, tuple and set literals, and `global` and `nonlocal`
@@ -8726,23 +8729,23 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       list the engine hands a script is the length of its Rust slice.
     - `0.0` and `-0.0` are both false, so a zero's sign cannot change a
       branch, as ADR-0025's rules for the tick path ask.
-    - The console needs no new Lunaferra API: `load` and `_ENV` already
+    - The console needs no new Lunite API: `load` and `_ENV` already
       give it an environment of its own.
-    - ADR-0079's requirements do not change, and Lunaferra is asked for
+    - ADR-0079's requirements do not change, and Lunite is asked for
       nothing new.
   - Bad:
     - Ported Lua code changes meaning without an error:
       `x = x or default` replaces a `0`, `if count then` skips a count
       of 0, and a counter in a closure needs `nonlocal`. Nadir runs no
-      linter on scripts (ADR-0082); Lunaferra's porting rules (its M7.2)
+      linter on scripts (ADR-0082); Lunite's porting rules (its M7.2)
       report some of these.
     - Script state has three more kinds of value for M13.6's save
       shape, the world hash and the inspector to handle, and every save
       and every hash sorts each set's members.
     - Every truth test of a table reads its metatable and its count of
-      entries (Lunaferra's ADR-0025), a cost that M13.8's bench
+      entries (Lunite's ADR-0025), a cost that M13.8's bench
       includes.
-    - The language may still move: Lunaferra's ADR-0007 (classes) and
+    - The language may still move: Lunite's ADR-0007 (classes) and
       ADR-0008 (strict mode) are proposed, so M13.1's spec and tests
       still wait for the release Nadir pins.
   - Follow-up, done in the change that accepted this record:
@@ -8753,13 +8756,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       `docs/features.jsonc` need no change: "derived from Lua 5.5, with
       Python's operators and indexes from 0" stays true.
 - **Alternatives considered:**
-  - Leave ADR-0082 as it is: its "as the Lunaferra release Nadir pins
+  - Leave ADR-0082 as it is: its "as the Lunite release Nadir pins
     implements it" already takes the changes in, but the roadmap and the
     spec would describe Lua's truth, and M13.6 and M13.7 would not plan
     for collections or for the console's names.
-  - Ask Lunaferra for Lua's truth or Lua's scoping as an option of the
+  - Ask Lunite for Lua's truth or Lua's scoping as an option of the
     host: one file would then mean two things in two hosts and in
-    Lunaferra's tools, and Lunaferra's plan has no such option.
+    Lunite's tools, and Lunite's plan has no such option.
   - Script state of tables only, as M13.6 has it: scripts would turn
     their collections into tables before storing them, and a list that
     holds `nil` cannot make that trip.
@@ -8771,35 +8774,35 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     the next, which leaves the console of little use.
   - `global *` alone, with the console's names in the state's globals:
     every script would see them.
-- **Revisit when:** Lunaferra's language changes again (its ADR-0007 or
+- **Revisit when:** Lunite's language changes again (its ADR-0007 or
   ADR-0008 accepted with a change to values or scoping, or a later
   record); a game's script state needs a value beyond these; or a test
   through `nadir-script` finds a `Vec` or a `HashSet` that does not
-  convert as Lunaferra's ADR-0026 says.
+  convert as Lunite's ADR-0026 says.
 
-## ADR-0086 — M13: Nadir asks Lunaferra for an early crates.io release of the crates `lunaferra` links without its JIT, once its M4 and M3.18 are done, so that Nadir's first release does not wait for Lunaferra's JIT and tools
+## ADR-0086 — M13: Nadir asks Lunite for an early crates.io release of the crates `lunite` links without its JIT, once its M4 and M3.18 are done, so that Nadir's first release does not wait for Lunite's JIT and tools
 
 - **Status:** Accepted: on 2026-11-24 the user asked for a record after
-  the agent compared Nadir's plan with Lunaferra's, and accepted the
-  agent's draft as written the same day. Lunaferra's side, a record and
-  a task for the early release, is still to be made in Lunaferra's
+  the agent compared Nadir's plan with Lunite's, and accepted the
+  agent's draft as written the same day. Lunite's side, a record and
+  a task for the early release, is still to be made in Lunite's
   repository.
 - **Date:** 2026-11-24
 - **Context:**
   - As in ADR-0085, a bare `ADR-NNNN` or `M<n>` is Nadir's, and
-    Lunaferra's are always called Lunaferra's.
-  - ADR-0079 (Lunaferra runs Nadir's scripts, taken from crates.io) makes
-    M13.1 wait for M9.7 and for a Lunaferra release on crates.io that
+    Lunite's are always called Lunite's.
+  - ADR-0079 (Lunite runs Nadir's scripts, taken from crates.io) makes
+    M13.1 wait for M9.7 and for a Lunite release on crates.io that
     meets its requirements. Nadir takes no Git or path dependency on
-    Lunaferra: `cargo xtask deps` refuses a path package, and crates.io
+    Lunite: `cargo xtask deps` refuses a path package, and crates.io
     refuses a crate whose dependencies are not on crates.io. M11.1
     (packaging for all three OSes) waits for M13.8, so that the first
     release is scripted (ADR-0075).
-  - ADR-0079 named the cost: Lunaferra plans its first release as its
-    last milestone, its M12, "so Nadir waits for all of Lunaferra's plan
-    unless Lunaferra publishes earlier". It is to be revisited when M9.7
+  - ADR-0079 named the cost: Lunite plans its first release as its
+    last milestone, its M12, "so Nadir waits for all of Lunite's plan
+    unless Lunite publishes earlier". It is to be revisited when M9.7
     is ticked and no such release exists.
-  - Lunaferra's roadmap on 2026-11-24 runs its milestones in this order:
+  - Lunite's roadmap on 2026-11-24 runs its milestones in this order:
     - M0, the workspace; M1, parsing; M2, the interpreter;
     - M3, embedding, the standard library and the sandbox, with CI on
       every target from its M3.18;
@@ -8807,36 +8810,36 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       mode;
     - M5, a just-in-time (JIT) compiler for x86-64;
     - M13, the JIT on AArch64 too, with executable memory on Windows,
-      macOS and Android (Lunaferra's ADR-0027 added it);
+      macOS and Android (Lunite's ADR-0027 added it);
     - M6 to M10, a type checker, a linter and a formatter, a security
       scanner, a language server and a debug adapter;
     - M11, an optimizing JIT;
     - and M12, the first release on crates.io, whose first task depends
       on its M11.5 and M13.6.
 
-    No task of Lunaferra's is ticked, and it has no Cargo workspace yet.
-  - Nadir links the `lunaferra` crate with its `jit` feature off (ADR-0079,
-    ADR-0083), and so `lunaferra-syntax`, `lunaferra-bytecode`,
-    `lunaferra-math`, `lunaferra-compiler`, `lunaferra-vm` and
-    `lunaferra-stdlib`, as Lunaferra's crate map lists them. What ADR-0079,
-    ADR-0080 and ADR-0081 ask of Lunaferra is planned in its M2 and M3:
+    No task of Lunite's is ticked, and it has no Cargo workspace yet.
+  - Nadir links the `lunite` crate with its `jit` feature off (ADR-0079,
+    ADR-0083), and so `lunite-syntax`, `lunite-bytecode`,
+    `lunite-math`, `lunite-compiler`, `lunite-vm` and
+    `lunite-stdlib`, as Lunite's crate map lists them. What ADR-0079,
+    ADR-0080 and ADR-0081 ask of Lunite is planned in its M2 and M3:
     bounded probe steps in M2.4, the fuzz targets for the compiler and
     the interpreter in M2.16, the full embedding API and `Lua::collect`
     in M3.1, the limits in M3.2, the host's hash seed in M3.16, and CI on
     Nadir's six targets in M3.18. Its M4 completes the language as
-    Lunaferra plans it. Nadir uses nothing from its M5 to M11 or its M13.
-  - A Lunaferra release that changes the language is a change of Nadir's
+    Lunite plans it. Nadir uses nothing from its M5 to M11 or its M13.
+  - A Lunite release that changes the language is a change of Nadir's
     own, which updates the spec, the sandbox's scripts and the fuzz seeds
     with it (ADR-0082).
-  - Lunaferra's crates would be at 0.x versions, whose API may change in
+  - Lunite's crates would be at 0.x versions, whose API may change in
     any release. Nadir pins exact versions and takes each update as a
     change of its own (ADR-0079).
 - **Decision** (the agent's proposal, which the user accepted as drafted
   on 2026-11-24):
-  - **An early release.** Nadir asks Lunaferra to publish on crates.io the
-    crates that `lunaferra` links without its `jit` feature, at a 0.x
+  - **An early release.** Nadir asks Lunite to publish on crates.io the
+    crates that `lunite` links without its `jit` feature, at a 0.x
     version, once its M4 is done and its M3.18 passes on every target:
-    before its JIT and its tools, and without `lunaferra-jit`. Lunaferra's
+    before its JIT and its tools, and without `lunite-jit`. Lunite's
     M12 stays its release of everything.
   - **M13.1 waits for that release.** M13.1 depends on M9.7 and on that
     release, if it meets ADR-0079's requirements, or else on the first
@@ -8847,52 +8850,52 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     as the fallback for the user to weigh.
 - **Consequences:**
   - Good:
-    - Nadir's M13 waits for Lunaferra's M0 to M4, not for its JIT on two
+    - Nadir's M13 waits for Lunite's M0 to M4, not for its JIT on two
       processors, its tools and its optimizing tier, none of which Nadir
       links.
-    - Lunaferra's embedding API meets a real host before its M12.2, the
+    - Lunite's embedding API meets a real host before its M12.2, the
       review of every public item, so that review can draw on Nadir's
       use.
-    - The language is complete as Lunaferra plans it, so Nadir's spec and
+    - The language is complete as Lunite plans it, so Nadir's spec and
       seeds are not rewritten for M4's additions.
   - Bad:
-    - Part of Lunaferra's M12 moves earlier: the order in which its crates
+    - Part of Lunite's M12 moves earlier: the order in which its crates
       publish, and their crates.io metadata (its M12.1 and M12.2), are
       needed for the early release too.
-    - At 0.x, any Lunaferra release may break `nadir-script`. A later one
+    - At 0.x, any Lunite release may break `nadir-script`. A later one
       may also change the hash function or how tables grow, and so the
       order of a table's keys (ADR-0080). Exact pins, the determinism
       test and an update reviewed as its own change are the defense.
-    - Nadir still waits for Lunaferra's M0 to M4, none of whose tasks is
+    - Nadir still waits for Lunite's M0 to M4, none of whose tasks is
       ticked. Its M4.4 and M4.6 wait for two of its own proposed records
       (its ADR-0007, classes, and ADR-0008, strict mode).
-    - It rests on a choice in another repository. If Lunaferra turns it
+    - It rests on a choice in another repository. If Lunite turns it
       down, Nadir waits for its M12, or takes the fallback.
   - Follow-up:
-    - Lunaferra, the user's: a record and a roadmap task for the early
+    - Lunite, the user's: a record and a roadmap task for the early
       release.
     - Nadir, done in the change that accepted this record: ADR-0079's
       status line; M13's opening and M13.1's `Depends` in
-      `docs/roadmap.md`; the Lunaferra row in the risk table of
+      `docs/roadmap.md`; the Lunite row in the risk table of
       `docs/00-overview.md`.
 - **Alternatives considered:**
-  - Wait for Lunaferra's M12, as planned: nothing changes here, but
-    Nadir's first release waits for Lunaferra's JIT on two processors,
+  - Wait for Lunite's M12, as planned: nothing changes here, but
+    Nadir's first release waits for Lunite's JIT on two processors,
     its analysis tools, its language and debug servers, and its
     optimizing tier.
   - M11.1 no longer waits for M13.8: Nadir's first release goes on its
     own schedule and ships without scripting, and M13 comes in a later
     release. It undoes ADR-0075's choice of a scripted first release,
     which is the user's to change.
-  - An early release after Lunaferra's M3 instead of its M4: M13.1 could
+  - An early release after Lunite's M3 instead of its M4: M13.1 could
     start sooner, but compound assignment, classes and strict mode would
     come in a later release that changes the language, and the spec,
     the scripts and the seeds would change with it (ADR-0082).
-  - A Git or path dependency while Lunaferra is unpublished: `cargo xtask
+  - A Git or path dependency while Lunite is unpublished: `cargo xtask
     deps` refuses a path, and neither could ship in Nadir's crates.io
     release (ADR-0079).
-- **Revisit when:** Lunaferra accepts, changes or turns down the early
-  release; Lunaferra's M4 is done; or M9.7 is ticked with no Lunaferra
+- **Revisit when:** Lunite accepts, changes or turns down the early
+  release; Lunite's M4 is done; or M9.7 is ticked with no Lunite
   release on crates.io that meets ADR-0079's requirements.
 
 ## ADR-0087 — Cargobay, the user's own IDE, is the IDE integrated with Nadir for a game's scripts and for mods; it stays a program of its own, and the integration's design and mods each wait for a record of their own
@@ -8903,7 +8906,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   leaves to later records.
 - **Date:** 2026-11-25
 - **Context:**
-  - As in ADR-0085, a bare `ADR-NNNN` or `M<n>` is Nadir's. Lunaferra's
+  - As in ADR-0085, a bare `ADR-NNNN` or `M<n>` is Nadir's. Lunite's
     and Cargobay's are always called theirs.
   - On 2026-11-25 the user asked that Nadir's docs say Cargobay will be
     the IDE integrated with the engine, for scripting and for modding
@@ -8920,23 +8923,23 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       rust-analyzer);
     - a client for the Debug Adapter Protocol (DAP), the same idea for
       breakpoints, stepping, and variables (its M13.1);
-    - and plugins written in Lunaferra, run inside Cargobay (its M15
+    - and plugins written in Lunite, run inside Cargobay (its M15
       and ADR-0073).
 
     Its roadmap does not mention Nadir.
-  - Lunaferra's roadmap plans the programs those clients would talk to:
-    - `lunaferra lsp`, a language server with completion, diagnostics as
+  - Lunite's roadmap plans the programs those clients would talk to:
+    - `lunite lsp`, a language server with completion, diagnostics as
       you type, hover, navigation, rename, and formatting (its M9);
     - declaration files written from a host's API, so that the type
       checker and the language server know the functions a host such
       as Nadir gives its scripts (its M6.12);
-    - and `lunaferra dap`, a debug adapter for scripts it launches or
+    - and `lunite dap`, a debug adapter for scripts it launches or
       that run inside a host (its M10).
 
     None is built yet, and all come after the early release of the
-    crates Nadir links, which ADR-0086 asks Lunaferra for. ADR-0082
-    (Nadir's scripts are in Lunaferra's language) already recorded that
-    editor support for them waits for Lunaferra's tools.
+    crates Nadir links, which ADR-0086 asks Lunite for. ADR-0082
+    (Nadir's scripts are in Lunite's language) already recorded that
+    editor support for them waits for Lunite's tools.
   - Nadir keeps "a general-purpose editor" among its non-goals in
     `docs/00-overview.md`. ADR-0012 leaves levels to LDtk and sprites to
     Aseprite, and ADR-0070 plans the studio (M12), Nadir's development
@@ -8966,8 +8969,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     policy and `cargo xtask deps` do not change. The non-goal of a
     general-purpose editor stands, and the studio gains no script
     editor.
-  - **Through Lunaferra's tools and the standard protocols.** Editing
-    goes through Lunaferra's language server and debugging through its
+  - **Through Lunite's tools and the standard protocols.** Editing
+    goes through Lunite's language server and debugging through its
     debug adapter, each over the protocol Cargobay's clients speak, not
     over a protocol of Nadir's own. Nadir's part is what only the
     engine knows, starting with a declaration file of its script API
@@ -8995,18 +8998,18 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       keeps its non-goal, and its own work is the declaration file and
       whatever a debug channel needs.
     - The protocols are standard, so another editor with an LSP or DAP
-      client can use Lunaferra's tools on Nadir's scripts too, though
+      client can use Lunite's tools on Nadir's scripts too, though
       Nadir tests only Cargobay.
   - Bad:
     - The plan rests on two other repositories, and nothing in it is
-      built: Cargobay's clients (its M6.1 and M13.1) and Lunaferra's
+      built: Cargobay's clients (its M6.1 and M13.1) and Lunite's
       tools (its M6.12, M9 and M10). Until they exist, Nadir's scripts
       have no editor support beyond plain text.
     - Cargobay's roadmap does not mention Nadir. Its side of the plan is
       still to be written.
     - Debugging a script inside a running game needs a channel into a
       development build. That channel is new input to defend, and it
-      may mean linking more of Lunaferra in `nadir-script`, each crate
+      may mean linking more of Lunite in `nadir-script`, each crate
       approved and pinned as ADR-0079 requires.
     - The docs name modding as a purpose before Nadir decides to support
       mods. Until the mods' record, the M13 note could read as a promise.
@@ -9022,21 +9025,21 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - An editor of Nadir's own, in the studio or on its own: the scope
     trap ADR-0012 names, against the non-goal, and Cargobay already
     plans the editor.
-  - No IDE named: any editor with an LSP client, once Lunaferra's
+  - No IDE named: any editor with an LSP client, once Lunite's
     language server exists. Nadir would integrate and test nothing, but
     no editor would be checked against Nadir's scripts, and the user
     asked for Cargobay.
   - A protocol of Nadir's own between the game and Cargobay, like the
     studio's channel (M12.4): it could reach engine features sooner, but
     Nadir would keep a second protocol for what LSP and DAP already
-    cover, and Lunaferra's tools would not speak it.
+    cover, and Lunite's tools would not speak it.
   - Cargobay inside Nadir, its crates shared or its editor in the
     studio: Nadir's crates and releases would follow Cargobay's, and the
     studio would become the general-purpose editor the non-goal rules
     out.
 - **Revisit when:** M13.6 (the script API) is ticked, so the declaration
-  file can be written; Lunaferra releases `lunaferra lsp` or
-  `lunaferra dap`; Cargobay or Lunaferra drops or postpones a client or
+  file can be written; Lunite releases `lunite lsp` or
+  `lunite dap`; Cargobay or Lunite drops or postpones a client or
   a tool this plan rests on; or a game needs mods before the mods'
   record exists.
 
@@ -10856,7 +10859,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     and scoped memory. It scheduled none of them.
   - On 2026-12-10 the user asked for roadmap tasks from it, after the
     studio's (M12), with scripting and mods near the back while
-    Lunaferra finishes.
+    Lunite finishes.
   - The overview's rule is that the game pulls features in, and a
     subsystem isn't done until the sandbox uses it. The sandbox is a
     top-down adventure that rotation, polygon hulls, steering, campaign
@@ -10885,7 +10888,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - L1 becomes `nadir-stats` (M17.5) and L2 `nadir-rules` (M18.8),
     engine crates whose place each task settles in a record of its own.
   - Data tables (G17) are for the game's own data; mods change data
-    through Lunaferra files (ADR-0105).
+    through Lunite files (ADR-0105).
 - **Consequences:**
   - Good: each gap has a game that uses it and checks it, as the
     overview's rule asks; the specs and the features list plan them;
@@ -10910,22 +10913,22 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   its own; or a milestone's game task finds that the milestone built a
   gap the game doesn't use.
 
-## ADR-0105 — The first release no longer waits for scripting; scripting (M13) and mods (M20), with all customization in Lunaferra files, come after the space fleet milestones, and M21 releases them
+## ADR-0105 — The first release no longer waits for scripting; scripting (M13) and mods (M20), with all customization in Lunite files, come after the space fleet milestones, and M21 releases them
 
 - **Status:** Accepted: the user made the choices below on 2026-12-10,
   and approved the plan on 2026-12-11.
 - **Date:** 2026-12-11
 - **Context:**
   - ADR-0075 placed scripting (M13) before the first release: M11.1
-    (packaging) waited for M13.8. M13.1 waits for a Lunaferra release on
+    (packaging) waited for M13.8. M13.1 waits for a Lunite release on
     crates.io (ADR-0079, ADR-0086), whose date is still open, and the
     studio (M12) waits for the release (ADR-0070).
   - ADR-0087 made Cargobay the place to write a game's scripts and mods,
     and left mods' design to a record of their own; the backlog's "Mods"
     row waited for M13.8.
   - On 2026-12-10 the user said that modding, like scripting, will use
-    Lunaferra entirely, and that all customization will go through
-    Lunaferra files, so both can stay near the back while Lunaferra
+    Lunite entirely, and that all customization will go through
+    Lunite files, so both can stay near the back while Lunite
     finishes; the user also invited changes to the release tasks. Asked
     that day, the user chose to release first.
 - **Decision** (the user chose this on 2026-12-10):
@@ -10935,8 +10938,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The order of work: M11 (the first release), M12 (the studio), M14 to
     M19 (ADR-0104), M13 (scripting), M20 (mods), M21 (the full release).
     In the roadmap, M13 follows M19.
-  - Mods use Lunaferra entirely: a mod's manifest, its data changes and
-    its hooks are Lunaferra files, run under the scripts' caps; a mod may
+  - Mods use Lunite entirely: a mod's manifest, its data changes and
+    its hooks are Lunite files, run under the scripts' caps; a mod may
     bring art and sound, which the cook builds. M20 plans mods; its first
     task writes the record ADR-0087 calls for, and settles whether mods
     become a goal in the overview.
@@ -10945,7 +10948,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     security pass over mods and the new formats; a modder's guide; and a
     dry run.
 - **Consequences:**
-  - Good: the first release and the studio don't wait for Lunaferra;
+  - Good: the first release and the studio don't wait for Lunite;
     scripting and mods arrive together, on data formats that the space
     fleet milestones have settled.
   - Bad: the first release has no scripting, which ADR-0075 wanted; a
@@ -10955,11 +10958,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Alternatives considered:**
   - The studio, then the space fleet milestones, then the release:
     changes ADR-0070's order, with the studio after the release.
-  - One release at the very end: nothing ships until Lunaferra is ready
+  - One release at the very end: nothing ships until Lunite is ready
     and every milestone is done.
   - Keep the release waiting for scripting (ADR-0075): blocks the
-    release and the studio on Lunaferra.
-- **Revisit when:** Lunaferra's crates.io release (ADR-0086) comes before
+    release and the studio on Lunite.
+- **Revisit when:** Lunite's crates.io release (ADR-0086) comes before
   M11.8 is done, or a game must ship with scripts in its first release.
 
 ## ADR-0106 — Entities turn: `Transform` and `Parent` gain a rotation, `Sprite::rotation` is an offset from its entity's, and the tick turns by a `sin_cos` of nadir-core's own, the same bits on every system; saves stay at version 1

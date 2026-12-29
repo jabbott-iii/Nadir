@@ -9,7 +9,7 @@ design, only when the user schedules it.
 
 Note (2026-12-11): the user has since scheduled every gap and both libraries. The roadmap plans
 them in M14 to M19, with a small space fleet game, `games/fleet`, that pulls them in, and plans
-mods, made of Lunaferra files, in M20, after scripting (ADR-0104, ADR-0105). This note stays the
+mods, made of Lunite files, in M20, after scripting (ADR-0104, ADR-0105). This note stays the
 study it was; the roadmap's tasks and the specs are the plan.
 
 ## Summary
@@ -82,7 +82,7 @@ These facts hold at `e743602`, and stay true unless a decision record changes th
 - **Camera.** Only the pixel-perfect mode is built. It draws the world at the virtual
   resolution, scales it up by a whole number, and rounds the zoom to a whole number of at least
   1 (ADR-0018). So the camera can't show more than the virtual resolution's area of the world.
-- **Scripts and mods.** Scripts in Lunaferra's language (the user's own language, derived from
+- **Scripts and mods.** Scripts in Lunite's language (the user's own language, derived from
   Lua 5.5), with memory and time caps, are planned for M13 (ADR-0075, ADR-0079); until then,
   gameplay is Rust. A release build reads only its pack file (ADR-0041), and mods wait for a
   decision record of their own, as the roadmap's backlog says.
@@ -790,7 +790,7 @@ Every design here keeps Nadir's rules:
     dependencies with version ranges, order hints, a kind (content, utility, or total
     conversion), and a script entry point. The order is a topological sort, ties broken by id; a
     missing dependency or a cycle fails with a message that names the mods.
-  - **Scripts.** Each mod's scripts are Lunaferra modules under the same caps, each with its own
+  - **Scripts.** Each mod's scripts are Lunite modules under the same caps, each with its own
     environment. Hooks run in an order the engine defines, as Game B's source does: on load, on
     new game, after generation, and on game load.
   - **Priority registries.** A `Registry<K, V>` where providers register with a priority and the
@@ -944,6 +944,6 @@ and Game B's flux and armor rules, are game code that unit tests can check with 
   time; fleets are tens of ships a side, not hundreds; sizes are rough estimates on the
   overview's scale.
 - **Unknowns.** Whether 5,000 entities fit in 4 ms on the minimum-spec machine (M11.5); when
-  scripts arrive, since M13 waits for a Lunaferra release; whether rotated pixel art looks good
+  scripts arrive, since M13 waits for a Lunite release; whether rotated pixel art looks good
   enough, or the games need painted art and G11's linear filtering, which only an art test can
   show; and the second study's own unknowns, such as how its source game merges modded tables.

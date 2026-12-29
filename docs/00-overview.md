@@ -36,8 +36,8 @@ rest (ADR-0104).
   of its own that is to be integrated with the engine (ADR-0087).
 - Networking/multiplayer. Not in scope; it would require a new ADR because it
   changes simulation determinism requirements.
-- Scripting languages other than Lunaferra's. Gameplay is Rust, scripts in
-  Lunaferra's language, derived from Lua 5.5 (run by Lunaferra, the user's
+- Scripting languages other than Lunite's. Gameplay is Rust, scripts in
+  Lunite's language, derived from Lua 5.5 (run by Lunite, the user's
   own interpreter in Rust, which ships inside the engine), and data files
   (ADR-0075, ADR-0079, ADR-0082, M13).
 - Native Wayland, which waits in the roadmap's backlog (ADR-0009).
@@ -99,12 +99,12 @@ S ≈ <1k lines, M ≈ 1–3k, L ≈ 3–6k, XL ≈ 6k+.
 | `assets` | M | Handles, storage, VFS, pack format, hot reload, worker pool |
 | `collision` | L | Shapes, spatial hash, move-and-slide, queries, pathfinding; from M14 to M19, rotated polygons, steering and graph routes (ADR-0104) |
 | `scene` | M | Reflection macro, prefabs, level import, saves, states |
-| `script` | S | A wrapper over Lunaferra, the user's own language and interpreter in Rust, derived from Lua 5.5: a state with its caps, seeded random numbers, the engine's log and tracebacks, and tests of what Nadir needs from it; Lunaferra builds the interpreter (ADR-0079) |
+| `script` | S | A wrapper over Lunite, the user's own language and interpreter in Rust, derived from Lua 5.5: a state with its caps, seeded random numbers, the engine's log and tracebacks, and tests of what Nadir needs from it; Lunite builds the interpreter (ADR-0079) |
 | `debug` | L | Immediate-mode UI, inspector, console, profiler |
 | Game UI toolkit | L | Layout, widgets, scrolling, drag and drop by pointer and pad, tooltips, styles (M16), in the facade or a crate of its own, as M16.1 decides (ADR-0104) |
 | `stats` | M | Stats with modifiers, stacking rules, caps and expiry (M17.5, ADR-0104, ADR-0137) |
 | `rules` | M | Rule tables, matching, commands and scoped memory for encounters and dialog (M18.8, ADR-0104) |
-| Mods | L | Mounts in load order, a manifest, hooks and data changes in Lunaferra files, mod packs, saves that record their mods (M20, ADR-0105), across `assets`, the cook, `scene`, the facade and `script` |
+| Mods | L | Mounts in load order, a manifest, hooks and data changes in Lunite files, mod packs, saves that record their mods (M20, ADR-0105), across `assets`, the cook, `scene`, the facade and `script` |
 | `cook` | M | Atlas packer, importers, pack writer, incremental cache |
 | `xtask` + harnesses | M | CI checks, golden tests, fuzz smoke, packaging |
 
@@ -122,8 +122,8 @@ binding gets layout tests.
 | Apple removes OpenGL | Metal backend at M10; RHI designed for both from day one; pull M10 earlier if Apple announces removal |
 | Wayland-only systems without XWayland | Rare today on desktop distros; native Wayland in the backlog with a written trigger condition |
 | Scope creep (editor, render graph, a second scripting language) | Explicit non-goals; anything new needs an ADR |
-| Lunaferra is slower than the reference C interpreter, misses one of Nadir's requirements, changes its language again (ADR-0082, ADR-0085), or is not on crates.io when M13.1 is due | Lunaferra's conformance scripts, each checked against the output PUC-Rio Lua 5.5 gives for its Lua twin; Nadir's own tests of ADR-0079's requirements through `nadir-script`; every difference listed in `docs/subsystems/script.md`; exact pins, each update a change of its own; an early crates.io release of the crates Nadir links, after Lunaferra's M4 and before its JIT and tools, asked for so that M13.1 need not wait for Lunaferra's last milestone (ADR-0086); a scripting budget set in M13.8 and measured on min-spec in M11.5; the reference C interpreter as the register's fallback (ADR-0075, ADR-0079) |
-| Untrusted file parsing (saves, mods, downloaded content) | Runtime loads only simple formats; every parser fuzzed; size and allocation caps; Lua scripts, which are code, run with no access to files, the OS or the clock, under memory and time caps that also bound a table lookup's probe steps, so crafted keys cannot stall a tick, and their compiler is fuzzed, in Lunaferra and through `nadir-script` (ADR-0075, ADR-0079, ADR-0080) |
+| Lunite is slower than the reference C interpreter, misses one of Nadir's requirements, changes its language again (ADR-0082, ADR-0085), or is not on crates.io when M13.1 is due | Lunite's conformance scripts, each checked against the output PUC-Rio Lua 5.5 gives for its Lua twin; Nadir's own tests of ADR-0079's requirements through `nadir-script`; every difference listed in `docs/subsystems/script.md`; exact pins, each update a change of its own; an early crates.io release of the crates Nadir links, after Lunite's M4 and before its JIT and tools, asked for so that M13.1 need not wait for Lunite's last milestone (ADR-0086); a scripting budget set in M13.8 and measured on min-spec in M11.5; the reference C interpreter as the register's fallback (ADR-0075, ADR-0079) |
+| Untrusted file parsing (saves, mods, downloaded content) | Runtime loads only simple formats; every parser fuzzed; size and allocation caps; Lua scripts, which are code, run with no access to files, the OS or the clock, under memory and time caps that also bound a table lookup's probe steps, so crafted keys cannot stall a tick, and their compiler is fuzzed, in Lunite and through `nadir-script` (ADR-0075, ADR-0079, ADR-0080) |
 | Gamepad diversity | XInput, evdev and GameController cover mainstream pads; HID-level support is backlog |
 | The game UI toolkit (M16) is the largest of the space fleet milestones' pieces, and the fleet game's screens wait on it | Grown from the menu kit's immediate-mode model (ADR-0076), not a new retained design; split into four tasks that each leave the menus working; a 500-widget screen timed in M16.2, with a budget set in M16.4 |
 | Every new shader program (strips, post-processing, lights) needs a twin in MSL, Metal's shading language, so effects cost more than their GLSL | Fixed programs the engine owns, with no shaders written by games; M10.3 writes the twins of programs that come before it, and each later program's task writes its own, checked by the parity test (ADR-0104) |

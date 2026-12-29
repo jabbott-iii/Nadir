@@ -2038,7 +2038,7 @@ pub trait Source: Send + Sync {
 
 Not built: M20.1 will build them, with the decision record on mods that
 ADR-0087 calls for (ADR-0105; `docs/space-fleet-games.md`, G19). Mods are
-made entirely of Lunaferra files, with the art and sound the cook builds
+made entirely of Lunite files, with the art and sound the cook builds
 for them.
 
 - The file system will be a stack: the base pack first, then each enabled
@@ -2996,7 +2996,7 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
 
 Not built: M20.5 will build it (ADR-0105; `docs/space-fleet-games.md`,
 G19). The cook will build a mod's folder into a pack of its own: its art
-and sound as the game's are, its Lunaferra files compiled to check them,
+and sound as the game's are, its Lunite files compiled to check them,
 and its manifest read; a script that doesn't compile fails the cook with
 its place. A mod's paths follow the cook's rules.
 

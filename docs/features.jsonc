@@ -383,7 +383,7 @@
     {
       "name": "Stats, rules and dialog",
       "area": "Simulation",
-      "summary": "A game lists its stats by name, and each entity's are worked out from a base and modifiers: flat ones, then percents, then multipliers, with stacking groups, conditions, and a least and a most value. A modifier can expire at a set tick, saves keep the time it has left, and each value lists what it comes from, for a tooltip. A rules engine will run encounters and dialog from tables: the most specific rule for a trigger will run its commands, with a memory per scope whose entries expire. Conditions and commands will also be writable in Lunaferra.",
+      "summary": "A game lists its stats by name, and each entity's are worked out from a base and modifiers: flat ones, then percents, then multipliers, with stacking groups, conditions, and a least and a most value. A modifier can expire at a set tick, saves keep the time it has left, and each value lists what it comes from, for a tooltip. A rules engine will run encounters and dialog from tables: the most specific rule for a trigger will run its commands, with a memory per scope whose entries expire. Conditions and commands will also be writable in Lunite.",
       "tasks": ["M17.5", "M18.8", "M20.7"],
       "ticked": ["M17.5"]
     },
@@ -422,13 +422,13 @@
     {
       "name": "Scripting",
       "area": "Simulation",
-      "summary": "Games will write gameplay in Lunaferra, a scripting language by Nadir's own author, derived from Lua 5.5 with Python's operators and indexes from 0. Its interpreter, in safe Rust, ships inside the game, so nothing needs installing. Scripts will run on entities each tick, reach their components through reflection, stay within a memory cap and an instruction budget, replay exactly, and hot reload in development builds.",
+      "summary": "Games will write gameplay in Lunite, a scripting language by Nadir's own author, derived from Lua 5.5 with Python's operators and indexes from 0. Its interpreter, in safe Rust, ships inside the game, so nothing needs installing. Scripts will run on entities each tick, reach their components through reflection, stay within a memory cap and an instruction budget, replay exactly, and hot reload in development builds.",
       "tasks": ["M13.1", "M13.5", "M13.6", "M13.7", "M13.8"]
     },
     {
       "name": "Mods",
       "area": "Content",
-      "summary": "Shipped games will load players' mods, written entirely in Lunaferra files with art and sound of their own: each mod mounted over the game's files in load order, with a manifest of its versions and dependencies, hooks the engine calls, and changes to the game's data tables and prefabs, under the scripts' memory and time caps. The cook will build mods, and saves will record the mods they were made with.",
+      "summary": "Shipped games will load players' mods, written entirely in Lunite files with art and sound of their own: each mod mounted over the game's files in load order, with a manifest of its versions and dependencies, hooks the engine calls, and changes to the game's data tables and prefabs, under the scripts' memory and time caps. The cook will build mods, and saves will record the mods they were made with.",
       "tasks": ["M20.1", "M20.2", "M20.3", "M20.4", "M20.5", "M20.6"]
     },
     {
