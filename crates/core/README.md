@@ -29,7 +29,8 @@ What is built:
 - `Color` (8-bit sRGB) and `LinearColor`, with exact sRGB conversion and hex
   parsing;
 - `FixedClock`, which turns frames into fixed ticks plus an interpolation
-  factor, and `Stopwatch`;
+  factor, at real time or at any speed, and can cap the ticks a frame runs;
+  and `Stopwatch`;
 - logging macros with a level filter per module, and three sinks: stderr, a
   file that rotates by size, and a ring buffer of the last 1000 lines;
 - `Pcg32`, a seeded generator that gives the same numbers on every OS;

@@ -22,7 +22,7 @@ use nadir_core::Vec2;
 use nadir_core::jobs::JobPool;
 use nadir_ecs::{Entity, Events, SparseSet};
 
-use crate::{Collider, Hull, Transform, Velocity};
+use crate::{Collider, Hull, TimeScale, Transform, Velocity};
 
 /// A collider began to overlap a trigger, in this tick. The system
 /// `nadir::triggers` sends it, in the tick stage `PostMovement`.
@@ -259,12 +259,13 @@ impl Collisions {
     }
 
     /// Moves every entity with a `Velocity` and a `Collider` by its
-    /// velocity for `dt` seconds, its `Collider` sliding along what it
-    /// meets, in index order: each sees where the ones before it went, its
-    /// `Hull`'s parts too. Writes their `Transform`s.
+    /// velocity for `dt` seconds of its own time (`scales`), its `Collider`
+    /// sliding along what it meets, in index order: each sees where the ones
+    /// before it went, its `Hull`'s parts too. Writes their `Transform`s.
     pub(crate) fn move_colliders(
         &mut self,
         velocities: &SparseSet<Velocity>,
+        scales: &SparseSet<TimeScale>,
         transforms: &mut SparseSet<Transform>,
         dt: f32,
     ) {
@@ -279,7 +280,7 @@ impl Collisions {
             let Some(velocity) = velocities.get(entity) else {
                 continue;
             };
-            let delta = velocity.0 * dt;
+            let delta = velocity.0 * (dt * TimeScale::of(scales, entity));
             let Some(transform) = transforms.get_mut(entity) else {
                 continue;
             };

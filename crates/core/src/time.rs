@@ -31,6 +31,11 @@
 //! }
 //! assert_eq!(ticks, 2);
 //! assert!((frame.alpha - 0.4).abs() < 1e-6);
+//!
+//! // The same frame at 60 times real time makes 144 ticks due. Run 32 of
+//! // them at most, and drop the rest.
+//! clock.begin_frame_at(Duration::from_millis(40), 60.0);
+//! assert_eq!(clock.cap_ticks(32), 112);
 //! ```
 
 use std::time::{Duration, Instant};
@@ -49,7 +54,9 @@ pub struct Tick {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     /// The time since the previous frame, in seconds. A hitch is clamped,
-    /// so this is never more than the clock's longest frame.
+    /// so this is never more than the clock's longest frame. It is real
+    /// time, whatever speed the simulation runs at
+    /// ([`FixedClock::begin_frame_at`]).
     pub dt: f32,
     /// Where this frame lies between the last two ticks: 0 at the earlier
     /// one, and toward 1 as the later one comes due. Rendering blends the
@@ -103,14 +110,51 @@ impl FixedClock {
     /// `alpha` of the frame returned is already the one that holds once
     /// those ticks have run.
     pub fn begin_frame(&mut self, elapsed: Duration) -> Frame {
+        self.begin_frame_at(elapsed, 1.0)
+    }
+
+    /// Starts a frame as [`FixedClock::begin_frame`] does, while the
+    /// simulation runs at `speed` times real time.
+    ///
+    /// The speed changes how many ticks are due, never how long one is. The
+    /// frame itself is in real time: the hitch clamp is on `elapsed`, and
+    /// [`Frame::dt`] is what it leaves, whatever the speed. A high speed
+    /// can make many ticks due in one frame: [`FixedClock::cap_ticks`]
+    /// bounds them.
+    ///
+    /// At a speed of 0, no more ticks come due, and the frame's `alpha` is
+    /// the last one's. A speed below 0, or one that is not a number, counts
+    /// as 0.
+    pub fn begin_frame_at(&mut self, elapsed: Duration, speed: f32) -> Frame {
         let elapsed = elapsed.min(self.max_frame);
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         let units = nanos.saturating_mul(u64::from(self.tick_hz));
+        let units = if speed == 1.0 {
+            // Exact, where an `f64` rounds a number of units past 2^53.
+            units
+        } else {
+            // The cast holds the product to what a `u64` can: 0 for one
+            // below it or not a number, and the most for one above it.
+            (units as f64 * f64::from(speed)).round() as u64
+        };
         self.accumulator = self.accumulator.saturating_add(units);
         Frame {
             dt: elapsed.as_secs_f32(),
             alpha: self.alpha(),
         }
+    }
+
+    /// Leaves at most `most` of the ticks that are due, and returns how many
+    /// it dropped, which never run: the simulation falls behind by them.
+    ///
+    /// Call it after starting a frame, to bound the work of one frame at a
+    /// high speed. It drops whole ticks, so [`FixedClock::alpha`] stays as it
+    /// was.
+    pub fn cap_ticks(&mut self, most: u32) -> u64 {
+        let due = self.accumulator / UNITS_PER_TICK;
+        let dropped = due.saturating_sub(u64::from(most));
+        self.accumulator -= dropped * UNITS_PER_TICK;
+        dropped
     }
 
     /// Returns the next tick that is due, or `None` when the simulation has
@@ -203,14 +247,26 @@ mod tests {
     /// Runs frames of one length until `total` has passed, and returns how
     /// many ticks they held.
     fn ticks_in(clock: &mut FixedClock, frame_length: Duration, total: Duration) -> u64 {
+        ticks_at(clock, frame_length, total, 1.0)
+    }
+
+    /// Runs frames as [`ticks_in`] does, at `speed` times real time.
+    fn ticks_at(clock: &mut FixedClock, length: Duration, total: Duration, speed: f32) -> u64 {
         let before = clock.ticks();
         let mut passed = Duration::ZERO;
         while passed < total {
-            let step = frame_length.min(total - passed);
-            frame(clock, step);
+            let step = length.min(total - passed);
+            clock.begin_frame_at(step, speed);
+            while clock.consume_tick().is_some() {}
             passed += step;
         }
         clock.ticks() - before
+    }
+
+    /// How much time `clock` has been told in all, in its units: the ticks
+    /// consumed and what no tick has used yet.
+    fn units(clock: &FixedClock) -> u128 {
+        u128::from(clock.ticks()) * u128::from(UNITS_PER_TICK) + u128::from(clock.accumulator)
     }
 
     #[test]
@@ -404,6 +460,203 @@ mod tests {
                     if !(0.0..=0.25).contains(&frame.dt) {
                         return Err(format!("dt {}", frame.dt));
                     }
+                }
+                Ok(())
+            },
+        );
+    }
+
+    // -- speed, and the cap -----------------------------------------------------
+
+    #[test]
+    fn a_speed_is_how_many_times_as_many_ticks_come_due() {
+        let ten_seconds = Duration::from_secs(10);
+        for (speed, expected) in [
+            (0.0, 0),
+            (0.25, 150),
+            (0.5, 300),
+            (1.0, 600),
+            (2.0, 1200),
+            (3.0, 1800),
+            (100.0, 60_000),
+        ] {
+            for length in [
+                Duration::from_nanos(16_666_667), // 60 Hz
+                Duration::from_nanos(6_944_444),  // 144 Hz
+                Duration::from_millis(7),
+                Duration::from_millis(250),
+            ] {
+                let ticks = ticks_at(&mut clock(), length, ten_seconds, speed);
+                assert_eq!(ticks, expected, "at {speed}, in frames of {length:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn at_a_speed_of_zero_the_frames_go_on_and_no_tick_does() {
+        let mut clock = clock();
+        let (_, ticks) = frame(&mut clock, Duration::from_millis(10));
+        assert_eq!(ticks, []);
+        let alpha = clock.alpha();
+        assert!((alpha - 0.6).abs() < 1e-6, "{alpha}");
+        for _ in 0..100 {
+            let stopped = clock.begin_frame_at(Duration::from_millis(40), 0.0);
+            assert_eq!(stopped, Frame { dt: 0.04, alpha });
+            assert_eq!(clock.consume_tick(), None);
+        }
+        // It goes on from where it stopped: 6.67 ms more make the tick.
+        let (_, ticks) = frame(&mut clock, Duration::from_nanos(6_666_667));
+        assert_eq!(ticks.len(), 1);
+        assert_eq!(ticks[0].index, 0);
+    }
+
+    #[test]
+    fn a_frame_is_as_long_at_any_speed_and_so_is_a_tick() {
+        for speed in [0.0, 0.3, 1.0, 7.0, f32::INFINITY] {
+            let mut clock = clock();
+            let frame = clock.begin_frame_at(Duration::from_millis(40), speed);
+            assert_eq!(frame.dt, 0.04, "at {speed}");
+            while let Some(tick) = clock.consume_tick() {
+                assert_eq!(tick.dt, 1.0 / 60.0, "at {speed}");
+                if tick.index == 40 {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_hitch_clamp_is_on_real_time_whatever_the_speed() {
+        // A second without a frame counts as a quarter of one: 15 ticks of
+        // real time, and so 60 at 4 times it.
+        let mut clock = clock();
+        let hitch = clock.begin_frame_at(Duration::from_secs(1), 4.0);
+        assert_eq!(hitch.dt, 0.25);
+        while clock.consume_tick().is_some() {}
+        assert_eq!(clock.ticks(), 60);
+        assert_eq!(clock.alpha(), 0.0);
+    }
+
+    #[test]
+    fn a_speed_below_zero_or_not_a_number_counts_as_zero() {
+        for speed in [-0.0, -1.0, -f32::MAX, f32::NEG_INFINITY, f32::NAN] {
+            let mut clock = clock();
+            clock.begin_frame(Duration::from_millis(10));
+            let before = clock.accumulator;
+            let frame = clock.begin_frame_at(Duration::from_millis(40), speed);
+            assert_eq!(clock.accumulator, before, "at {speed}");
+            assert_eq!(frame.dt, 0.04, "at {speed}");
+        }
+    }
+
+    #[test]
+    fn a_speed_past_what_the_clock_holds_makes_the_most_ticks_due() {
+        for speed in [f32::MAX, f32::INFINITY] {
+            let mut clock = clock();
+            for _ in 0..3 {
+                clock.begin_frame_at(Duration::from_millis(40), speed);
+                assert_eq!(clock.accumulator, u64::MAX, "at {speed}");
+            }
+            // A frame of no length has no time to speed up.
+            let mut clock = FixedClock::new(60, MAX_FRAME);
+            clock.begin_frame_at(Duration::ZERO, speed);
+            assert_eq!(clock.accumulator, 0, "at {speed}");
+        }
+    }
+
+    #[test]
+    fn the_cap_drops_whole_ticks_and_keeps_alpha() {
+        let mut clock = clock();
+        // 40 ms at 60 times real time: 144 ticks, from 0.6 of one.
+        clock.begin_frame(Duration::from_millis(10));
+        let fast = clock.begin_frame_at(Duration::from_millis(40), 60.0);
+        assert_eq!(clock.cap_ticks(32), 112);
+        assert!((fast.alpha - 0.6).abs() < 1e-6, "{fast:?}");
+        assert_eq!(clock.alpha(), fast.alpha);
+        let mut ran = Vec::new();
+        while let Some(tick) = clock.consume_tick() {
+            ran.push(tick.index);
+        }
+        assert_eq!(ran, (0..32).collect::<Vec<u64>>());
+        assert_eq!(clock.alpha(), fast.alpha);
+        // The next tick is numbered on from the last that ran.
+        let (_, ticks) = frame(&mut clock, Duration::from_nanos(16_666_667));
+        assert_eq!(ticks.len(), 1);
+        assert_eq!(ticks[0].index, 32);
+    }
+
+    #[test]
+    fn the_cap_drops_only_the_ticks_over_it() {
+        // 100 ms hold 6 ticks.
+        for (most, dropped) in [(0, 6), (1, 5), (5, 1), (6, 0), (7, 0), (u32::MAX, 0)] {
+            let mut clock = clock();
+            clock.begin_frame(Duration::from_millis(100));
+            assert_eq!(clock.cap_ticks(most), dropped, "a cap of {most}");
+            // A second cap finds nothing more to drop.
+            assert_eq!(clock.cap_ticks(most), 0, "a cap of {most} again");
+            let mut ran = 0;
+            while clock.consume_tick().is_some() {
+                ran += 1;
+            }
+            assert_eq!(ran, 6 - dropped, "a cap of {most}");
+        }
+    }
+
+    #[test]
+    fn the_cap_bounds_even_the_most_ticks_the_clock_holds() {
+        let mut clock = clock();
+        clock.begin_frame_at(Duration::from_millis(40), f32::INFINITY);
+        assert_eq!(clock.cap_ticks(32), u64::MAX / UNITS_PER_TICK - 32);
+        while clock.consume_tick().is_some() {}
+        assert_eq!(clock.ticks(), 32);
+    }
+
+    #[test]
+    fn a_speed_of_one_is_exact_however_long_the_frame() {
+        // Past 2^53 units, which an `f64` rounds: 10^16 + 1 nanoseconds.
+        let odd = Duration::from_nanos(10_000_000_000_000_001);
+        let mut clock = FixedClock::new(1, Duration::MAX);
+        clock.begin_frame_at(odd, 1.0);
+        assert_eq!(clock.accumulator, 10_000_000_000_000_001);
+    }
+
+    #[test]
+    fn any_speeds_give_the_ticks_their_scaled_time_holds() {
+        check(
+            "ticks follow the scaled time",
+            300,
+            |rng| {
+                let hz = rng.range(1..241u32);
+                let frames: Vec<(u64, f32)> = (0..rng.range(1..60u32))
+                    .map(|_| {
+                        let nanos = u64::from(rng.range(0..400_000_000u32));
+                        // Thousandths, few of which an `f32` holds exactly.
+                        let speed = rng.range(0..9_000u32) as f32 / 1_000.0;
+                        (nanos, speed)
+                    })
+                    .collect();
+                (hz, frames)
+            },
+            |(hz, frames)| {
+                let mut clock = FixedClock::new(*hz, MAX_FRAME);
+                // The exact time, in units 2^33 times finer than the clock's:
+                // an `f32` from 0.001 up is a whole number of 2^-33.
+                let mut exact: u128 = 0;
+                for &(nanos, speed) in frames {
+                    clock.begin_frame_at(Duration::from_nanos(nanos), speed);
+                    while clock.consume_tick().is_some() {}
+                    let scaled = (f64::from(speed) * (1_u64 << 33) as f64) as u128;
+                    exact += u128::from(nanos.min(250_000_000)) * u128::from(*hz) * scaled;
+                    if clock.accumulator >= UNITS_PER_TICK {
+                        return Err("a whole tick was left".into());
+                    }
+                }
+                // Each frame rounds to the nearest unit, so the clock is at
+                // most half a unit a frame from the exact time.
+                let told = units(&clock) << 33;
+                let most = (frames.len() as u128) << 32;
+                if told.abs_diff(exact) > most {
+                    return Err(format!("{told} is {} from {exact}", told.abs_diff(exact)));
                 }
                 Ok(())
             },

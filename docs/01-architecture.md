@@ -165,11 +165,14 @@ pub fn run(mut app: App) -> Result<(), Error> {
         // App::update(elapsed, events): everything a frame does but draw.
         for event in &events { input.handle(event); }        // the Input resource: edges accumulate here
         states.start_frame(&mut app.world);                  // a transition queued; the loading's step (ADR-0067)
-        let frame = app.clock.begin_frame(stopwatch.lap());  // clamps hitches; while Loading, not told the time
+        let speed = speed::of(&app.world);                   // the game's SimSpeed in play, 1 in its menus (ADR-0139)
+        let (frame, lag) = speed::begin_frame(&mut app.clock, // clamps hitches, scales by the speed, 32 ticks at most;
+                                              stopwatch.lap(), speed); // while Loading, the clock is not told the time
         while !loading && let Some(tick) = app.clock.consume_tick() {
             latch(&mut input, &app.world);                   // edges -> this tick's actions; or a replay's (ADR-0025)
             app.schedule.run_fixed(&mut app.world, &tick);   // snapshot first; then its commands (ecs.md)
             states.apply(&mut app.world);                    // the transition the tick queued: between ticks
+            if speed::of(&app.world) == 0.0 { app.clock.cap_ticks(0); } // a tick that stops the game is the last
         }
         draw.clear();                                        // the RenderFrame resource
         draw.time = simulated_time(&app.clock);              // ticks + alpha, less the time paused: animated tiles (ADR-0023)
@@ -230,12 +233,14 @@ Rules:
     `dt = 1/60`.
   - Animation playback, the camera, UI and cosmetic effects run in frame
     stages.
-- **Hitch clamp:** a frame longer than 250 ms is clamped. The game slows down
-  briefly instead of running dozens of catch-up ticks (the "spiral of death").
+- **Hitch clamp:** a frame longer than 250 ms of real time is clamped. The
+  game slows down briefly instead of running dozens of catch-up ticks (the
+  "spiral of death").
 - **The clock is exact and does not read the time.** `FixedClock` is told how
-  long each frame took, so the same frame lengths give the same ticks on
-  every machine. It accumulates in nanoseconds times the tick rate, which
-  makes a tick a whole number of units: the rate does not drift.
+  long each frame took, and at what speed, so the same frame lengths and
+  speeds give the same ticks on every machine. It accumulates in nanoseconds
+  times the tick rate, which makes a tick a whole number of units: at real
+  time, the rate does not drift.
 - **Interpolation:** `PrevTransform` is copied before each tick. Extract lerps
   `prev → current` by `alpha`. The engine gives a `PrevTransform` to every
   entity with a `Sprite` and to the root of every drawn child; to teleport,
@@ -262,21 +267,39 @@ Rules:
   GPU surface (ADR-0092), on which the facade draws each of them; on
   macOS it is a stand-in, which draws nothing until M2.7. See
   `docs/03-platforms.md`.
-- **Game speed** (not built: M18.1 and M18.2 will build it, ADR-0104;
-  `docs/space-fleet-games.md`, G3): games will get the speed that only
-  the development keys (F5–F7) change today.
-  - A `SimSpeed` resource will scale each frame's length before
-    `FixedClock::begin_frame`: 0 pauses the clock, 2 runs twice the ticks.
-    A tick stays 1/60 s, so a replay, which records input per tick, still
-    matches. A cap on ticks a frame (32 proposed) keeps a slow machine
-    responsive, and a `SimLag` resource tells the game when it can't
-    keep up.
-  - A `TimeScale` component will scale one entity's time in the engine's
-    movement and animation, for effects that slow one ship.
-  - `App::fast_forward(ticks, budget_per_frame)` (M18.2) will run ticks
-    with no frame stages and no drawing, spread over frames within a
-    budget, so a loading screen can show progress; N ticks fast-forwarded
-    give the same world hash as N ticks played live.
+- **Game speed** (M18.1, ADR-0139; `docs/space-fleet-games.md`, G3): the
+  resource `SimSpeed` is how fast the game runs, as a factor of real time: 1
+  at the start.
+  - `FixedClock::begin_frame_at` scales each frame's length by it, after the
+    hitch clamp, so 2 runs twice the ticks and 0 runs none. A tick stays
+    1/60 s, so a replay, which records input per tick, matches at any speed.
+  - It scales play alone: the ticks of the `Boot` and `InGame` states. The
+    menus, `MainMenu` and `Paused`, tick in real time, and `Frame::dt` stays
+    the frame's real length. So a pause menu works, and a camera scrolls,
+    while the game stands still.
+  - A frame runs at most 32 ticks (`MAX_TICKS_PER_FRAME`), and the ticks
+    over that never run. `SimLag` is the game's time that the last frame left
+    out, over the cap or cut off by the hitch clamp, so that a game can tell
+    the player when the machine can't keep up.
+  - A new speed holds from the next frame, but a tick that sets it to 0 is
+    the last to run. From then on no tick runs that could set it again, so a
+    frame system has to, from the `UiEvents` resource. What ticks do waits
+    for the next one: the actions, the player commands, the `SaveEvent` of a
+    save, and the colliders of what is spawned.
+  - In development builds, the time controls (F5–F7) are a layer over it: F7
+    multiplies it, F5 stops the game at any speed, and F6 steps one tick at
+    any speed. They never change it. They scale every state's ticks and
+    `Frame::dt` too, as they change the time that the clock is given, so
+    F7's scale comes before the hitch clamp.
+  - The component `TimeScale` scales one entity's time in `nadir::movement`
+    and `nadir::animate`, for effects that slow one ship. Saves keep it, and
+    prefabs can give it. Steering, timers, stats that expire, particles and
+    trails go on in the game's time, and sound in real time.
+  - Not built: M18.2 will add `App::fast_forward(ticks, budget_per_frame)`
+    and sound that pauses with the game. Fast-forward will run ticks with no
+    frame stages and no drawing, spread over frames within a budget, so that a
+    loading screen can show progress; N ticks fast-forwarded will give the
+    same world hash as N ticks played live.
 
 ## Stages
 
@@ -300,11 +323,11 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M15.1, ADR-0121) |
   | tick `Gameplay` | `nadir::stat_expiry` | removes from each `Stats` the modifiers whose timer fired this tick, in a game with stats (`App::add_stats`, M17.5, ADR-0137) |
   | tick `Movement` | `nadir::steering` | writes into each `Steering` entity's `Velocity` the velocity its AI wants, turned aside from its neighbors in last tick's `Collisions` and from the `Dangers` (M15.6, ADR-0126) |
-  | tick `Movement` | `nadir::movement` | rebuilds `Collisions`, moves each `Velocity`, sliding `Collider`s |
+  | tick `Movement` | `nadir::movement` | rebuilds `Collisions`, moves each `Velocity`, at its entity's `TimeScale` (M18.1), sliding `Collider`s |
   | tick `PostMovement` | `nadir::parent_offsets` | puts each `Parent`'s child at its root plus the offsets |
   | tick `PostMovement` | `nadir::triggers` | sends `TriggerEnter` and `TriggerExit` |
   | tick `PostMovement` | `nadir::navigation` | forgets despawned entities' paths, then searches the `Navigation` requests on the grid, within its budget (M9.5, ADR-0069), or starts a background job for each (M22.3) |
-  | frame `Animate` | `nadir::animate` | advances each `Animator` by the clock's step, writes its frame into its `Sprite`, sends `AnimationFinished`, mirrors each Sprite that faces left and unmirrors the rest with a `Facing` (ADR-0024) |
+  | frame `Animate` | `nadir::animate` | advances each `Animator` by the clock's step, times its entity's `TimeScale` (M18.1), writes its frame into its `Sprite`, sends `AnimationFinished`, mirrors each Sprite that faces left and unmirrors the rest with a `Facing` (ADR-0024) |
   | frame `Extract` | `nadir::sound` | puts the listener at the first `AudioListener` or the camera, plays each `AudioEmitter` at its entity between the last two ticks, sends the track of the `MusicArea` the listener is in, then calls `Audio::update` (ADR-0051) |
   | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those that the camera's view, and the frame's world views, miss, which it culls (M14.6, ADR-0119; M16.5, ADR-0132) |
   | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |

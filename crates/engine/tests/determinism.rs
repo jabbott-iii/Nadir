@@ -36,6 +36,11 @@
 //! game's systems declare the types they use, so some of a stage's run at
 //! the same time.
 //!
+//! And it reaches them at any speed of the game's ([`SimSpeed`], roadmap
+//! M18.1), one that changes from frame to frame too: a speed says when a
+//! tick runs, never what it does. A run played live across changes of speed
+//! records a replay that plays the same in real time.
+//!
 //! The game's own systems use `+`, `-`, `*`, `/` and casts to integers; the
 //! engine's tick systems add `sqrt`, `floor`, `ceil`, `abs`, `min`, `max`
 //! and `clamp`, and nadir-core's `sin_cos`, built from them, to turn the
@@ -62,7 +67,7 @@ use nadir::input::{
 use nadir::log::{error, info};
 use nadir::prelude::*;
 use nadir::scene::{FromValue, TypeRegistry};
-use nadir::{Emitter, Event, ParticleEmitter, Particles, Replay, SaveId};
+use nadir::{Emitter, Event, MAX_TICKS_PER_FRAME, ParticleEmitter, Particles, Replay, SaveId};
 use nadir_codec::{Limits, json, kbj};
 
 /// The seed of the game's random numbers.
@@ -101,6 +106,10 @@ const LIVE: [Duration; 8] = [
 
 /// Frames of seven ticks: the last of a replay runs live ticks after it.
 const SEVEN: [Duration; 1] = [Duration::from_nanos(116_666_669)];
+
+/// The game's speeds, frame by frame, round and round: slow, stopped, fast,
+/// and past what a frame may run.
+const SPEEDS: [f32; 7] = [0.5, 0.0, 4.0, 100.0, 1.0, 0.3, 16.0];
 
 /// Another pacing for a replay, unlike the live run's.
 const ODD: [Duration; 6] = [
@@ -262,6 +271,7 @@ fn each_type() -> Vec<TypeRegistry> {
         alone::<Hull>(),
         alone::<Animator>(),
         alone::<Parent>(),
+        alone::<TimeScale>(),
         alone::<Score>(),
         alone::<Dashing>(),
         alone::<Walker>(),
@@ -740,11 +750,19 @@ struct Run {
     straddled: bool,
     /// The particles alive at its end, and those refused in it.
     particles: (u32, u64),
+    /// The fewest ticks that one of its frames ran, and the most.
+    ticks_a_frame: (u32, u32),
+}
+
+/// `frames`' fewest ticks and most, with those of the frame `app` last ran.
+fn with_last_frame(app: &App, (fewest, most): (u32, u32)) -> (u32, u32) {
+    let ticks = app.world().resource::<TickStats>().ticks;
+    (fewest.min(ticks), most.max(ticks))
 }
 
 /// Ends a run of `ticks` ticks: the hash of the world as its last tick left
 /// it, unless a later tick, live, took it already.
-fn finish(app: &App, ticks: usize) -> Run {
+fn finish(app: &App, ticks: usize, ticks_a_frame: (u32, u32)) -> Run {
     let hashes = app.world().resource::<Hashes>();
     let mut lines = hashes.lines.clone();
     lines.truncate(ticks);
@@ -761,45 +779,73 @@ fn finish(app: &App, ticks: usize) -> Run {
             let particles = app.world().resource::<Particles>();
             (particles.alive(), particles.refused())
         },
+        ticks_a_frame,
     }
 }
 
 /// The game, live, with the scripted input, in frames of [`LIVE`]'s
 /// lengths, until [`TICKS`] ticks have run.
 fn live(reversed: bool) -> Run {
+    live_at(reversed, &[1.0], 1)
+}
+
+/// The game, live, as [`live`] plays it, at the next of `speeds` in each
+/// frame, and with the script's input in `squeeze` times fewer frames, as a
+/// faster game reaches its ticks in fewer.
+fn live_at(reversed: bool, speeds: &[f32], squeeze: u32) -> Run {
     let mut app = game(reversed, None);
     let mut ticks = 0;
+    let mut ticks_a_frame = (u32::MAX, 0);
     let mut events = Vec::new();
     for frame in 0.. {
         if ticks >= TICKS {
             break;
         }
         events.clear();
-        events.extend(SCRIPT.iter().filter(|&&(at, _, _)| at == frame).map(
-            |&(_, key, pressed)| Event::Key {
-                key,
-                pressed,
-                repeat: false,
-            },
-        ));
+        events.extend(
+            SCRIPT
+                .iter()
+                .filter(|&&(at, _, _)| at / squeeze == frame)
+                .map(|&(_, key, pressed)| Event::Key {
+                    key,
+                    pressed,
+                    repeat: false,
+                }),
+        );
+        set_speed(&app, speeds, frame as usize);
         app.update(LIVE[frame as usize % LIVE.len()], &events);
         ticks += u64::from(app.world().resource::<TickStats>().ticks);
+        ticks_a_frame = with_last_frame(&app, ticks_a_frame);
     }
     let ticks = app.world().resource::<Hashes>().lines.len();
-    finish(&app, ticks)
+    finish(&app, ticks, ticks_a_frame)
+}
+
+/// Sets the speed of frame `frame`, the next of `speeds`, round and round.
+fn set_speed(app: &App, speeds: &[f32], frame: usize) {
+    app.world().resource_mut::<SimSpeed>().0 = speeds[frame % speeds.len()];
 }
 
 /// The game, playing `replay` in frames of `pacing`'s lengths until it
 /// ends, the replay's ticks and no more. `workers` as [`game`] has them.
 fn replayed(replay: &[u8], pacing: &[Duration], workers: Option<usize>) -> Run {
+    replayed_at(replay, pacing, &[1.0], workers)
+}
+
+/// The game, playing `replay` as [`replayed`] does, at the next of `speeds`
+/// in each frame.
+fn replayed_at(replay: &[u8], pacing: &[Duration], speeds: &[f32], workers: Option<usize>) -> Run {
     let bytes: &'static [u8] = Box::leak(replay.to_vec().into_boxed_slice());
     let player = InputPlayer::<Act>::new(bytes).expect("a replay of the test's actions");
     let mut app = game(false, workers).play_replay(player);
+    let mut ticks_a_frame = (u32::MAX, 0);
     for frame in 0..100_000 {
         if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
             break;
         }
+        set_speed(&app, speeds, frame);
         app.update(pacing[frame % pacing.len()], &[]);
+        ticks_a_frame = with_last_frame(&app, ticks_a_frame);
     }
     let Replay::Ended { ticks } = *app.world().resource::<Replay>() else {
         panic!(
@@ -808,7 +854,7 @@ fn replayed(replay: &[u8], pacing: &[Duration], workers: Option<usize>) -> Run {
         );
     };
     let ticks = usize::try_from(ticks).expect("a few hundred");
-    let run = finish(&app, ticks);
+    let run = finish(&app, ticks, ticks_a_frame);
     // What it played is what was recorded, tick for tick. The last frame
     // may have run live ticks after it, which were recorded too.
     assert!(run.replay.len() >= replay.len());
@@ -1036,6 +1082,39 @@ fn assert_replays(replay: &[u8], lines: &[Line], what: &str) {
         straddled |= played.straddled;
     }
     assert!(straddled, "a frame ran live ticks after the replay's end");
+}
+
+#[test]
+fn a_replay_reaches_the_stored_hash_after_every_tick_while_the_speed_changes() {
+    if blessing() {
+        return;
+    }
+    let (replay, lines) = stored();
+    // At twice the speed all through, and at one that changes each frame,
+    // some of which run no tick, and some the most they may.
+    for (pacing, speeds, ticks_a_frame, name) in [
+        (&[TICK][..], &[2.0][..], (2, 2), "2"),
+        (&LIVE, &SPEEDS, (0, MAX_TICKS_PER_FRAME), "mixed"),
+    ] {
+        let played = replayed_at(&replay, pacing, speeds, None);
+        assert_eq!(played.ticks_a_frame, ticks_a_frame, "a speed of {name}");
+        let what = format!("the replay at a speed of {name}");
+        assert_same_hashes(&played.lines, &lines, &what);
+    }
+}
+
+#[test]
+fn a_run_across_changes_of_speed_records_a_replay_that_plays_the_same_in_real_time() {
+    let run = live_at(false, &SPEEDS, 6);
+    assert_covered(&run);
+    assert_eq!(run.ticks_a_frame, (0, MAX_TICKS_PER_FRAME));
+    for (pacing, speeds, name) in [
+        (&[TICK][..], &[1.0][..], "real time"),
+        (&ODD, &[3.0, 0.0, 40.0], "other speeds"),
+    ] {
+        let played = replayed_at(&run.replay, pacing, speeds, None);
+        assert_same_hashes(&played.lines, &run.lines, &format!("the replay at {name}"));
+    }
 }
 
 #[test]

@@ -10275,8 +10275,42 @@ and its ships' stats show where each number comes from.
 fast-forward, game-defined modes with groups that sleep, routes on a
 graph, a camera that zooms out, and rules for encounters and dialog.
 
-- [ ] **M18.1 — facade: game speed and time per entity**
+- [x] **M18.1 — facade: game speed and time per entity**
   - Note (2026-12-11): the study's G3, first part (ADR-0104).
+  - Note (2026-12-27): the user's choices, asked on that date (ADR-0139): the
+    development keys sit on `SimSpeed`, as a layer that multiplies it and
+    never changes it; a frame runs at most 32 ticks; the speed scales the
+    ticks of play alone, so menus tick in real time and `Frame::dt` stays
+    the frame's real length; and `TimeScale` is saved, and prefabs can give
+    it.
+  - Note (2026-12-27): built. nadir-core's `FixedClock` takes a speed
+    (`begin_frame_at`) and drops the ticks over a cap (`cap_ticks`). The
+    facade's `SimSpeed`, `SimLag` and `MAX_TICKS_PER_FRAME` are in
+    `crates/engine/src/speed.rs`, and `TimeScale` is in `components.rs`.
+    `Boot` counts as play, for a game that never changes its state.
+  - Note (2026-12-27): `TimeScale` is a new reflected type, so all 601
+    whole-world hashes of the determinism test's `hashes.txt` changed. The
+    hashes of the 15 older types, and `replay.nrpl`, are the same as before,
+    byte for byte.
+  - Note (2026-12-27, measured): with no `TimeScale` in the world, a tick of
+    5,000 colliding entities (`facade_tick_5k`) takes as long as before,
+    within the noise of a busy machine: medians of 2.6 to 3.2 ms before, and
+    2.4 to 3.0 ms after, in four runs of each, taken in turns (i7-11800H).
+    `nadir::movement` alone, for 5,000 entities that move freely, takes a
+    little longer: 18 to 21 µs before, 26 to 31 µs after, and 36 to 45 µs
+    with a `TimeScale` on each, in twelve runs of each on the same machine.
+  - Note (2026-12-27): the loop in a real window, for 1.2 s at each speed at
+    60 frames a second (the same machine, Intel graphics): 60.0 ticks a
+    second at 1, 120.0 at 2, 240.0 at 4, 479.9 at 8, 30.0 at 0.5 and none at
+    0. At 100, each frame ran 32, and `SimLag` had the rest.
+  - Note (2026-12-27): an independent review of the change found two faults,
+    both fixed. F5 pressed while a level loads let the ticks run that the
+    frame before had left due. And the events that frame systems send piled
+    up while no tick ran, so `Schedule::run_frame` now clears the tick's
+    buffers after a frame that had no tick (`ecs.md`, "Events").
+  - Note (2026-12-27): checked by 47 new tests, which with the older ones
+    catch all 41 bugs planted by hand. Five of those got past the tests
+    until some were made stricter and others added.
   - Depends: M7.6, M4.7
   - Decide first: whether the development keys (F5–F7) sit on
     `SimSpeed` (recommended: yes); the cap on ticks a frame
@@ -10294,6 +10328,12 @@ graph, a camera that zooms out, and rules for encounters and dialog.
 
 - [ ] **M18.2 — facade and audio: fast-forward, and sound that pauses**
   - Note (2026-12-11): the study's G3, second part (ADR-0104).
+  - Note (from M18.1, ADR-0139): three things stop the world: a `SimSpeed` of
+    0, the `Paused` state, whose menu ticks in real time, and F5 in
+    development builds. `speed::of` in `crates/engine/src/speed.rs` is 0 for
+    the first alone, so decide whether the other two hold the sound too. The
+    cap of 32 ticks a frame is on the clock's ticks (`speed::begin_frame`),
+    so a fast-forward needs only its own budget of time.
   - Depends: M18.1, M6.6
   - Decide first: which buses a pause holds (recommended: the effect
     buses, with music and the UI playing on, as the game chooses).
@@ -10431,6 +10471,14 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     has the pilot earn them. The ship's thrust, hull and shield in
     `hulls.csv` were lowered to match them: without the skills, the ship is
     weaker than it was.
+  - Note (from M18.1, ADR-0139): at a `SimSpeed` of 0 no tick runs in
+    `InGame`, so what must work while the map stands still, its speed buttons
+    first, has to run in a frame stage, from the `UiEvents` resource:
+    `read_ui_input` reads the actions, which only a tick latches. A quick
+    save made then sends its `SaveEvent` with the next tick, and a map that
+    starts at 0 has no colliders to pick with, so stop it in its first tick.
+    A screen in the `Paused` state, as the refit screen is, ticks in real
+    time at any speed.
   - Depends: M17.6, M18.2, M18.4, M18.5, M18.7, M18.8
   - Do: a campaign map of star systems in a mode of its own, which zooms
     out and in; speed buttons; routes on a graph; encounters that open a

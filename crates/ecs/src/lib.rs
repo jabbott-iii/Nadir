@@ -185,9 +185,10 @@
 //! - **Events last a tick, or a frame.** The tick buffer is cleared as each
 //!   tick starts, so a fixed-stage reader sees only what systems before it
 //!   sent in its tick. The frame buffer holds everything sent since the
-//!   last frame, in all its ticks, and is cleared after the frame stages.
-//!   Order writers before readers, by stage or by the order they were
-//!   added.
+//!   last frame, in all its ticks, and is cleared after the frame stages. A
+//!   frame that had no tick clears both there, so that nothing piles up
+//!   while no tick runs. Order writers before readers, by stage or by the
+//!   order they were added.
 //! - **Determinism.** Systems run in a fixed order, one at a time, or with
 //!   the same outcome under the parallel schedule, whose systems name all
 //!   that they use ([`Access`] says what that is). A set's

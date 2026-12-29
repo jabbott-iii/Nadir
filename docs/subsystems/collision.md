@@ -193,7 +193,9 @@ The facade's systems drive the world each tick (ADR-0022):
   with its own body left out of its neighbors. A neighbor whose entity
   has a `Steering` moves on at its `desired`, one with a `Velocity` at
   that, and one with neither stands still; one despawned since is left
-  out. Every entity's velocity is chosen before any is written, so their
+  out. No prediction reads a `TimeScale` (M18.1): a slowed ship and its
+  neighbors expect it to move at its whole velocity. Every entity's velocity
+  is chosen before any is written, so their
   order does not matter, and from 128 entities the job pool's workers
   share the choices (M22.2; `ecs.md`, "The pool in the facade"). It does
   not run while the game is paused.
@@ -210,7 +212,8 @@ The facade's systems drive the world each tick (ADR-0022):
     offset does not turn, and a box stays aligned with the axes (ADR-0106,
     ADR-0115).
 
-  It then moves each entity that has a `Velocity` and a `Collider` with
+  It then moves each entity that has a `Velocity` and a `Collider`, by its
+  velocity for a tick of its own time (`TimeScale`, M18.1, ADR-0139), with
   `move_and_slide`, in the collider storage's order, and calls
   `set_position` after each move for the `Collider` and the entity's
   parts, so the movers after it meet its hull where it went. A `Hull`'s

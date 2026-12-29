@@ -140,8 +140,9 @@ pub trait FromValue: Reflect + Sized {
   - reflected: `Transform` as `{"position": [x, y], "rotation": r}` (the
     rotation from M14.1, 0 when left out, ADR-0106), `Velocity` as
     `[x, y]` in pixels a second, `Player` as `{}`, `SaveId` (nadir-scene's
-    since M9.4, which the facade re-exports) as an integer, and `Facing`
-    (M4.6) as its variant's name;
+    since M9.4, which the facade re-exports) as an integer, `Facing`
+    (M4.6) as its variant's name, and `TimeScale` (M18.1, ADR-0139) as a
+    number;
   - reflected by hand (M5.11, ADR-0038, `crates/engine/src/reflected.rs`):
     - `Sprite` as its fields, `{"texture": "atlas/sprites_0.qoi", "uv":
       {...}, "size": [w, h], "pivot": [x, y], "rotation": 0.0, "color":
@@ -464,9 +465,10 @@ nadir-scene's functions are unchanged:
   their `SaveId`s: the same from one run, and one cook, to the next, and
   never one the counter gives out.
 - **What is saved:** of the engine's components, `Transform`, `Player`,
-  `Facing` and `Parent`; `Velocity`, `Sprite`, `Collider` and `Animator`
-  are rebuilt by the game or given by the prefab. A game marks its own
-  with `App::register_saved_component` and `App::register_saved_resource`.
+  `Facing`, `Parent` and, since M18.1, `TimeScale`; `Velocity`, `Sprite`,
+  `Collider` and `Animator` are rebuilt by the game or given by the prefab.
+  A game marks its own with `App::register_saved_component` and
+  `App::register_saved_resource`.
 - **Slots:** the resource `Saves` keeps each slot, named by 1 to 64
   lowercase ASCII letters, digits, `_` and `-`, but not a name Windows
   keeps for a device (`con`, `prn`, `aux`, `nul`, `com1`–`com9`,

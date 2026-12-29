@@ -27,7 +27,7 @@ use nadir_scene::SaveIds;
 
 use super::*;
 use crate::level::tests::app as level_app;
-use crate::{App, Collider, Config, Facing, Player, Transform, Velocity, unload_level};
+use crate::{App, Collider, Config, Facing, Player, TimeScale, Transform, Velocity, unload_level};
 
 /// A frame of one tick.
 const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -560,7 +560,10 @@ fn the_engine_s_components_saves_keep_are_marked_saved() {
         .filter(|registration| registration.is_saved())
         .map(|registration| registration.name())
         .collect();
-    assert_eq!(saved, ["Transform", "Player", "Facing", "Parent"]);
+    assert_eq!(
+        saved,
+        ["Transform", "Player", "Facing", "Parent", "TimeScale"]
+    );
     let resources: Vec<&str> = registry.resources().map(|r| r.name()).collect();
     assert_eq!(resources, ["SavedLevel"]);
 }
@@ -818,5 +821,43 @@ fn a_turned_entity_and_its_turned_child_keep_their_rotations_through_a_save() {
             rotation: -0.75,
         })
     );
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_slowed_entity_comes_back_slowed_from_a_save() {
+    let folder = folder_for("slowed");
+    let mut app = App::new(Config::default());
+    saves(&app).set_folder(&folder);
+    let ids = [0.5, 0.0].map(|scale| {
+        let id = app.world().resource_mut::<SaveIds>().assign();
+        let world = app.world_mut();
+        world
+            .spawn()
+            .with(id)
+            .with(Transform::default())
+            .with(TimeScale(scale));
+        (id.0, scale)
+    });
+    let plain = app.world().resource_mut::<SaveIds>().assign();
+    app.world_mut()
+        .spawn()
+        .with(plain)
+        .with(Transform::default());
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    // The effects end after the save.
+    for (_, scale) in app.world().write::<TimeScale>().iter_mut() {
+        scale.0 = 1.0;
+    }
+    saves(&app).load("slot1");
+    app.update(TICK, &[]);
+    let scales = app.world().read::<TimeScale>();
+    let scale_of = |id| scales.get(of_id(&app, id).expect("it came back")).copied();
+    for (id, scale) in ids {
+        assert_eq!(scale_of(id), Some(TimeScale(scale)));
+    }
+    assert_eq!(scale_of(plain.0), None);
+    drop(scales);
     let _ = fs::remove_dir_all(&folder);
 }

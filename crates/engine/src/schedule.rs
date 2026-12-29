@@ -31,8 +31,8 @@ use crate::trails::TrailPoints;
 use crate::{
     AnimationFinished, Animator, AudioEmitter, AudioListener, Clips, Collider, Collisions,
     CurrentLevel, Dangers, Facing, Hull, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
-    Particles, PrevTransform, SaveEvent, Saves, Sprite, Stats, Steering, TimerFired, Trail,
-    Transform, TriggerEnter, TriggerExit, Velocity,
+    Particles, PrevTransform, SaveEvent, Saves, Sprite, Stats, Steering, TimeScale, TimerFired,
+    Trail, Transform, TriggerEnter, TriggerExit, Velocity,
 };
 
 /// How an app runs the systems of a stage:
@@ -172,6 +172,7 @@ pub(crate) fn engine_systems() -> Schedule {
                 .reads::<Collider>()
                 .reads::<Hull>()
                 .reads::<Velocity>()
+                .reads::<TimeScale>()
                 .writes::<Transform>()
                 .writes_resource::<Collisions>(),
         )
@@ -212,6 +213,7 @@ pub(crate) fn engine_systems() -> Schedule {
                 .reads_resource::<RenderFrame>()
                 .reads_resource::<Clips>()
                 .reads::<Facing>()
+                .reads::<TimeScale>()
                 .writes_resource::<AnimationClock>()
                 .writes::<Animator>()
                 .writes::<Sprite>()

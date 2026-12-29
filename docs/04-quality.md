@@ -253,9 +253,15 @@ pub fn check_sized<T: std::fmt::Debug>(
   - for that replay, played in frames of one tick, of seven (whose last
     runs live ticks after the replay's end) and of other mixed lengths
     (`App::play_replay`);
+  - for that replay at twice real time, and at a `SimSpeed` that changes
+    every frame, so that some frames run no tick and some the 32 that a
+    frame may (M18.1);
   - for that replay under the parallel schedule, with 1 worker and with 4
     (M22.6). The game's systems declare the types they use, but for the one
     that hashes the world, which runs alone.
+- A run played live while its `SimSpeed` changes every frame records a
+  replay that reaches that run's hashes in real time, and at other speeds
+  (M18.1).
 - Both games' replay tests run under both schedules too (M22.7): a replay
   recorded under either gives the same world hashes under the other, with 4
   workers. The tests record what they play, so no hash is compared between
@@ -287,7 +293,8 @@ pub fn check_sized<T: std::fmt::Debug>(
 - A game replays alike at any frame rate only if its frame systems write
   no reflected state and spawn or despawn nothing, and its tick systems
   read nothing that frames set (an `Animator`'s time, the `Sprite` fields
-  `nadir::animate` writes, `TickStats`). The engine's `nadir::sound` keeps
+  `nadir::animate` writes, `TickStats`, `SimLag`, or a `SimSpeed` that a
+  frame system changes). The engine's `nadir::sound` keeps
   to it: the marker it puts on the emitters it plays is not reflected
   (ADR-0051).
 - Each new reflected type, or change to the simulation's results, changes

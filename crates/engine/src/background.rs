@@ -43,8 +43,10 @@ use crate::Navigation;
 ///   is ready, and never later. If the job hasn't ended by then, the tick
 ///   waits for it; if no worker has begun it, the tick runs it there. So a
 ///   slow machine gives the same world as a fast one, and a replay matches.
-///   With no workers, the default, every job runs in the tick it lands on,
-///   and that tick takes as long as the job does.
+///   At a high [`SimSpeed`](crate::SimSpeed) the ticks come sooner, so a job
+///   has less time before its tick waits for it. With no workers, the
+///   default, every job runs in the tick it lands on, and that tick takes as
+///   long as the job does.
 /// - **Taking.** [`Jobs::take`] gives the result, in the tick it lands on.
 ///   A result not taken is dropped as the next tick starts, so a job whose
 ///   entity is gone leaves nothing behind. Take it in a tick system: a

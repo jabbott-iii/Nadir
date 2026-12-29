@@ -14260,3 +14260,99 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     facade alone would still have no way to read its tables.
 - **Revisit when:** a second game's tables repeat the fleet's lookups by id; a
   level has to place a ship; or a game's prefabs repeat their sprites' shapes.
+
+## ADR-0139 — A game's speed scales the ticks of play, at most 32 a frame, while menus and frame time stay real; the development keys multiply it; an entity's time scale is saved
+
+- **Status:** Accepted: the user chose the first four points of the decision
+  on 2026-12-27; the rest is how M18.1 built them.
+- **Date:** 2026-12-27
+- **Context:**
+  - Roadmap task M18.1 builds the first part of the study's time control
+    (`docs/space-fleet-games.md`, G3, which ADR-0104 planned). Until then,
+    only the development keys F5 to F7 and the console's `timescale` changed
+    how fast the game runs (ADR-0064), and only in development builds.
+  - The clock counts a frame for at most 250 ms, so a frame ran at most 15
+    ticks. At 4 times real time, a game that draws 15 frames a second needs
+    16.
+  - The engine's menus run in ticks, so that a replay makes the same choices
+    at the same ticks (ADR-0067). A speed of 0 that stopped every tick would
+    leave a pause menu that nothing can close.
+  - A tick of the fleet's battle took 43 to 73 µs on 2026-12-24, and one of
+    5,000 colliding entities takes 2.4 ms (`bench/baseline.json`), both on an
+    i7-11800H.
+- **Decision** (the user chose the first four on 2026-12-27):
+  - The development keys are a layer over the game's speed, `SimSpeed`. F5
+    pauses and F7 scales on top of it, so a game at 2 with F7 at 2 runs at 4.
+    F6 steps exactly one tick whatever the game's speed is, 0 included. The
+    keys never change `SimSpeed`.
+  - A frame runs at most 32 ticks, whatever the speed. The ticks over that
+    never run.
+  - `SimSpeed` scales the ticks of the `Boot` and `InGame` states alone.
+    `MainMenu` and `Paused` tick in real time, and `Frame::dt` stays the
+    frame's real length.
+  - `TimeScale`, one entity's time, is reflected and saved: a save keeps it,
+    a prefab can give it, the inspector edits it, and the world's hash covers
+    it.
+  - `FixedClock` in nadir-core takes the speed. A frame counts for at most
+    250 ms of real time, as before, and the ticks get that times the speed.
+    (F7's scale still comes before that limit, ADR-0064.) The cap drops
+    whole ticks, so where the frame lies between two of them stays the same.
+  - `SimLag` is the game's time that a frame left out: what the 250 ms cut
+    off, at the game's speed, and the ticks over the cap. So it also tells a
+    game at real time that its machine can't keep up.
+  - A tick that sets the speed to 0 is its frame's last. The ticks that were
+    still due are dropped, and are not lag, so a game that pauses itself stops
+    at that tick at any speed.
+  - A speed below 0, or one that is not a number, counts as 0. An infinite
+    one runs the most ticks a frame may.
+  - `nadir::movement` and `nadir::animate` apply `TimeScale`, and nothing
+    else of the engine does. One below 0, or not finite, counts as 0. A child
+    (`Parent`) doesn't take its parent's.
+  - The speed is not saved, not in the world's hash and not in a replay,
+    which holds what each tick read and so matches at any speed.
+  - The schedule clears the events' tick buffers after a frame that had no
+    tick too. No tick reads what was sent between ticks, and at 0 what the
+    frames send would pile up there.
+- **Consequences:**
+  - Good:
+    - A game gets speed buttons and a pause from one number, in every build.
+    - A pause menu works at any speed, and a camera or a UI that moves by
+      `Frame::dt` keeps its pace while the game is stopped or sped up.
+    - The same frame lengths and speeds give the same ticks on every machine,
+      as the cap counts ticks and not time.
+  - Bad:
+    - At 0, no tick runs in play. Whatever sets the speed again, or opens the
+      pause menu, has to be a frame system. All that a tick does waits for
+      the next one: player commands, the `SaveEvent` that tells how a save
+      went, and the colliders of what is spawned.
+    - The cap doesn't bound a frame's length: 32 ticks of 10 ms hold a frame
+      for 320 ms.
+    - The world's hash names each reflected type, so every world's hash
+      changed, and one logged beside a recording before M18.1 no longer
+      matches.
+    - The rest of the engine runs on for a slowed entity: its timers, the
+      expiry of its stats, its particles, its trail and its sound. Steering
+      expects it to move at its whole velocity.
+  - Follow-up: M18.2 adds fast-forward, and sound that pauses with the game.
+    M18.9 puts speed buttons on the fleet's campaign map.
+- **Alternatives considered:**
+  - Development keys that write `SimSpeed`: one number in place of two, but a
+    game that sets its speed each frame would undo a key at once, and the
+    game's own buttons would show the developer's speed.
+  - A cap of 16: half the worst frame, but a speed of 16 is then the most at
+    60 frames a second, and 8 at 30.
+  - A cap that each game sets in `Config`: more flexible, but a public setting
+    that no game needs yet.
+  - A budget of time in place of a cap on ticks: a frame would never run long,
+    but the ticks a frame runs would depend on the machine. M18.2's
+    fast-forward has one.
+  - The speed in every state, as the task's text reads: one rule, but a game
+    at 0 would have to set its speed back before it opens a menu, and at 4 a
+    held key would repeat four times as fast there.
+  - `Frame::dt` scaled too: a paused map could not be scrolled by it.
+  - `TimeScale` in code only, as `Steering` is: no stored hash would change,
+    but each game would have to put it back after a load, though the timer
+    that ends the effect is saved.
+- **Revisit when:** a game needs more than 32 times real time at 60 frames a
+  second; M18.9's campaign map holds a frame over 33 ms at its fastest speed;
+  or a slowed ship's steering visibly misjudges its way.

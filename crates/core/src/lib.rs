@@ -54,8 +54,10 @@
 //!   [`color::linear_to_srgb`] are the exact transfer functions.
 //! - **Time**, in [`time`]: [`FixedClock`] turns frames of any length into
 //!   [`Tick`]s of one fixed length, and tells each [`Frame`] how far it lies
-//!   between the last two ticks ([`Frame::alpha`]). [`Stopwatch`] measures
-//!   the real time that the frames take.
+//!   between the last two ticks ([`Frame::alpha`]).
+//!   [`FixedClock::begin_frame_at`] runs a frame's ticks faster or slower
+//!   than real time, and [`FixedClock::cap_ticks`] drops those over a count.
+//!   [`Stopwatch`] measures the real time that the frames take.
 //! - **Logging**, in [`log`]: the macros [`log::error!`], [`log::warn!`],
 //!   [`log::info!`], [`log::debug!`] and [`log::trace!`]; a filter with a
 //!   default level ([`log::set_level`]) and overrides per module
@@ -236,9 +238,9 @@
 //!   cryptographically secure, and it is not `Copy`, so that a generator is
 //!   not duplicated by accident.
 //! - [`FixedClock`] does not read the time: the caller says how long each
-//!   frame took, so the same frame lengths give the same ticks on every
-//!   machine. It counts in whole units, so the ticks keep exactly to their
-//!   rate.
+//!   frame took, and how fast it runs, so the same frame lengths and speeds
+//!   give the same ticks on every machine. It counts in whole units, so at
+//!   real time the ticks keep exactly to their rate.
 //! - [`FastHashMap`] and [`FastHashSet`] have no per-process random state.
 //!   On one target, a map's iteration order depends only on what was done
 //!   to it. The order can differ between targets, such as x86_64 and

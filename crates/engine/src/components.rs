@@ -20,7 +20,7 @@ use nadir_assets::Handle;
 use nadir_audio::{Bus, Music, PlayParams, Sound};
 use nadir_collision::{ConvexPolygon, Shape};
 use nadir_core::{Color, Rect, Vec2};
-use nadir_ecs::{Component, Entity};
+use nadir_ecs::{Component, Entity, SparseSet};
 use nadir_render::{AtlasShapePart, AtlasSprite, Flip, SortMode, SpriteBlend, SpriteDraw, Texture};
 
 nadir_scene::reflect_struct! {
@@ -74,10 +74,93 @@ pub struct PrevTransform(pub Transform);
 
 nadir_scene::reflect_newtype! {
     /// How fast an entity moves, in pixels a second. The system
-    /// `nadir::movement` moves it by `velocity × dt` each tick: with a
-    /// [`Collider`], it slides along what it meets.
+    /// `nadir::movement` moves it by `velocity × dt` each tick, times its
+    /// [`TimeScale`] if it has one: with a [`Collider`], it slides along
+    /// what it meets.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Velocity(pub Vec2);
+}
+
+nadir_scene::reflect_newtype! {
+    /// How fast an entity's own time runs, as a factor of the game's: 0.5 for
+    /// a ship that an effect slows by half, 2 for one it speeds up, and 0 for
+    /// one it holds still. An entity without one, or with the default, runs
+    /// at 1.
+    ///
+    /// The engine applies it in two places. `nadir::movement` moves the entity
+    /// that much further or less far each tick, and leaves its [`Velocity`] as
+    /// it is. `nadir::animate` plays its [`Animator`](crate::Animator) that
+    /// much faster or slower. Everything else of the engine's leaves it out:
+    /// its [`Timers`](crate::Timers), the modifiers of its
+    /// [`Stats`](crate::Stats) that expire, its particles and its trail keep
+    /// to the game's time, and its sounds to real time. Its
+    /// [`Steering`](crate::Steering), and that of its neighbors, expects it to
+    /// move at its whole velocity.
+    ///
+    /// A child ([`Parent`]) goes where its parent goes, but does not take its
+    /// parent's scale: give one to a child whose animation should slow too. A
+    /// scale below 0, or one that is not finite, counts as 0.
+    ///
+    /// It is reflected as a number, so a prefab can give it (`"TimeScale":
+    /// 0.5`), and saved, so an effect that a timer ends goes on after a load
+    /// (ADR-0139). A load gives back a component that the entity's prefab
+    /// gives, though it was removed before the save, so where one does, end
+    /// an effect by setting this to 1. How fast the whole game runs is
+    /// [`SimSpeed`](crate::SimSpeed).
+    ///
+    /// A game's own systems apply it to what they time by the tick:
+    ///
+    /// ```
+    /// use nadir::prelude::*;
+    ///
+    /// /// A gun that fires again once `wait` seconds have passed.
+    /// struct Gun {
+    ///     wait: f32,
+    /// }
+    ///
+    /// impl Component for Gun {}
+    ///
+    /// /// The gun of a slowed ship loads more slowly too.
+    /// fn load_guns(world: &World, tick: &Tick) {
+    ///     let scales = world.read::<TimeScale>();
+    ///     for (entity, gun) in world.write::<Gun>().iter_mut() {
+    ///         let scale = scales.get(entity).map_or(1.0, |scale| scale.0);
+    ///         gun.wait = (gun.wait - tick.dt * scale).max(0.0);
+    ///     }
+    /// }
+    ///
+    /// let mut app = App::new(Config::default())
+    ///     .add_fixed_system(FixedStage::Gameplay, "load_guns", load_guns);
+    /// app.world_mut().register::<Gun>();
+    /// let slowed = app.world_mut().spawn().with(Gun { wait: 1.0 }).with(TimeScale(0.5)).id();
+    /// // Half a second: 30 ticks, of which the gun's time holds half.
+    /// for _ in 0..5 {
+    ///     app.update(std::time::Duration::from_millis(100), &[]);
+    /// }
+    /// let wait = app.world().read::<Gun>().get(slowed).map(|gun| gun.wait);
+    /// assert!((wait.expect("it has a gun") - 0.75).abs() < 1e-4);
+    /// ```
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct TimeScale(pub f32);
+}
+
+/// The game's own time.
+impl Default for TimeScale {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+impl TimeScale {
+    /// How fast `entity`'s time runs by its scale in `scales`, a finite number
+    /// from 0 up, or 1 if it has none.
+    pub(crate) fn of(scales: &SparseSet<Self>, entity: Entity) -> f32 {
+        match scales.get(entity) {
+            None => 1.0,
+            Some(&Self(scale)) if scale.is_finite() => scale.max(0.0),
+            Some(_) => 0.0,
+        }
+    }
 }
 
 /// What an entity looks like: a sprite drawn at its [`Transform`], and
@@ -532,6 +615,7 @@ impl Component for Collider {}
 impl Component for Hull {}
 impl Component for Player {}
 impl Component for Facing {}
+impl Component for TimeScale {}
 impl Component for Parent {}
 impl Component for AudioListener {}
 impl Component for AudioEmitter {}

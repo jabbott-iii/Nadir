@@ -33,9 +33,10 @@ use nadir_ecs::{Entity, Events, SparseSet, World};
 use nadir_render::RenderFrame;
 
 use crate::animation::AnimationClock;
+use crate::speed::scaled;
 use crate::{
     AnimationFinished, Animator, Clips, Collider, Collisions, Facing, Parent, PrevTransform,
-    Sprite, Transform, TriggerEnter, TriggerExit, Velocity,
+    Sprite, TimeScale, Transform, TriggerEnter, TriggerExit, Velocity,
 };
 
 /// The most steps from a child up to the entity it goes with.
@@ -85,22 +86,24 @@ pub(crate) fn snapshot(world: &World, _tick: &Tick) {
 }
 
 /// `nadir::movement`, first in the tick's `Movement` stage: rebuilds the
-/// [`Collisions`] world, then moves every entity with a [`Velocity`]. One
-/// with a [`Collider`] slides along what it meets, and the ones after it
-/// see where it went; one without moves freely. A [`Hull`](crate::Hull)'s
-/// parts go where their entity goes.
+/// [`Collisions`] world, then moves every entity with a [`Velocity`], for a
+/// tick of its own time ([`TimeScale`]). One with a [`Collider`] slides
+/// along what it meets, and the ones after it see where it went; one without
+/// moves freely. A [`Hull`](crate::Hull)'s parts go where their entity goes.
 ///
 /// All of it runs on one thread, whatever the job pool: each entity that
 /// slides reads what the ones before it wrote, and moving 5,000 freely
-/// takes about 10 µs, less than waking the workers does.
+/// takes 26 to 45 µs, less than the 81 µs they took when split among the
+/// workers.
 pub(crate) fn movement(world: &World, tick: &Tick) {
     let mut collisions = world.resource_mut::<Collisions>();
     let colliders = world.read::<Collider>();
     let hulls = world.read::<crate::Hull>();
     let velocities = world.read::<Velocity>();
+    let scales = world.read::<TimeScale>();
     let mut transforms = world.write::<Transform>();
     collisions.rebuild(&colliders, &hulls, &transforms);
-    collisions.move_colliders(&velocities, &mut transforms, tick.dt);
+    collisions.move_colliders(&velocities, &scales, &mut transforms, tick.dt);
     for (entity, velocity) in velocities.iter() {
         // Part 0 is a `Collider`, which moved its entity.
         let first = collisions.index(entity);
@@ -108,7 +111,7 @@ pub(crate) fn movement(world: &World, tick: &Tick) {
             continue;
         }
         if let Some(transform) = transforms.get_mut(entity) {
-            transform.position += velocity.0 * tick.dt;
+            transform.position += velocity.0 * (tick.dt * TimeScale::of(&scales, entity));
             if let Some(first) = first {
                 collisions.follow(first, transform.position);
             }
@@ -150,10 +153,11 @@ pub(crate) fn triggers(world: &World, _tick: &Tick) {
 
 /// `nadir::animate`, first in the frame's `Animate` stage: advances every
 /// [`Animator`] by how long the simulation ran since the last frame (the
-/// change in `RenderFrame::time`), writes the texture and uv of the frame
-/// it shows into its entity's [`Sprite`], and its size and pivot if the
-/// frame has a placement, and sends [`AnimationFinished`]
-/// for each clip that plays once and ended. Then it mirrors the Sprite of
+/// change in `RenderFrame::time`), in its entity's own time ([`TimeScale`]),
+/// writes the texture and uv of the frame it shows into its entity's
+/// [`Sprite`], and its size and pivot if the frame has a placement, and sends
+/// [`AnimationFinished`] for each clip that plays once and ended. Then it
+/// mirrors the Sprite of
 /// each entity that faces [`Facing::Left`], and unmirrors the rest that
 /// have a `Facing`.
 pub(crate) fn animate(world: &World, _frame: &Frame) {
@@ -165,6 +169,7 @@ pub(crate) fn animate(world: &World, _frame: &Frame) {
         by
     };
     let clips = world.resource::<Clips>();
+    let scales = world.read::<TimeScale>();
     let mut animators = world.write::<Animator>();
     let mut sprites = world.write::<Sprite>();
     let mut finished = world.resource_mut::<Events<AnimationFinished>>();
@@ -178,6 +183,7 @@ pub(crate) fn animate(world: &World, _frame: &Frame) {
             }
             continue;
         };
+        let by = scaled(by, TimeScale::of(&scales, entity));
         let (index, ended) = animator.advance(clip, by);
         if ended {
             finished.send(AnimationFinished {
@@ -446,6 +452,109 @@ mod tests {
         assert_near(position(&app, slider), Vec2::new(76.0, 8.0));
         assert_near(position(&app, ghost), Vec2::new(90.0, 8.0));
         assert_eq!(position(&app, resting), Vec2::new(20.0, 30.0));
+    }
+
+    #[test]
+    fn a_time_scale_scales_how_far_a_velocity_moves_an_entity() {
+        // 8 pixels a tick for 4 ticks: 32 in the game's own time.
+        for (scale, moved) in [
+            (None, 32.0),
+            (Some(1.0), 32.0),
+            (Some(TimeScale::default().0), 32.0),
+            (Some(0.5), 16.0),
+            (Some(0.0), 0.0),
+            (Some(2.0), 64.0),
+            // Below 0, and not finite: it stands still.
+            (Some(-1.0), 0.0),
+            (Some(f32::NAN), 0.0),
+            (Some(f32::INFINITY), 0.0),
+        ] {
+            for collides in [false, true] {
+                let mut app = app();
+                let world = app.world_mut();
+                let ship = world.spawn().with(at(10.0, 20.0)).with(per_tick(8.0)).id();
+                if collides {
+                    let collider = Collider::solid(square(4.0));
+                    world.write::<Collider>().insert(ship, collider);
+                }
+                if let Some(scale) = scale {
+                    world.write::<TimeScale>().insert(ship, TimeScale(scale));
+                }
+                for _ in 0..4 {
+                    app.update(TICK, &[]);
+                }
+                let what = format!("{scale:?}, a collider: {collides}");
+                let found = position(&app, ship);
+                assert_eq!(found, Vec2::new(10.0 + moved, 20.0), "{what}");
+                // The velocity stays what the game set.
+                let velocities = app.world().read::<Velocity>();
+                assert_eq!(velocities.get(ship), Some(&per_tick(8.0)), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_time_scale_is_its_entity_s_alone_and_holds_from_the_tick_it_changes() {
+        let mut app = app();
+        let world = app.world_mut();
+        let slowed = world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(per_tick(8.0))
+            .with(TimeScale(0.5))
+            .id();
+        let other = world.spawn().with(at(0.0, 9.0)).with(per_tick(8.0)).id();
+        app.update(TICK, &[]);
+        assert_eq!(position(&app, slowed).x, 4.0);
+        assert_eq!(position(&app, other).x, 8.0);
+        app.world()
+            .write::<TimeScale>()
+            .insert(slowed, TimeScale(0.25));
+        app.update(TICK, &[]);
+        assert_eq!(position(&app, slowed).x, 6.0);
+        app.world().write::<TimeScale>().remove(slowed);
+        app.update(TICK, &[]);
+        assert_eq!(position(&app, slowed).x, 14.0);
+        assert_eq!(position(&app, other).x, 24.0);
+    }
+
+    #[test]
+    fn a_slowed_collider_slides_and_one_at_0_still_stands_in_the_way() {
+        let mut app = app();
+        let mut grid = TileGrid::new(10, 10, 16.0, Vec2::ZERO);
+        // A wall from x = 80 to 96.
+        grid.set_solid(IVec2::new(5, 0), true);
+        app.world().resource_mut::<Collisions>().set_grid(grid);
+        let world = app.world_mut();
+        // Down the wall's face, pushed into it, at half the pace.
+        let slider = world
+            .spawn()
+            .with(at(76.0, 6.0))
+            .with(Velocity(Vec2::new(600.0, 120.0)))
+            .with(Collider::solid(square(4.0)))
+            .with(TimeScale(0.5))
+            .id();
+        // One held still, though it has a velocity, and one that runs
+        // into it.
+        let held = world
+            .spawn()
+            .with(at(40.0, 60.0))
+            .with(per_tick(8.0))
+            .with(Collider::solid(square(4.0)))
+            .with(TimeScale(0.0))
+            .id();
+        let runner = world
+            .spawn()
+            .with(at(20.0, 60.0))
+            .with(per_tick(8.0))
+            .with(Collider::solid(square(4.0)))
+            .id();
+        for _ in 0..3 {
+            app.update(TICK, &[]);
+        }
+        assert_near(position(&app, slider), Vec2::new(76.0, 9.0));
+        assert_eq!(position(&app, held), Vec2::new(40.0, 60.0));
+        assert_near(position(&app, runner), Vec2::new(32.0, 60.0));
     }
 
     #[test]
@@ -1914,6 +2023,143 @@ mod tests {
             },
         );
         assert_eq!(animator_of(&app, walker).elapsed(), 150 * MS);
+    }
+
+    #[test]
+    fn a_time_scale_scales_how_fast_an_entity_s_animator_plays() {
+        for (scale, elapsed, frame) in [
+            (None, 150 * MS, 1),
+            (Some(1.0), 150 * MS, 1),
+            (Some(0.5), 75 * MS, 0),
+            (Some(0.0), Duration::ZERO, 0),
+            (Some(1.5), 225 * MS, 2),
+            (Some(-1.0), Duration::ZERO, 0),
+            (Some(f32::NAN), Duration::ZERO, 0),
+            (Some(f32::INFINITY), Duration::ZERO, 0),
+        ] {
+            let mut app = app();
+            let clip = add_clip(&app, &[100, 100, 100], Playback::Loop);
+            let world = app.world_mut();
+            let ship = world
+                .spawn()
+                .with(at(0.0, 0.0))
+                .with(Sprite::new(texture(), Vec2::ONE))
+                .with(Animator::new(clip))
+                .id();
+            if let Some(scale) = scale {
+                world.write::<TimeScale>().insert(ship, TimeScale(scale));
+            }
+            // Three frames of 50 ms.
+            for _ in 0..3 {
+                app.update(50 * MS, &[]);
+            }
+            let off = animator_of(&app, ship).elapsed().abs_diff(elapsed);
+            assert!(off < Duration::from_micros(1), "{scale:?}: {off:?} off");
+            assert_eq!(sprite_of(&app, ship).uv, strip(frame), "{scale:?}");
+        }
+    }
+
+    #[test]
+    fn a_child_goes_with_a_slowed_parent_and_plays_in_its_own_time() {
+        let mut app = app();
+        let clip = add_clip(&app, &[100, 100, 100], Playback::Loop);
+        let world = app.world_mut();
+        let ship = world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(per_tick(8.0))
+            .with(TimeScale(0.5))
+            .id();
+        let engine = world
+            .spawn()
+            .with(at(0.0, 0.0))
+            .with(Sprite::new(texture(), Vec2::ONE))
+            .with(Animator::new(clip))
+            .with(Parent {
+                entity: ship,
+                offset: Vec2::new(-10.0, 0.0),
+                rotation: 0.0,
+            })
+            .id();
+        app.update(150 * MS, &[]);
+        // Nine ticks: 36 pixels at half the pace.
+        assert_near(position(&app, ship), Vec2::new(36.0, 0.0));
+        assert_near(position(&app, engine), Vec2::new(26.0, 0.0));
+        assert_eq!(animator_of(&app, engine).elapsed(), 150 * MS);
+    }
+
+    #[test]
+    fn a_clip_of_a_slowed_entity_ends_as_much_later() {
+        let mut app = app().insert_resource(Finishes::default()).add_frame_system(
+            FrameStage::Ui,
+            "record",
+            record_finishes,
+        );
+        let clip = add_clip(&app, &[20, 30], Playback::Once);
+        let burst = app
+            .world_mut()
+            .spawn()
+            .with(Animator::new(clip))
+            .with(TimeScale(0.5))
+            .id();
+        // Its 50 ms are 100 ms of the game's time.
+        for _ in 0..3 {
+            app.update(50 * MS, &[]);
+        }
+        let ended = AnimationFinished {
+            entity: burst,
+            clip,
+        };
+        let finishes = app.world().resource::<Finishes>();
+        assert_eq!(finishes.frames, [vec![], vec![ended], vec![]]);
+    }
+
+    #[test]
+    fn a_prefab_gives_a_time_scale_as_a_number() {
+        use nadir_scene::{PrefabLibrary, TypeRegistry};
+
+        let mut app = app();
+        let drifter = r#"{"name": "drifter", "components": {
+            "Transform": {"position": [0, 0]}, "Velocity": [480, 0], "TimeScale": 0.5}}"#;
+        let limits = nadir_codec::Limits::default();
+        let value = nadir_codec::json::parse(drifter, limits).expect("JSON");
+        let file = nadir_codec::prefab::read(&value).expect("a prefab");
+        app.world_mut()
+            .resource_mut::<PrefabLibrary>()
+            .insert("data/prefabs/drifter.kbj", file);
+        let drifter = {
+            let world = app.world();
+            let registry = world.resource::<TypeRegistry>();
+            let library = world.resource::<PrefabLibrary>();
+            let mut commands = world.commands();
+            crate::reflect_context(world, "test", |mut cx| {
+                library.spawn("drifter", &[], &registry, &mut commands, &mut cx)
+            })
+            .expect("it spawns")
+        };
+        app.world_mut().apply_commands();
+        let scale = app.world().read::<TimeScale>().get(drifter).copied();
+        assert_eq!(scale, Some(TimeScale(0.5)));
+        app.update(TICK, &[]);
+        assert_eq!(position(&app, drifter), Vec2::new(4.0, 0.0));
+    }
+
+    #[test]
+    fn a_time_scale_is_in_the_world_s_hash() {
+        let hash = |scale: Option<f32>| {
+            let mut app = app();
+            let ship = app.world_mut().spawn().with(at(0.0, 0.0)).id();
+            if let Some(scale) = scale {
+                app.world()
+                    .write::<TimeScale>()
+                    .insert(ship, TimeScale(scale));
+            }
+            crate::world_hash(app.world())
+        };
+        let hashes = [None, Some(1.0), Some(0.5)].map(hash);
+        assert_ne!(hashes[0], hashes[1]);
+        assert_ne!(hashes[1], hashes[2]);
+        assert_eq!(hashes, [None, Some(1.0), Some(0.5)].map(hash));
     }
 
     /// What the frames' readers of [`AnimationFinished`] saw, frame by

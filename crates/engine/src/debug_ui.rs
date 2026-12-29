@@ -450,6 +450,12 @@ impl DebugTools {
         self.time.game_time(elapsed)
     }
 
+    /// Whether F5 or F6 has paused the game's time, so that only F6's steps
+    /// run ticks.
+    pub(crate) fn game_time_is_paused(&self) -> bool {
+        self.time.is_paused()
+    }
+
     /// The level `level` asked for in the frame, once.
     pub(crate) fn take_level(&mut self) -> Option<String> {
         self.level.take()
@@ -2521,7 +2527,7 @@ mod tests {
         let systems = after(&mut app, "schedule");
         // Still while paused (ADR-0067), and with the types it uses.
         let movement = "nadir::movement (conditional) \
-                        [reads StateMachine, Collider, Hull, Velocity; writes Transform, Collisions]";
+                        [reads StateMachine, Collider, Hull, Velocity, TimeScale; writes Transform, Collisions]";
         assert!(
             systems.iter().any(|line| line.ends_with(movement)),
             "{systems:?}"
@@ -3373,6 +3379,87 @@ mod tests {
         app.debug_tools().time.scale = 0.5;
         app.update(TICK, &[]);
         assert_eq!(label(&app), ["time x0.5"]);
+    }
+
+    #[test]
+    fn the_time_controls_sit_on_the_game_s_speed_and_never_change_it() {
+        use crate::{SimLag, SimSpeed};
+
+        let mut app = app();
+        let ran = |app: &App| {
+            let world = app.world();
+            (
+                world.resource::<TickStats>().ticks,
+                world.resource::<SimLag>().0,
+            )
+        };
+        let set = |app: &App, speed| app.world().resource_mut::<SimSpeed>().0 = speed;
+        // The game at 2, and F7 at 2 over it: 4 ticks a frame.
+        set(&app, 2.0);
+        app.update(TICK, &[]);
+        assert_eq!(ran(&app), (2, Duration::ZERO));
+        app.update(TICK, &tap(Key::F7));
+        assert_eq!(ran(&app), (4, Duration::ZERO));
+        // The cap is on what the two make together: 40 ticks here.
+        set(&app, 20.0);
+        app.update(TICK, &[]);
+        assert_eq!(ran(&app), (32, Duration::from_nanos(133_333_333)));
+        // F5 stops the game whatever its speed, and F6 steps a tick, no
+        // more and no less, at any speed: at 0 too.
+        app.update(TICK, &tap(Key::F5));
+        for speed in [0.0, 0.5, 1.0, 20.0, f32::INFINITY, f32::NAN] {
+            set(&app, speed);
+            app.update(TICK, &[]);
+            assert_eq!(ran(&app), (0, Duration::ZERO), "paused at {speed}");
+            app.update(TICK, &tap(Key::F6));
+            assert_eq!(ran(&app), (1, Duration::ZERO), "a step at {speed}");
+            let two = [tap(Key::F6), tap(Key::F6)].concat();
+            app.update(TICK, &two);
+            assert_eq!(ran(&app), (2, Duration::ZERO), "two steps at {speed}");
+        }
+        // F5 runs it again at the game's speed, times F7's.
+        set(&app, 0.5);
+        app.update(TICK, &tap(Key::F5));
+        app.update(TICK, &[]);
+        assert_eq!(ran(&app), (1, Duration::ZERO));
+        assert_eq!(*app.world().resource::<SimSpeed>(), SimSpeed(0.5));
+        // A game at 0 stands still at any scale.
+        set(&app, 0.0);
+        for _ in 0..3 {
+            app.update(TICK, &[]);
+            assert_eq!(ran(&app), (0, Duration::ZERO));
+        }
+    }
+
+    #[test]
+    fn no_tick_that_a_loading_left_runs_while_the_time_is_paused() {
+        use crate::SimSpeed;
+        use nadir_scene::{GameState, LevelId, StateMachine};
+
+        let mut app = app().add_fixed_system(FixedStage::Gameplay, "leave", |world, tick| {
+            if tick.index == 0 {
+                let level = GameState::Loading(LevelId::new("nowhere"));
+                world.resource_mut::<StateMachine>().set(level);
+            }
+        });
+        let ran = |app: &App| app.world().resource::<TickStats>().ticks;
+        // Four ticks are due, and the first of them begins a loading.
+        app.world().resource_mut::<SimSpeed>().0 = 4.0;
+        app.update(TICK, &[]);
+        assert_eq!(ran(&app), 1);
+        // F5 on the loading screen, which then ends.
+        app.update(TICK, &tap(Key::F5));
+        let play = GameState::InGame;
+        app.world().resource_mut::<StateMachine>().set(play);
+        for _ in 0..3 {
+            app.update(TICK, &[]);
+            assert_eq!(ran(&app), 0);
+        }
+        app.update(TICK, &tap(Key::F6));
+        assert_eq!(ran(&app), 1);
+        // F5 again: the game's four a frame, and none of those left.
+        app.update(TICK, &tap(Key::F5));
+        assert_eq!(ran(&app), 4);
     }
 
     #[test]

@@ -245,7 +245,9 @@ classDiagram
 
 `FixedClock` turns frame lengths into ticks of one fixed length, at the
 rate it is made with: 60 Hz in the facade (`TICK_HZ`). It does not read the
-time itself: the caller passes each frame's length. `CoreError` shows
+time itself: the caller passes each frame's length, and may pass a speed
+beside it and cap the ticks due, as the facade does for `SimSpeed` (M18.1).
+`CoreError` shows
 the pattern every crate follows: one error enum that implements `Display`
 and `std::error::Error`.
 
@@ -259,6 +261,8 @@ classDiagram
         -next_index u64
         +new(tick_hz, max_frame) FixedClock
         +begin_frame(elapsed) Frame
+        +begin_frame_at(elapsed, speed) Frame
+        +cap_ticks(most) u64
         +consume_tick() Option~Tick~
         +alpha() f32
         +tick_dt() f32
@@ -318,6 +322,7 @@ classDiagram
         -resources FastHashMap
         -queues Vec~Lock~Queue~~
         -events Vec~EventClears~
+        -ticked bool
         +new() World
         +register~T~()
         +read~T~() Read~T~
@@ -2689,6 +2694,12 @@ classDiagram
         +time Duration
         +longest Duration
     }
+    class SimSpeed {
+        +0 f32
+    }
+    class SimLag {
+        +0 Duration
+    }
     class Collisions
     class Navigation
     class Clips
@@ -2722,6 +2733,8 @@ classDiagram
     World o-- TileLayers
     World o-- FrameStats
     World o-- TickStats
+    World o-- SimSpeed
+    World o-- SimLag
     World o-- Collisions
     World o-- Navigation
     World o-- Clips
@@ -2752,6 +2765,8 @@ classDiagram
     note for Volumes "Also a resource: App::update moves a bus it changed over 50 ms (ADR-0077)."
     note for UiSettings "The player's UI scale and language. App::run reads these, the display, the volumes, the deadzones and the bindings from settings.jsonc, and writes it after a frame that changed one (ADR-0077)."
     note for Quit "Asked for, App::run ends after the frame."
+    note for SimSpeed "How fast the ticks of play come, as a factor of real time, which the game sets (M18.1, ADR-0139)."
+    note for SimLag "The game's time that the last frame left out."
 ```
 
 ## engine: collision and level resources
@@ -2833,12 +2848,13 @@ classDiagram
 
 ## engine: built-in components and the traits they implement
 
-The facade defines twelve components and re-exports a thirteenth,
-nadir-scene's `SaveId` (M9.4, ADR-0068). All implement `Component`. Eight
-also implement `FromValue`, and so `Reflect`: `App::new` registers those in
-the `TypeRegistry`, so prefabs and levels can name them. `PrevTransform`,
-`Parent`, `AudioListener`, `AudioEmitter` and `MusicArea` are not
-reflected.
+This shows thirteen of the facade's components, and a fourteenth it
+re-exports, nadir-scene's `SaveId` (M9.4, ADR-0068). The later `Hull`,
+`Steering`, `ParticleEmitter`, `Trail` and `Stats` are left out. All
+implement `Component`. Ten also implement `FromValue`, and so `Reflect`:
+`App::new` registers those in the `TypeRegistry`, so prefabs and levels can
+name them, but for `Parent`, which only a save can give. `PrevTransform`,
+`AudioListener`, `AudioEmitter` and `MusicArea` are not reflected.
 
 ```mermaid
 classDiagram
@@ -2852,6 +2868,7 @@ classDiagram
     class Transform
     class PrevTransform
     class Velocity
+    class TimeScale
     class Sprite
     class Collider
     class Player
@@ -2865,6 +2882,7 @@ classDiagram
     Component <|.. Transform
     Component <|.. PrevTransform
     Component <|.. Velocity
+    Component <|.. TimeScale
     Component <|.. Sprite
     Component <|.. Collider
     Component <|.. Player
@@ -2877,6 +2895,8 @@ classDiagram
     Component <|.. MusicArea
     FromValue <|.. Transform
     FromValue <|.. Velocity
+    FromValue <|.. TimeScale
+    FromValue <|.. Parent
     FromValue <|.. Player
     FromValue <|.. Facing
     FromValue <|.. SaveId
@@ -2905,6 +2925,9 @@ classDiagram
     }
     class Velocity {
         +0 Vec2
+    }
+    class TimeScale {
+        +0 f32
     }
     class Sprite {
         +texture Handle~Texture~

@@ -390,8 +390,9 @@
     {
       "name": "Game speed, modes and sleeping groups",
       "area": "Simulation",
-      "summary": "Games will set their own speed, pause, slow one entity's time, and fast-forward many ticks behind a loading screen, with sound that pauses with the game. They will define modes of their own, such as a campaign map and a battle, and keep one mode's entities asleep, neither simulated nor drawn, while another runs.",
-      "tasks": ["M18.1", "M18.2", "M18.3", "M18.4"]
+      "summary": "A game sets its own speed, from a stop to 32 times real time at 60 frames a second, while its menus and what moves by the frame keep real time. It is told how much time was left out when the computer can't keep up, and can slow or speed up one entity's movement and animation. Games will also fast-forward many ticks behind a loading screen, and pause their sound with the game. They will define modes of their own, such as a campaign map and a battle, and keep one mode's entities asleep, neither simulated nor drawn, while another runs.",
+      "tasks": ["M18.1", "M18.2", "M18.3", "M18.4"],
+      "ticked": ["M18.1"]
     },
     {
       "name": "Post-processing and lighting",

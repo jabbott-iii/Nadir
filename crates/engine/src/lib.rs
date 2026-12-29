@@ -60,16 +60,23 @@
 //! until the window is closed. Each frame, the loop:
 //!
 //! 1. hands the window's [`Event`]s to [`Input`](input::Input);
-//! 2. runs the ticks that are due, [`TICK_HZ`] a second however fast the
-//!    frames come: each latches the game's actions, then runs the tick
-//!    stages;
-//! 3. sets [`TickStats`], and runs the frame stages, which fill the
-//!    [`RenderFrame`](render::RenderFrame);
+//! 2. runs the ticks that are due, [`TICK_HZ`] to each second of the game's
+//!    time, however fast the frames come: each latches the game's actions,
+//!    then runs the tick stages;
+//! 3. sets [`TickStats`] and [`SimLag`], and runs the frame stages, which
+//!    fill the [`RenderFrame`](render::RenderFrame);
 //! 4. draws it, and makes the assets that the workers have loaded.
 //!
-//! A frame counts for at most 250 ms: after a stall the simulation falls
-//! behind real time rather than running a burst of ticks.
+//! A frame counts for at most 250 ms of real time, and runs at most
+//! [`MAX_TICKS_PER_FRAME`] ticks: after a stall the simulation falls behind
+//! real time rather than running a burst of ticks, and [`SimLag`] says by how
+//! much.
 //!
+//! - The resource [`SimSpeed`] is how fast the game runs, as a factor of real
+//!   time, for speed buttons, or for a pause that leaves the world on the
+//!   screen: at 2 twice as many ticks run, and at 0 none. The menus' ticks
+//!   and the frames keep real time. The component [`TimeScale`] is how fast
+//!   the time of one entity runs (roadmap M18.1, ADR-0139).
 //! - [`App::update`] runs steps 1 to 3 without a window: tests, benchmarks
 //!   and headless runs call it themselves.
 //! - [`App::offscreen`] draws frames with no window: [`Offscreen::frame`]
@@ -134,6 +141,7 @@
 //! | :- | :- |
 //! | [`Transform`] | Where an entity is, in world pixels, +Y down, and how far it is turned |
 //! | [`Velocity`] | How fast it moves, in pixels a second: the engine moves it each tick |
+//! | [`TimeScale`] | How fast its own time runs: 0.5 halves how far it moves, and slows its [`Animator`] by half |
 //! | [`Collider`] | What it collides with, solid or a trigger, and what moves it |
 //! | [`Hull`] | More colliders on it, the convex parts of an outline: a hit names the part |
 //! | [`Sprite`] | What it looks like, drawn at its `Transform`, turned by it |
@@ -150,11 +158,12 @@
 //! | [`Trail`] | Its last places, one a tick, drawn behind it as a strip that narrows and fades |
 //! | [`Steering`] | The velocity its AI wants, which the engine turns aside from what is in its way and writes into its `Velocity` |
 //!
-//! [`Transform`], [`Velocity`], [`Player`], [`SaveId`], [`Facing`],
-//! [`Sprite`], [`Collider`], [`Hull`] and [`Animator`] are reflected, so
-//! prefabs and levels can give them. [`Parent`] is reflected too, but names another
-//! entity by its [`SaveId`], so only a save can give one. Saves keep
-//! [`Transform`], [`Player`], [`Facing`] and [`Parent`] ("Saves", below).
+//! [`Transform`], [`Velocity`], [`TimeScale`], [`Player`], [`SaveId`],
+//! [`Facing`], [`Sprite`], [`Collider`], [`Hull`] and [`Animator`] are
+//! reflected, so prefabs and levels can give them. [`Parent`] is reflected
+//! too, but names another entity by its [`SaveId`], so only a save can give
+//! one. Saves keep [`Transform`], [`Player`], [`Facing`], [`Parent`] and
+//! [`TimeScale`] ("Saves", below).
 //! [`AudioListener`], [`AudioEmitter`], [`MusicArea`], [`ParticleEmitter`],
 //! [`Trail`] and [`Steering`] are not reflected, and [`PrevTransform`] is the engine's own, and is never in
 //! data. A
@@ -456,7 +465,8 @@
 //! the world, their lines a pixel of the window wide, and the console (the backtick), which runs the engine's commands
 //! and those a game adds with `App::add_console_command`. F5 pauses the
 //! game's time and runs it again, F6 steps it a tick, and F7 and Shift+F7
-//! scale it, a label at the top-right saying so. A game adds overlays of
+//! scale it, a label at the top-right saying so. They act on top of the
+//! game's own [`SimSpeed`], and never change it. A game adds overlays of
 //! its own to F4's window with `App::add_debug_overlay`, and its systems
 //! draw lines, arrows, circles, arcs, rectangles and texts in them, in the
 //! world or on the screen, for a frame or a number of ticks, through the
@@ -754,6 +764,7 @@ mod saves;
 mod schedule;
 mod settings;
 mod sound;
+mod speed;
 mod states;
 mod steering;
 #[cfg(test)]
@@ -786,7 +797,7 @@ pub use background::{JobId, Jobs};
 pub use collisions::{Collisions, TriggerEnter, TriggerExit};
 pub use components::{
     AudioEmitter, AudioListener, Collider, Facing, Hull, MusicArea, Parent, Player, PrevTransform,
-    Sprite, Transform, Velocity,
+    Sprite, TimeScale, Transform, Velocity,
 };
 #[cfg(feature = "dev")]
 pub use debug_draw::{DebugDraw, DebugLifetime, DebugPen, DebugSpace};
@@ -809,6 +820,7 @@ pub use saves::{SaveEvent, SavedLevel, Saves};
 pub use schedule::ScheduleMode;
 pub use settings::UiSettings;
 pub use sound::AudioState;
+pub use speed::{MAX_TICKS_PER_FRAME, SimLag, SimSpeed};
 pub use steering::{Dangers, Steering};
 pub use tick_stats::TickStats;
 pub use timers::{TimerFired, TimerKey, Timers};
@@ -844,7 +856,7 @@ pub mod prelude {
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter, Facing,
         GamepadFamily, Gamepads, Hull, JobId, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
         Particles, Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves,
-        ScheduleMode, Sprite, Stats, Steering, TickStats, TimerFired, TimerKey, Timers, Trail,
-        Transform, TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
+        ScheduleMode, SimLag, SimSpeed, Sprite, Stats, Steering, TickStats, TimeScale, TimerFired,
+        TimerKey, Timers, Trail, Transform, TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
     };
 }

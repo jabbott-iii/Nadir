@@ -17,7 +17,9 @@
 //! scale; the console's `timescale` sets the scale too. They change the time
 //! the game's clock is given, so ticks, animated tiles and clips pause,
 //! step and scale together, and a step goes through `App::update`, which
-//! takes a replay's next tick.
+//! takes a replay's next tick. They are a layer over the game's own speed,
+//! `SimSpeed` (M18.1, ADR-0139), and never change it: the clock scales the
+//! time they leave by that speed, but for a step, which is always one tick.
 
 use std::fmt;
 use std::time::Duration;
@@ -66,6 +68,11 @@ impl Time {
             steps: 0,
             shift: [false; 2],
         }
+    }
+
+    /// Whether it is paused: F5 runs it again, and F6 steps it a tick.
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused
     }
 
     /// Whether it runs as real time does: not paused, at 1.

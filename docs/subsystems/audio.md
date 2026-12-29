@@ -222,13 +222,13 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
 ## Pausing with the game
 
 Not built: M18.2 will build it (ADR-0104; `docs/space-fleet-games.md`,
-G3). The mixer has no pause today, so sound plays on while the
-development keys (F5–F7) pause time.
+G3). The mixer has no pause today, so sound plays on while a game's speed
+of 0 (`SimSpeed`, M18.1) or the development keys (F5–F7) stop the ticks.
 
 - The mixer will pause and resume buses: a paused bus's voices hold their
   place and make no sound, and its streams read nothing, until it resumes.
 - The facade will pause the buses a game chooses when the game's speed is
-  0 (M18.1): the effect buses by default, with music and the UI bus
+  0: the effect buses by default, with music and the UI bus
   playing on. M18.2 decides that default.
 
 ## The game's sound: the facade

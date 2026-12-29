@@ -24,12 +24,15 @@ use crate::World;
 /// Each event goes into two buffers:
 ///
 /// - the tick's, for fixed-stage readers: cleared as each tick starts, so a
-///   reader sees what its tick sent, from writers that run before it;
+///   reader sees what its tick sent, from writers that run before it, and
+///   nothing that was sent between two ticks;
 /// - the frame's, for frame-stage readers: everything sent since the last
 ///   frame, in all its ticks, cleared after the frame stages.
 ///
-/// The schedule clears both ([`Schedule`](crate::Schedule)). The buffers
-/// are reused, so steady sending allocates nothing.
+/// The schedule clears both ([`Schedule`](crate::Schedule)), the tick's also
+/// after a frame that had no tick, so that what frames send doesn't pile up
+/// while none runs. The buffers are reused, so steady sending allocates
+/// nothing.
 pub struct Events<T> {
     tick: Vec<T>,
     frame: Vec<T>,
@@ -114,15 +117,22 @@ impl World {
 
     /// Clears every event type's tick buffer, as a tick starts.
     pub(crate) fn clear_tick_events(&mut self) {
+        self.ticked = true;
         for at in 0..self.events.len() {
             (self.events[at].tick)(self);
         }
     }
 
-    /// Clears every event type's frame buffer, after the frame stages.
+    /// Clears every event type's frame buffer, after the frame stages, and
+    /// after a frame that had no tick, its tick buffer too. No tick would
+    /// read what is there, and the next one may be long in coming.
     pub(crate) fn clear_frame_events(&mut self) {
+        let ticked = std::mem::take(&mut self.ticked);
         for at in 0..self.events.len() {
             (self.events[at].frame)(self);
+            if !ticked {
+                (self.events[at].tick)(self);
+            }
         }
     }
 }

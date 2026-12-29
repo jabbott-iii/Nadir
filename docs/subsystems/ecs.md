@@ -181,6 +181,10 @@ impl<T: Clone> Events<T> {
 - `tick` is cleared at the start of every fixed tick. `frame` is cleared after
   the frame stages. The schedule's `run_fixed` and `run_frame` do both,
   through clear functions that `add_event` records for each type.
+- So a tick never sees what was sent between two ticks, by a frame system or
+  as a state changes. After a frame that had no tick, `run_frame` clears
+  `tick` too: a game at a `SimSpeed` of 0 may run such frames for hours, and
+  what they send would pile up there (M18.1).
 - Writers must be ordered before readers, either by stage or by insertion
   order. Use `Schedule::describe` to check, as the debug console's
   `schedule` command does (M7.5).
@@ -351,8 +355,9 @@ impl Timers { // a resource of every App
 - **The clock.** `Timers` count ticks of their own: one for each tick that
   runs while the game is not paused, counted as the tick starts, before its
   `Input` stage, so that every system of a tick reads the same. So timers
-  pause with the game, and will follow its speed (M18.1) as ticks do. A
-  load puts the clock back where the save had it.
+  pause with the game, and follow its speed (`SimSpeed`, M18.1) as ticks do,
+  but not one entity's `TimeScale`. A load puts the clock back where the
+  save had it.
 - **Scheduling.** `schedule_in(ticks, key)` is due at the clock plus
   `ticks`; `schedule_every(period, key)` at the clock plus `period`, then
   every `period` after. A wait or period of 0 counts as 1, so the soonest a
@@ -471,7 +476,7 @@ Built in M22.2 as described here.
   | `nadir::steering`: each entity's neighbors and velocity | from 128 entities | Every velocity is chosen before any is written. 5,000 entities in a crowd take 2.0 ms, against 13.3 ms on one thread; 64 take about as long either way |
   | `nadir::triggers`: each trigger's search for what it overlaps | from 1,000 triggers | No search changes the world. 5,000 take 0.12 ms, against 0.66 ms; 500 are faster on one thread |
   | `nadir::movement`: entities that slide along colliders | never | Each sees where the ones before it went |
-  | `nadir::movement`: entities that move freely | never | 5,000 take 10 µs on one thread, and 81 µs split |
+  | `nadir::movement`: entities that move freely | never | 5,000 take 10 µs on one thread, and 81 µs split. Since M18.1 the system also reads each entity's `TimeScale`, and all of it takes 26 to 45 µs for 5,000 |
   | `nadir::movement`: rebuilding the collision world | never | It fills one table, in the colliders' order |
 
 - The two limits change the time a tick takes, never its result: a loop
@@ -510,7 +515,9 @@ impl Jobs { // a resource of every app
   sooner and never later. The engine's system `nadir::jobs`, in the tick
   stage `Input`, lands the jobs due, before a game's first system. If no
   worker has finished one, that tick waits for it, so a slow machine gives
-  the same world as a fast one, and a replay matches.
+  the same world as a fast one, and a replay matches. At a high `SimSpeed`
+  (M18.1) the ticks come sooner, so a job has less time before its tick
+  waits for it.
 - **Who runs it.** The workers of the app's `JobPool`, the ones that share
   the heavy loops, in the order the jobs were started (`core.md`, "Jobs").
   A worker that runs a job takes no part in a loop until it is done. A job

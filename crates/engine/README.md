@@ -19,7 +19,11 @@ Version 0.5: the API will change before 1.0.
 Built:
 
 - a window, with keyboard, mouse and gamepad input, on Linux (X11);
-- a fixed 60 Hz simulation, which drawing interpolates between ticks;
+- a fixed 60 Hz simulation, which drawing interpolates between ticks, at a
+  speed the game sets (`SimSpeed`): faster, slower, or stopped, with menus
+  and frames in real time, and the `SimLag` resource saying when the
+  machine can't keep up; and a time of its own for any one entity
+  (`TimeScale`), which its movement and animation follow;
 - an ECS of entities, components, resources and events, with systems in
   stages;
 - entities that turn: a rotation beside each position, drawn turning
@@ -465,14 +469,15 @@ systems with the builder methods, sets its world up through
 window and the audio output, and then each frame:
 
 1. hands the window's events to `Input`;
-2. runs the simulation ticks that are due, 60 a second however fast the
-   frames come; each tick latches the game's actions, then runs the tick
-   stages;
+2. runs the simulation ticks that are due, 60 for each second of the
+   game's time, however fast the frames come; each tick latches the game's
+   actions, then runs the tick stages;
 3. runs the frame stages once, which fill the `RenderFrame`;
 4. draws it, and makes the assets the workers have loaded.
 
 A frame counts for at most 250 ms, so after a stall the game falls behind
-rather than running a burst of ticks to catch up. `Config` sets the window
+rather than running a burst of ticks to catch up; "Game speed", below, says
+how fast the ticks come. `Config` sets the window
 (title, size, resizing, fullscreen), the pacing (`frame_rate_limit`, 60 by
 default, and `vsync`), the size of the image the world is drawn into
 (`virtual_resolution`, 480 × 270 by default), the folder the assets
@@ -520,11 +525,11 @@ adds its own first in their stages:
 | tick `Input` | `nadir::snapshot` | Copies each `Transform` into its `PrevTransform` |
 | tick `Input` | `nadir::saves` | Sends a `SaveEvent` for each save or load that `Saves` made since the last tick |
 | tick `Input` | `nadir::jobs` | Lands the background jobs of `Jobs` due this tick |
-| tick `Movement` | `nadir::movement` | Moves each entity with a `Velocity`; one with a `Collider` slides along what it meets |
+| tick `Movement` | `nadir::movement` | Moves each entity with a `Velocity`, at its `TimeScale` if it has one; one with a `Collider` slides along what it meets |
 | tick `PostMovement` | `nadir::parent_offsets` | Puts each entity with a `Parent` at its parent's position, plus its offset turned by the parent's rotation, and turns it with its parent |
 | tick `PostMovement` | `nadir::triggers` | Sends `TriggerEnter` and `TriggerExit` |
 | tick `PostMovement` | `nadir::navigation` | Searches the paths asked of `Navigation`, within its budget of expansions a tick |
-| frame `Animate` | `nadir::animate` | Advances each `Animator`, writes its frame into its `Sprite`, and mirrors the sprites that face left |
+| frame `Animate` | `nadir::animate` | Advances each `Animator`, at its entity's `TimeScale` if it has one, writes its frame into its `Sprite`, and mirrors the sprites that face left |
 | frame `Extract` | `nadir::sound` | Puts the listener at the `AudioListener` or the camera, plays each `AudioEmitter` at its entity, and sends the track of the `MusicArea` the listener is in |
 | frame `Extract` | `nadir::extract_sprites` | Draws each `Sprite` into the `RenderFrame`, between the last two ticks, and leaves out (culls) those that the camera's view, and the frame's world views, miss |
 | frame `Extract` | `nadir::extract_level` | Draws the `CurrentLevel`'s tile layers, with its background as the clear color |
@@ -533,6 +538,48 @@ So a game sets velocities in `Gameplay`, and reacts to the moves after the
 engine's, in `Movement` or `PostMovement`. Gameplay goes in tick systems,
 which run with a fixed step of 1/60 s; the camera and other things that
 only show go in frame systems.
+
+### Game speed
+
+The resource `SimSpeed` is how fast the game runs, as a factor of real time.
+It starts at 1. At 2, twice as many ticks run in the same time, and at 0
+none, which stops the game but not its drawing. A tick is 1/60 s of the
+game's time at any speed, so the simulation takes the same steps, and a
+replay plays the same.
+
+```rust
+use nadir::prelude::*;
+
+/// Doubles the speed, up to 8 times, as a campaign map's button would.
+fn faster(world: &World) {
+    let mut speed = world.resource_mut::<SimSpeed>();
+    speed.0 = (speed.0 * 2.0).clamp(1.0, 8.0);
+}
+
+/// Holds an entity's own time to half: it moves and animates half as fast.
+fn slow_down(world: &World, entity: Entity) {
+    world.commands().insert(entity, TimeScale(0.5));
+}
+
+/// Whether the machine ran too few ticks in this frame for the speed.
+fn is_behind(world: &World) -> bool {
+    !world.resource::<SimLag>().0.is_zero()
+}
+```
+
+- The speed scales the ticks of play alone, in the states `Boot` and
+  `InGame`. The main menu and a pause menu tick in real time, and
+  `Frame::dt` is always real time, so menus work and a camera scrolls while
+  the game stands still. Sound plays on.
+- At 0 no tick runs, so only a frame system can set the speed again. It
+  reads the keys from the resource `nadir::input::UiEvents`, not from the
+  actions, which are read once a tick. A save made then tells how it went
+  (`SaveEvent`) with the next tick.
+- A frame runs at most 32 ticks (`MAX_TICKS_PER_FRAME`). `SimLag` is the
+  game's time that the last frame left out, beyond those or beyond 250 ms.
+- `TimeScale` is reflected, so a prefab can give it, and saved. The engine
+  applies it to movement and animation; a game's own systems multiply
+  `tick.dt` by it where they should follow it.
 
 ### Systems at the same time
 
@@ -877,8 +924,9 @@ it is the one playing, so a tick system can call it every tick. An entity
 whose `Facing` is `Left` has its sprite mirrored. A clip that plays once
 sends `AnimationFinished` when it ends.
 
-Animators move in frames, by how long the simulation ran. Their time is
-frame state: decide nothing in a tick system by it.
+Animators move in frames, by how long the simulation ran, times their
+entity's `TimeScale` if it has one. Their time is frame state: decide
+nothing in a tick system by it.
 
 ### Sound
 
@@ -967,8 +1015,8 @@ The resource `Saves` saves the game into a slot, a file in the game's
 data folder (on Linux `~/.local/share/<game>/saves/<slot>.ksav`), and
 loads it back. Only entities with a `SaveId` are saved, with their
 components of the types registered as saved: of the engine's,
-`Transform`, `Player`, `Facing` and `Parent`, and a game's own through
-`App::register_saved_component`. A level's entities have ids of their
+`Transform`, `Player`, `Facing`, `Parent` and `TimeScale`, and a game's own
+through `App::register_saved_component`. A level's entities have ids of their
 own, which the cook makes from their LDtk instance ids; a game gives the
 entities it spawns ids from the `SaveIds` resource.
 
@@ -1135,7 +1183,8 @@ window after it (M7.8). The engine has no asset type for the other data files ye
     engine's: the stats overlay on F1, the inspector on F2, the profiler
     on F3, the debug drawing on F4, with the game's overlays of
     `App::add_debug_overlay` beside the engine's, and the console on the
-    backtick, with F5 to F7 for the game's time. The `DebugDraw` resource,
+    backtick, with F5 to F7 for the game's time, on top of the game's own
+    speed. The `DebugDraw` resource,
     which the game draws its overlays with, exists only with `dev`.
     nadir-core's `profile` feature is on, so each system and the engine's
     steps record their scopes, which the profiler keeps for the last 300

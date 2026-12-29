@@ -674,7 +674,7 @@ impl App { pub fn add_console_command(self, usage: &str, help: &str,
   | `schedule` | each system, in the order it runs (`Schedule::describe`) |
   | `spawn <prefab> [x] [y]` | loads the prefab into the `PrefabLibrary` if it is not there, in `Scope::Level`, and spawns it through the world's commands at (x, y), or where the camera looks; x and y go together |
   | `tp <x> <y>` | moves each entity with `Player` and a `Transform` there, its `PrevTransform` too |
-  | `timescale <scale>` | 0.25 to 4: each frame's length, times the scale, is the clock's, so ticks, tiles and clips all follow; 1 at start |
+  | `timescale <scale>` | 0.25 to 4: each frame's length, times the scale, is the clock's, so ticks, tiles and clips all follow; 1 at start. It multiplies the game's own speed, `SimSpeed` (M18.1) |
   | `level <name>` | `load_level`, after the frame's debug UI, which says why one did not load; as `load_level` does, it takes the current level away first, so a name that does not load leaves no level (`level <the old name>` brings it back) |
   | `reload` | `AssetServer::reload_all`; the hot reload of `App::run` swaps each in and makes the level again |
   | `profile dump [path]` | the profiler's trace to `path`, its folder made, or beside the log as "Write trace" does |
@@ -759,17 +759,23 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
   whether a debug field has the keyboard or not; the game's actions see
   them while no debug field has the keyboard, as they see a window's
   toggle (the capture holds every key back while one has). They change the time the clock is given (`DebugTools::
-  game_time`, before `FixedClock::begin_frame` in `App::update`), so ticks,
+  game_time`, before `FixedClock::begin_frame_at` in `App::update`), so ticks,
   animated tiles and clips (`RenderFrame::time`) pause, step and scale
-  together, and a step takes a replay's next tick:
-  - **F5** pauses the game's time, and runs it again, dropping steps not
-    taken; a repeat does nothing.
+  together, and a step takes a replay's next tick. They are a layer over the
+  game's own speed, `SimSpeed` (M18.1, ADR-0139), and never change it: the
+  clock scales the time they leave by that speed, so a game at 2 with F7 at 2
+  runs at 4. Unlike it, they scale the menus' ticks and `Frame::dt` too, and
+  come before the clock cuts a frame to 250 ms:
+  - **F5** pauses the game's time, whatever the game's speed, and runs it
+    again, dropping steps not taken; a repeat does nothing. While it is
+    paused, no tick runs that the frame which began a loading left due.
   - **F6** steps a tick: a frame's worth of a tick's length rounded up to
     a nanosecond, which runs one tick and keeps the frame's place between
     two (another tick after 50 million steps, as `App::update` says of
     such frames). It pauses first if the time runs; held, its repeats step
     on; the steps asked for in a frame run in its clock, at most 15 a
-    frame (the clock takes 250 ms of a frame at most).
+    frame (the clock takes 250 ms of a frame at most). A step is one tick at
+    any speed of the game's, 0 included.
   - **F7** steps the scale up through 0.25, 0.5, 1, 2 and 4, and with
     Shift down, wrapping at either end; from a scale between two (the
     console's `timescale 0.3`), the next one past it. Paused, a step is a
@@ -784,9 +790,8 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
   once the log's level lets it through (`log level nadir debug`). The
   debug UI is made for the label if no window has made it.
 - **Not built:** sound pausing with the game (music and voices play on),
-  render's `DebugDrawList`, camera limits. M18.1 plans a game speed that
-  these keys may sit on, M18.2 sound that pauses with it, and M18.6
-  camera limits (ADR-0104).
+  render's `DebugDrawList`, camera limits. M18.2 plans sound that pauses
+  with the game, and M18.6 camera limits (ADR-0104).
 
 ### Debug drawing for games
 

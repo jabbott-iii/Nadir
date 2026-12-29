@@ -559,6 +559,29 @@ fn a_frame_writer_reaches_the_frames_readers_and_no_tick() {
     assert_eq!(seen.ticks, [Vec::<u64>::new()]);
 }
 
+#[test]
+fn what_frames_send_does_not_pile_up_while_no_tick_runs() {
+    let mut world = World::new();
+    world.add_event::<Hit>();
+    let mut schedule = Schedule::new();
+    schedule
+        .add_fixed(FixedStage::Gameplay, "send_hit", send_hit)
+        .add_frame(FrameStage::Ui, "send_frame_hit", send_frame_hit);
+    let tick_events = |world: &World| world.resource::<Events<Hit>>().tick_events().to_vec();
+    // A tick's events outlast its frame, as they did.
+    schedule.run_fixed(&mut world, &tick(0));
+    schedule.run_frame(&mut world, &FRAME);
+    assert_eq!(tick_events(&world), [Hit(0), Hit(100)]);
+    // Frames without a tick, as a game that stands still runs.
+    for _ in 0..3 {
+        schedule.run_frame(&mut world, &FRAME);
+        assert_eq!(tick_events(&world), []);
+        assert_eq!(world.resource::<Events<Hit>>().frame_events(), []);
+    }
+    schedule.run_fixed(&mut world, &tick(1));
+    assert_eq!(tick_events(&world), [Hit(1)]);
+}
+
 // ---- The schedule --------------------------------------------------------
 
 /// The systems that ran, in order.

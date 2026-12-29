@@ -55,21 +55,23 @@ use crate::sound::{AudioState, MixerOutput, Tracked};
 use crate::{
     AnimationFinished, Animator, AudioEmitter, AudioListener, Clips, Collider, CollisionLayers,
     Collisions, CurrentLevel, Error, Facing, Gamepads, LevelError, MusicArea, Parent, Player,
-    PrevTransform, Replay, SaveId, ScheduleMode, Sprite, TickStats, Transform, TriggerEnter,
-    TriggerExit, Velocity, crash, log_file,
+    PrevTransform, Replay, SaveId, ScheduleMode, SimLag, SimSpeed, Sprite, TickStats, TimeScale,
+    Transform, TriggerEnter, TriggerExit, Velocity, crash, log_file, speed,
 };
 
-/// How many times a second the simulation steps.
+/// How many ticks the simulation runs to a second of the game's time, which
+/// is a second of real time at a [`SimSpeed`] of 1.
 pub const TICK_HZ: u32 = 60;
 
-/// The longest that one frame counts for. After a stall, the simulation
-/// falls behind real time by the rest, which is better than a long burst of
-/// ticks to catch up. See [`FixedClock`].
-const MAX_FRAME: Duration = Duration::from_millis(250);
+/// The longest that one frame counts for, in real time. After a stall, the
+/// simulation falls behind real time by the rest, which is better than a
+/// long burst of ticks to catch up. See [`FixedClock`].
+pub(crate) const MAX_FRAME: Duration = Duration::from_millis(250);
 
 /// How many profile scope records each frame's buffer holds before it
-/// must grow: a frame of 15 ticks of 60 systems each.
-const PROFILE_RECORDS: usize = 1_024;
+/// must grow: a frame of [`MAX_TICKS_PER_FRAME`](crate::MAX_TICKS_PER_FRAME)
+/// ticks, 32, of 60 systems each.
+const PROFILE_RECORDS: usize = 2_048;
 
 /// How long a bus takes to reach a volume the [`Volumes`] resource changed
 /// to, in milliseconds: short enough to follow a slider, long enough not to
@@ -625,8 +627,8 @@ impl EngineCore {
 ///   wants, turned aside from its neighbors and the
 ///   [`Dangers`](crate::Dangers);
 /// - `nadir::movement` (tick `Movement`): rebuilds [`Collisions`] and
-///   moves every entity with a [`Velocity`], sliding the ones with a
-///   [`Collider`];
+///   moves every entity with a [`Velocity`], at its [`TimeScale`] if it has
+///   one, sliding the ones with a [`Collider`];
 /// - `nadir::parent_offsets` (tick `PostMovement`): puts each entity with
 ///   a [`Parent`] where its parent is, plus its offset turned by the
 ///   parent's rotation, and turns it with its parent;
@@ -635,10 +637,11 @@ impl EngineCore {
 /// - `nadir::navigation` (tick `PostMovement`): forgets the paths of
 ///   entities despawned and searches the [`Navigation`](crate::Navigation)
 ///   requests, within its budget, or starts a background job for each;
-/// - `nadir::animate` (frame `Animate`): advances every [`Animator`] and
-///   writes its frame into its [`Sprite`], sends [`AnimationFinished`],
-///   mirrors the Sprite of each entity that faces [`Facing::Left`], and
-///   unmirrors the rest with a [`Facing`];
+/// - `nadir::animate` (frame `Animate`): advances every [`Animator`], at its
+///   entity's [`TimeScale`] if it has one, and writes its frame into its
+///   [`Sprite`], sends [`AnimationFinished`], mirrors the Sprite of each
+///   entity that faces [`Facing::Left`], and unmirrors the rest with a
+///   [`Facing`];
 /// - `nadir::particles` (frame `Animate`): runs the
 ///   [`Particles`](crate::Particles): the pools of each
 ///   [`ParticleEmitter`](crate::ParticleEmitter), where its entity is
@@ -686,6 +689,8 @@ impl EngineCore {
 ///   `tile_layers` name and the loop draws from
 /// - [`FrameStats`], what the last frame drew
 /// - [`TickStats`], how long this frame's ticks took
+/// - [`SimSpeed`], how fast the game runs, which the game sets, and
+///   [`SimLag`], what this frame left out because it could not keep up
 /// - [`Collisions`], the colliders
 /// - [`Clips`], the clips that animators play
 /// - [`TypeRegistry`], the reflected component types
@@ -740,7 +745,7 @@ impl EngineCore {
 /// struct Spin(f32);
 ///
 /// fn simulate(world: &World, tick: &Tick) {
-///     // 60 times a second: move things by `tick.dt`.
+///     // 60 times to a second of the game's time: move things by `tick.dt`.
 ///     world.resource_mut::<Spin>().0 += tick.dt;
 /// }
 ///
@@ -812,11 +817,13 @@ impl App {
     /// (ADR-0114), and a failed asset shows its placeholder.
     ///
     /// Of the engine's components, [`Transform`], [`Velocity`], [`Player`],
-    /// [`SaveId`], [`Facing`], [`Sprite`], [`Collider`] and [`Animator`] are
-    /// reflected, so that prefabs and levels can give them (ADR-0038), and
-    /// so is [`Parent`], which only a save can give, as it names an entity.
-    /// Saves keep [`Transform`], [`Player`], [`Facing`] and [`Parent`]; the
-    /// others a load rebuilds, or a prefab gives (ADR-0078).
+    /// [`SaveId`], [`Facing`], [`Sprite`], [`Collider`],
+    /// [`Hull`](crate::Hull), [`Animator`] and [`TimeScale`] are reflected,
+    /// so that prefabs and levels can give them (ADR-0038), and so is
+    /// [`Parent`], which only a save can give, as it names an entity. Saves
+    /// keep [`Transform`], [`Player`], [`Facing`], [`Parent`] and
+    /// [`TimeScale`]; the others a load rebuilds, or a prefab gives
+    /// (ADR-0078).
     /// [`PrevTransform`] is the engine's own. Its resources include a
     /// [`PrefabLibrary`] with no prefabs, [`CollisionLayers`] with no names
     /// ([`App::collision_layers`]), [`SaveIds`](nadir_scene::SaveIds), which
@@ -867,6 +874,8 @@ impl App {
         world.insert_resource(TileLayers::new());
         world.insert_resource(FrameStats::default());
         world.insert_resource(TickStats::default());
+        world.insert_resource(SimSpeed::default());
+        world.insert_resource(SimLag::default());
         let pool = JobPool::new(config.threads.count());
         let mut schedule = crate::schedule::engine_systems();
         match config.schedule {
@@ -939,6 +948,7 @@ impl App {
         registry.register_component::<crate::Hull>();
         registry.register_component::<Animator>();
         registry.register_saved_component::<Parent>();
+        registry.register_saved_component::<TimeScale>();
         registry.register_saved_resource::<crate::SavedLevel>();
         registry.register_components(&mut world);
         world.insert_resource(registry);
@@ -1261,8 +1271,8 @@ impl App {
     }
 
     /// Adds a system to a stage of each simulation tick, after the stage's
-    /// others. Ticks come [`TICK_HZ`] times a second, however fast frames
-    /// come.
+    /// others. [`TICK_HZ`] ticks come to a second of the game's time
+    /// ([`SimSpeed`]), however fast frames come.
     #[must_use]
     pub fn add_fixed_system(
         mut self,
@@ -1652,10 +1662,12 @@ impl App {
     /// 3. makes the game-state transition queued since the last frame's
     ///    stages, if any (the first frame enters the state the game starts
     ///    in), and takes the loading a step on (below);
-    /// 4. runs the ticks that are due, of a frame `elapsed` long, or with
-    ///    the `dev` feature as the time controls leave the game's time
-    ///    (none while paused but a tick for each F6, `elapsed` times the
-    ///    scale of F7 or the console's `timescale`): for each,
+    /// 4. runs the ticks that are due, of a frame `elapsed` long at the
+    ///    game's [`SimSpeed`], [`MAX_TICKS_PER_FRAME`](crate::MAX_TICKS_PER_FRAME)
+    ///    at most, or with the `dev` feature as the time controls leave the
+    ///    game's time (none while paused but a tick for each F6, whatever
+    ///    the speed; `elapsed` times the scale of F7 or the console's
+    ///    `timescale`, and times the speed): for each,
     ///    latches the actions, or takes them from the replay that
     ///    [`App::play_replay`] plays, with the `dev` feature counts the
     ///    tick off the debug drawing's marks of ticks
@@ -1663,7 +1675,7 @@ impl App {
     ///    their commands, and then makes the transition the tick queued;
     ///    with the `diagnostics` feature and a channel connected, it then
     ///    sends the log's records and runs the checks of a tick;
-    /// 5. sets [`TickStats`];
+    /// 5. sets [`TickStats`] and [`SimLag`];
     /// 6. empties the [`RenderFrame`], sets its `time` to how long the
     ///    simulation has run, less the time it was paused, and runs the
     ///    frame stages, then makes the transition they queued;
@@ -1776,18 +1788,30 @@ impl App {
         // transition queued since, and the loading's next step.
         self.states.start_frame(&mut self.world);
         // The time controls (F5 to F7) and the console's `timescale` pause,
-        // step and scale the game's time.
+        // step and scale the game's time, under the speed the game set.
+        // While they have it paused, that speed has nothing to scale but
+        // F6's steps, which are a tick each at any speed.
+        #[cfg(feature = "dev")]
+        let stepping = self.debug.game_time_is_paused();
+        #[cfg(not(feature = "dev"))]
+        let stepping = false;
         #[cfg(feature = "dev")]
         let elapsed = self.debug.game_time(elapsed);
+        let speed_now = |world: &World| if stepping { 1.0 } else { speed::of(world) };
+        if stepping {
+            // Nor do ticks run that the frame which began a loading left.
+            self.clock.cap_ticks(0);
+        }
         // While loading, no tick runs and the clock is not told the time, so
         // the first tick after it comes as if the loading took no time.
-        let frame = if crate::states::ticks_run(&self.world) {
-            self.clock.begin_frame(elapsed)
+        let (frame, lag) = if crate::states::ticks_run(&self.world) {
+            speed::begin_frame(&mut self.clock, elapsed, speed_now(&self.world))
         } else {
-            Frame {
+            let frame = Frame {
                 dt: elapsed.min(MAX_FRAME).as_secs_f32(),
                 alpha: self.clock.alpha(),
-            }
+            };
+            (frame, SimLag::default())
         };
         let mut stats = TickStats::default();
         while crate::states::ticks_run(&self.world)
@@ -1832,6 +1856,11 @@ impl App {
             // world it left, then a transition it queued.
             crate::saves::make_requested(&mut self.world);
             self.states.apply(&mut self.world);
+            // A tick that stopped the game is its last, though the frame
+            // held more.
+            if speed_now(&self.world) == 0.0 {
+                self.clock.cap_ticks(0);
+            }
             let took = start.elapsed();
             stats.ticks += 1;
             stats.time += took;
@@ -1840,6 +1869,7 @@ impl App {
             self.diagnostics.after_tick(&self.world, took);
         }
         *self.world.resource_mut::<TickStats>() = stats;
+        *self.world.resource_mut::<SimLag>() = lag;
         let time = self
             .states
             .frame_time(&self.world, simulated_time(&self.clock));
@@ -2597,12 +2627,12 @@ mod tests {
                 "tick  Gameplay: nadir::stat_expiry (conditional) [reads StateMachine, Events<TimerFired<StatExpiry>>; writes Stats]",
                 "tick  Gameplay: walk (conditional)",
                 "tick  Movement: nadir::steering (conditional) [reads StateMachine, JobPool, Collisions, Dangers, Steering, Transform, Collider; writes Velocity, SteeringScratch]",
-                "tick  Movement: nadir::movement (conditional) [reads StateMachine, Collider, Hull, Velocity; writes Transform, Collisions]",
+                "tick  Movement: nadir::movement (conditional) [reads StateMachine, Collider, Hull, Velocity, TimeScale; writes Transform, Collisions]",
                 "tick  Movement: bounce",
                 "tick  PostMovement: nadir::parent_offsets (conditional) [reads StateMachine, Parent; writes Transform]",
                 "tick  PostMovement: nadir::triggers (conditional) [reads StateMachine, JobPool, Transform; writes Collisions, Events<TriggerEnter>, Events<TriggerExit>]",
                 "tick  PostMovement: nadir::navigation (conditional) [reads StateMachine, Collisions; writes Navigation, Jobs]",
-                "frame Animate: nadir::animate [reads RenderFrame, Clips, Facing; writes AnimationClock, Animator, Sprite, Events<AnimationFinished>]",
+                "frame Animate: nadir::animate [reads RenderFrame, Clips, Facing, TimeScale; writes AnimationClock, Animator, Sprite, Events<AnimationFinished>]",
                 "frame Animate: nadir::particles [reads RenderFrame, AssetServer, ParticleEmitter, Transform, PrevTransform, Parent; writes Particles]",
                 "frame Animate: react",
                 "frame Camera: follow",
@@ -2618,7 +2648,7 @@ mod tests {
     }
 
     #[test]
-    fn the_engines_components_are_registered_and_ten_are_reflected() {
+    fn the_engines_components_are_registered_and_eleven_are_reflected() {
         let app = app();
         let world = app.world();
         assert!(world.is_registered::<Transform>());
@@ -2638,6 +2668,7 @@ mod tests {
         assert!(world.is_registered::<crate::ParticleEmitter>());
         assert!(world.is_registered::<crate::Trail>());
         assert!(world.is_registered::<crate::Steering>());
+        assert!(world.is_registered::<TimeScale>());
         let registry = world.resource::<TypeRegistry>();
         let names: Vec<&str> = registry.iter().map(|it| it.name()).collect();
         assert_eq!(
@@ -2652,7 +2683,8 @@ mod tests {
                 "Collider",
                 "Hull",
                 "Animator",
-                "Parent"
+                "Parent",
+                "TimeScale"
             ]
         );
         // The engine's own, the prefabs a game loads, no level yet, and
@@ -4169,6 +4201,31 @@ mod tests {
         let allocated = nadir_platform::thread_alloc_counts().since(start);
         assert_eq!(app.world().resource::<TickStats>().ticks, 15);
         assert_eq!(allocated, nadir_platform::AllocCounts::default());
+    }
+
+    /// The longest frame, of 32 ticks at a high speed, after frames of one,
+    /// allocates nothing either (M18.1), with a slowed entity in it.
+    #[cfg(feature = "dev")]
+    #[test]
+    fn a_frame_of_the_most_ticks_after_frames_of_one_allocates_nothing() {
+        let mut app = app();
+        app.world_mut()
+            .spawn()
+            .with(Transform::at(Vec2::ZERO))
+            .with(Velocity(Vec2::ONE))
+            .with(TimeScale(0.5))
+            .with(Sprite::new(texture(), Vec2::ONE));
+        for _ in 0..5 {
+            app.update(TICK, &[]);
+        }
+        app.world().resource_mut::<SimSpeed>().0 = 100.0;
+        for _ in 0..3 {
+            let start = nadir_platform::thread_alloc_counts();
+            app.update(TICK, &[]);
+            let allocated = nadir_platform::thread_alloc_counts().since(start);
+            assert_eq!(app.world().resource::<TickStats>().ticks, 32);
+            assert_eq!(allocated, nadir_platform::AllocCounts::default());
+        }
     }
 
     /// A hitch's frame of 15 ticks of a turning ship, with a turned turret

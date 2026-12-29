@@ -433,7 +433,8 @@ impl Schedule {
     }
 
     /// Runs the frame, after its ticks: runs the frame stages' systems,
-    /// applies their commands, then clears the events' frame buffers.
+    /// applies their commands, then clears the events' frame buffers, and
+    /// their tick buffers too if the frame had no tick.
     pub fn run_frame(&self, world: &mut World, frame: &Frame) {
         let crew = self.parallel.as_ref().map(|parallel| &parallel.frame);
         run_stages(world, &self.frame, crew, frame);

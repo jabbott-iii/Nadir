@@ -30,7 +30,11 @@ hold (`cargo run -p fleet`).
     game's actions as keys are, with deadzones for their sticks and
     triggers, and button prompts for each family of pad (A on an Xbox pad,
     ✕ on a PlayStation one);
-  - a fixed 60 Hz simulation, which rendering interpolates between ticks;
+  - a fixed 60 Hz simulation, which rendering interpolates between ticks,
+    at a speed the game sets: slower, stopped, or faster, up to 32 times
+    real time at 60 frames a second, with its menus and frames in real
+    time; and a time of its own for any one entity, so that a ship can be
+    slowed and not the battle;
   - an OpenGL 3.3 renderer, with:
     - y-sorted, instanced sprite batches;
     - blend modes for sprites, texts and the UI: alpha, additive and

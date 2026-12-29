@@ -27,8 +27,9 @@
 //! The facade crate, `nadir_engine`, re-exports this crate as
 //! `nadir::scene`. Every `App` keeps a [`TypeRegistry`] as a world
 //! resource, with the engine's reflected components in it (`Transform`,
-//! `Velocity`, `Player`, `SaveId`, `Facing`, `Sprite`, `Collider` and
-//! `Animator`), and a [`PrefabLibrary`]; `App::register_component` adds a
+//! `Velocity`, `Player`, `SaveId`, `Facing`, `Sprite`, `Collider`, `Hull`,
+//! `Animator`, `Parent` and `TimeScale`), and a [`PrefabLibrary`];
+//! `App::register_component` adds a
 //! game's, and `App::world_hash` is [`TypeRegistry::hash_world`] of that
 //! registry, with a context for a hash. This crate depends on `nadir-core`,
 //! `nadir-codec`, `nadir-ecs` and `nadir-assets`.

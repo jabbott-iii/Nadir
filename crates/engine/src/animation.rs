@@ -610,7 +610,9 @@ fn atlas_clips(atlas: &Atlas, pages: &[Handle<Texture>]) -> Vec<(String, Result<
 /// The system `nadir::animate`, first in the frame stage `Animate`,
 /// advances it by how long the simulation ran since the last frame (the
 /// change in `RenderFrame::time`), so clips slow and stop with the clock,
-/// as animated tiles do. It then writes the texture and the uv of the frame
+/// as animated tiles do. An entity with a [`TimeScale`](crate::TimeScale)
+/// has it advance by that much of the time. It then writes the texture and
+/// the uv of the frame
 /// it shows into the Sprite, and its size and pivot if the frame has a
 /// [`Placement`], which `nadir::extract_sprites` draws.
 ///
@@ -622,9 +624,10 @@ fn atlas_clips(atlas: &Atlas, pages: &[Handle<Texture>]) -> Vec<(String, Result<
 ///
 /// An animator that starts (new, played or restarted) is advanced on its
 /// first frame by that frame's whole step, so it is first drawn up to one
-/// frame into its clip: after a hitch (frames are at most 250 ms), early
-/// frames can be skipped, and a clip that plays once and is no longer than
-/// the step ends on its first frame.
+/// frame into its clip: after a hitch, or at a high
+/// [`SimSpeed`](crate::SimSpeed) (a frame runs at most 32 ticks, 533 ms of
+/// the game's time), early frames can be skipped, and a clip that plays once
+/// and is no longer than the step ends on its first frame.
 ///
 /// A clip replaced under its handle, as the hot reload replaces an
 /// atlas's under `dev`, plays on from the animator's time: a looping one

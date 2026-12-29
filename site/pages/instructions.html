@@ -83,7 +83,7 @@ dev = ["nadir_engine/dev"]</code></pre>
 <h2 id="game-loop">How the game loop runs</h2>
 <p>A Nadir game keeps two clocks:</p>
 <ul>
-  <li><strong>Ticks</strong> are the simulation's steps, exactly 60 a second, each 1/60 s of game time. Gameplay runs in ticks, so it behaves the same however fast the computer is.</li>
+  <li><strong>Ticks</strong> are the simulation's steps, exactly 60 to a second of game time, each 1/60 s long. Gameplay runs in ticks, so it behaves the same however fast the computer is.</li>
   <li><strong>Frames</strong> are what the screen shows, as often as the display allows (60 a second by default). A frame draws each moving thing part of the way from where it was at the start of the last tick to where that tick left it. This <em>interpolation</em> keeps motion smooth when frames and ticks do not line up.</li>
 </ul>
 <p>Each frame, <code>App::run</code>:</p>
@@ -93,7 +93,8 @@ dev = ["nadir_engine/dev"]</code></pre>
   <li>runs the frame's stages once, which fill the <code>RenderFrame</code>, the list of what to draw;</li>
   <li>draws it, and finishes the files that worker threads have loaded.</li>
 </ol>
-<p>A frame counts for at most 250 ms of game time, so after a long pause the game falls behind instead of running a burst of ticks to catch up.</p>
+<p>A frame counts for at most 250 ms of real time, and runs at most 32 ticks, so after a long pause the game falls behind instead of running a burst of ticks to catch up.</p>
+<p>The resource <code>SimSpeed</code> is how fast the ticks come, as a factor of real time: a strategy game's speed buttons set it to 2 or 4, and 0 stops the game while its frames go on. Menus keep real time, so a pause menu still works. The resource <code>SimLag</code> says how much of the game's time the last frame left out, so a game can tell the player when the computer can't keep up. To slow one thing and not the rest, give its entity a <code>TimeScale</code>: at 0.5 it moves and animates half as fast.</p>
 
 <h3 id="stages">Stages, and the engine's own systems</h3>
 <p>Systems run in <em>stages</em>, in a fixed order. A tick's stages are <code>Input</code>, <code>Gameplay</code>, <code>Movement</code>, <code>PostMovement</code>, and <code>Cleanup</code>; a frame's are <code>Animate</code>, <code>Camera</code>, <code>Ui</code>, and <code>Extract</code>. Within a stage, systems run in the order they were added, and the engine adds its own first:</p>
@@ -249,7 +250,7 @@ assets/sprites/tiles.sprite.jsonc
 <h2 id="saves">Saves</h2>
 <p>The resource <code>Saves</code> saves the game into a <em>slot</em>, a file in the game's data folder (on Linux <code>~/.local/share/&lt;game&gt;/saves/&lt;slot&gt;.ksav</code>), and loads it back. A slot's name is 1 to 64 lowercase letters, digits, <code>_</code>, and <code>-</code>. <code>Saves::save(slot)</code> and <code>Saves::load(slot)</code> ask from any system, and the engine makes the save or the load after the tick, or the frame stages, that asked, before any state transition that tick queued.</p>
 <ul>
-  <li>Only entities with a <code>SaveId</code> are saved, each with its components of the types registered as saved: of the engine's, <code>Transform</code>, <code>Player</code>, <code>Facing</code>, and <code>Parent</code>, and a game's own reflected components through <code>App::register_saved_component</code>. <code>App::register_saved_resource</code> adds a resource, such as the score.</li>
+  <li>Only entities with a <code>SaveId</code> are saved, each with its components of the types registered as saved: of the engine's, <code>Transform</code>, <code>Player</code>, <code>Facing</code>, <code>Parent</code>, and <code>TimeScale</code>, and a game's own reflected components through <code>App::register_saved_component</code>. <code>App::register_saved_resource</code> adds a resource, such as the score.</li>
   <li>A level's entities have ids of their own, which the cook makes from their LDtk instance ids. A game gives the entities it spawns ids from the <code>SaveIds</code> resource.</li>
   <li>A load goes through <code>Loading</code> of the level the save was made in. Once the game enters <code>InGame</code> and its enter systems have run, the save replaces every entity with a <code>SaveId</code>: an entity killed before the save stays gone. A load gives the saved entities new <code>Entity</code> values, so keep their <code>SaveId</code>s, not their <code>Entity</code>s, across one.</li>
   <li>A save is written to a temporary file and flushed to the disk first, and the save before it is kept as a backup, so a crash at any point leaves a save that reads. A <code>SaveEvent</code> says how each save or load went, a tick later, and whether a load had to fall back to the backup because the last save was damaged.</li>

@@ -148,6 +148,8 @@ pub struct World {
     queues: Vec<Lock<Queue>>,
     /// How to clear each event type's buffers.
     pub(crate) events: Vec<EventClears>,
+    /// Whether a tick has started since the last frame's end.
+    pub(crate) ticked: bool,
 }
 
 impl World {
@@ -160,6 +162,7 @@ impl World {
             resources: FastHashMap::default(),
             queues: vec![Lock::new(Queue::default())],
             events: Vec::new(),
+            ticked: false,
         }
     }
 

@@ -327,7 +327,7 @@ Every design here keeps Nadir's rules:
 - **Design.**
 
   ```rust
-  // Proposed, not built.
+  // Proposed. M18.1 built the first two; `fast_forward` is not built (M18.2).
   pub struct SimSpeed(pub f32);   // resource: 0 pauses the clock, 1 is real time
   pub struct TimeScale(pub f32);  // component: this entity's time, as a factor
   impl App { pub fn fast_forward(&mut self, ticks: u64, budget_per_frame: Duration); }
@@ -337,9 +337,12 @@ Every design here keeps Nadir's rules:
     development time keys use, which would become a layer over it. Ticks stay 1/60 s, so a
     replay, which records input per tick, still matches. A cap on ticks per frame (32
     proposed) keeps a slow machine responsive, and a `SimLag` resource tells the game when it
-    can't keep up, so it can show it.
+    can't keep up, so it can show it. As built in M18.1, the speed scales the ticks of play
+    alone: menus tick in real time and frames keep their real length, so a pause menu works at
+    a speed of 0 (ADR-0139).
   - `TimeScale` multiplies the time step for one entity in the engine's own systems: movement
-    scales the distance moved, and animation scales its step. Game systems read it too.
+    scales the distance moved, and animation scales its step. Game systems read it too. As
+    built in M18.1, saves keep it, and prefabs can give it (ADR-0139).
   - `App::fast_forward` runs ticks with no frame stages and no drawing, spread over frames
     within a budget, during a state of the game's choosing, so a loading screen can show
     progress. A fast-forward of N ticks must give the same world hash as N ticks played live.
@@ -349,8 +352,9 @@ Every design here keeps Nadir's rules:
   holds and `SimLag` reports it. A `TimeScale` of 0.5 halves the distance moved. A fast-forward
   matches a live run's hash. A replay across speed changes matches. A pause holds the effect
   buses.
-- **Decide first.** Whether the development keys sit on `SimSpeed`; the cap on ticks per frame;
-  which buses a pause holds.
+- **Decide first.** Whether the development keys sit on `SimSpeed`, and the cap on ticks per
+  frame: decided on 2026-12-27, they do, as a layer that never changes it, and 32 (ADR-0139).
+  Which buses a pause holds.
 - **Size.** M, in the facade and `nadir-audio`.
 
 #### G4. Game-defined modes and sleeping entity groups

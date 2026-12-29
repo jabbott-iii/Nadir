@@ -245,9 +245,12 @@ sleeps until 1 ms before the due time, then spins.
 queued since the last frame and takes the loading a step on, then runs
 every tick that is due at 60 Hz, each with its own latch of the actions
 and the transition it queued after it, and then the frame stages once.
-`FixedClock` counts a frame for at most 250 ms, so a stall runs at most 15
-ticks, and the rest of it is lost. While the game is `Loading`, the clock
-is not told the time and no tick runs (ADR-0067).
+`FixedClock` counts a frame for at most 250 ms and scales it by the game's
+speed, `SimSpeed`, which counts as 1 in the `MainMenu` and `Paused` states. A
+frame runs at most 32 ticks, so in real time a stall runs at most 15. What
+is left out is lost, and `SimLag` says how much it was (M18.1, ADR-0139).
+While the game is `Loading`, the clock is not told the time and no tick runs
+(ADR-0067).
 
 ```mermaid
 sequenceDiagram
@@ -266,9 +269,12 @@ sequenceDiagram
     Upd->>St: start_frame(world)
     St->>Wld: the transition queued, then a loading step: load_level, or InGame once loaded
     alt not Loading
-        Upd->>Clk: begin_frame(elapsed)
-        Clk->>Clk: cut to 250 ms, add to the accumulator
-        Clk-->>Upd: Frame: dt, alpha
+        Upd->>Wld: read the StateMachine and SimSpeed: the speed
+        Upd->>Clk: begin_frame_at(elapsed, speed)
+        Clk->>Clk: cut to 250 ms, times the speed, add to the accumulator
+        Clk-->>Upd: Frame: the real dt, alpha
+        Upd->>Clk: cap_ticks(32), or 0 at a speed of 0
+        Clk-->>Upd: the ticks dropped, for SimLag
     else Loading
         Upd->>Upd: Frame: the real dt, the clock's alpha
     end
@@ -288,14 +294,17 @@ sequenceDiagram
             Upd->>Upd: end_replay_tick
         end
         Upd->>St: apply(world): the transition the tick queued
+        opt the speed is now 0
+            Upd->>Clk: cap_ticks(0): no tick follows
+        end
         Upd->>Upd: count it in TickStats
     end
-    Upd->>Wld: set TickStats
+    Upd->>Wld: set TickStats and SimLag
     Upd->>Wld: RenderFrame clear, set its time, held while Paused
     Upd->>Sch: run_frame(world, frame)
     Upd->>St: end_frame(world): the transition the stages queued
     Upd->>Upd: profile::take_frame
-    Note over Upd,Wld: 16.67 ms runs 1 tick. 40 ms runs 2, at alpha 0.4. 1 s counts as 250 ms: 15 ticks.
+    Note over Upd,Wld: At a speed of 1: 16.67 ms runs 1 tick. 40 ms runs 2, at alpha 0.4. 1 s counts as 250 ms: 15 ticks.
 ```
 
 `Input` keeps the key and button changes in order, so a latch gives each
