@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Steering in the facade (roadmap M15.6, ADR-0126): the [`Steering`]
+//! Steering in the facade (roadmap M14.6, ADR-0126): the [`Steering`]
 //! component, which holds the velocity a game's AI wants for its entity,
 //! the [`Dangers`] resource, the zones a game marks, and the engine's
 //! system `nadir::steering`, which turns each wanted velocity aside from

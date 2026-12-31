@@ -7,7 +7,7 @@ OS calls, no dependencies.
 
 | Module | Provides |
 | :- | :- |
-| `math` | `Vec2`, `IVec2`, `UVec2`, `Mat3` (2D affine), `Affine2`, `Rect`, `IRect`, `lerp`, `approx_eq`, `clamp`, angle helpers; `sin_cos`, the same bits on every system, which `Vec2::rotate` turns by (M14.1, ADR-0106); `convex_winding`, whether points are the corners of a convex outline and which way round, the one rule for the collision world, the atlas file and the cook (M17.3, ADR-0135). `#[repr(C)]` where used in GPU data |
+| `math` | `Vec2`, `IVec2`, `UVec2`, `Mat3` (2D affine), `Affine2`, `Rect`, `IRect`, `lerp`, `approx_eq`, `clamp`, angle helpers; `sin_cos`, the same bits on every system, which `Vec2::rotate` turns by (M13.1, ADR-0106); `convex_winding`, whether points are the corners of a convex outline and which way round, the one rule for the collision world, the atlas file and the cook (M17.3, ADR-0135). `#[repr(C)]` where used in GPU data |
 | `color` | `Color` (sRGB `u8` RGBA), `LinearColor` (`f32`), conversion with exact sRGB transfer functions, hex parsing |
 | `time` | `FixedClock` (accumulator, hitch clamp, `alpha`; a frame begun at a speed, `begin_frame_at`, and a cap on the ticks due, `cap_ticks`, for the facade's game speed: M18.1, ADR-0139), `Tick` (index, dt), `Frame` (dt, alpha), `Stopwatch` |
 | `log` | Macros `error!`, `warn!`, `info!`, `debug!`, `trace!` with a module target; sinks: stderr, rotating file, in-memory ring buffer (last 1000 lines, for console and crash reports: `tail`, or a record at a time from a cursor with `since`, which allocates nothing); a log call writes stderr and the file itself, or hands its record to threads that do while a `Writer` lives (ADR-0140; see "The log's threads"); a level filter per target, set with `set_target_level` (the debug console's `log level` command), and from the facade's settings file as the game starts, with the default level (M9.3, ADR-0077) |
@@ -15,23 +15,23 @@ OS calls, no dependencies.
 | `hash` | `fnv1a64`; `FxLikeHasher` with `FastHashMap` / `FastHashSet` aliases (deterministic, non-cryptographic); `crc32` (IEEE, table-driven), shared by `codec` (PNG chunks, pack integrity) and `cook` (the pack writer) |
 | `handle` | `GenIndex { index: u32, generation: NonZeroU32 }`, `GenArena<T>` (insert/remove/get/iter, free list), typed `Handle<T>` built on it |
 | `keys` | `Key` (physical keys, USB-HID-usage order), `MouseButton`, `GamepadButton`, `GamepadAxis` (standard layout, Xbox naming), `Modifiers`; each with `name` and `from_name`, its variant's name, case-sensitive, by which the settings file names it (M9.3, ADR-0077). Not built yet: `Modifiers` |
-| `profile` | `profile_scope!("name")`: compiles to nothing unless feature `profile` is on; when on, records begin/end with `Instant` into a thread-local buffer; `profile::take_frame(&mut out)` moves the calling thread's records, and those of the workers of the job pools it started (M22.6), into a reused `Vec`, each record with its thread's number |
+| `profile` | `profile_scope!("name")`: compiles to nothing unless feature `profile` is on; when on, records begin/end with `Instant` into a thread-local buffer; `profile::take_frame(&mut out)` moves the calling thread's records, and those of the workers of the job pools it started (M16.8), into a reused `Vec`, each record with its thread's number |
 | `testing` | Property-test harness (`check`, `check_sized`), `assert_approx!` (not built yet). The golden comparison lives in `xtask` (ADR-0017) |
 | `cli` | Minimal argument parser for `xtask`, `cook` and the game binary (`--flag`, `--key value`, positional) |
 | `civil` | UTC date/time from `SystemTime` (days-to-civil conversion) for log lines and crash-file names |
 | `error` | `CoreError` and the `ErrorContext` helper for adding "while doing X" context to errors (`ErrorContext` is not built yet) |
-| `jobs` | `JobPool`: worker threads that share a heavy loop with the thread that calls, with the same result for any number of workers (M22.1, ADR-0128), and run jobs in the background (`Background`, M22.3); see "Jobs" |
+| `jobs` | `JobPool`: worker threads that share a heavy loop with the thread that calls, with the same result for any number of workers (M16.1, ADR-0128), and run jobs in the background (`Background`, M16.3); see "Jobs" |
 
 ## Jobs
 
-Built in M22.1. `jobs` has `JobPool`, a pool of worker threads that a
+Built in M16.1. `jobs` has `JobPool`, a pool of worker threads that a
 system splits a heavy loop across, for both of the schedules a game may
-choose once M22 is done (ADR-0128: a job pool, background jobs and a
+choose once M16 is done (ADR-0128: a job pool, background jobs and a
 parallel schedule, with the single-threaded schedule kept). It lives here
 because nadir-ecs and nadir-collision may depend on nadir-core alone, and
 because it needs no OS call of its own: `std::thread` starts its workers.
 The facade puts one in each app, with the workers `Config::threads` asks
-for, and its heaviest loops use it (M22.2; `ecs.md`, "The pool in the
+for, and its heaviest loops use it (M16.2; `ecs.md`, "The pool in the
 facade").
 
 ```rust
@@ -96,7 +96,7 @@ impl JobPool {
   the loop. `profile_scope!` in the function, a background job or shared
   work records on the thread it runs on. `profile::take_frame` gathers a
   worker's records for the thread that started its pool, and for no other
-  (M22.6). `ScopeRecord::thread` is 0 for that thread's own, 1 for the first
+  (M16.8). `ScopeRecord::thread` is 0 for that thread's own, 1 for the first
   worker's and so on. A worker keeps its records behind a lock that only it
   and that thread take. It has room for 1,024 from the start, so a warm frame
   in which no worker records more allocates nothing, whichever worker runs
@@ -112,7 +112,7 @@ impl JobPool {
 
 ### Background jobs
 
-Built in M22.3. The pool's workers also run whole jobs while the threads
+Built in M16.3. The pool's workers also run whole jobs while the threads
 that started them go on. The facade's `Jobs` builds on this, and adds the
 tick each result lands on (`ecs.md`, "Background jobs").
 
@@ -127,7 +127,7 @@ impl Background {
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static;
-    /// Invites up to `most` workers to share in `work`, called once for each (M22.5).
+    /// Invites up to `most` workers to share in `work`, called once for each (M16.7).
     pub fn invite(&self, work: &Arc<dyn Fn() + Send + Sync>, most: usize) -> usize;
 }
 
@@ -155,7 +155,7 @@ impl<T> BackgroundJob<T> {
   `wait` panics with the job's name and the message.
 - **Allocations.** Starting a job allocates. Running it and waiting for it
   don't, but for what the function does.
-- **Invitations** (M22.5). `invite` asks workers to share in work of the
+- **Invitations** (M16.7). `invite` asks workers to share in work of the
   caller's own, where threads take one piece at a time from a list, as
   the parallel schedule takes systems (`ecs.md`, "The parallel schedule").
   It returns at once, and the caller takes pieces too, so it never waits for

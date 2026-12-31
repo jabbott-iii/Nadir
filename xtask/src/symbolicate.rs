@@ -489,7 +489,7 @@ impl Head {
             ));
         }
         let program = field("Program:").ok_or(
-            "it has no `Program:` line: crash reports have one from roadmap task M11.9 on",
+            "it has no `Program:` line: crash reports have one from roadmap task M11.3 on",
         )?;
         let mut parts = program.rsplitn(3, ", ");
         let (Some(loaded), Some(target), Some(name)) = (parts.next(), parts.next(), parts.next())
@@ -581,7 +581,7 @@ impl Report {
         if frames.is_empty() {
             return Err(
                 "its backtrace has no frame with an address: crash reports print them from \
-                 roadmap task M11.9 on"
+                 roadmap task M11.3 on"
                     .to_string(),
             );
         }
@@ -1341,7 +1341,7 @@ The log's last record:
             ),
             (
                 Report::parse(&REPORT.replace("Program:", "Programme:")),
-                "it has no `Program:` line: crash reports have one from roadmap task M11.9 on"
+                "it has no `Program:` line: crash reports have one from roadmap task M11.3 on"
                     .to_string(),
             ),
             (
@@ -1402,7 +1402,7 @@ The log's last record:
                     "   0: sandbox::debug_panic\n",
                 )),
                 "its backtrace has no frame with an address: crash reports print them from \
-                 roadmap task M11.9 on"
+                 roadmap task M11.3 on"
                     .to_string(),
             ),
         ] {

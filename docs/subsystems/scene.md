@@ -37,7 +37,7 @@ pub trait Reflect: 'static {
     fn type_name(&self) -> &'static str;                   // "Health"
     fn kind(&self) -> ReflectKind;                         // Struct | Enum | Primitive | List | Option | Handle
     fn fields(&self) -> &'static [FieldInfo];              // name, type as written, doc comment as written
-    fn variants(&self) -> &'static [&'static str] { &[] }  // an enum's, by name (M7.4, ADR-0062)
+    fn variants(&self) -> &'static [&'static str] { &[] }  // an enum's, by name (M7.10, ADR-0062)
     fn field(&self, index: usize) -> Option<&dyn Reflect>; // struct fields; list and option elements
     fn field_mut(&mut self, index: usize) -> Option<&mut dyn Reflect>;
     fn to_value(&self, cx: &mut ReflectContext<'_>) -> Value;  // nadir_codec::json::Value
@@ -54,7 +54,7 @@ pub trait FromValue: Reflect + Sized {
   `cx.key(name, …)` for a name the data gives, `cx.index(i, …)`) and the
   warnings. Errors and warnings name the source and the path, as in:
   data/prefabs/slime.kbj: at `components.Health.max`: expected an integer,
-  found a string. As built in M5.11 (ADR-0038), it may also hold:
+  found a string. As built in M5.8 (ADR-0038), it may also hold:
   - the asset server, shared to write handles (`with_assets`), or exclusive
     with a `Scope` to read them, each loaded in that scope (`loading`); a
     context for a hash (`hashing`, `is_hashing`) never loads;
@@ -63,7 +63,7 @@ pub trait FromValue: Reflect + Sized {
   - another source for a part of the value (`with_source`), as each of a
     prefab's layers has its own file.
 
-  `ReflectErrorKind` is `#[non_exhaustive]` since M5.11, which added
+  `ReflectErrorKind` is `#[non_exhaustive]` since M5.8, which added
   `MissingField`, `NoContext`, `BadAssetPath` and `UnknownName`.
 - **`FromValue`** is implemented per type. The macros make a struct from its
   `Default` with the data applied, so a struct needs `Default`; one with a
@@ -71,7 +71,7 @@ pub trait FromValue: Reflect + Sized {
 - **Built-in impls:** `bool`, the integers up to 64 bits (`i8` to `i64`,
   `isize`, `u8` to `u64`, `usize`), `f32`, `f64`, `String`, `Vec2`,
   `IVec2`, `Color`, `Rect`, `Option<T>`, `Vec<T>`, and an asset's
-  `Handle<T>` (M5.11) as its asset's path, a string: written through the
+  `Handle<T>` (M5.8) as its asset's path, a string: written through the
   context's server, `null` with a warning for a handle the server does not
   know; read by checking the path is an asset path of one of `T`'s
   extensions and loading it in the context's scope, which needs a loading
@@ -96,7 +96,7 @@ pub trait FromValue: Reflect + Sized {
   (`MAX_WARNINGS`) are logged and kept in the context; past them, one
   line is logged and the rest are only counted
   (`ReflectContext::warnings_left_out`), so that a hostile file cannot fill
-  the log (M11.10).
+  the log (M11.8).
 - **Quotes:** an error or warning quotes at most 64 characters of a text
   from data, then `…`, since such a text may be 1 MiB long. The fields of
   `ReflectErrorKind`, `PrefabError` and `SaveError` keep the whole text;
@@ -118,7 +118,7 @@ pub trait FromValue: Reflect + Sized {
     `TypeRegistry::register_components` registers the types with a world)
   - inspector hooks (`inspect` and `inspect_mut`, which hold the type's
     borrow while their callback runs), and `remove`, which takes an
-    entity's component away through commands (M7.4, ADR-0062)
+    entity's component away through commands (M7.10, ADR-0062)
   - a walk of the type's components in storage order (`each`, M4.7), under
     `TypeRegistry::hash_world(world, cx)`: a 64-bit FNV-1a of every
     registered type's components, by entity, through `to_value`. Zeros of
@@ -138,17 +138,17 @@ pub trait FromValue: Reflect + Sized {
   file at startup is deferred (ADR-0038).
 - **The engine's components** (the facade's, M4.4, ADR-0022):
   - reflected: `Transform` as `{"position": [x, y], "rotation": r}` (the
-    rotation from M14.1, 0 when left out, ADR-0106), `Velocity` as
+    rotation from M13.1, 0 when left out, ADR-0106), `Velocity` as
     `[x, y]` in pixels a second, `Player` as `{}`, `SaveId` (nadir-scene's
     since M9.4, which the facade re-exports) as an integer, `Facing`
     (M4.6) as its variant's name, and `TimeScale` (M18.1, ADR-0139) as a
     number;
-  - reflected by hand (M5.11, ADR-0038, `crates/engine/src/reflected.rs`):
+  - reflected by hand (M5.8, ADR-0038, `crates/engine/src/reflected.rs`):
     - `Sprite` as its fields, `{"texture": "atlas/sprites_0.qoi", "uv":
       {...}, "size": [w, h], "pivot": [x, y], "rotation": 0.0, "color":
       "#ffffff", "layer": 0, "sort": "YSort", "flip": {"x": false, "y":
       false}, "blend": "Alpha"}`, `sort` also `{"Fixed": n}`, `blend`
-      also `"Additive"` or `"Multiply"` (M14.5, ADR-0118: blend modes per
+      also `"Additive"` or `"Multiply"` (M13.5, ADR-0118: blend modes per
       sprite); read, it may name a frame of a
       cooked atlas instead, `{"atlas": "atlas/sprites.kbj", "sprite":
       "sprites/hero", "frame": 0}`, which gives its texture, uv, size and
@@ -168,7 +168,7 @@ pub trait FromValue: Reflect + Sized {
       name is written as `null`, with a warning, and for a hash as its
       handle's index and generation;
   - `Parent`, by hand, as `{"entity": <save id>, "offset": [x, y],
-    "rotation": r}` (M9.8, ADR-0078; the rotation from M14.1, 0 when left
+    "rotation": r}` (M9.7, ADR-0078; the rotation from M13.1, 0 when left
     out, ADR-0106): its entity is read and written only through a
     context's save ids, so only a save can give one, never a prefab or a
     level;
@@ -191,10 +191,10 @@ pub trait FromValue: Reflect + Sized {
 }
 ```
 
-As built in M5.11 (ADR-0038):
+As built in M5.8 (ADR-0038):
 
-- Cooked to KBJ, `data/prefabs/slime.kbj` (M5.5, ADR-0035), and read with
-  `nadir_codec::prefab` (M5.10): `name`, `extends` and `components`, no
+- Cooked to KBJ, `data/prefabs/slime.kbj` (M5.6, ADR-0035), and read with
+  `nadir_codec::prefab` (M5.7): `name`, `extends` and `components`, no
   `null` component, so a derived prefab cannot remove its base's.
 - `PrefabLibrary`, a world resource of every `App`, loads a prefab and the
   prefabs it extends (`load`, through the asset server, before it
@@ -204,8 +204,8 @@ As built in M5.11 (ADR-0038):
   file whose prefab is named otherwise are errors (`PrefabError`).
   Following a chain compares the prefabs' names where they are and copies
   them only into an error, so spawning an entity of the longest chain
-  copies none of its names (M11.10). It keeps each prefab it read; `remove` takes one out, so that the next
-  `load` reads its file again (M5.8).
+  copies none of its names (M11.8). It keeps each prefab it read; `remove` takes one out, so that the next
+  `load` reads its file again (M5.17).
 - `PrefabLibrary::spawn(name, overrides, registry, commands, cx)` makes
   each component's value from its layers: the furthest base's, then each
   derived prefab's applied onto it, then the override's
@@ -217,7 +217,7 @@ As built in M5.11 (ADR-0038):
   prefab and the component, and a value that does not fit names its file
   and its place: `components.<Type>.<field>` of a prefab's file, or
   `entities[<i>].overrides.<Type>.<field>` of a level's.
-- **The work budget** (M11.12, ADR-0102): a prefab's values are made
+- **The work budget** (M11.10, ADR-0102): a prefab's values are made
   again for each entity of it, so a level of many entities of one large
   prefab could take minutes and gigabytes to spawn from a small file. One
   `spawn`, `spawn_level` or `restore` may make at most
@@ -258,14 +258,14 @@ As built in M5.11 (ADR-0038):
   - tall-tile sprites
   - entity instances (prefab name, position, field overrides)
   - level metadata (music, ambience, camera bounds)
-- As built in M5.11, `Level` is the level file as an asset (`.klvl`,
-  `nadir_codec::level`, M5.10), and `PrefabLibrary::spawn_level` spawns its
+- As built in M5.8, `Level` is the level file as an asset (`.klvl`,
+  `nadir_codec::level`, M5.7), and `PrefabLibrary::spawn_level` spawns its
   entities through their prefabs, with their overrides, after
   `PrefabLibrary::load_level` loads them, and returns each with its
   position; the context loads their handles in `Scope::Level`. Every
   entity is made before any is spawned, so a level that fails spawns none.
 - `load_level(name)` is the facade's, as nadir-scene cannot depend on
-  nadir-render. As built in M5.6 (ADR-0038), `App::load_level`, or
+  nadir-render. As built in M5.10 (ADR-0038), `App::load_level`, or
   `nadir::load_level` on a world:
   1. Removes the previous level (`nadir::unload_level`): it despawns the
      entities it spawned, takes its tile layers out of `TileLayers` and
@@ -297,7 +297,7 @@ As built in M5.11 (ADR-0038):
   `music` or `ambience`, nor use its camera bounds, yet: the cook writes
   none of them (the roadmap's backlog, ADR-0051). A game's music comes
   from the facade's `MusicArea`s (`docs/subsystems/audio.md`).
-- **Reloaded, under `dev`** (M5.8, ADR-0043): the facade's hot reload
+- **Reloaded, under `dev`** (M5.17, ADR-0043): the facade's hot reload
   makes the current level again once its file, an atlas, or a prefab was
   reloaded, from its files as they are then. Unlike a load, it keeps the
   handles a game may hold: it unloads no scope, its tile layers keep
@@ -396,7 +396,7 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
   (`assign`, `next_id`); `SaveIdMap`, which entity has which id
   (`of_world`, `insert`, `id`, `entity`), its ids in a B-tree, since they
   come from files and the engine's hasher has no seed, so ids made to
-  collide in a hash map would make a load quadratic (M11.10); and `SpawnedFrom(String)`, which
+  collide in a hash map would make a load quadratic (M11.8); and `SpawnedFrom(String)`, which
   `PrefabLibrary::spawn` and `spawn_level` give every entity they spawn.
   It is not in the registry, so prefabs, levels, the inspector and the
   world hash do not see it. `TypeRegistry::register_components` registers
@@ -455,7 +455,7 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
   `crates/scene/tests/saves/v1.ksav`, is written by `make_fixture.py`
   beside it and never again.
 
-As built in M9.8 (ADR-0078), the facade saves a game with these, and
+As built in M9.7 (ADR-0078), the facade saves a game with these, and
 nadir-scene's functions are unchanged:
 
 - **Ids:** every `App` has a `SaveIds`, which gives out ids from 1 up. A
@@ -515,7 +515,7 @@ nadir-scene's functions are unchanged:
 - **A load** `read_file`s the slot, then goes to `Loading` of its level.
   A level name whose file's path is not an asset path (over 1,012 bytes)
   is refused at once, and an error quotes what is not a level's name by
-  its first 64 characters (M11.10).
+  its first 64 characters (M11.8).
   The level loads as any does, the game enters `InGame`, and its enter
   systems run (`Saves::loading` tells them a load is coming). Then the
   save is restored over the world: each saved entity of one of the
@@ -526,14 +526,14 @@ nadir-scene's functions are unchanged:
   `CurrentLevel`, so the next level's load despawns them. A save of no
   level is restored at once, between ticks.
 - **Timers:** once a game adds a timer key type (`App::add_timers`,
-  M15.1, ADR-0121), the facade's `Timers` is a saved resource too: the
+  M14.1, ADR-0121), the facade's `Timers` is a saved resource too: the
   timers' clock and each timer, its entity by its `SaveId`, which a load
   puts back with the rest (`docs/subsystems/ecs.md`, "Saved timers").
 - **Stats:** once a game gives its stats (`App::add_stats`, M17.5,
   ADR-0137), the facade's `Stats` is a saved component, and the timers of
   its modifiers are saved with it (`docs/subsystems/stats.md`, "What a save
   holds").
-- **Background jobs** (`Jobs`, M22.3) are not saved, and a load leaves those
+- **Background jobs** (`Jobs`, M16.3) are not saved, and a load leaves those
   under way as they are (`docs/subsystems/ecs.md`, "Background jobs").
 - **The outcome** is a `SaveEvent` (`Saved`, `Loaded` with `from_backup`,
   `SaveFailed`, `LoadFailed` with `missing`), which the engine's
@@ -549,7 +549,7 @@ nadir-scene's functions are unchanged:
 
 ### Content that changes
 
-Not built: M19.5 will build it, and M20.6 will add mods (ADR-0104,
+Not built: M19.5 will build it, and M21.6 will add mods (ADR-0104,
 ADR-0105; `docs/space-fleet-games.md`, G20). Today a load is all or
 nothing: a component or resource the game doesn't know is an error, so a
 patch that removes an item type, or a player who removes a mod, breaks old
@@ -562,10 +562,10 @@ saves.
   each type once.
 - A reflected `CustomData` component that maps string keys to values, for
   state that a game, its scripts or a mod keep per entity (M19.5). The
-  script state that M13.6 designs is to share its shape.
-- A save will record its mods and their versions (M20.6), and a save loaded
+  script state that M20.3 designs is to share its shape.
+- A save will record its mods and their versions (M21.6), and a save loaded
   without one of its mods warns and keeps that mod's data aside.
-- Rebuilding what isn't saved stays where M9.8 put it: systems that run on
+- Rebuilding what isn't saved stays where M9.7 put it: systems that run on
   entering `InGame`, which `Saves::loading` tells that a load is coming.
 
 ## Game states
@@ -670,7 +670,7 @@ and interiors, needs states of its own.
 - **Prefabs:**
   - inheritance and override order
   - a cycle is a clear error
-  - the work budget (`crates/scene/tests/prefabs.rs`, M11.12): each
+  - the work budget (`crates/scene/tests/prefabs.rs`, M11.10): each
     prefab's exact count; a level's and a save's entities share the
     budget, which takes its own value and refuses the entity one byte past
     it, spawning none; the budget is checked before an override that does

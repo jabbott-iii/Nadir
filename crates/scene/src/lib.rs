@@ -19,7 +19,7 @@
 //! runtime reflection (ADR-0007): declarative macros define a type and its
 //! impls together, with no procedural macros. So far it has reflection
 //! (roadmap M4.2), the world hash (M4.7), and asset handles in data,
-//! prefabs with `extends` and a level's entities (M5.11, ADR-0038), game
+//! prefabs with `extends` and a level's entities (M5.8, ADR-0038), game
 //! states (M9.1, ADR-0067), saves, with entity references (M9.4,
 //! ADR-0068), and a game's own data files (M17.6, ADR-0138).
 //! `docs/subsystems/scene.md` has the design.
@@ -40,7 +40,7 @@
 //!   [`type_name`](Reflect::type_name), [`kind`](Reflect::kind)
 //!   ([`ReflectKind`]), [`fields`](Reflect::fields) ([`FieldInfo`]: name,
 //!   type and doc comment), an enum's [`variants`](Reflect::variants)
-//!   (M7.4), [`field`](Reflect::field) and
+//!   (M7.10), [`field`](Reflect::field) and
 //!   [`field_mut`](Reflect::field_mut), and turns it into a [`Value`]
 //!   ([`Reflect::to_value`]) and back ([`Reflect::apply_value`]).
 //!   [`FromValue`] makes a new value from data.
@@ -74,7 +74,7 @@
 //!   world) and [`TypeRegistry::hash_world`]. Each type's
 //!   [`Registration`] makes it from data ([`Registration::from_value`]),
 //!   gives it to an entity through commands ([`Registration::insert`]),
-//!   takes it away ([`Registration::remove`], M7.4), reads or changes an
+//!   takes it away ([`Registration::remove`], M7.10), reads or changes an
 //!   entity's ([`Registration::inspect`],
 //!   [`Registration::inspect_mut`]), and walks every one in a world
 //!   ([`Registration::each`]). [`Registration::insert_layers`] makes one
@@ -101,7 +101,7 @@
 //!   [`PrefabLibrary::spawn_level`] spawns its entities, each with its
 //!   position, after [`PrefabLibrary::load_level`] loads their prefabs.
 //!   Its tile layers and grid are the facade's, whose `load_level` loads a
-//!   whole level (M5.6).
+//!   whole level (M5.10).
 //! - **Data files.** [`DataFile`] is any other file cooked from a game's
 //!   `data/`, such as a table that its schema checked, as an asset;
 //!   [`DataFile::read`] makes the game's own reflected structs of it, and

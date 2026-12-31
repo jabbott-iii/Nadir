@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Previews of a project's assets, shown in the main area when one is
-//! picked in the asset list (roadmap M12.2, ADR-0110). Each is made from
+//! picked in the asset list (roadmap M12.4, ADR-0110). Each is made from
 //! the files the project's cook wrote, read as a game reads them:
 //!
 //! | Kind | Preview |

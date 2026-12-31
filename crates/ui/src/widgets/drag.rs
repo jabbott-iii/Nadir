@@ -14,7 +14,7 @@
 
 //! Drag and drop: slots that hold an item of a payload of the game's type,
 //! which the player picks up and drops onto another slot, with the pointer
-//! or with the keys and a pad (roadmap M16.3, ADR-0130).
+//! or with the keys and a pad (roadmap M15.3, ADR-0130).
 
 use std::hash::Hash;
 use std::sync::Arc;

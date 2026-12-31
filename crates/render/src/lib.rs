@@ -55,7 +55,7 @@
 //! of the renderer: each frame looks its textures up again, so the new
 //! texels are drawn from the first frame after the finish that swaps them
 //! in. The engine's facade does both in development builds, under its
-//! `dev` feature (roadmap M5.8).
+//! `dev` feature (roadmap M5.17).
 //!
 //! **What a frame draws.** A [`RenderFrame`] holds the [`Camera2D`], the
 //! clear color, the [`SpriteDraw`]s (each with a [`SortMode`], a [`Flip`]
@@ -513,7 +513,7 @@
 //!
 //! # Not built yet
 //!
-//! A debug draw list (M7.6 draws the facade's overlays as sprites,
+//! A debug draw list (M7.12 draws the facade's overlays as sprites,
 //! ADR-0064), post effects, camera rotation, the smooth-camera and
 //! native-resolution modes, and the Metal shaders (M10.3).
 //!

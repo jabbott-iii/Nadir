@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! What is drawn over the rest: tooltips, modal windows and context menus
-//! (roadmap M16.3, ADR-0130). A modal window or an open context menu holds
+//! (roadmap M15.3, ADR-0130). A modal window or an open context menu holds
 //! the focus and the pointer, from the pass after it shows until a pass
 //! does not show it.
 

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The golden scenes of the sandbox's menus (M16.1): the main menu and the
+//! The golden scenes of the sandbox's menus (M15.1): the main menu and the
 //! Display, Audio and Controls pages, each with its first item focused,
 //! drawn offscreen at 480 × 270, one pixel a UI unit, in the cooked menu
 //! font. `cargo xtask golden` compares them with

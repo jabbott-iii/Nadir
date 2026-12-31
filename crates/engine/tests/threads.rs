@@ -14,7 +14,7 @@
 
 //! That the worker threads of [`Config::threads`], and the parallel schedule
 //! ([`Config::schedule`]), change nothing but the time a tick takes (roadmap
-//! M22.2 and M22.6, ADR-0128): a crowd of 5,000 ships that
+//! M16.2 and M16.8, ADR-0128): a crowd of 5,000 ships that
 //! steer round each other, a quarter of them triggers, reaches the same
 //! world hashes, and sends the same trigger events in the same order, with
 //! no workers, with one and with four, under either schedule.

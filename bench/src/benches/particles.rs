@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The particle pools' benchmark (M15.2): 20,000 particles, the most alive
+//! The particle pools' benchmark (M14.2): 20,000 particles, the most alive
 //! at once (ADR-0122), moved and packed for a frame.
 
 use std::hint::black_box;
@@ -49,7 +49,7 @@ const EMITTER: &str = r##"{ "capacity": 500, "rate": 1200,
 /// `particles_20k`: a frame of 40 emitters' pools, each full with 500
 /// particles: each pool updated by a frame, its emitter moved a little,
 /// and every particle packed into a sprite instance, as the facade will do
-/// each frame (M15.3). It leaves out culling and the upload.
+/// each frame (M14.3). It leaves out culling and the upload.
 pub(crate) fn update_pack(bencher: &mut Bencher) {
     let def = definition();
     assert_eq!(def.capacity, CAPACITY, "the pools fill the cap");

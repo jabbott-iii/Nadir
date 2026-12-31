@@ -14,7 +14,7 @@
 
 //! Player commands: the changes to the game that the player asks for
 //! through a UI or the pointer, which the game's actions do not hold, sent
-//! through [`PlayerCommands`] and kept in replays (roadmap M16.3,
+//! through [`PlayerCommands`] and kept in replays (roadmap M15.3,
 //! ADR-0130).
 //!
 //! A replay holds each tick's actions, so whatever the game does from them

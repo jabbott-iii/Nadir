@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! F4's debug drawing (roadmap M7.6, ADR-0064; the nav grid and the paths
-//! M9.5, ADR-0069; steering M15.6, ADR-0126): the overlays its window
+//! F4's debug drawing (roadmap M7.12, ADR-0064; the nav grid and the paths
+//! M9.5, ADR-0069; steering M14.6, ADR-0126): the overlays its window
 //! ticks; and the game's overlays,
 //! whose marks of [`DebugDraw`](crate::DebugDraw) are in the world or on
-//! the screen (roadmap M14.7). Both draw their lines, outlines and fills as
+//! the screen (roadmap M13.7). Both draw their lines, outlines and fills as
 //! render's strips of the debug UI's white texel, a pixel of the output
 //! wide at any zoom, in the frame's UI over the virtual image, before the
-//! debug UI's windows (roadmap M15.5, ADR-0125); their texts are drawn in
+//! debug UI's windows (roadmap M14.5, ADR-0125); their texts are drawn in
 //! the world, or in the UI's pixels, as before.
 
 use std::f32::consts::{PI, TAU};

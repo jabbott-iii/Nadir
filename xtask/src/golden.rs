@@ -97,7 +97,7 @@ const SCENES: &[&[&str]] = &[
         "golden::",
     ],
     // The debug UI's scene, in the facade's unit tests behind `dev`, which
-    // holds the debug UI (M7.10).
+    // holds the debug UI (M7.6).
     &[
         "test",
         "--package",
@@ -117,7 +117,7 @@ const SCENES: &[&[&str]] = &[
         "--",
         "golden::",
     ],
-    // The sandbox's menus, in its cooked font (M16.1).
+    // The sandbox's menus, in its cooked font (M15.1).
     &[
         "test",
         "--package",

@@ -699,7 +699,7 @@ fn a_reader_reads_each_level_file_of_a_project_as_parse_level_does() {
 fn a_reader_reads_a_level_file_in_time_that_does_not_grow_with_its_project() {
     use std::time::{Duration, Instant};
 
-    // Measured on x86_64 Linux in the test profile (M11.11): through one
+    // Measured on x86_64 Linux in the test profile (M11.9): through one
     // reader each, a level file of a project of 50,000 entity definitions
     // and 40,000 levels took 1.1 to 1.3 times as long as through a reader
     // of `external.ldtk`. Indexing the definitions again for each file

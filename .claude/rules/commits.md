@@ -37,7 +37,7 @@ so they can fill them in. Until **Git access** is filled in, treat it as "read-o
   version bump, its fixtures, and its fuzz seeds; a decision with its decision record and every
   document that states it; and a manifest with `Cargo.lock`.
 - **Task IDs:** end the summary with the roadmap task's ID in parentheses:
-  `feat(scene): restore a save over its level (M9.8)`.
+  `feat(scene): restore a save over its level (M9.7)`.
 - **Breaking changes:** a break in the public API of a crate published to crates.io (the 17 that
   `cargo xtask crates` lists), or in an on-disk format (`.klvl`, `.ksav`, `.kpak`, KBJ, KLZ, the
   settings file, the cook's cache), whose version it bumps. Name the decision record in

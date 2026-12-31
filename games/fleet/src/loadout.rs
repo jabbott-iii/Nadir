@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! What the player's ship carries: the weapons in its slots, and the items
-//! in its hold (roadmap M16.6; the stock and the slots are the user's
+//! in its hold (roadmap M15.6; the stock and the slots are the user's
 //! choices, 2026-12-21).
 //!
 //! The ship has three slots: one on each wing, which takes a gun, and one

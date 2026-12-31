@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Saved timers (roadmap M15.1, ADR-0121): the [`Timers`] resource, which
+//! Saved timers (roadmap M14.1, ADR-0121): the [`Timers`] resource, which
 //! schedules a game's work by tick, once or repeating, keyed by a reflected
 //! value of the game's ([`TimerKey`]); the engine's system that turns the
 //! timers that come due into [`TimerFired`] events; and the timers' place

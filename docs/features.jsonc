@@ -205,36 +205,36 @@
       "name": "Asset cooking",
       "area": "Tools",
       "summary": "An offline pipeline packs each folder's PNG images, Aseprite sprite sheet exports, and bitmap fonts into an atlas, a few large textures and an index of where each image went: it trims each frame and glyph to its pixels, packs them into square pages with padding and extruded edges, keeps tile sets as pages of their own, and writes QOI pages with a file of where each frame went and the animation clips of the exports' tags, which it checks with the game's own reader, and a file of each font's glyphs. Data files become KBJ. The same files cook to the same bytes, and an incremental cache cooks again only what changed. The game loads an atlas before its first frame and finds its sprites and clips by name, each trimmed frame placed, and mirrored, where its whole cell would be: the demo's walking person comes from an export in Aseprite's format, written by hand, drawn pixel for pixel as before.",
-      "tasks": ["M5.4", "M5.9", "M5.5"],
-      "ticked": ["M5.4", "M5.9", "M5.5"]
+      "tasks": ["M5.4", "M5.5", "M5.6"],
+      "ticked": ["M5.4", "M5.5", "M5.6"]
     },
     {
       "name": "Levels and prefabs",
       "area": "Content",
       "summary": "Prefabs inherit from one another: a prefab's components apply over its base's, and a level's overrides over both, onto one value, and a cycle, a chain of more than 16, an unknown component, or a value that does not fit is refused, naming the file and the field, with no entity left behind. A level's entities spawn through their prefabs. The engine reads LDtk 1.5.3's projects and level files, and its own level and prefab files, strictly and under the fuzzer: a project saved by a version of LDtk other than 1.5.x is refused with the version to save it with, and every refusal names where in the file it is. The cook turns each level of an LDtk project into a level file, by conventions for what LDtk has no notion of: animated and tall tiles from a tile set's custom data, the grid from the Collision layer, and each entity the prefab of its name, its fields overriding the prefab's. What a level file cannot hold, such as a translucent layer or two tiles in one cell, is refused, naming the file and the member. A level loads whole, in place of the last: the engine draws its tile layers over its background, collides with its grid, spawns its tall tiles and its entities, and removes what it made when the next comes. The demo's field is an LDtk project, cooked to the map it was built from, cell for cell, with its trees and rocks as prefabs, and the game now draws it from its level file, frame for frame as it drew the map it built by hand.",
-      "tasks": ["M5.10", "M5.11", "M5.12", "M5.6"],
-      "ticked": ["M5.10", "M5.11", "M5.12", "M5.6"]
+      "tasks": ["M5.7", "M5.8", "M5.9", "M5.10"],
+      "ticked": ["M5.7", "M5.8", "M5.9", "M5.10"]
     },
     {
       "name": "Pack files",
       "area": "Content",
       "summary": "The cook writes every file it cooks into one pack, each file of the same bytes stored once, aligned, and compressed where that makes it smaller, and reads it back with the game's reader before writing it. The engine reads packs strictly and under the fuzzer, through the same virtual file system as loose files: a header and a table of contents checked against the limits, and the table against its CRC-32, before anything is allocated, each file found by a binary search of its path's hash, and each file's bytes checked against their CRC-32 as it is read, so that a damaged one is refused, naming its path. Release builds read the pack when there is one, and the loose files otherwise, and the release files and the download ship the pack alone; a pack that does not open fails every load with its error, and development builds read the loose files.",
-      "tasks": ["M5.13", "M5.14", "M5.7"],
-      "ticked": ["M5.13", "M5.14", "M5.7"]
+      "tasks": ["M5.11", "M5.12", "M5.13"],
+      "ticked": ["M5.11", "M5.12", "M5.13"]
     },
     {
       "name": "Hot reload",
       "area": "Tools",
       "summary": "An edit saved while the sandbox runs in a development build, beside the cook's watch, is drawn in its window within half a second: a sprite's pixels, an Aseprite export's clips, a prefab, the LDtk level, or a shader. The cook, built once, cooks the edit again in about a fifth of a second and rewrites only the files whose bytes changed; the game's watchers look at the loaded files and the shaders every 250 ms. Each reload lands behind the handles the game holds: a texture draws its new texels, an atlas's clips are replaced by name, a prefab is replaced in its library, and the level is made again around its tile layers, clips, and assets, its props spawned anew. A file that fails to load, or a shader that does not compile or fit its program, is logged, and what it would replace stays. With nothing changed, a frame allocates nothing, and release builds hold none of it. On Windows and macOS it comes with drawing there.",
-      "tasks": ["M5.15", "M5.16", "M5.17", "M5.8"],
-      "ticked": ["M5.15", "M5.16", "M5.17", "M5.8"]
+      "tasks": ["M5.14", "M5.15", "M5.16", "M5.17"],
+      "ticked": ["M5.14", "M5.15", "M5.16", "M5.17"]
     },
     {
       "name": "Audio mixer",
       "area": "Audio",
       "summary": "Sound is compressed as QOA, the Quite OK Audio format, with an encoder and decoder of our own, to 3.2 bits a sample: a tone keeps 71 dB of signal over its noise, and white noise 16, and a damaged or cut file is refused, not played. The cook turns each WAV below the assets' audio folder into uncompressed 16-bit samples in a sound file of our own, or into QOA, as its folder or a sidecar says, with music in QOA and looped. It resamples each to 48 kHz with a windowed sinc of our own, which keeps a tone's error 92 dB below it up to 0.82 of the Nyquist frequency (half the sample rate), resamples a loop's seam as any other point, and is built to give the same bits on every system, and it warns of a sound that clips or that ends loud enough to click. The asset server loads them as sounds and music on its workers, a sound converted to 48 kHz by the same sinc unless it may be a loop, a failed one silent where placeholders are on, and the mixer plays each by its handle; a level that loads its music again goes on playing it. A mixer of our own mixes up to 48 voices on four buses, resampled as their rate or pitch asks, with constant-power panning, attenuation by distance from the listener, fades of at least 2 ms at every start and stop, voices stolen by priority, a soft limiter, and music streamed from QOA a frame at a time, crossfading from one track to the next. It allocates nothing as it mixes: 32 voices and a track take 88 µs of a 10.7 ms callback, and it is tested offline, frame by frame. The engine plays the game's sound through it with nothing to set up: sounds that play at their entities, panned and faded as they move about the listener, which is the camera unless an entity is, and music that crossfades as the listener goes from one area to another, each bus at the volume the game's config gives it, while tests, headless runs and captures stay silent. The sandbox has footsteps that follow the player, a lapping pond, and a tune for each half of its field, all sounds of our own. A soak of our own plays 32 random voices and two tracks of music through the audio device for ten minutes, or mixes them all and gives the device silence, and tells of each underrun and each callback later than the device's buffer, the 99th percentile of the time a mix takes, the process's memory, and whether the mixer handed back every sound it played: a minute of it here takes 198 µs at the 99th percentile of a 7.5 ms period, with no underrun and no growth in memory.",
-      "tasks": ["M6.1", "M6.2", "M6.8", "M6.9", "M6.6", "M6.7"],
-      "ticked": ["M6.1", "M6.2", "M6.8", "M6.9", "M6.6", "M6.7"]
+      "tasks": ["M6.1", "M6.2", "M6.6", "M6.7", "M6.8", "M6.9"],
+      "ticked": ["M6.1", "M6.2", "M6.6", "M6.7", "M6.8", "M6.9"]
     },
     {
       "name": "Audio output on every desktop",
@@ -247,15 +247,15 @@
       "name": "Bitmap text",
       "area": "Graphics",
       "summary": "Text is drawn from bitmap fonts made with BMFont or Hiero: wrapped at a width, aligned left, in the middle, or right, kerned, colored in runs with a small markup, and with a fallback glyph for a character a font lacks. Glyphs are a mask in the text's color, or keep their own colors for outlined fonts, and land on whole pixels. Text goes in the world, or on the window in a UI with sprites, drawn after the world at the window's resolution in the order it is pushed: in the game's own pixels or at a free scale of the window's pixels, each window cut to its clip, and the mouse mapped to it. The cook's font files are read by a reader of our own, which checks each one strictly, and the cook reads back every font file it writes; a fuzzer throws about a million damaged files a second at it.",
-      "tasks": ["M7.7", "M7.1", "M7.8"],
-      "ticked": ["M7.7", "M7.1", "M7.8"]
+      "tasks": ["M7.1", "M7.2", "M7.3"],
+      "ticked": ["M7.1", "M7.2", "M7.3"]
     },
     {
       "name": "Developer tools",
       "area": "Tools",
       "summary": "Development builds show a debug UI of our own over the game: windows the game adds, each shown by a key of its own, that drag, collapse, resize, and scroll, with buttons, checkboxes, sliders, text fields, lists, trees, line graphs, and color editors, drawn in the engine's own pixel font, and keeping their places across runs. A click is judged where it was pressed and where it was released at any frame rate, typing reaches it with key repeats and composed characters, and while it has the mouse or a text field the game's actions do not see them. The engine's own windows are a stats overlay of the frame rate, the frame's processor time, its ticks, draw calls, sprites, entities, allocations, voices, and underruns, and a profiler of the last 300 frames: a graph of their processor time and, under it on the same scale, one of the GPU's time over their drawing, the scopes of the frame clicked as a tree, from the engine's steps down to each system, with its GPU passes, and a Chrome trace of them all for Perfetto UI, with a track of the GPU's passes. The renderer times its passes on the GPU in development builds, reading each frame's times two frames later so that it never waits for the GPU, and throwing out a reading longer than the time that passed. An inspector lists the entities, a page at a time, filtered by number or component; it outlines the one clicked in the world and edits its components field by field through the engine's reflection (numbers, flags, enums, colors, positions, asset paths), adds and removes components, despawns it, and saves it as a prefab file. A console on the backtick runs commands over the engine's log, with history and Tab completion: the systems in their order, a prefab spawned, the player moved, the game's time scaled, a level loaded, every asset read again, the profiler's trace written, a module's log level set, and the game ended; a game adds its own, each checked against the usage it gives. F4's window ticks overlays drawn over the world, a pixel wide: colliders and triggers where the frame draws them, the collision grid's solid cells, the spatial hash's cells with their counts, tile chunks, and the camera's view. F5 pauses the game's time, F6 steps it a tick, and F7 scales it from a quarter to four times, ticks, animated tiles, and clips together, through the same clock a replay steps by, a label in the corner saying so. None of it is in release builds.",
-      "tasks": ["M7.2", "M7.9", "M7.10", "M7.3", "M7.11", "M7.12", "M7.4", "M7.5", "M7.6"],
-      "ticked": ["M7.2", "M7.9", "M7.10", "M7.3", "M7.11", "M7.12", "M7.4", "M7.5", "M7.6"]
+      "tasks": ["M7.4", "M7.5", "M7.6", "M7.7", "M7.8", "M7.9", "M7.10", "M7.11", "M7.12"],
+      "ticked": ["M7.4", "M7.5", "M7.6", "M7.7", "M7.8", "M7.9", "M7.10", "M7.11", "M7.12"]
     },
     {
       "name": "Gamepads",
@@ -275,8 +275,8 @@
       "name": "Saves",
       "area": "Content",
       "summary": "A save keeps the entities a game gives a save id, with the components and resources it marks as saved and the prefab each was spawned of, so that what only the prefab gives is rebuilt from it. A game saves into a named slot in its data folder, and loads it back, between ticks: a load first loads the level it was saved in, then puts the save over it, so an enemy killed before the save stays gone, and each of the level's entities is found again by an id the content pipeline makes from the one the level editor gave it. A thread writes the file while the game goes on, even when a busy disk takes seconds; the game hears that it is saved once the file is on the disk, and a game that is closed meanwhile ends once it is. The file is written atomically beside a backup of the save before, with a checksum over the whole file, and read back from the backup when it is damaged, the game told why; a save that would not read is never written. A load replaces the saved entities all at once or not at all, a reference to another entity follows it, and saves of older versions are migrated in order, each version keeping a file its tests load. The reader is a parser of our own, which a fuzzer throws about 26,000 damaged saves a second at.",
-      "tasks": ["M9.4", "M9.8"],
-      "ticked": ["M9.4", "M9.8"]
+      "tasks": ["M9.4", "M9.7"],
+      "ticked": ["M9.4", "M9.7"]
     },
     {
       "name": "Pathfinding and enemy AI",
@@ -289,14 +289,14 @@
       "name": "Crash reports",
       "area": "Release",
       "summary": "Every panic, on any thread, leaves a report in the game's data folder: the panic and its full backtrace, the engine's version, the program with its target and the address it was loaded at, the system, the GPU, and the log's last 200 records. A panic that ends the game is shown to the player once its window has closed, and the next launch says where the report is. Linux releases ship their programs stripped and keep the symbols in an archive of their own, against which cargo xtask symbolicate names each frame of a Linux report by function, file, and line; Windows will follow, where a native crash will also leave a minidump, a snapshot of the process.",
-      "tasks": ["M9.6", "M11.9", "M11.3"],
-      "ticked": ["M9.6", "M11.9"]
+      "tasks": ["M9.6", "M11.3", "M11.4"],
+      "ticked": ["M9.6", "M11.3"]
     },
     {
       "name": "A complete level",
       "area": "Release",
       "summary": "One finished level of the real game will be built with the content pipeline, and played through by someone outside the team on each system.",
-      "tasks": ["M9.7"]
+      "tasks": ["M9.8"]
     },
     {
       "name": "Metal on macOS",
@@ -308,70 +308,70 @@
       "name": "Signed packages for every desktop",
       "area": "Release",
       "summary": "Packages for Windows, macOS, and Linux will be signed and notarized in CI, and smoke-tested from the package before each release.",
-      "tasks": ["M11.1", "M11.2", "M11.4"]
+      "tasks": ["M11.1", "M11.2", "M11.5"]
     },
     {
       "name": "Release readiness",
       "area": "Release",
       "summary": "The game's loaders hold their limits against hostile files: JSON and KBJ count the memory of the values they build, the readers open regular files alone, ids made to collide cost no more than others, and a run writes at most 8 crash reports, each without the player's folders. The asset workers hold at most twice their count of decoded files the game has not made yet, and one level or save makes at most 64 MiB of values through its prefabs. Each night, every parser is fuzzed for 30 minutes (fed generated, damaged files, to find a crash or a hang), with a new seed and a 4 GiB cap on the memory the fuzzer may reserve, and a night with no finding in any parser is on record. Every performance budget will be measured on the slowest machine the engine aims to run on, and the tools' inputs will get limits of their own. Players will get documentation, and a release-candidate dry run will walk the release checklist.",
-      "tasks": ["M11.5", "M11.6", "M11.10", "M11.11", "M11.12", "M11.7", "M11.8"],
-      "ticked": ["M11.6", "M11.10", "M11.12"]
+      "tasks": ["M11.6", "M11.7", "M11.8", "M11.9", "M11.10", "M11.11", "M11.12"],
+      "ticked": ["M11.7", "M11.8", "M11.10"]
     },
     {
       "name": "The studio",
       "area": "Tools",
       "summary": "Nadir Studio, a desktop program for making a game, opens in a window of its own, drawn with the debug UI in a dark theme with a teal accent and in the Saira and JetBrains Mono typefaces, baked to bitmap fonts: a title strip, a bar of icons for its pages, a side panel and a bottom panel of tabs, each beside a splitter that drags, a status bar, and a command palette, on Ctrl+Shift+P or F1, that finds a command by the letters typed. Shortcuts show its pages and hide its panels, and it keeps the window's size, the panels shown, and the last project from one run to the next. It opens a game's project through a folder browser of its own and runs the project's cook as a process of its own, which cooks each change and reports what it does as lines of JSON, in a format with a version: each job's state (up to date, cooked, stale, or failed on a file it reads) and the source files it reads, each with its role. The studio shows each job's state in its Cook tab and status bar, lists the project's assets by kind (sprites, tile sets, sounds, music, fonts, prefabs, data files, LDtk projects, and the files not cooked), imports a file into the assets under the cook's rules for names, and lists, in its Problems tab, each prefab or level that names an atlas, a sprite, an animation clip, or a prefab that is not cooked. A click on an asset previews it from the cook's output, as the game reads it: a sprite or tile set at a whole zoom, with its animation clips playing and a tile set's grid; a font's glyphs; a sound's waveform; a sound or music played through the engine's mixer; a prefab's components, each engine component's fields with their types, values and defaults through reflection, checked as far as the studio can without the game; a data file's values; and each level of an LDtk project, its layers and its entities, in summary. The preview opens again on each run of the cook. The cook can also say which jobs are stale without writing anything. For the level editor to come, an LDtk level can be written back with edits to its tiles, its IntGrid cells, its entities (placed, moved, deleted, and their fields' values) and its size: only the text of what was edited changes, with the members LDtk computes beside it, and an edit LDtk would not keep, such as one to cells that LDtk's auto-layer rules read, is refused. A game's release build holds none of the studio. A game's demo build, with the engine's diagnostics feature, checks its world as it runs, for numbers that are not finite, entities outside the level, broken or looping chains of parents, failed textures and missing animation clips, slow ticks and frames, audio underruns, stolen voices, and paths not found, beside checks of the game's own. Each second it sends, as lines of JSON with a version on its standard output, the first fault each check found and how many, the second's metrics (frame and tick times, entities, draw calls, sprites, voices, and allocations), and its log, never waiting on a slow reader; it reads from its standard input which checks and categories to run, at which levels, and which log records to send. The studio will edit LDtk levels and save them for LDtk to open, launch the game's demo build with its diagnostics and show its log and reports live, file bug tickets with a screenshot and a replay, and ship in the engine's releases.",
-      "tasks": ["M12.1", "M12.8", "M12.9", "M12.2", "M12.10", "M12.3", "M12.11", "M12.4", "M12.5", "M12.12", "M12.6", "M12.7"],
-      "ticked": ["M12.1", "M12.8", "M12.9", "M12.2", "M12.10", "M12.11", "M12.4"]
+      "tasks": ["M12.1", "M12.2", "M12.3", "M12.4", "M12.5", "M12.6", "M12.7", "M12.8", "M12.9", "M12.10", "M12.11", "M12.12"],
+      "ticked": ["M12.1", "M12.2", "M12.3", "M12.4", "M12.5", "M12.7", "M12.8"]
     },
     {
       "name": "Rotation and polygon hit shapes",
       "area": "Simulation",
       "summary": "Entities turn: each has a rotation beside its position, drawn turning the short way round between ticks, and a child such as a turret sits at an offset turned by its parent's rotation and turns with it, along chains of parents. The engine computes its own sine and cosine, so turning entities hash and replay alike on every system. A collider can be a convex polygon of up to 16 points, which prefabs and saves hold, turned by a rotation given at each rebuild, and overlap queries and triggers test its turned outline exactly. Lines of sight and moving boxes and circles meet a polygon by its outline too, and say where they touch it and which edge they meet, as an armor grid needs, and polygons stop the boxes and circles that move against their outline. A concave hull is several convex parts, up to 32, that turn and move with their entity and never stop it, and a hit names the entity and the part it struck.",
-      "tasks": ["M14.1", "M14.2", "M14.3", "M14.4"],
-      "ticked": ["M14.1", "M14.2", "M14.3", "M14.4"]
+      "tasks": ["M13.1", "M13.2", "M13.3", "M13.4"],
+      "ticked": ["M13.1", "M13.2", "M13.3", "M13.4"]
     },
     {
       "name": "Blend modes, particles, trails and shapes",
       "area": "Graphics",
       "summary": "Sprites, texts, and UI quads choose how they blend with what is under them: painted over, light added so lasers and explosions glow, or multiplied so shadows darken, each weighed by its texels' alpha, and set in prefabs too. Particle emitters are data files the cook checks, naming a field it refuses, and reload while the game runs in development. Games place them on entities, where they turn with them, or fire one-off bursts at a place, such as a hit. Up to 20,000 particles live at once, without an entity each, made at exactly their rate at any frame rate on random numbers of their own, so replays still match; they are drawn among the sprites, one batch per emitter and atlas page, left out when off screen, and the stats overlay counts any refused. Strips draw beams, outlines, and other vector shapes in the world and in the UI: runs of points, each with a width, a color, and a place along a texture, mitered where they turn, a texture stretched or repeated along them in any blend mode, and lines, circles, arcs, rectangle outlines, convex polygons, rings, and sectors built on them, each moved whole onto the pixel grid so that a line 1 pixel wide stays 1 pixel wide. Entities leave trails behind them, added in code: their last places, one a tick, drawn from where the entity is drawn as a strip that narrows and fades to nothing, moving smoothly between ticks. The debug drawing's lines are strips too, a pixel of the window wide at any zoom.",
-      "tasks": ["M14.5", "M15.2", "M15.3", "M15.4", "M15.5"],
-      "ticked": ["M14.5", "M15.2", "M15.3", "M15.4", "M15.5"]
+      "tasks": ["M13.5", "M14.2", "M14.3", "M14.4", "M14.5"],
+      "ticked": ["M13.5", "M14.2", "M14.3", "M14.4", "M14.5"]
     },
     {
       "name": "Large scenes: culling, free zoom and larger worlds",
       "area": "Graphics",
       "summary": "Sprites and the world's texts outside the camera's view are skipped before they are sorted and drawn, turned sprites by the box round their turned quad, and the F1 stats count what was skipped. A native-resolution camera mode will zoom freely, with limits, smooth follow, and zoom to fit, beside the pixel-perfect mode; atlas groups will choose linear filtering and mipmaps for art drawn small. Collision queries will stay exact farther from the origin.",
-      "tasks": ["M14.6", "M18.6", "M18.7", "M19.6"],
-      "ticked": ["M14.6"]
+      "tasks": ["M13.6", "M18.6", "M18.7", "M19.6"],
+      "ticked": ["M13.6"]
     },
     {
       "name": "Debug drawing for games",
       "area": "Tools",
       "summary": "In development builds, a game draws lines, arrows, circles, arcs, rectangles, and text, in the world or on the screen, for a frame or a number of ticks, in overlays it adds to the F4 debug drawing window as checkboxes beside the engine's own, such as an AI's desired and actual heading. Release builds leave it out.",
-      "tasks": ["M14.7"],
-      "ticked": ["M14.7"]
+      "tasks": ["M13.7"],
+      "ticked": ["M13.7"]
     },
     {
       "name": "Saved timers",
       "area": "Simulation",
       "summary": "Games schedule work by tick, once or repeating, without drift: factories that finish, cooldowns, respawns, and entries that expire. Timers are keyed by a game's own values, pause with the game, fire as events by due tick, then in the order they were scheduled, and are saved with the game, each naming its entity by its save id; a despawned entity's timers are dropped.",
-      "tasks": ["M15.1"],
-      "ticked": ["M15.1"]
+      "tasks": ["M14.1"],
+      "ticked": ["M14.1"]
     },
     {
       "name": "Steering and graph routes",
       "area": "Simulation",
       "summary": "Agents steer: a game's AI seeks, arrives, flees, orbits, follows a path, or pursues a moving target by leading it, and the engine turns that velocity aside from the agents' neighbors and the danger zones a game marks, the same on every system, with an F4 overlay of wanted against chosen velocities. Pathfinding will also work on graphs of places joined by links, such as star systems or rooms, with link costs and requirements, budgeted like the tile grid's searches.",
-      "tasks": ["M15.6", "M18.5"],
-      "ticked": ["M15.6"]
+      "tasks": ["M14.6", "M18.5"],
+      "ticked": ["M14.6"]
     },
     {
       "name": "Game UI toolkit and world views",
       "area": "Graphics",
       "summary": "A toolkit for game screens lays out the menus and a game's own screens: rows, columns, grids, and overlays placed in one pass, held to the screen's edges or to a point in the world, with a focus that the keys or a gamepad move to the nearest widget in the pressed direction, each window keeping its own. Its widgets are panels framed by nine-slice sprites, text with colors and inline icons, images, buttons, toggles, sliders, progress bars, lists, tabs, scroll areas moved by the wheel, their bar, or the focus, and text fields; 500 of them take about 0.1 ms a pass. Items drag and drop between slots by mouse or by gamepad, each slot accepting or refusing them, and a refused item goes back; tooltips, modal dialogs and context menus show over the rest; and what the player changes this way replays exactly. One file gives the look of these screens and of the menus, their font, frames, sizes, and colors; the cook checks it, and in a development build an edit shows while the game runs. Panels also show up to four live views of the world, each with its own camera and its choice of the world's layers, such as a minimap that draws only icons or a close look at a ship.",
-      "tasks": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5"],
-      "ticked": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5"]
+      "tasks": ["M15.1", "M15.2", "M15.3", "M15.4", "M15.5"],
+      "ticked": ["M15.1", "M15.2", "M15.3", "M15.4", "M15.5"]
     },
     {
       "name": "Data tables and authored shapes",
@@ -384,7 +384,7 @@
       "name": "Stats, rules and dialog",
       "area": "Simulation",
       "summary": "A game lists its stats by name, and each entity's are worked out from a base and modifiers: flat ones, then percents, then multipliers, with stacking groups, conditions, and a least and a most value. A modifier can expire at a set tick, saves keep the time it has left, and each value lists what it comes from, for a tooltip. A rules engine will run encounters and dialog from tables: the most specific rule for a trigger will run its commands, with a memory per scope whose entries expire. Conditions and commands will also be writable in Lunite.",
-      "tasks": ["M17.5", "M18.8", "M20.7"],
+      "tasks": ["M17.5", "M18.8", "M21.7"],
       "ticked": ["M17.5"]
     },
     {
@@ -410,33 +410,33 @@
       "name": "Threads",
       "area": "Simulation",
       "summary": "The engine's core has a pool of worker threads, which a program splits a heavy loop across: the result is the same, bit for bit, with any number of workers, and a loop allocates nothing once the pool is warm. A game chooses how many workers its app has, none by default, and the engine then shares two of its own loops with them, the steering of a crowd and the searches of a thousand triggers or more; a game's systems can share theirs too. Moving entities along walls and each other stays on one thread, because each one's move depends on the ones before it. A system starts slow work, such as a long path search, as a background job: the workers run it while the ticks go on, and its result lands on a tick fixed when it starts, which waits for it if need be, so a slow machine gives the same world as a fast one. A game can have its paths searched this way. Threads can share the world that holds a game's entities and resources: two that would use the same data in conflict stop at once with an error that names it, in place of corrupting it. A game can also choose a parallel schedule, which runs its systems at the same time when the data they declare doesn't overlap, and leaves the same world as running them one at a time, the default, so its replays match under either. A system that uses data it didn't declare stops with an error that names both. The profiler, and the trace it writes, show the systems each worker ran. Both of the engine's games can run under either.",
-      "tasks": ["M22.1", "M22.2", "M22.3", "M22.8", "M22.9", "M22.4", "M22.5", "M22.6", "M22.7"],
-      "ticked": ["M22.1", "M22.2", "M22.3", "M22.8", "M22.9", "M22.4", "M22.5", "M22.6", "M22.7"]
+      "tasks": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5", "M16.6", "M16.7", "M16.8", "M16.9"],
+      "ticked": ["M16.1", "M16.2", "M16.3", "M16.4", "M16.5", "M16.6", "M16.7", "M16.8", "M16.9"]
     },
     {
       "name": "A space fleet game",
       "area": "Release",
       "summary": "A second, small game, Fleet, pulls the space fleet features in. Its ship, flown by hand, fights waves of raiders that fly in a V, break off to circle it, and fire, steering clear of each other. Turrets turn with their ships and cool down on saved timers; a beam fires for a second, then cools for three; shields stop shots from ahead and recharge; engines leave trails, and hits and wrecks burst into particles; and a recorded fight replays exactly as it was played, refits included. A refit screen holds the battle still while weapons move between the ship's three slots and its cargo hold, by mouse, keys, or gamepad, with a tooltip on each item. The screen also lists the ship's stats, which some weapons and the pilot's skills change, and each says where its number comes from. The ships, weapons, items, and skills are tables that the cook checks, and a ship's outline and the places of its weapons come with its sprite. A small map shows the arena, and bars follow the ships. The game will gain a campaign map with speed controls, routes, encounters, and battles; lighting and post-processing; and a sample mod.",
-      "tasks": ["M14.8", "M15.7", "M16.6", "M17.6", "M18.9", "M19.7", "M20.8"],
-      "ticked": ["M14.8", "M15.7", "M16.6", "M17.6"]
+      "tasks": ["M13.8", "M14.7", "M15.6", "M17.6", "M18.9", "M19.7", "M21.8"],
+      "ticked": ["M13.8", "M14.7", "M15.6", "M17.6"]
     },
     {
       "name": "Scripting",
       "area": "Simulation",
       "summary": "Games will write gameplay in Lunite, a scripting language by Nadir's own author, derived from Lua 5.5 with Python's operators and indexes from 0. Its interpreter, in safe Rust, ships inside the game, so nothing needs installing. Scripts will run on entities each tick, reach their components through reflection, stay within a memory cap and an instruction budget, replay exactly, and hot reload in development builds.",
-      "tasks": ["M13.1", "M13.5", "M13.6", "M13.7", "M13.8"]
+      "tasks": ["M20.1", "M20.2", "M20.3", "M20.4", "M20.5"]
     },
     {
       "name": "Mods",
       "area": "Content",
       "summary": "Shipped games will load players' mods, written entirely in Lunite files with art and sound of their own: each mod mounted over the game's files in load order, with a manifest of its versions and dependencies, hooks the engine calls, and changes to the game's data tables and prefabs, under the scripts' memory and time caps. The cook will build mods, and saves will record the mods they were made with.",
-      "tasks": ["M20.1", "M20.2", "M20.3", "M20.4", "M20.5", "M20.6"]
+      "tasks": ["M21.1", "M21.2", "M21.3", "M21.4", "M21.5", "M21.6"]
     },
     {
       "name": "The full release",
       "area": "Release",
       "summary": "A second release will carry scripting, mods, and the space fleet features: every budget measured again on the slowest machine the engine aims to run on, a security review of mods and the new file formats, a modder's guide, and a release-candidate dry run.",
-      "tasks": ["M21.1", "M21.2", "M21.3", "M21.4"]
+      "tasks": ["M22.1", "M22.2", "M22.3", "M22.4"]
     }
   ]
 }

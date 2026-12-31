@@ -4,6 +4,12 @@ New ADRs are appended at the end using the template below; `/record-decision`
 does this for you. Never edit an accepted ADR's decision. Supersede it with a
 new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
+Task and milestone numbers here are the roadmap's, which the user had put in
+order on 2026-12-30. Every ADR took the new numbers that day, and no decision
+changed. An ID after "then", as in "then M13.2", is an old number, kept where
+a task has since left the roadmap. "Old task numbers" in `docs/roadmap.md`
+maps the others, which commits from before that day use.
+
 ```markdown
 ## ADR-NNNN — <title>
 
@@ -150,7 +156,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 - **Status:** Accepted; its "no parallel systems" is replaced by
   ADR-0128, in which the user chose on 2026-12-19 a parallel schedule a
-  game may choose beside the single-threaded one (M22)
+  game may choose beside the single-threaded one (M16)
 - **Date:** 2026-10-12
 - **Context:**
   - Rust ownership punishes object graphs.
@@ -282,7 +288,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0012 — Use external content tools; no custom level editor
 
 - **Status:** Accepted; superseded in part by ADR-0070, whose studio edits
-  LDtk projects (M12.3) in place of "no custom level editor"
+  LDtk projects (M12.6) in place of "no custom level editor"
 - **Date:** 2026-10-12
 - **Context:** Building editors is the classic engine scope trap.
 - **Decision:**
@@ -638,7 +644,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0020 — Reflection takes a context argument, writes compact encodings, and leaves Handle and Entity to prefabs and saves
 
-- **Status:** Accepted; ADR-0038 builds `Handle<T>` as its asset's path, through the context's asset server (M5.11); ADR-0068 builds `Entity` as its `SaveId`, through the context's map (M9.4)
+- **Status:** Accepted; ADR-0038 builds `Handle<T>` as its asset's path, through the context's asset server (M5.8); ADR-0068 builds `Entity` as its `SaveId`, through the context's map (M9.4)
 - **Date:** 2026-10-25
 - **Context:**
   - `docs/subsystems/scene.md` sketched `Reflect::to_value(&self)` and
@@ -663,7 +669,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - `Color` is an sRGB hex string, `"#rrggbb"`, or `"#rrggbbaa"` when it
       is not opaque. Reading needs the `#`, and takes either case.
     - `Rect` is `{"min": [x, y], "max": [x, y]}`.
-  - `Handle<T>` is reflected with prefabs and levels (M5.6), and `Entity`
+  - `Handle<T>` is reflected with prefabs and levels (M5.10), and `Entity`
     with saves (M9.4), where the asset server and the `SaveId` map exist.
     M4.2 builds every other built-in.
 - **Consequences:**
@@ -697,7 +703,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     readable.
   - Building the `Handle` and `Entity` impls now, against test fakes. That
     designs the context before anything uses it.
-- **Revisit when:** M5.6 or M9.4 adds the asset server or the `SaveId` map
+- **Revisit when:** M5.10 or M9.4 adds the asset server or the `SaveId` map
   to the context. Also when a format needs a value the encodings cannot
   write, such as a non-finite float that must survive a save.
 
@@ -776,7 +782,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The facade calls `set_position` after each move (M4.4). A teleport
     should rebuild the world instead.
   - A level loader sets `grid.layer` to the layer its masks call "World"
-    (M4.5, M5.6). A grid built in code collides with everything until then.
+    (M4.5, M5.10). A grid built in code collides with everything until then.
   - The query order is: colliders too big to hash, then colliders moved
     far, then cell by cell. The spec said "by cell, then by insertion".
   - On the i7-11800H, `collision_hash_5k` (rebuild and 5,000 queries) takes
@@ -805,7 +811,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0022 — The facade runs the game in a World of staged systems; the engine owns interpolation, movement, triggers, parents and sprite drawing
 
-- **Status:** Accepted; that `Sprite` and `Collider` are registered with the world only is superseded by ADR-0038, which reflects both and registers them in the `TypeRegistry` (M5.11)
+- **Status:** Accepted; that `Sprite` and `Collider` are registered with the world only is superseded by ADR-0038, which reflects both and registers them in the `TypeRegistry` (M5.8)
 - **Date:** 2026-10-26
 - **Context:**
   - ADR-0019 gave the facade an interim `Resources` map, closure systems
@@ -825,7 +831,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     less on min-spec. The M4.3 note and ADR-0021 give the profiling of
     that tick to M4.4.
   - The user decided three points on 2026-10-26: `Collider` stays
-    unreflected until prefabs (M5.6); M4.4 adds a benchmark of the whole
+    unreflected until prefabs (M5.10); M4.4 adds a benchmark of the whole
     tick and a 5,000-entity stress scene; and if that tick misses its
     budget, a roadmap task follows to make collision faster. The design
     critique of M4.4 led to the rest.
@@ -1028,11 +1034,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Time:** `RenderFrame.time` is a `Duration`, which `clear()` leaves
     alone. `App::update` sets it before the frame stages from the
     `FixedClock`: its ticks and `alpha`. So whatever slows or pauses the
-    clock (M7.6) slows or pauses tile animation. The shader gets the
+    clock (M7.12) slows or pauses tile animation. The shader gets the
     milliseconds modulo 2^32, so they wrap after 49.7 days.
   - **Tall tiles:** these are sprites of a tile set's block, y-sorted by
     their feet. The sandbox spawns them as entities; the level importer
-    (M5.6) will emit them.
+    (M5.10) will emit them.
   - **Crates:** nadir-render, the facade, the sandbox and nadir-bench,
     four crates with the user's agreement. nadir-bench adds
     `tile_chunk_rebuild`, which `TileLayer::pack_chunk` makes public.
@@ -1065,12 +1071,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Wall-clock time: tile animation would not follow the simulation's
     pause and time scale.
 - **Revisit when:** a tile set is cooked into a shared atlas page, or
-  carries LDtk padding or spacing (M5.4, M5.6); a level's layers are too
+  carries LDtk padding or spacing (M5.4, M5.10); a level's layers are too
   many to draw a layer at a time; or the asset server can hold layers.
 
 ## ADR-0024 — Clips live in a store the facade owns; an Animator plays one in a frame stage on the simulation clock; Facing mirrors a sprite that faces left
 
-- **Status:** Accepted; what `nadir::animate` writes (a frame's size and pivot too), the flip about the quad's center, and clips only by handle, are superseded by ADR-0035; ADR-0038 reflects `Animator` as its clip's name (M5.11)
+- **Status:** Accepted; what `nadir::animate` writes (a frame's size and pivot too), the flip about the quad's center, and clips only by handle, are superseded by ADR-0035; ADR-0038 reflects `Animator` as its clip's name (M5.8)
 - **Date:** 2026-10-28
 - **Context:**
   - M4.6 asks for the `Animator` component and clips, hand-defined until
@@ -1078,8 +1084,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - `01-architecture.md` puts animation playback in frame stages. Events
     sent there reach only frame readers: a tick clears its buffer before
     fixed systems run (`ecs.md`).
-  - The asset server cannot hold an asset made in code (ADR-0023). M5.5
-    will import clips from Aseprite, and M5.6 names one in a prefab
+  - The asset server cannot hold an asset made in code (ADR-0023). M5.6
+    will import clips from Aseprite, and M5.10 names one in a prefab
     (`"Animator": { "clip": "anim/slime_idle" }`). M5.4 trims frames in
     the atlas.
   - `RenderFrame.time` follows the `FixedClock` (ADR-0023). Animated tiles
@@ -1155,15 +1161,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     make lands at a tick that depends on frame timing, so the world hash
     (M4.7) must leave such cosmetic entities out, or games time them in
     ticks.
-  - `Animator` is not reflected: its clip is a handle (M5.6). Its time is
+  - `Animator` is not reflected: its clip is a handle (M5.10). Its time is
     transient: saves rebuild it (`scene.md`).
   - `Facing` mirrors only its own entity's Sprite, about the quad's center
     (render's flip): a `Parent`'s child needs its own `Facing`, and its
     offset is not mirrored.
 - **Alternatives considered:**
   - Clips as assets, through a new `AssetServer::add`: a second crate now,
-    and `Clip` would need an `Asset` impl that cannot decode until M5.5.
-  - `&'static [ClipFrame]` clips: no store, but M5.5 could not load clips
+    and `Clip` would need an `Asset` impl that cannot decode until M5.6.
+  - `&'static [ClipFrame]` clips: no store, but M5.6 could not load clips
     without breaking the API.
   - Advancing by `Frame::dt`: clips would keep playing while the
     simulation is paused, out of step with the tiles.
@@ -1174,16 +1180,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     code, but the flip would depend on history, and asymmetric up and down
     art could come out mirrored.
   - Four phase-shifted copies of a walk clip for the crowds: three clips
-    with nothing new in them, which an Aseprite export (M5.5) would not
+    with nothing new in them, which an Aseprite export (M5.6) would not
     have.
 - **Revisit when:** a clip's frames are trimmed in the atlas (per-frame
-  size and pivot, and mirroring about the pivot, M5.4 and M5.5); a game
+  size and pivot, and mirroring about the pivot, M5.4 and M5.6); a game
   needs held items that follow their root's `Facing`; or the asset server
   can hold assets made in code.
 
 ## ADR-0025 — The facade plays replays a tick ahead in place of the live input; the world hash is FNV-1a of the reflected components; the determinism test runs a game of its own against one hash file for every system
 
-- **Status:** Accepted; ADR-0038 has the hash leave out what `nadir::animate` writes of every `Sprite`, through a context for a hash (M5.11); ADR-0106 lets tick systems turn by nadir-core's own `math::sin_cos`, the same bits on every system (M14.1)
+- **Status:** Accepted; ADR-0038 has the hash leave out what `nadir::animate` writes of every `Sprite`, through a context for a hash (M5.8); ADR-0106 lets tick systems turn by nadir-core's own `math::sin_cos`, the same bits on every system (M13.1)
 - **Date:** 2026-10-28
 - **Context:**
   - M4.7 asks for a headless run mode, input recording in the sandbox, a
@@ -1219,7 +1225,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - Values are written as tag bytes and contents, with lengths and counts
       first. Floats count by their bits, but zeros of either sign count as
       one, and so do all NaNs.
-    - It takes the `ReflectContext`, so that the asset server (M5.6) and
+    - It takes the `ReflectContext`, so that the asset server (M5.10) and
       the SaveId map (M9.4) can reach it without a break.
     - Components of types not registered, and resources, are not in it.
     - `nadir::world_hash(world)` takes it with the engine's context.
@@ -1324,7 +1330,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     would hide an id divergence until it changed a value. Saves (M9.4) may
     need it.
 - **Revisit when:** CI disagrees with `hashes.txt` on another system;
-  M5.6 reflects `Sprite`, whose frame-written fields must stay out of the
+  M5.10 reflects `Sprite`, whose frame-written fields must stay out of the
   hash; M8.4 changes the replay format or needs edges across a handover;
   or M9.4 compares a world across a save and a load.
 
@@ -1468,7 +1474,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       Linux's `schedutil` governor lowering the clock under that light
       load. The clock was not recorded.
     - So a vsynced tick time measures the clock as much as the code.
-      M11.5's min-spec measurement should say which governor ran.
+      M11.6's min-spec measurement should say which governor ran.
   - The determinism test's `hashes.txt` is unchanged. Its game never
     reaches the cases the gather changes, so the differential test is
     what shows the moves unchanged.
@@ -1491,7 +1497,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     then differ from before instead.
   - A margin of the mover's scale alone: giants kept aside were dropped,
     as above.
-- **Revisit when:** M11.5's min-spec machine measures `facade_tick_5k` or
+- **Revisit when:** M11.6's min-spec machine measures `facade_tick_5k` or
   the stress scene over 4 ms a tick; a game's moves often fall back to
   per-sweep queries (more than 32 solids near, or more than 16 stopping a
   sweep); or the backlog fix to `candidates` lands, which ends the second
@@ -1602,7 +1608,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     fuzzer in the dev profile, where `png` ran 6,453 inputs a second; at
     `opt-level = 3`, with the dev profile's overflow checks and debug
     assertions, it runs 94,798. A nightly job of 30 minutes a parser is
-    M11.6's.
+    M11.7's.
   - The spec gave KBJ's grammar only. A grammar like it allows several
     encodings of one value: LEB128 numbers padded with empty groups, and
     NaNs with any payload. Reflection writes non-finite floats as
@@ -1628,7 +1634,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - `cargo xtask` builds with a new `[profile.xtask]`: the dev profile at
     `opt-level = 3`. CI fuzzes each target for 30 s. A hang is an input
     that takes more than 2 s, not 10, and each target reports its slowest
-    input. The nightly job stays with M11.6.
+    input. The nightly job stays with M11.7.
   - Following from that, the `png` target decodes to 16 MiB of pixels at
     most, so that no valid input comes near the hang limit.
   - KBJ has one encoding per value, and `decode` accepts only that: no
@@ -1666,7 +1672,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `cargo clippy`) keep their own profiles.
   - An input that is slow only without optimization is less likely to
     reach the hang limit. The lower limit and the slowest-input report
-    make up for some of that; the nightly runs (M11.6) for more.
+    make up for some of that; the nightly runs (M11.7) for more.
   - With the game's limits, a valid PNG at the 64 KiB input cap that
     inflates to an 8192 × 8192 image took the `png` target 1.3 to 2.1 s, as
     long as the hang limit. The target therefore decodes to 16 MiB of
@@ -1685,7 +1691,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     development machine, which are DDS-paged game fonts).
   - The repo has three Python files, all vector generators.
 - **Alternatives considered:**
-  - A nightly job now: it is M11.6's, 8 targets of 30 minutes run one
+  - A nightly job now: it is M11.7's, 8 targets of 30 minutes run one
     after another take 4 hours, and with a fixed seed every night repeats
     the last.
   - Keeping 120 s in the dev build: 16 minutes of the job's 30.
@@ -1923,7 +1929,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       then it is checked by M3.2's byte grammar. A path that fails is
       refused, not repaired, so a `\` is an error, not a separator.
     - `Source` is `read` and `modified`, which defaults to `None`.
-    - `LooseSource` is in every build until M5.7 gives release builds a
+    - `LooseSource` is in every build until M5.13 gives release builds a
       `PackSource`: the architecture's loose files in development only
       wait for that. `AssetServer::new(root, ..)` reads a `LooseSource`,
       and `with_source` reads any other.
@@ -1953,7 +1959,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     nothing.
   - A dev build spends about 3 µs of main-thread time on each `load`.
   - `Clips` and `TileLayers` are not assets (ADR-0023, ADR-0024), so no
-    scope removes them: M5.6's `load_level` must remove a level's own.
+    scope removes them: M5.10's `load_level` must remove a level's own.
   - The API change: `finish_completed_loads` right after a `load` no longer
     makes the asset, and code that needs it made calls `finish_all_loads`.
     `LoadState::Loading` now also covers an asset being decoded. `Asset`
@@ -1977,10 +1983,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     again.
   - Holding the first frame to 4 ms in the dev profile too: its 1,000
     `load` calls alone take 2.5 to 7 ms there.
-- **Revisit when:** M5.6's levels show assets appearing after their loading
+- **Revisit when:** M5.10's levels show assets appearing after their loading
   state ends; a texture's upload alone takes more than the 2 ms budget; a
   level takes more than a second to load because of the budget; audio
-  (M6.6) or the re-cook (M5.8) needs workers of its own; the platform layer
+  (M6.8) or the re-cook (M5.17) needs workers of its own; the platform layer
   can lower a thread's priority, which could give back the spare core; or
   a game needs the dev build's `load` to cost less.
 
@@ -2018,12 +2024,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     not lowercased; and tests of case and of names not UTF-8 that cannot
     make their files on Windows and macOS.
 - **Decision** (the user chose the scope, the trimming, the PNG warning,
-  the files left alone and M5.9's place on 2026-10-31):
+  the files left alone and M5.5's place on 2026-10-31):
   - **Scope:** the cook alone. PNG sources of the sandbox's sprites,
     converted pixel for pixel from its QOIs, go into `assets/sprites/`,
     with sidecars. The sandbox keeps drawing its QOIs. A runtime atlas
     loader and the sandbox's switch to cooked sprites are a task of their
-    own, M5.9, placed right after M5.4, and M5.5 depends on it.
+    own, M5.5, placed right after M5.4, and M5.6 depends on it.
   - **Groups:** an image's folder names its group. A folder's
     `atlas.jsonc`, `{ "group": "name" }`, puts its images (not its
     subfolders') in another; the name must be lowercase and make asset
@@ -2035,7 +2041,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     Unknown keys and wrong types are errors.
   - **Trimming and packing:** every frame is trimmed to the box of its
     pixels whose alpha is above 0, unless its sidecar says `"trim":
-    false`, and its offset and untrimmed size are recorded, for M5.5's
+    false`, and its offset and untrimmed size are recorded, for M5.6's
     `ClipFrame` size and pivot. Frames are sorted by height, width, name
     and index, and packed by MaxRects with the best short-side fit, never
     rotated, 2 px apart, with their edges extruded 1 px. Pages are squares
@@ -2086,11 +2092,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     runs it, built in release mode, on `assets/` and `target/cooked/`.
 - **Consequences:**
   - A cooked atlas holds what a loader needs: page sizes for `uv`s,
-    offsets and untrimmed sizes for trimmed frames, and tile sizes. M5.9
+    offsets and untrimmed sizes for trimmed frames, and tile sizes. M5.5
     reads it.
   - `assets/sprites/` holds each sprite twice, as the QOI the sandbox
-    draws and the PNG the cook packs, until M5.9 retires the QOIs.
-  - Until M5.5 gives `ClipFrame` a size and pivot, a trimmed walk frame
+    draws and the PNG the cook packs, until M5.5 retires the QOIs.
+  - Until M5.6 gives `ClipFrame` a size and pivot, a trimmed walk frame
     drawn as it is would be stretched: the person's frames trim to 10 and
     12 pixels wide.
   - A rebuilt cook cooks everything again once.
@@ -2110,7 +2116,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Warning for every ignored chunk, or for `sRGB` too: 924 or 185 of the
     4,033 PNGs would warn.
   - Failing for files no pipeline cooks: the sandbox's QOIs would have had
-    to leave `assets/`, breaking it until M5.9.
+    to leave `assets/`, breaking it until M5.5.
   - A cache entry per source file, as the spec first had it: a changed
     image re-packs its whole group anyway, so the group is the unit.
   - Removing only what the old cache listed: a damaged or forced cache
@@ -2121,9 +2127,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     search the critique did not ask for.
 - **Revisit when:** a group needs more than a few 4096 pages, or squares
   waste enough memory to matter; a sheet's frames must stay one size,
-  which M5.5's clip import may show; an artist's tool writes PNGs whose
+  which M5.6's clip import may show; an artist's tool writes PNGs whose
   colors are not sRGB without a chunk saying so; a project needs links in
-  `assets/`; or M5.7's pack needs an option that changes output, which the
+  `assets/`; or M5.13's pack needs an option that changes output, which the
   cache's options string must then hold.
 
 ## ADR-0032 — CodeQL scans the Rust code and the workflows; Dependabot keeps the actions' pins current; `cargo xtask workflows` enforces the CI supply-chain rules
@@ -2217,7 +2223,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Status:** Accepted; atlas version 1, the person's untrimmed sheet and the sandbox's refusal of trimmed person frames, and `Sprite::from_atlas`'s limits on flipping and animating, are superseded by ADR-0035; ADR-0037 adds `LICENSE` and `NOTICE` to its download; that its download holds the loose `assets/atlas` is superseded by ADR-0041: it holds the pack, `assets/game.kpak`, alone
 - **Date:** 2026-10-31
 - **Context:**
-  - Roadmap M5.9: the game draws cooked atlases. The cook writes
+  - Roadmap M5.5: the game draws cooked atlases. The cook writes
     `atlas/<group>.kbj`, version 1 (ADR-0031), and the sandbox drew
     hand-made QOIs, with an atlas's regions written as constants in
     `stress.rs`.
@@ -2269,13 +2275,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     and right, since render's flip mirrors about the quad's middle;
     animated, every frame must have its trimmed size and offset, as an
     untrimmed sheet's do, since `nadir::animate` writes only the uv
-    (M5.5).
+    (M5.6).
   - **The sandbox** reads `atlas/sprites.kbj` with `load_now` from
     `assets` beside its executable, else the workspace's `target/cooked`,
     and refuses, saying to run `cargo xtask cook`, an atlas that is
     missing or is not `assets/` as it is now cooked: a sprite it draws
     missing, the person's frames trimmed, a tile set other than 8 × 4.
-    The person's sheet is cooked untrimmed (`"trim": false`) until M5.5
+    The person's sheet is cooked untrimmed (`"trim": false`) until M5.6
     gives clip frames a size; the trees and rocks are trimmed and placed
     by their offsets. The hand-made QOIs and `stress.rs`'s regions are
     gone.
@@ -2319,9 +2325,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A separate CI step that cooks before `cargo xtask ci`: the local gate
     would need it run first.
   - The grass in a folder of its own, keeping the stress scene's 2 batches.
-- **Revisit when:** M5.5 gives clip frames a size and pivot, and flips
+- **Revisit when:** M5.6 gives clip frames a size and pivot, and flips
   about the pivot (then turn the person's trim back on); a game needs an
-  asset with a GPU resource before its window opens; M5.7's pack replaces
+  asset with a GPU resource before its window opens; M5.13's pack replaces
   `target/cooked` for release builds; or a second atlas version is
   written.
 
@@ -2334,12 +2340,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     (`crates/assets/tests/storm.rs`) under 4 ms. One run of three must keep
     to the limit, so that another process taking a core for a time slice
     does not fail it. The three runs came back to back.
-  - CI run 41286083390, for `ad30aee` (M5.9), failed on `macos-latest`
+  - CI run 41286083390, for `ad30aee` (M5.5), failed on `macos-latest`
     alone: all three runs went over, their slowest finishes 4.5, 8.5 and
     24.6 ms, and the test took 6.3 s. The same commit passed on Linux and
     Windows. In the five runs before, the test passed on all three systems
     in 1.7 to 2.2 s, about one run's time.
-  - M5.9 changed nothing a finish does: not `finish`, `Budget`, the 2 ms
+  - M5.5 changed nothing a finish does: not `finish`, `Budget`, the 2 ms
     budget or the worker count. About 6 to 8 images a frame reached the
     main thread on average (1,000 over 127 to 165 frames), far under the
     budget, so a 24.6 ms finish is time the main thread did not run.
@@ -2385,11 +2391,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0035 — Aseprite exports join their folder's atlas, their tags become clips in the atlas file (version 2), and clip frames carry their own size and pivot; flips mirror about the pivot; the cook also writes fonts' glyph files and data as KBJ
 
-- **Status:** Accepted; its font file's reader comes with M7.7, not
-  M7.1, and the cook reads back each font file it writes (ADR-0053)
+- **Status:** Accepted; its font file's reader comes with M7.1, not
+  M7.2, and the cook reads back each font file it writes (ADR-0053)
 - **Date:** 2026-11-01
 - **Context:**
-  - Roadmap M5.5: cook Aseprite animations, JSONC data and BMFont fonts,
+  - Roadmap M5.6: cook Aseprite animations, JSONC data and BMFont fonts,
     and draw the sandbox's animations from Aseprite exports. Its notes:
     a `ClipFrame` has no size or pivot, so a trimmed frame is stretched
     to its sprite's quad (ADR-0024), and the person's sheet was cooked
@@ -2463,7 +2469,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     sprite, the glyphs by id (a frame if it has pixels, offsets and
     advance), the kerning pairs sorted, and the glyph a missing character
     draws: BMFont's fallback, else `?`, which must have pixels. Its reader
-    comes with M7.1.
+    comes with M7.2.
   - **Data:** each `.jsonc` below the source's `data/` is a job of its
     own, written as KBJ to `data/<path>.kbj`. The cook owns `data/` as it
     owns `atlas/`.
@@ -2484,7 +2490,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Good:
     - The game loads one file for a group's frames and clips, and one
       strict reader checks that every step is a frame of its sprite.
-      M5.8's reload of `atlas/<group>.kbj` reaches both.
+      M5.17's reload of `atlas/<group>.kbj` reaches both.
     - Trimmed frames animate and flip as their untrimmed cells would. The
       person's frames are 10 and 12 wide again, as M5.4 cooked them.
     - Fonts and data cook now, deterministically, cached like atlases.
@@ -2501,14 +2507,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       the reader cannot always see.
     - Every `.json` is read as an Aseprite export: another tool's JSON in
       the source folder fails the cook. Data must be JSONC below `data/`.
-    - The font file has no reader until M7.1, so the cook cannot check it
+    - The font file has no reader until M7.2, so the cook cannot check it
       as it checks the atlas file.
     - The acceptance covers sprite clips; the field's animated tiles stay
-      in `map.rs` until a level supplies them (M5.6).
+      in `map.rs` until a level supplies them (M5.10).
 - **Alternatives considered:**
   - Clips in `anim/<name>.kbj`, as the spec had it: a second format, a
     reader and an asset type, with the atlas frames' data repeated, and
-    two files for M5.8 to reload together.
+    two files for M5.17 to reload together.
   - Mirroring about the pivot in the facade's `Sprite` only: render's
     `SpriteDraw::flip` would mean another thing.
   - Rounding the snapped offset to whole pixels: an odd cell's default
@@ -2518,13 +2524,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `fonts/fonts/pixel.kbj` for `assets/fonts/pixel.fnt`.
 - **Revisit when:** a real Aseprite export of the person (or another
   sprite) is added, which then replaces the hand-written one; a game
-  needs another tool's JSON among its sources; M7.1 reads the font file
+  needs another tool's JSON among its sources; M7.2 reads the font file
   (then the cook checks its fonts with that reader); or a clip needs
   frames from two sprites.
 
 ## ADR-0036 — Releases from a tag: six targets on GitHub Releases, a signed apt repository beside them, the cook's image on ghcr.io, and the crates on crates.io with the facade as NadirGE
 
-- **Status:** Accepted; ADR-0037 adds `NOTICE` beside `LICENSE` in its archives and image, beside the `copyright` file in its `.deb`s, and both to its crates; the facade's package name NadirGE is superseded by ADR-0039 (`nadir_engine`); that its archives and the sandbox's `.deb` hold the cooked atlases, and that dist checks them byte for byte, is superseded by ADR-0041: they hold the pack, `assets/game.kpak`, alone, which dist checks against the laid-out cook's; nadir-audio goes to crates.io from the release after 0.3.0, before the facade uses it (ADR-0048, ADR-0050), so 14 crates, and the token stays until it exists there; nadir-debug goes too once the facade's `dev` uses it (M7.10, ADR-0058), so 15
+- **Status:** Accepted; ADR-0037 adds `NOTICE` beside `LICENSE` in its archives and image, beside the `copyright` file in its `.deb`s, and both to its crates; the facade's package name NadirGE is superseded by ADR-0039 (`nadir_engine`); that its archives and the sandbox's `.deb` hold the cooked atlases, and that dist checks them byte for byte, is superseded by ADR-0041: they hold the pack, `assets/game.kpak`, alone, which dist checks against the laid-out cook's; nadir-audio goes to crates.io from the release after 0.3.0, before the facade uses it (ADR-0048, ADR-0050), so 14 crates, and the token stays until it exists there; nadir-debug goes too once the facade's `dev` uses it (M7.6, ADR-0058), so 15
 - **Date:** 2026-11-01
 - **Context:**
   - The user asked for a release pipeline that a pushed version tag
@@ -2872,12 +2878,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     (then `license-file` can replace the `LICENSE` copies);
   - an outside contributor's file needs its own copyright line.
 
-## ADR-0038 — M5.6 split into four tasks; LDtk 1.5.3 and its conventions; the level file `.klvl` (version 1) and the prefab file; how prefabs, reflection and `load_level` behave
+## ADR-0038 — M5.10 split into four tasks; LDtk 1.5.3 and its conventions; the level file `.klvl` (version 1) and the prefab file; how prefabs, reflection and `load_level` behave
 
-- **Status:** Accepted; as built in M5.11, a handle the asset server does not know, and an `Animator`'s clip with no name, are written as `null` with a warning, since `to_value` cannot fail (ADR-0020), and reading them back is an error; for a hash, a nameless clip is written as its handle; as built in M5.12, the cook's `Counts` is `#[non_exhaustive]`, with `Levels { levels, entities }` (a break), a project's job is `ldtk/<its path>`, without `.ldtk`, only the tile sets of the layers it draws are read, a layer whose tiles are all tall is no tile layer, an entity's field with no value is left out and its overrides are in name order, a level's own fields are not cooked, with a warning, a level's tile layers and grid hold at most 2^23 cells together, and the data job reads each prefab of `data/prefabs/` with `prefab::read` and checks its name; as built in M5.6, `load_level` is `App::load_level`, and `nadir::load_level` on a world, with `unload_level`, the resource `CurrentLevel` and an error of its own, `LevelError`, so the facade's `Error` is unchanged; `Clips` knows an atlas by its pages and holds one added twice once more, until each lets go (`Clips::release_atlas`); a level puts back the clear color it replaced when it goes, and its prefabs stay in the `PrefabLibrary`; the engine's `nadir::extract_level` draws the level's tile layers; the download, the release archives and the sandbox's `.deb` carry `data/` and `levels/` beside `atlas/` (ADR-0033, ADR-0036); and the sandbox names its collision layers, so the field's world hash changed once more, colliders now written with their layers' names (`8587378f99a52c1a` → `298521738b5650ef` over the capture, its frames the same); that the download, the release archives and the sandbox's `.deb` carry `data/` and `levels/` beside `atlas/` is superseded by ADR-0041: they carry the pack, `assets/game.kpak`, alone; the level file's version 1 is superseded by ADR-0078's version 2, which gives each entity an id made of its LDtk iid
+- **Status:** Accepted; as built in M5.8, a handle the asset server does not know, and an `Animator`'s clip with no name, are written as `null` with a warning, since `to_value` cannot fail (ADR-0020), and reading them back is an error; for a hash, a nameless clip is written as its handle; as built in M5.9, the cook's `Counts` is `#[non_exhaustive]`, with `Levels { levels, entities }` (a break), a project's job is `ldtk/<its path>`, without `.ldtk`, only the tile sets of the layers it draws are read, a layer whose tiles are all tall is no tile layer, an entity's field with no value is left out and its overrides are in name order, a level's own fields are not cooked, with a warning, a level's tile layers and grid hold at most 2^23 cells together, and the data job reads each prefab of `data/prefabs/` with `prefab::read` and checks its name; as built in M5.10, `load_level` is `App::load_level`, and `nadir::load_level` on a world, with `unload_level`, the resource `CurrentLevel` and an error of its own, `LevelError`, so the facade's `Error` is unchanged; `Clips` knows an atlas by its pages and holds one added twice once more, until each lets go (`Clips::release_atlas`); a level puts back the clear color it replaced when it goes, and its prefabs stay in the `PrefabLibrary`; the engine's `nadir::extract_level` draws the level's tile layers; the download, the release archives and the sandbox's `.deb` carry `data/` and `levels/` beside `atlas/` (ADR-0033, ADR-0036); and the sandbox names its collision layers, so the field's world hash changed once more, colliders now written with their layers' names (`8587378f99a52c1a` → `298521738b5650ef` over the capture, its frames the same); that the download, the release archives and the sandbox's `.deb` carry `data/` and `levels/` beside `atlas/` is superseded by ADR-0041: they carry the pack, `assets/game.kpak`, alone; the level file's version 1 is superseded by ADR-0078's version 2, which gives each entity an id made of its LDtk iid
 - **Date:** 2026-11-01
 - **Context:**
-  - Roadmap task M5.6 ("cook: LDtk importer; scene: prefabs and level
+  - Roadmap task M5.10 ("cook: LDtk importer; scene: prefabs and level
     loading") changes `nadir-cook`, `nadir-scene`, the facade, the
     sandbox, and `xtask` to ship the levels: more than the three crates
     `CLAUDE.md` allows a task. A scoping pass mapped its work and its
@@ -2894,19 +2900,19 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     game takes from a file goes in `nadir-codec`.
 - **Decision:**
   - **The split**, run in this order, each at most three packages:
-    1. **M5.10** (nadir-codec, xtask): the LDtk reader, the level file
+    1. **M5.7** (nadir-codec, xtask): the LDtk reader, the level file
        reader, the prefab file reader, their fuzz targets, this ADR and
        the roadmap's split.
-    2. **M5.11** (nadir-scene, the facade): `Handle` reflection, the
+    2. **M5.8** (nadir-scene, the facade): `Handle` reflection, the
        context's slots, `PrefabLibrary` with `extends`, a level's entity
        spawn, and the facade's `Sprite`, `Collider` and `Animator`
        reflected.
-    3. **M5.12** (nadir-cook, the sandbox): LDtk to `levels/<name>.klvl`,
+    3. **M5.9** (nadir-cook, the sandbox): LDtk to `levels/<name>.klvl`,
        and the sandbox's field and props as an LDtk project and prefabs.
-    4. **M5.6** (the facade, the sandbox, xtask): `load_level`, the
+    4. **M5.10** (the facade, the sandbox, xtask): `load_level`, the
        sandbox's field drawn from its level, and `levels/` and `data/`
-       shipped. It keeps M5.6's number, so M5.8 and M9.1 still depend on
-       levels loading. New numbers rather than `M5.6a`, which
+       shipped. It keeps M5.10's number, so M5.17 and M9.1 still depend on
+       levels loading. New numbers rather than `M5.10a`, which
        `cargo xtask features` refuses. All four are the feature "Levels
        and prefabs", which each ticks itself into.
   - **LDtk version:** 1.5.3, recorded here and in
@@ -2923,7 +2929,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `externalRelPath`) exactly when its `layerInstances` is `null`; and an
     external level's `.ldtkl` naming a level of its project. Errors name
     the member path.
-  - **Conventions** (M5.12 applies them):
+  - **Conventions** (M5.9 applies them):
     - **Animated tiles:** a tile set tile whose `customData` is
       `{"frames": N, "ms": M}` starts an animation of the N tiles from it,
       each shown M ms, as `render::Tile::animated`.
@@ -2987,7 +2993,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Fuzz targets:** `ldtk` (each input as a project, and as an external
     level of a fixed project), `level` and `prefab`, with seeds in
     `fuzz/corpus/<target>/`.
-  - **Prefabs** (M5.11): base, then derived, then a level's per-instance
+  - **Prefabs** (M5.8): base, then derived, then a level's per-instance
     overrides apply onto one value per component; an override may add a
     component the prefab lacks. An `extends` chain stops at 16, and a
     cycle is an error naming it (`slime -> enemy_base -> slime`), as is a
@@ -2997,11 +3003,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     prefab is checked against the registry when it loads, and the cook
     checks that each LDtk entity's prefab exists; the debug-build check of
     every prefab file at startup is deferred, as listing a `Source` would
-    add nadir-assets to M5.11. `spawn` takes the library, the registry and
+    add nadir-assets to M5.8. `spawn` takes the library, the registry and
     the server as arguments, so nadir-ecs needs no change, and returns
     each entity with its position, for the facade to give it its
     `Transform`.
-  - **Reflection** (M5.11): `ReflectContext` holds the asset server
+  - **Reflection** (M5.8): `ReflectContext` holds the asset server
     shared while hashing, so a hash never loads, and exclusive with a
     `Scope` while loading; a handle the server does not know is an error,
     not a panic. While hashing (`is_hashing()`), every `Sprite` leaves out
@@ -3018,20 +3024,20 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `ReflectErrorKind`, `FieldInfo`, the cook's `Counts` and `CookError`,
     and the facade's `Error` become `#[non_exhaustive]` in the task that
     first adds to them, a break recorded then.
-  - **`load_level`** (M5.6): reads the `.klvl` and its prefabs before it
+  - **`load_level`** (M5.10): reads the `.klvl` and its prefabs before it
     returns, while textures stream in as they do now; despawns only the
     entities the previous level spawned; takes its clear color from the
     level; gives no grid when the level has none; and skips the clips of
     an atlas the game already added (`Clips` tracks them), so the
     sandbox's global atlas is no `NameTaken`. A missing `.klvl` or prefab
     is an error from `load_level`; the release dialog for a missing
-    texture moves to M9.1's loading state. M5.6 measures the 500 ms
-    level-load budget, which M11.5 enforces. The sandbox's person is
+    texture moves to M9.1's loading state. M5.10 measures the 500 ms
+    level-load budget, which M11.6 enforces. The sandbox's person is
     still spawned in code; its walls, trees and rocks come from the
     level in map.rs's order, so that the captures' frames stay those of
-    M5.9. The world hashes change once, in M5.11 (three more registered
-    types), which records them; M5.6 compares with M5.11's.
-  - **The sandbox's level** (M5.12): `assets/levels/field.ldtk`, written
+    M5.5. The world hashes change once, in M5.8 (three more registered
+    types), which records them; M5.10 compares with M5.8's.
+  - **The sandbox's level** (M5.9): `assets/levels/field.ldtk`, written
     once in 1.5.3's format by a scratch script from map.rs's `MAP` (not
     committed), never opened in LDtk; `MAP` stays as the reference that a
     test compares the cooked level with. A tile set's `relPath` may use
@@ -3044,7 +3050,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       file, and an LDtk project from another version is refused before
       it is misread.
   - Bad:
-    - Four tasks where there was one, and the roadmap's M5.6 notes are
+    - Four tasks where there was one, and the roadmap's M5.10 notes are
       spread over them.
     - The conventions are ours: a project made in LDtk needs the tile
       sets' custom data, the `Collision` layer and the field names written
@@ -3054,12 +3060,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       someone opens and saves it in LDtk 1.5.3.
     - Leaving the animated sprite fields out of every sprite's hash
       leaves out the fields of sprites the game moves by hand too.
-  - Follow-up: M5.11 sets the status lines of ADR-0020 (`Handle`
+  - Follow-up: M5.8 sets the status lines of ADR-0020 (`Handle`
     reflection), ADR-0024 (`Animator` reflected) and ADR-0025 (what the
     hash leaves out) when it builds them.
 - **Alternatives considered:**
-  - M5.6 in one task: past the three-crate limit.
-  - `M5.6a` to `M5.6d`: `cargo xtask features` reads only `M<n>.<n>`,
+  - M5.10 in one task: past the three-crate limit.
+  - `M5.10a` to `M5.10d`: `cargo xtask features` reads only `M<n>.<n>`,
     and teaching it suffixes changes xtask for a name.
   - Any 1.x `jsonVersion`: LDtk changes members between minor versions.
   - LDtk's enum tags for animated and tall tiles: they carry no numbers.
@@ -3081,7 +3087,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 ## ADR-0039 — The facade's package is `nadir_engine`; each crate for crates.io has a README of its own, whose examples are tested; the crates go to 0.1.1
 
-- **Status:** Accepted; its version, 0.1.1, is superseded by ADR-0040 (0.2.0); nadir-audio, added for crates.io in M6.9, has a README in its shape (ADR-0050), and so has nadir-debug, added in M7.10 (ADR-0058)
+- **Status:** Accepted; its version, 0.1.1, is superseded by ADR-0040 (0.2.0); nadir-audio, added for crates.io in M6.7, has a README in its shape (ADR-0050), and so has nadir-debug, added in M7.6 (ADR-0058)
 - **Date:** 2026-11-01
 - **Context:**
   - Release v0.1.0 (ADR-0036) put twelve of the thirteen crates on
@@ -3151,16 +3157,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - crates.io's trusted publishing replaces the token (then its scopes no
     longer matter).
 
-## ADR-0040 — The crates go to 0.2.0, as M5.11 and M5.12 broke public enums
+## ADR-0040 — The crates go to 0.2.0, as M5.8 and M5.9 broke public enums
 
 - **Status:** Accepted; its version, 0.2.0, is superseded by ADR-0044 (0.3.0)
 - **Date:** 2026-11-02
 - **Context:**
   - ADR-0039 set every crate at 0.1.1, ready for crates.io, where twelve
     are at 0.1.0 (ADR-0036). 0.1.1 was never published.
-  - Since then, M5.11 made nadir-scene's `ReflectErrorKind`
+  - Since then, M5.8 made nadir-scene's `ReflectErrorKind`
     `#[non_exhaustive]`, with the variants `MissingField`, `NoContext`,
-    `BadAssetPath` and `UnknownName`, and M5.12 made nadir-cook's `Counts`
+    `BadAssetPath` and `UnknownName`, and M5.9 made nadir-cook's `Counts`
     `#[non_exhaustive]`, with `Levels` (ADR-0038). Code that matches either
     exhaustively, as 0.1.0 allowed, does not compile against them.
   - Cargo takes a 0.x version's second number as its major one: a crate
@@ -3184,7 +3190,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     with no facade on crates.io (ADR-0039).
 - **Alternatives considered:**
   - 0.1.1 with the breaks: Cargo would offer it to code it breaks.
-  - 0.1.1 from before M5.11 (`21751b4`), then 0.2.0: two releases where
+  - 0.1.1 from before M5.8 (`21751b4`), then 0.2.0: two releases where
     the user asked for one.
   - Only nadir-scene and nadir-cook at 0.2.0: the workspace's one version
     (ADR-0036) and `cargo xtask crates` require all of them to agree.
@@ -3192,17 +3198,17 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - the crates reach 1.0, when a break needs a major version;
   - or the crates stop sharing one version.
 
-## ADR-0041 — M5.7 split into three tasks; the pack's reader in codec; every cook writes `game.kpak`, which release builds read
+## ADR-0041 — M5.13 split into three tasks; the pack's reader in codec; every cook writes `game.kpak`, which release builds read
 
-- **Status:** Accepted: the split, and release builds reading `<assets>/game.kpak`, which the user chose on 2026-11-02; proposed with them, for review: the format's details, and every cook writing the pack; as built in M5.13, the reader's checks run in the order its docs list, two entries may share bytes only as one blob (the same offset, sizes, codec and CRC), and every read of an entry checks its CRC, not only the first; as built in M5.14, every cook writes the pack after the stale files are removed and before the cache, only when its bytes change, having read it back with the game's reader, and the pack is not in the cook's `Report` and its errors are `CookError`'s existing variants, so the cook's API is unchanged; `PackSource` keeps the file open behind a mutex and reads only an entry's bytes under it; as built in M5.7, proposed for review: a pack that is there but does not open is logged by `App::new`, and every load then fails with the error that opening it gave, rather than reading the loose files beside it; the facade picks the source in a private function whose choice the tests make, since `cargo xtask ci` tests with `dev`; and `cargo xtask dist` checks the pack it ships against the laid-out cook's, in place of the loose folders
+- **Status:** Accepted: the split, and release builds reading `<assets>/game.kpak`, which the user chose on 2026-11-02; proposed with them, for review: the format's details, and every cook writing the pack; as built in M5.11, the reader's checks run in the order its docs list, two entries may share bytes only as one blob (the same offset, sizes, codec and CRC), and every read of an entry checks its CRC, not only the first; as built in M5.12, every cook writes the pack after the stale files are removed and before the cache, only when its bytes change, having read it back with the game's reader, and the pack is not in the cook's `Report` and its errors are `CookError`'s existing variants, so the cook's API is unchanged; `PackSource` keeps the file open behind a mutex and reads only an entry's bytes under it; as built in M5.13, proposed for review: a pack that is there but does not open is logged by `App::new`, and every load then fails with the error that opening it gave, rather than reading the loose files beside it; the facade picks the source in a private function whose choice the tests make, since `cargo xtask ci` tests with `dev`; and `cargo xtask dist` checks the pack it ships against the laid-out cook's, in place of the loose folders
 - **Date:** 2026-11-02
 - **Context:**
-  - Roadmap task M5.7 ("pack files") asks for the `.kpak` writer in the
+  - Roadmap task M5.13 ("pack files") asks for the `.kpak` writer in the
     cook, `PackSource` in nadir-assets with its TOC fuzzed, and release
     builds that read the pack. That changes nadir-codec, xtask,
     nadir-cook, nadir-assets and the facade: more than the three packages
     `CLAUDE.md` allows a task. The user chose on 2026-11-02 to split it
-    in three, as ADR-0038 split M5.6.
+    in three, as ADR-0038 split M5.10.
   - A parser must have a fuzz target (`.claude/rules/parsers.md`), and
     `xtask`, which runs the fuzzer, may link only `nadir-core` and
     `nadir-codec` (the dependency matrix), so the TOC reader goes in
@@ -3213,22 +3219,22 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     TOC ends.
   - The cook's outputs are loose files below `atlas/`, `data/` and
     `levels/`, listed in its cache (ADR-0031); dev builds will reload them
-    as they change (M5.8); release builds, without `dev`, read loose files
+    as they change (M5.17); release builds, without `dev`, read loose files
     too, until now (ADR-0030).
 - **Decision:**
   - **The split**, run in this order, each at most three packages:
-    1. **M5.13** (nadir-codec, xtask): `nadir_codec::kpak`, the pack's
+    1. **M5.11** (nadir-codec, xtask): `nadir_codec::kpak`, the pack's
        reader: the header, the TOC and its string table checked, an
        entry found by a binary search of the path hashes, and an entry's
        bytes checked against its CRC and decompressed; hand-made vectors;
        the `kpak` fuzz target and its seeds; this ADR and the roadmap's
        split.
-    2. **M5.14** (nadir-cook, nadir-assets): the cook writes the pack, and
+    2. **M5.12** (nadir-cook, nadir-assets): the cook writes the pack, and
        `PackSource` reads it, with the round trip and a damaged entry
        tested.
-    3. **M5.7** (the facade, xtask, the sandbox): release builds read the
+    3. **M5.13** (the facade, xtask, the sandbox): release builds read the
        pack, and the release files and the demo page's download ship it.
-       It keeps M5.7's number. New numbers rather than `M5.7a`, which
+       It keeps M5.13's number. New numbers rather than `M5.13a`, which
        `cargo xtask features` refuses.
   - **The format** fills in what the design left open, at version 1, all
     numbers little-endian:
@@ -3254,25 +3260,25 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Where the pack is:** every cook writes `OUT/game.kpak`, of the
     outputs its cache lists, with the string table, so the pack and the
     loose files are always one cook; the cook owns that file as it owns
-    `atlas/`, `data/` and `levels/` (M5.14).
+    `atlas/`, `data/` and `levels/` (M5.12).
   - **Who reads it:** the facade, without `dev`, reads
     `<Config::assets>/game.kpak` through a `PackSource` when that file is
     there, and the loose files otherwise; with `dev` it reads the loose
-    files, which hot reload watches (M5.8). `LooseSource` stays in every
+    files, which hot reload watches (M5.17). `LooseSource` stays in every
     build. The release files and the download ship `game.kpak` in
-    `assets/` in place of the loose folders (M5.7).
+    `assets/` in place of the loose folders (M5.13).
 - **Consequences:**
   - Good: each task is reviewable alone, and the reader is fuzzed before
     anything writes a pack; a damaged entry names its path; the game's
     tests, which run without `dev`, read the pack wherever `cargo xtask
     cook` wrote one, and the loose files in folders that have none.
   - Bad: every cook packs every output again, even when no job changed,
-    which costs time in proportion to the game's assets (M5.14 measures
-    it; M5.8's 1 s may need a cook that skips it, with the option in the
+    which costs time in proportion to the game's assets (M5.12 measures
+    it; M5.17's 1 s may need a cook that skips it, with the option in the
     cache's `options`, ADR-0031); and `target/cooked` holds each output
     twice, loose and packed.
 - **Alternatives considered:**
-  - M5.7 whole, across five packages: against `CLAUDE.md`'s limit.
+  - M5.13 whole, across five packages: against `CLAUDE.md`'s limit.
   - Two tasks, the reader with the cook's writer, then `PackSource` with
     the facade: `PackSource`'s tests would need the cook's packs from a
     task already done, and the reader's fuzzing would wait on the writer.
@@ -3286,22 +3292,22 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - `LooseSource` compiled out of release builds: the facade's tests, and
     a game that ships loose files, read them without `dev`.
 - **Revisit when:** packing every output takes more than a few hundred
-  milliseconds of a cook, which M5.8's 1 s reload cannot afford; a game
+  milliseconds of a cook, which M5.17's 1 s reload cannot afford; a game
   needs files from outside its pack in a release build, such as mods; or a
   second pack version is written.
 
-## ADR-0042 — M5.8 split into four tasks; `cook --watch` in xtask runs a cook built once; the cook rewrites only outputs that changed; reload in nadir-assets and nadir-render, started by the facade under `dev`
+## ADR-0042 — M5.17 split into four tasks; `cook --watch` in xtask runs a cook built once; the cook rewrites only outputs that changed; reload in nadir-assets and nadir-render, started by the facade under `dev`
 
-- **Status:** Accepted: the split, and M5.8's demonstration run by the session, which the user chose on 2026-11-03; proposed with them, for review: the rest; ADR-0109 moves `cook --watch` into `nadir-cook`, which cooks in its own process on each change
+- **Status:** Accepted: the split, and M5.17's demonstration run by the session, which the user chose on 2026-11-03; proposed with them, for review: the rest; ADR-0109 moves `cook --watch` into `nadir-cook`, which cooks in its own process on each change
 - **Date:** 2026-11-03
 - **Context:**
-  - Roadmap task M5.8 ("hot reload") asks for `cargo xtask cook --watch`,
+  - Roadmap task M5.17 ("hot reload") asks for `cargo xtask cook --watch`,
     the runtime watcher, and reloading textures, data, levels and shaders
     in dev. A scoping pass found it changes xtask, nadir-cook,
     nadir-assets, nadir-render, nadir-scene, the facade and the sandbox:
     more than the three packages `CLAUDE.md` allows a task. The user chose
-    on 2026-11-03 to split it in four, as ADR-0038 split M5.6 and ADR-0041
-    split M5.7.
+    on 2026-11-03 to split it in four, as ADR-0038 split M5.10 and ADR-0041
+    split M5.13.
   - `xtask` may not link `nadir-cook` (the dependency matrix), so it can
     only run the cook's binary. `cargo xtask cook` runs it through
     `cargo run --release`, which checks the build on every run and builds
@@ -3318,26 +3324,26 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - An atlas job writes its files in path order, so `atlas/<group>.kbj`
     comes before the pages it names (`.` sorts before `_` and `/`).
   - ADR-0041 warned that packing every output on every cook may not fit
-    M5.8's 1 s; for the sandbox, a cook with nothing to cook takes 0.00 to
-    0.01 s, the pack included (M5.14).
+    M5.17's 1 s; for the sandbox, a cook with nothing to cook takes 0.00 to
+    0.01 s, the pack included (M5.12).
   - `docs/01-architecture.md`'s threading table gave the asset workers a
     "dev re-cook", and the watcher the times of "source/cooked" files,
     where the design has the engine never link the cook and the watcher
     poll the cooked files.
 - **Decision:**
   - **The split**, run in this order, each at most three packages:
-    1. **M5.15** (xtask, nadir-cook): `cargo xtask cook --watch`; the cook
+    1. **M5.14** (xtask, nadir-cook): `cargo xtask cook --watch`; the cook
        writes an output only when its bytes change, and an atlas group's
        pages before the files that name them; this ADR and the roadmap's
        split.
-    2. **M5.16** (nadir-assets): a reload behind the same handle, and the
+    2. **M5.15** (nadir-assets): a reload behind the same handle, and the
        watcher thread that polls the loaded paths' times of change.
-    3. **M5.17** (nadir-render): a program rebuilt from new shader
+    3. **M5.16** (nadir-render): a program rebuilt from new shader
        sources, and a texture reloaded behind its handle, drawn.
-    4. **M5.8** (the facade, nadir-scene, the sandbox): under `dev`, the
+    4. **M5.17** (the facade, nadir-scene, the sandbox): under `dev`, the
        game reloads what changed (textures, atlases with their clips,
        prefabs, the current level, shaders), and the demonstration. It
-       keeps M5.8's number. New numbers rather than `M5.8a`, which
+       keeps M5.17's number. New numbers rather than `M5.17a`, which
        `cargo xtask features` refuses.
   - **`cargo xtask cook --watch [--force]`** lives in xtask, not in the
     cook's command line: it builds `nadir-cook` in release once, cooks
@@ -3356,10 +3362,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     output never reads an atlas file naming pages not written yet. The
     outputs' bytes, the cache's format and the cook's API are unchanged.
   - **No option to skip the pack**: the watch's cooks pack as every cook
-    does; ADR-0041's trigger to revisit that stands, measured by M5.15.
+    does; ADR-0041's trigger to revisit that stands, measured by M5.14.
   - **The reload and its watcher are nadir-assets'**, compiled in every
     build with no feature, and started by the facade under `dev`, as it
-    picks `OnFailure::Placeholder` there (M5.16). The watcher polls the
+    picks `OnFailure::Placeholder` there (M5.15). The watcher polls the
     loaded paths through `Source::modified`, not a walk of a folder. A
     reload keeps the handle; one that fails keeps the value it had. The
     published API grows but does not break: `LoadState` and `Source` keep
@@ -3367,9 +3373,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Shaders:** nadir-render rebuilds a program from sources it is given,
     with no feature and no file reading of its own, and keeps the program
     it had when the new sources do not compile or do not match the
-    program's interface (M5.17); the facade, under `dev`, reads the files
-    and hands them over (M5.8).
-  - **M5.8's Verify:** the session runs it, with a test under `dev` that
+    program's interface (M5.16); the facade, under `dev`, reads the files
+    and hands them over (M5.17).
+  - **M5.17's Verify:** the session runs it, with a test under `dev` that
     rewrites a cooked file and waits for the change, and with the window:
     timestamped edits made while `cargo xtask cook --watch` and `cargo dev`
     run, the window captured before and after, the reloads' times read
@@ -3386,7 +3392,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `Sprites`) sees no change until it looks them up again; texture and
     shader reloads can be seen only on Linux until M2.6 and M2.7.
 - **Alternatives considered:**
-  - M5.8 whole, across seven packages: against `CLAUDE.md`'s limit.
+  - M5.17 whole, across seven packages: against `CLAUDE.md`'s limit.
   - Three tasks, asset and shader reload together: the largest task of the
     set, reviewed as one.
   - Shader reload left to the backlog: it changes the roadmap's Do line.
@@ -3404,16 +3410,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The game waiting for the cook's cache, written last, before reloading:
     ties the engine to the cook's private file, and misses hand edits.
 - **Revisit when:** a cook of one changed file takes more than 0.5 s in
-  the watch, half of M5.8's 1 s; a renderer needs to keep a replaced
+  the watch, half of M5.17's 1 s; a renderer needs to keep a replaced
   texture until the GPU is done with it (Metal, M10); or a game needs to
   reload in a release build, such as for mods.
 
-## ADR-0043 — M5.8: the game's hot reload, under `dev` only; the level made again behind its handles; an atlas's clips found again by name; prefabs replaced in place
+## ADR-0043 — M5.17: the game's hot reload, under `dev` only; the level made again behind its handles; an atlas's clips found again by name; prefabs replaced in place
 
 - **Status:** Proposed
 - **Date:** 2026-11-07
 - **Context:**
-  - ADR-0042 left the game's side of hot reload to M5.8: under `dev`, the
+  - ADR-0042 left the game's side of hot reload to M5.17: under `dev`, the
     facade starts nadir-assets' watcher and watches render's shader
     files, and each frame reloads textures, atlases (their sprites'
     regions and clips found again by name), prefabs, the current level
@@ -3432,7 +3438,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     watching.
   - `drain_swapped` gives each swapped handle once. The asset watcher's
     first look is 250 ms after it starts, and a path loaded before it
-    started is watched from that look (M5.16). Render's shader folder,
+    started is watched from that look (M5.15). Render's shader folder,
     `SHADER_DIR`, is outside `Config::assets`, so outside the asset
     server's source.
   - Captures and recordings must not reload: a reload changes the world.
@@ -3556,8 +3562,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     the tag ruleset keeps a pushed tag from being moved or deleted
     (ADR-0036).
   - Ten commits have landed on `main` since, among them the facade's
-    level loading (M5.6), the pack (M5.13, M5.14, M5.7), `cook --watch`
-    (M5.15) and hot reload (M5.16, M5.17, M5.8).
+    level loading (M5.10), the pack (M5.11, M5.12, M5.13), `cook --watch`
+    (M5.14) and hot reload (M5.15, M5.16, M5.17).
   - `make release` refuses a `VERSION` other than `v` and HEAD's
     `[workspace.package]` version, and one `origin` already has; the
     workflow's gate refuses a tag other than that version. With the
@@ -3661,7 +3667,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     encoder measured is what decodes.
   - Bad: a file another encoder wrote with nonzero unused residuals, or
     frames larger than their slices, is refused, though the reference plays
-    it; the game's QOA comes only from the cook (M6.6), so this matters only
+    it; the game's QOA comes only from the cook (M6.8), so this matters only
     for files from elsewhere. Streams of unknown length are not read. The
     bytes were compared with a port written from `qoa.h`'s description,
     not with `qoa.h` itself, which was read but not compiled.
@@ -3683,9 +3689,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - `qoa.h` changes its format, its limits or its encoder's search;
   - or the mixer (M6.2) needs state that `decode_frame` does not give.
 
-## ADR-0046 — M6.2: the mixer takes its sounds as `Arc`s until M6.6's assets; queues that never grow; a stolen voice fades out beside the new one; a track still sounding is brought back; gains move over 16 ms
+## ADR-0046 — M6.2: the mixer takes its sounds as `Arc`s until M6.8's assets; queues that never grow; a stolen voice fades out beside the new one; a track still sounding is brought back; gains move over 16 ms
 
-- **Status:** Proposed; its `Arc`s in `play`, `play_at` and `play_music` give way to handles in M6.9 (ADR-0048), as ADR-0050 says, and the same track is the same file's bytes there, no longer the same `Arc`
+- **Status:** Proposed; its `Arc`s in `play`, `play_at` and `play_music` give way to handles in M6.7 (ADR-0048), as ADR-0050 says, and the same track is the same file's bytes there, no longer the same `Arc`
 - **Date:** 2026-11-08
 - **Context:**
   - M6.2 asks for the mixer, offline: voices, buses, constant-power pan,
@@ -3694,7 +3700,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     with every offline test of `docs/subsystems/audio.md` and no
     allocation in `render`.
   - The spec's API plays a `Handle<Sound>` and a `Handle<Music>`, but the
-    assets that make them are M6.6's, with the cook's WAV to PCM16 and
+    assets that make them are M6.8's, with the cook's WAV to PCM16 and
     QOA, and the facade's components.
   - The spec's command queue is a `Mutex<VecDeque>` with capacity
     reserved, which the audio thread only `try_lock`s; the audio thread
@@ -3721,7 +3727,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     decode, once a second at most; `stats` gives the voices sounding,
     underruns, the last callback's time, the device's rate and the dropped
     commands. `Mixer::render(out, channels, rate)` and
-    `Mixer::count_underrun` are the audio thread's. M6.6 adds the handles.
+    `Mixer::count_underrun` are the audio thread's. M6.8 adds the handles.
   - **The command queue never grows:** past `AudioConfig::commands`
     (1,024) a command is dropped on the main thread and counted; changes to
     a voice and the listener's moves are dropped once it is half full, to
@@ -3752,7 +3758,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     2 ms at least, its length in samples rounded up; a stop of a voice
     already fading out keeps the sooner end. A sound that ends on its own plays to its last sample, as
     authored, with no fade: a ramp there would silence a sound shorter
-    than two ramps, and the cook (M6.6) can end sounds at 0.
+    than two ramps, and the cook (M6.8) can end sounds at 0.
   - **Pan:** a mono sound by the constant-power law of the spec; a stereo
     sound by a balance law, `√2 · (cos θ, sin θ)` capped at 1, which keeps
     the center and the near side at unity. Music is not panned.
@@ -3779,7 +3785,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     any device. The device never gets NaN, an infinity or full scale.
     Crossing back and forth over an area's border does not restart its
     music.
-  - Bad: the API changes again in M6.6, from `Arc`s to handles (the crate
+  - Bad: the API changes again in M6.8, from `Arc`s to handles (the crate
     is not published, ADR-0036). A burst of more commands than the queue
     holds between two callbacks loses the rest, counted and logged. For
     5 ms after a steal, a slot sounds two voices, so a callback can mix up
@@ -3788,7 +3794,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     A sound whose data ends on a nonzero sample clicks at its end.
 - **Alternatives considered:**
   - Handles in M6.2, as the spec writes: `nadir-assets`' `Sound` and
-    `Music` types and their loaders are M6.6's.
+    `Music` types and their loaders are M6.8's.
   - A queue the main thread grows: unbounded while nothing renders.
   - A lock-free SPSC ring: the spec keeps it for when profiling shows the
     mutex contended, and it would need `unsafe` in `nadir-platform`.
@@ -3799,14 +3805,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Constant power for stereo too: +3 dB on the near side.
   - A 2 ms fade at every natural end: a 1 ms sound would never be heard.
 - **Revisit when:**
-  - M6.6 makes the sound and music assets (then the API takes handles);
+  - M6.8 makes the sound and music assets (then the API takes handles);
   - profiling shows the command mutex contended (then the SPSC ring);
   - a game drops commands in normal play (`AudioStats::dropped`);
-  - or the soak (M6.7) shows a callback near its budget.
+  - or the soak (M6.9) shows a callback near its budget.
 
 ## ADR-0047 — M6.3: audio output is `open_audio`, a free function, which waits on ALSA 2 s at most; a device lost or absent is played on in time and tried every second
 
-- **Status:** Proposed; its move of M6.3's acceptance to M6.6, and of
+- **Status:** Proposed; its move of M6.3's acceptance to M6.8, and of
   M6.4's and M6.5's verification to the example, accepted by the user on
   2026-11-08; `PlatformError`'s break lands in 0.4.0, not 0.3.0, as M6.3
   came after the `v0.3.0` tag (ADR-0066)
@@ -3849,9 +3855,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     will name both. `PlatformError` is not `#[non_exhaustive]`; v0.3.0,
     the next release (ADR-0044), is not out yet.
   - M6.3's Accept, "sandbox audio plays", and its Verify, `cargo dev`,
-    need the facade to open audio with the mixer, which is M6.6's Do, and
-    M6.6 depends on M6.3. nadir-audio is not published (ADR-0036), so the
-    published facade cannot depend on it before M6.6 makes it publishable.
+    need the facade to open audio with the mixer, which is M6.8's Do, and
+    M6.8 depends on M6.3. nadir-audio is not published (ADR-0036), so the
+    published facade cannot depend on it before M6.8 makes it publishable.
 - **Decision:**
   - **The API** (`nadir-platform`, every system):
     - `open_audio(&AudioOutputConfig, Box<dyn AudioRender>) ->
@@ -3905,12 +3911,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **M6.3's acceptance** (the user's decision, 2026-11-08): the
     platform's example, `cargo run -p nadir-platform --example audio`, is
     M6.3's check, by ear, with `NADIR_ALSA_DEVICE` naming a USB device for
-    the unplug; "sandbox audio plays" and `cargo dev` moved to M6.6, whose
+    the unplug; "sandbox audio plays" and `cargo dev` moved to M6.8, whose
     Accept already asks for the sandbox's footsteps and music. The Accept
     of M6.4 and M6.5, "as M6.3", now means the example too, and their
     Verify is the example on Windows and on macOS, with a USB device
     unplugged and plugged in again, in place of `cargo dev`, which plays
-    sound only once M6.6 has landed.
+    sound only once M6.8 has landed.
 - **Consequences:**
   - Good: neither the start nor the exit of a game waits on ALSA more
     than 2 s; a device unplugged, busy, slow or not there yet is played on
@@ -3952,18 +3958,18 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:**
   - a native PipeWire backend lands (the roadmap's backlog);
   - a game needs to choose its output device in its settings;
-  - the soak (M6.7) shows underruns that the thread's scheduling causes
+  - the soak (M6.9) shows underruns that the thread's scheduling causes
     (then real-time priority);
   - or M6.4 or M6.5 finds the contract cannot be kept.
 
-## ADR-0048 — M6.6 split into three tasks: the cook's sounds (M6.8), the audio assets and handles (M6.9), the game's sound (M6.6); bus volumes in `Config` until the settings file
+## ADR-0048 — M6.8 split into three tasks: the cook's sounds (M6.6), the audio assets and handles (M6.7), the game's sound (M6.8); bus volumes in `Config` until the settings file
 
 - **Status:** Accepted: the user chose the split on 2026-11-08; its
-  revisit taken in M6.6, whose fourth package is nadir-cook's workspace
+  revisit taken in M6.8, whose fourth package is nadir-cook's workspace
   test, test only, as the user chose on 2026-11-08 (ADR-0051)
 - **Date:** 2026-11-08
 - **Context:**
-  - Roadmap task M6.6 asks for the cook's WAV to PCM16 or QOA, the
+  - Roadmap task M6.8 asks for the cook's WAV to PCM16 or QOA, the
     `Sound` and `Music` assets, the `AudioEmitter` and `AudioListener`
     components, music crossfades and bus volumes from settings. A scoping
     pass found that it changes nadir-codec (`.kpcm`, which does not exist
@@ -3974,28 +3980,29 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `CLAUDE.md` allows a task.
   - "Bus volumes from settings" needs the settings file, which is M9.3,
     two milestones later.
-  - nadir-audio is off crates.io "until the facade uses it, from M6.6"
+  - nadir-audio is off crates.io "until the facade uses it, from M6.8"
     (ADR-0036), and the published facade cannot depend on a crate that is
     not published (`cargo xtask crates`).
-  - ADR-0038, ADR-0041 and ADR-0042 split M5.6, M5.7 and M5.8 the same way.
+  - ADR-0038, ADR-0041 and ADR-0042 split M5.10, M5.13 and M5.17 the same
+    way.
 - **Decision:** run in this order, each at most three packages:
-  1. **M6.8** (nadir-codec, nadir-cook, xtask): the `.kpcm` format and its
+  1. **M6.6** (nadir-codec, nadir-cook, xtask): the `.kpcm` format and its
      reader and writer, with a fuzz target; the cook's WAV job, PCM16 or
      QOA by a `<stem>.sound.jsonc` sidecar; the cache and the pack.
-  2. **M6.9** (nadir-audio): `Sound` and `Music` as nadir-assets assets,
+  2. **M6.7** (nadir-audio): `Sound` and `Music` as nadir-assets assets,
      converted to the device's rate; `Audio::play`, `play_at` and
      `play_music` taking handles, as ADR-0046 foresaw; nadir-audio ready
      for crates.io, published from the next release, before the facade
-     uses it, so that M6.6 stays within three packages.
-  3. **M6.6** (the facade, the sandbox, xtask): the game opens audio and
+     uses it, so that M6.8 stays within three packages.
+  3. **M6.8** (the facade, the sandbox, xtask): the game opens audio and
      plays it, with the components, the music between areas, the
-     sandbox's own sounds and the `.deb`'s `libasound2`. It keeps M6.6's
+     sandbox's own sounds and the `.deb`'s `libasound2`. It keeps M6.8's
      number, its Accept, and a Verify of `cargo test -p nadir_engine -p
      sandbox` and `cargo dev`.
-  - **Bus volumes** are a field of the facade's `Config` in M6.6; M9.3's
+  - **Bus volumes** are a field of the facade's `Config` in M6.8; M9.3's
     settings file sets them.
-  - New numbers rather than `M6.6a`, which `cargo xtask features` refuses;
-    M6.8 and M6.9 go before M6.6 in the roadmap, and join the "Audio mixer"
+  - New numbers rather than `M6.8a`, which `cargo xtask features` refuses;
+    M6.6 and M6.7 go before M6.8 in the roadmap, and join the "Audio mixer"
     feature.
 - **Consequences:**
   - Good: each task stays within three packages and has a check of its
@@ -4005,24 +4012,24 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     task before the facade uses it; the bus volumes are set in code until
     M9.3.
 - **Alternatives considered:**
-  - M6.6 whole: six or seven packages in one change.
+  - M6.8 whole: six or seven packages in one change.
   - Two tasks, the cook with the assets: four packages.
-  - Publishing nadir-audio in M6.6: a fourth package there.
+  - Publishing nadir-audio in M6.8: a fourth package there.
   - Bus volumes waiting for M9.3: the game would have no way to set them
     meanwhile.
 - **Revisit when:** a task of the three finds it needs a fourth package.
 
-## ADR-0049 — M6.8: the sound file `.kpcm`; sounds cooked below `audio/`, by folder or sidecar, resampled to 48 kHz by a deterministic windowed sinc in nadir-codec
+## ADR-0049 — M6.6: the sound file `.kpcm`; sounds cooked below `audio/`, by folder or sidecar, resampled to 48 kHz by a deterministic windowed sinc in nadir-codec
 
-- **Status:** Accepted: the user accepted it on 2026-11-08, with M6.8's
-  Accept as it reworded it; after M6.9, the cook holds a sound, not music,
+- **Status:** Accepted: the user accepted it on 2026-11-08, with M6.6's
+  Accept as it reworded it; after M6.7, the cook holds a sound, not music,
   to what the game's `Sound` holds, its samples within 256 MiB as `f32`,
   as cooked and as the `Sound` converts it, and reads it back within half
   the game's limits, as the `Sound` does, in place of PCM16 within the
   game's 256 MiB (ADR-0050)
 - **Date:** 2026-11-08
 - **Context:**
-  - M6.8 (ADR-0048) asks for `.kpcm`, PCM16 sounds, with a reader, a writer
+  - M6.6 (ADR-0048) asks for `.kpcm`, PCM16 sounds, with a reader, a writer
     and a fuzz target, and the cook's WAV job, "PCM16 or QOA by a sidecar,
     with the resample policy the spec names". The spec's row: "Resample
     policy from the sidecar; long or music → QOA, short SFX → PCM16". No
@@ -4033,8 +4040,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `Limits::default()`, 256 MiB, as the pack's writer does.
   - The mixer streams music, compressed, and resamples it as it plays by
     linear interpolation: at 44.1 to 48 kHz, the design critique measured
-    −6.3 dB at 20 kHz and aliases up to −15 dB. Sounds, M6.9 converts at
-    load. A resampler in the cook alone would be out of M6.9's reach:
+    −6.3 dB at 20 kHz and aliases up to −15 dB. Sounds, M6.7 converts at
+    load. A resampler in the cook alone would be out of M6.7's reach:
     nadir-audio may depend on nadir-codec, not on the cook.
   - The cook's output must be the same bytes on every system, and a
     system's `sin`, `exp` and `powi` may differ in their last bit.
@@ -4060,7 +4067,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     by folder, never by length:** below `audio/music/`, QOA and looped;
     elsewhere PCM16, not looped; the rate 48,000, the engine's output's.
     A sound of 10 s or more kept as PCM16 by default gets a warning.
-  - **The resampler is nadir-codec's `pcm`**, for the cook and M6.9: a
+  - **The resampler is nadir-codec's `pcm`**, for the cook and M6.7: a
     windowed sinc (32 zero crossings, Kaiser β = 9, −6 dB at 0.91 of the
     lower Nyquist frequency, tabulated), weights normalized, a looped sound
     resampled as periodic with its length exact, 0 past a one-shot's ends;
@@ -4086,13 +4093,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Good: an output's name follows only its path and sidecar, so code and
     levels can name it; music reaches the mixer at the device's usual rate,
     resampled once, well; a loop keeps its seam; the cook is the same bytes
-    everywhere; M6.9 can convert sounds with the same code.
+    everywhere; M6.7 can convert sounds with the same code.
   - Bad: every WAV not at 48 kHz is resampled by default, a few tenths of a
     second for ten seconds of sound; a sound longer than 23 minutes is
     refused; a job of a large sound holds up to about 1.5 GiB; a one-shot
     that starts or ends loud and is resampled has its edges against zeros;
     nadir-codec holds a resampler, which is not a file format.
-  - M6.8's Accept, which ADR-0048's split wrote as "each WAV of
+  - M6.6's Accept, which ADR-0048's split wrote as "each WAV of
     `assets/`", says a source's `audio/`, as only those WAVs are sounds.
 - **Alternatives considered:**
   - The format by length (10 s or more, QOA): the output's extension, and
@@ -4100,24 +4107,24 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     reference would go missing at run time with no error from the cook.
   - Keeping the WAV's rate by default: music would play through the
     mixer's linear interpolation at every callback.
-  - The resampler in nadir-cook: M6.9 could not use it.
+  - The resampler in nadir-cook: M6.7 could not use it.
   - A fade at every sound's end: it breaks loops, and the cook cannot tell
     which sounds loop without a sidecar.
   - A new `CookError` variant for a sound's orphan sidecar: a break, as
     `CookError` is not `#[non_exhaustive]`.
 - **Revisit when:**
   - a game needs loop points, or sounds longer than 23 minutes;
-  - M6.9's conversion at load needs another trade of quality for time;
+  - M6.7's conversion at load needs another trade of quality for time;
   - or a system's CI gives another hash for the pinned resample.
 
-## ADR-0050 — M6.9: `Sound` and `Music` assets in nadir-audio; `play` looks a handle up in the `AssetServer`, beside calls that take the asset; sounds load at 48 kHz; the same track is the same bytes; nadir-audio for crates.io
+## ADR-0050 — M6.7: `Sound` and `Music` assets in nadir-audio; `play` looks a handle up in the `AssetServer`, beside calls that take the asset; sounds load at 48 kHz; the same track is the same bytes; nadir-audio for crates.io
 
 - **Status:** Accepted in part: on 2026-11-08 the user chose the server as
   a parameter with calls that take the asset, the fixed load rate of
   48 kHz, and nadir-assets' docs as a fourth package; the rest is Proposed
 - **Date:** 2026-11-08
 - **Context:**
-  - M6.9 (ADR-0048) asks for `Sound` and `Music` as nadir-assets assets,
+  - M6.7 (ADR-0048) asks for `Sound` and `Music` as nadir-assets assets,
     "decoded on a worker and converted to the device's rate", for
     `Audio::play`, `play_at` and `play_music` taking `Handle<Sound>` and
     `Handle<Music>`, a failed sound as silence where placeholders are on,
@@ -4150,7 +4157,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     take the asset. A handle with nothing under it, loading, failed with no
     placeholder or unloaded, plays nothing, returns a `VoiceId` that names
     no voice, and is counted in `AudioStats::unplayed`; a one-off play of
-    a sound still loading is lost, so M6.6 loads what it plays at once.
+    a sound still loading is lost, so M6.8 loads what it plays at once.
     Unloading a scope does not stop the voices that play its sounds.
   - **Sounds load at `LOAD_RATE`, 48 kHz:** a sound from 8,000 to 384,000
     Hz but 48,000 whose last 2 ms (36 frames at least, the resampler's
@@ -4180,7 +4187,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     not depend on nadir-audio: its samples within 256 MiB as `f32`, as
     cooked, and as converted where the `Sound` would convert it, read back
     within half the limits; it refused a PCM16 sound only past the whole
-    256 MiB until a task of its own after M6.9.
+    256 MiB until a task of its own after M6.7.
   - **The same track is the same bytes:** `MusicData` keeps the FNV-1a
     hash of its file, made on the worker, and the mixer compares it and
     the length, not the `Arc`, so the track loaded again goes on, and a
@@ -4198,7 +4205,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     trusted publishing cannot make a crate.
   - **Four packages:** nadir-audio; xtask (its crates test); nadir-bench
     (the calls that change); and nadir-assets' README and crate docs,
-    which list the engine's asset types, docs only, which M6.6's three
+    which list the engine's asset types, docs only, which M6.8's three
     could not take (ADR-0048's revisit).
 - **Consequences:**
   - Good: games play sounds by handle, as the spec writes, with the
@@ -4244,7 +4251,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - crates.io's trusted publishing replaces the token (nadir-audio must
     exist there first).
 
-## ADR-0051 — M6.6: audio opens in `App::run` alone; `nadir::sound` plays the listener, the emitters and the music areas each frame, from components not reflected; bus volumes in percent, heard squared; a level's own music waits; sounds of our own
+## ADR-0051 — M6.8: audio opens in `App::run` alone; `nadir::sound` plays the listener, the emitters and the music areas each frame, from components not reflected; bus volumes in percent, heard squared; a level's own music waits; sounds of our own
 
 - **Status:** Accepted in part: on 2026-11-08 the user chose nadir-cook's
   workspace test as a fourth package (ADR-0048's revisit), the percent
@@ -4252,7 +4259,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   48 kHz sources of about 1.9 MB; the rest is Proposed
 - **Date:** 2026-11-08
 - **Context:**
-  - M6.6 (ADR-0048) asks the `App` to open audio with the mixer and call
+  - M6.8 (ADR-0048) asks the `App` to open audio with the mixer and call
     `Audio::update` once a frame; the `AudioEmitter` and `AudioListener`
     components and their systems; music that crossfades between areas;
     bus volumes in `Config`; the sandbox's footsteps and its areas' music,
@@ -4281,7 +4288,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `#[non_exhaustive]`, so a field more breaks it, as ADR-0043 noted for
     `Sprite` and `Config`. The settings file that will set the volumes is
     M9.3's.
-  - A level file has optional `music` and `ambience` paths (M5.10), but
+  - A level file has optional `music` and `ambience` paths (M5.7), but
     the cook writes neither, and drops a level's own LDtk fields with a
     warning (ADR-0038).
   - `tools/cook/tests/cook/workspace.rs` cooks the real `assets/`, and
@@ -4465,17 +4472,17 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - or the cook primes a looped track's first QOA frame with its last
     samples, so that a tune need not start at a zero crossing.
 
-## ADR-0052 — M6.7: the audio soak is nadir-bench's second binary, `soak`, which `cargo xtask soak --audio` runs; it times every callback in a histogram of its own, counts late callbacks besides underruns, reads the memory from `/proc`, and fails on underruns, late callbacks, a lost device or a sound not handed back
+## ADR-0052 — M6.9: the audio soak is nadir-bench's second binary, `soak`, which `cargo xtask soak --audio` runs; it times every callback in a histogram of its own, counts late callbacks besides underruns, reads the memory from `/proc`, and fails on underruns, late callbacks, a lost device or a sound not handed back
 
 - **Status:** Accepted in part: on 2026-11-08 the user chose the memory
-  read in the soak, with no new API; a `--silent` mode, with M6.7 ticked
+  read in the soak, with no new API; a `--silent` mode, with M6.9 ticked
   on a silent run on the default device; and the verdict, which fails on
   underruns, late callbacks, a sound not handed back and no device, and
   tells dropped commands and the memory without judging them, in runs of
   10 minutes by default; the rest is Proposed
 - **Date:** 2026-11-08
 - **Context:**
-  - M6.7 asks for `xtask soak --audio --minutes N`, which logs underruns,
+  - M6.9 asks for `xtask soak --audio --minutes N`, which logs underruns,
     callback time p99 and memory; Accept: the tool runs and reports. The
     audio spec's soak is "10 minutes of 32 random voices plus music, with
     zero underruns on min-spec", manual or nightly on hardware, and the M6
@@ -4584,14 +4591,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - or a soak shows the mix near its period (ADR-0046) or underruns that
     the thread's scheduling causes (ADR-0047).
 
-## ADR-0053 — M7.1 split in two: the font file read back (M7.7: codec, cook, xtask), and render's text (M7.1)
+## ADR-0053 — M7.2 split in two: the font file read back (M7.1: codec, cook, xtask), and render's text (M7.2)
 
 - **Status:** Accepted: the user chose the split on 2026-11-09
 - **Date:** 2026-11-09
 - **Context:**
-  - M7.1 asks for the font asset, layout (wrap, align, kerning, color
+  - M7.2 asks for the font asset, layout (wrap, align, kerning, color
     markup), the `text` pipeline and the missing-glyph fallback, with
-    text layout unit tests and goldens. Its note from M5.5 (ADR-0035) asks
+    text layout unit tests and goldens. Its note from M5.6 (ADR-0035) asks
     for the font file's reader in nadir-codec, with a fuzz target, and for
     the cook to read back each font file it writes, as it does the atlas
     file.
@@ -4601,36 +4608,36 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     each GL test binary's `golden` module). CLAUDE.md asks a task to stay
     within three.
 - **Decision:** two tasks, in this order:
-  1. **M7.7** (nadir-codec, nadir-cook, xtask): the font file's reader,
+  1. **M7.1** (nadir-codec, nadir-cook, xtask): the font file's reader,
      `nadir_codec::font`, with its checks, a fuzz target `font` and its
      seeds, test vectors, and the cook reading back each font file it
-     writes. It depends on M5.5, which writes the file.
-  2. **M7.1** (nadir-render): the font asset, read with M7.7's reader,
-     the layout, the `text` pipeline and the fallback. It keeps M7.1's
-     number, Do, Accept and Verify, and depends on M7.7 too.
+     writes. It depends on M5.6, which writes the file.
+  2. **M7.2** (nadir-render): the font asset, read with M7.1's reader,
+     the layout, the `text` pipeline and the fallback. It keeps M7.2's
+     number, Do, Accept and Verify, and depends on M7.1 too.
 - **Consequences:**
-  - M7.7 comes before M7.1 in the roadmap, so that `/next-task` takes it
+  - M7.1 comes before M7.2 in the roadmap, so that `/next-task` takes it
     first.
   - The Bitmap text feature holds both tasks.
 - **Alternatives considered:**
-  - M7.1 whole, in four packages: one review of codec, cook, xtask and
+  - M7.2 whole, in four packages: one review of codec, cook, xtask and
     render together.
   - The reader in nadir-render: the cook, which may not depend on render,
     could not read back what it writes.
-- **Revisit when:** M7.1 finds that render needs a field the font file
-  lacks (then a version 2 of the file, with the cook's writer and M7.7's
+- **Revisit when:** M7.2 finds that render needs a field the font file
+  lacks (then a version 2 of the file, with the cook's writer and M7.1's
   reader).
 
 ## ADR-0054 — Bitmap text: the font asset finds its atlas by path, texts in a `TextList`, the world pass only
 
 - **Status:** Accepted: the user chose world-only text with a new task for
   the UI pass, and `FrameStats`' new fields, on 2026-11-09; a design
-  critique led to the rest; its plan that texts gain a space with M7.8 is
+  critique led to the rest; its plan that texts gain a space with M7.3 is
   superseded by ADR-0055: the UI's texts are in `RenderFrame::ui`, a
   `UiList`, with its sprites
 - **Date:** 2026-11-09
 - **Context:**
-  - M7.1 asks for the font asset, layout (wrap, align, kerning, color
+  - M7.2 asks for the font asset, layout (wrap, align, kerning, color
     markup), the `text` pipeline and the missing-glyph fallback, with
     layout unit tests and goldens (ADR-0053 left it nadir-render's).
   - The cook's font file (ADR-0035) names its atlas file and a sprite of it
@@ -4639,7 +4646,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     its pages' textures.
   - `render.md` planned `RenderFrame.texts: Vec<TextDraw>`, in world or
     screen space, with UI drawn after the upscale at the window's
-    resolution. No roadmap task builds that UI pass, which M7.2's debug UI
+    resolution. No roadmap task builds that UI pass, which M7.4's debug UI
     and M9.2's menus both need.
   - Every `RenderFrame` list is cleared and reused: a `String` in each
     `TextDraw` would allocate whenever the list is filled again.
@@ -4675,8 +4682,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **The world pass only:** a text's glyphs are sprites of its layer at its
     depth (its pivot's y, or its fixed depth), unrotated, their corners on
     whole virtual pixels: the block's corner is moved by whole pixels from
-    the pivot. A new task, M7.8, builds the UI pass (UI sprites,
-    screen-space texts, clip rects, the UI scale), and M7.2 and M9.2
+    the pivot. A new task, M7.3, builds the UI pass (UI sprites,
+    screen-space texts, clip rects, the UI scale), and M7.4 and M9.2
     depend on it.
   - **Order:** at one layer and depth, every sprite, then each text's
     glyphs in the order the texts were pushed; within those, by texture,
@@ -4711,7 +4718,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Each frame, each text costs a hash lookup of its atlas and of each
     page it uses, a binary search of its sprite, and a binary search a
     glyph; the lists are reused.
-  - Text drawn on screen waits for M7.8: until then a HUD's text is placed
+  - Text drawn on screen waits for M7.3: until then a HUD's text is placed
     in the world, under the camera's zoom and shake.
   - The texture bits of a glyph's key still group a text's glyphs by page,
     so the glyphs of a two-page font that overlap may draw out of their
@@ -4731,7 +4738,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     sprite count it shows.
 - **Revisit when:** a game draws text whose glyphs on two pages overlap
   (then order a text's glyphs by their place in it, at the cost of a batch
-  per page change), or M7.8 builds the UI pass (then texts gain a space).
+  per page change), or M7.3 builds the UI pass (then texts gain a space).
 
 ## ADR-0055 — The UI pass: one list drawn in the order pushed, views of a scale and a clip, packed in output pixels, with counts of its own
 
@@ -4740,7 +4747,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   2026-11-10; three critics of the design led to the rest
 - **Date:** 2026-11-10
 - **Context:**
-  - M7.8 asks for `RenderFrame::ui_sprites` and screen-space texts, drawn
+  - M7.3 asks for `RenderFrame::ui_sprites` and screen-space texts, drawn
     after the upscale at the window's resolution by a UI scale; clip
     rects; and the mapping from window to UI coordinates.
   - `render.md` gives the UI two scales, "a pixel-UI scale (an integer
@@ -4750,13 +4757,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     scroll by "clip rect + offset": a game's pixel UI and the debug UI's
     free scale in one frame.
   - ADR-0054 planned a space on `TextDraw` for screen text.
-  - An immediate-mode UI (M7.2) and a menu kit (M9.2) emit back to front.
+  - An immediate-mode UI (M7.4) and a menu kit (M9.2) emit back to front.
     The world's order at a tie, by texture (a handle's index, so the order
     assets were loaded in), then sprites before texts, then y, would draw
     one window's labels through the next window's panel, a caret under
     its text, and a label under its own panel with `SpriteDraw::new`'s
     feet pivot and `YSort`.
-  - `Input::pointer` is the output's pixels. M7.2's tests have no GPU,
+  - `Input::pointer` is the output's pixels. M7.4's tests have no GPU,
     and `nadir-debug` may not depend on `nadir-gfx`.
   - A free scale that is not whole, at 1.5, leaves a row of pixels between
     a title bar and its window when only a sprite's top-left corner snaps.
@@ -4814,7 +4821,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The debug UI sets its own view and pushes after the game's UI, which
     puts it on top; each system that draws UI sets its view first.
   - The facade keeps the window's size and the renderer to itself: a
-    resource with the output size, for mapping the pointer, is M7.2's and
+    resource with the output size, for mapping the pointer, is M7.4's and
     M9.2's.
   - At a free scale that is not whole, some texels cover more pixels than
     others, and a texel's edge may fall on a pixel's middle, which GPUs
@@ -4847,15 +4854,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   (then pixel UI needs another anchor); or a consumer needs the scale of
   a view to change the order.
 
-## ADR-0056 — M7.2 split in three: the debug UI core (M7.2: nadir-debug), typed text and capture (M7.9: sys, platform, input), and the debug UI in the game (M7.10: the facade)
+## ADR-0056 — M7.4 split in three: the debug UI core (M7.4: nadir-debug), typed text and capture (M7.5: sys, platform, input), and the debug UI in the game (M7.6: the facade)
 
 - **Status:** Accepted: the user chose the split, and window positions kept
-  as data in nadir-debug with the file in the facade, on 2026-11-10; M7.10
+  as data in nadir-debug with the file in the facade, on 2026-11-10; M7.6
   adds `DebugUi::is_over` to nadir-debug, for a capture decided at each
   press (ADR-0058)
 - **Date:** 2026-11-10
 - **Context:**
-  - M7.2 asks for IDs, hot and active state, layout, windows (drag,
+  - M7.4 asks for IDs, hot and active state, layout, windows (drag,
     collapse, scroll), the widget set, input capture and position
     persistence, accepted by the debug spec's UI logic tests.
   - Typed text does not exist yet (M3.1's note): on Linux it needs an X
@@ -4871,38 +4878,38 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - That is five crates: nadir-debug, nadir-input, nadir-platform,
     nadir-sys and the facade. CLAUDE.md asks a task to stay within three.
 - **Decision:** three tasks, in this order:
-  1. **M7.2** (nadir-debug): the UI core, fed by an input of its own that
+  1. **M7.4** (nadir-debug): the UI core, fed by an input of its own that
      tests fill with synthetic events: IDs, hot and active state, layout,
      windows that drag, collapse, resize and scroll, the widget set,
      `wants_mouse` and `wants_keyboard`, and each window's position, size
-     and collapse given and taken as plain data. It keeps M7.2's number,
+     and collapse given and taken as plain data. It keeps M7.4's number,
      and its Accept and Verify.
-  2. **M7.9** (nadir-sys, nadir-platform, nadir-input): typed text
+  2. **M7.5** (nadir-sys, nadir-platform, nadir-input): typed text
      (`Event::Text`; on Linux an X input method, on Windows and macOS left
      to their OS), key repeats for a UI, and capturing the keyboard only
      or the mouse only.
-  3. **M7.10** (the facade): the debug UI in the game under `dev`: the
+  3. **M7.6** (the facade): the debug UI in the game under `dev`: the
      window's size as a resource, the debug UI's input fed from window
      events, the UI drawn after the game's, gameplay actions suppressed
      while it wants the pointer or the keyboard, `debug_ui.jsonc` read and
      written in the user config directory, and the spec's golden of a
      fixed debug window layout.
 - **Consequences:**
-  - M7.9 and M7.10 come after M7.2 and before M7.3 in the roadmap; M7.10
-    depends on M7.2 and M7.9. M7.3 to M7.6 depend on M7.10 too, so that
-    each tool can be seen in the game.
+  - M7.5 and M7.6 come after M7.4 and before M7.7 in the roadmap; M7.6
+    depends on M7.4 and M7.5. M7.7 and M7.10 to M7.12 depend on M7.6 too,
+    so that each tool can be seen in the game.
   - The Developer tools feature holds both new tasks.
-  - nadir-debug keeps `publish = false` until the facade uses it (M7.10),
+  - nadir-debug keeps `publish = false` until the facade uses it (M7.6),
     as ADR-0036's "Revisit when" has it.
 - **Alternatives considered:**
-  - M7.2 whole, in five crates.
+  - M7.4 whole, in five crates.
   - Two tasks, the facade's wiring with the UI core: the debug UI could not
     edit text typed in the game, and its first review would span two
     crates' designs.
   - nadir-codec allowed to nadir-debug, so that it writes the file itself:
     a change to the dependency matrix for one file's format.
-- **Revisit when:** M7.9 or M7.10 finds that the debug UI's input needs
-  what M7.2's does not carry (then a change to it there, recorded).
+- **Revisit when:** M7.5 or M7.6 finds that the debug UI's input needs
+  what M7.4's does not carry (then a change to it there, recorded).
 
 
 ## ADR-0057 — Typed text, a UI's events and capture: `Event::Text`, an X input method in the environment's locale, `UiEvents`, and `Capture`
@@ -4912,7 +4919,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   on Linux, on 2026-11-11
 - **Date:** 2026-11-11
 - **Context:**
-  - M7.9 (ADR-0056) asks for typed text from the platform, key repeats and
+  - M7.5 (ADR-0056) asks for typed text from the platform, key repeats and
     typed text within reach of a UI, and capturing the keyboard only or the
     mouse only from gameplay actions.
   - `Event` is `Copy`, and the platform spec already lists `Text(char)`.
@@ -4926,7 +4933,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     mojibake in "C". `XMODIFIERS=@im=ibus` named a server that was not
     running, and `XOpenIM` failed with it; with `@im=none` it opened
     Xlib's own.
-  - `nadir_debug::DebugInput` (M7.2) judges what typing goes to by the
+  - `nadir_debug::DebugInput` (M7.4) judges what typing goes to by the
     order of presses and edits in a frame, and lets go of a held widget
     without a click on a loss of the focus.
 - **Decision:**
@@ -5002,10 +5009,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     composes (Japanese, say) still reaches gameplay and a UI as a key: a
     UI's text field may take Backspace or Enter meant for the composition.
     Neither shows the text being composed.
-  - `Capture` is one value. M7.10 sets it from the debug UI's
+  - `Capture` is one value. M7.6 sets it from the debug UI's
     `wants_mouse` and `wants_keyboard`, which are the last frame's: a press
     in the frame the pointer arrives over a window reaches the game for one
-    tick. The roadmap's M7.10 note says what to do about it, and that the
+    tick. The roadmap's M7.6 note says what to do about it, and that the
     game's own UI must be combined with it.
 - **Alternatives considered:**
   - The facade handing each frame's window events to each UI, with
@@ -5029,16 +5036,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   input method server's restart must bring typing back without a restart
   of the game.
 
-## ADR-0058 — M7.10: the debug UI in the game: windows a game adds on keys of their own, the engine's pixel font made in memory, capture decided at each press, `debug_ui.jsonc`, `WindowSize`, and nadir-debug for crates.io
+## ADR-0058 — M7.6: the debug UI in the game: windows a game adds on keys of their own, the engine's pixel font made in memory, capture decided at each press, `debug_ui.jsonc`, `WindowSize`, and nadir-debug for crates.io
 
 - **Status:** Accepted: the user chose a game API with the sandbox's own
   window, a toggle key for each window, a pixel font in the facade's
   source, and the window's scale factor rounded to a whole number, and to
   do it as one task across four packages, on 2026-11-13; the rest follows
-  the roadmap's notes from M7.2 and M7.9
+  the roadmap's notes from M7.4 and M7.5
 - **Date:** 2026-11-13
 - **Context:**
-  - M7.10 (ADR-0056) asks, under `dev`, for the window's size as a
+  - M7.6 (ADR-0056) asks, under `dev`, for the window's size as a
     resource; the debug UI fed from the window's events, drawn after the
     game's UI at the settings' free scale in a font of the engine's;
     gameplay actions held off while it wants the pointer or the keyboard;
@@ -5046,7 +5053,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     and the spec's golden of a fixed debug window layout. Its manual check
     is a debug window in `cargo dev` that drags, collapses, scrolls, takes
     typed text and keeps its place across runs.
-  - No tool exists to show until M7.3. The spec gives each tool a key
+  - No tool exists to show until M7.7. The spec gives each tool a key
     (F1 to F7, the backtick) and no key for the UI as a whole.
   - The repository has no font, and the asset server reads only from its
     source: a texture or a font cannot be made from bytes in code.
@@ -5056,7 +5063,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     UI scale from the window's scale factor. A pixel font at a scale that
     is not whole draws its texels at uneven widths (ADR-0055).
   - `DebugUi::wants_mouse` is the last frame's: a press in the frame the
-    pointer comes over a window would reach the game (M7.9's note).
+    pointer comes over a window would reach the game (M7.5's note).
   - `Capture` is one value, which a game's own UI may set too (ADR-0057).
   - nadir-debug has `publish = false` until the facade uses it
     (ADR-0036, ADR-0056); then `cargo xtask crates` asks for its
@@ -5138,9 +5145,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     metadata), the sandbox (its window) and xtask (the golden's command
     and the crates test), past CLAUDE.md's three, as the user chose.
 - **Consequences:**
-  - A game builds its debug windows from `nadir::debug`, as M7.3 to M7.6
-    will build the engine's tools, each on its spec key; F8 is the
-    sandbox's.
+  - A game builds its debug windows from `nadir::debug`, as M7.7 and
+    M7.10 to M7.12 will build the engine's tools, each on its spec key;
+    F8 is the sandbox's.
   - Opening the debug UI the first time allocates once (the font's files,
     its loads, the UI's buffers: about 3,600 allocations in `cargo dev`);
     a steady frame with a window open allocates nothing (a facade test,
@@ -5195,16 +5202,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   size outside `dev`; M9.3's settings give the UI scale; a tool needs text
   beyond ASCII; or a fuzz harness can run the facade's readers.
 
-## ADR-0059 — M7.3: the stats overlay and the profiler in nadir-debug, frames collected as the next starts, nadir-debug → nadir-codec for the trace, `dev` turns on `profile`, and the GPU timings split to M7.11
+## ADR-0059 — M7.7: the stats overlay and the profiler in nadir-debug, frames collected as the next starts, nadir-debug → nadir-codec for the trace, `dev` turns on `profile`, and the GPU timings split to M7.8
 
 - **Status:** Accepted: the user chose, on 2026-11-13, to split the GL
-  timer queries off into a new task (M7.11), to let nadir-debug depend on
+  timer queries off into a new task (M7.8), to let nadir-debug depend on
   nadir-codec for the trace, and to have the facade's `dev` turn on
   nadir-core's `profile`; the rest follows the spec and the roadmap's
-  notes; ADR-0060 splits M7.11 again: the GPU row in the profiler is M7.12
+  notes; ADR-0060 splits M7.8 again: the GPU row in the profiler is M7.9
 - **Date:** 2026-11-13
 - **Context:**
-  - M7.3 asks for the overlay, the profiler's ring, graph and scope tree,
+  - M7.7 asks for the overlay, the profiler's ring, graph and scope tree,
     a Chrome trace export, and GL timer queries. The timer queries need
     GL bindings in nadir-sys, a query API and a `Caps` flag in nadir-gfx
     and queries around render's passes: with the tools in nadir-debug and
@@ -5222,9 +5229,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A swap with vsync may wait for the display: a frame's time through
     the present is about 16.7 ms on such drivers whatever the work.
 - **Decision:**
-  - **Split:** M7.3 is the overlay, the profiler and the trace, in
+  - **Split:** M7.7 is the overlay, the profiler and the trace, in
     nadir-debug and the facade; the GL timer queries, and the GPU row in
-    the profiler, are M7.11 (sys, gfx, render, the facade), after M7.3.
+    the profiler, are M7.8 (sys, gfx, render, the facade), after M7.7.
   - **The matrix:** nadir-debug may depend on nadir-codec (layer 1, below
     it): `Profiler::trace_json` builds a `json::Value` and writes it with
     `json::to_string_compact`, and its tests parse it with `json::parse`.
@@ -5284,7 +5291,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     parent if it falls on the parent's end.
   - nadir-debug from crates.io depends on nadir-codec.
 - **Alternatives considered:**
-  - All of M7.3 in one task across five crates (the user chose to split).
+  - All of M7.7 in one task across five crates (the user chose to split).
   - The facade turning the profiler's events into JSON and writing them,
     nadir-debug untouched: the parse test outside `cargo test -p
     nadir-debug` (the user chose the matrix edge). A JSON writer of
@@ -5301,20 +5308,20 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     that meet may overlap by one in a reader's arithmetic.
   - An overlay window with no chrome that takes no input: an addition to
     `Frame` the overlay does not need.
-- **Revisit when:** M7.11 adds the GPU's timings; M7.5's console adds
+- **Revisit when:** M7.8 adds the GPU's timings; M7.11's console adds
   `profile dump [path]`; the scopes of other threads (the asset workers,
   the audio thread) are wanted; or the overlay should let the pointer
   through.
 
-## ADR-0060 — M7.11 split in two: GPU timers in gfx and render (M7.11), the profiler's GPU row and track (M7.12); timers a device resource, `ResourceId` and `ResourceKind` `#[non_exhaustive]`, the renderer's ring read two renders later, and times past the wall clock dropped
+## ADR-0060 — M7.8 split in two: GPU timers in gfx and render (M7.8), the profiler's GPU row and track (M7.9); timers a device resource, `ResourceId` and `ResourceKind` `#[non_exhaustive]`, the renderer's ring read two renders later, and times past the wall clock dropped
 
-- **Status:** Accepted: the user chose, on 2026-11-14, to split M7.11 in
+- **Status:** Accepted: the user chose, on 2026-11-14, to split M7.8 in
   two, the timers (sys, gfx, render) and showing them (nadir-debug, the
   facade); the rest follows the spec and the roadmap's notes; ADR-0061
-  shows the times in the profiler (M7.12)
+  shows the times in the profiler (M7.9)
 - **Date:** 2026-11-14
 - **Context:**
-  - M7.11, split from M7.3 (ADR-0059), asks for the GL query
+  - M7.8, split from M7.7 (ADR-0059), asks for the GL query
     declarations, a `Caps` flag and a query API in nadir-gfx, render
     timing each pass, and the profiler's GPU time and a GPU track in the
     trace: nadir-sys, nadir-gfx, nadir-render, nadir-debug and the facade,
@@ -5340,9 +5347,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     empty span before the first drawing gave 1 ns, and the drawing after
     it hours again.
 - **Decision:**
-  - **Split:** M7.11 is the timers, in nadir-sys, nadir-gfx and
-    nadir-render; M7.12 shows them, in nadir-debug and the facade, after
-    M7.11.
+  - **Split:** M7.8 is the timers, in nadir-sys, nadir-gfx and
+    nadir-render; M7.9 shows them, in nadir-debug and the facade, after
+    M7.8.
   - **nadir-sys:** `GLuint64`; `GL_TIME_ELAPSED`, `GL_QUERY_COUNTER_BITS`,
     `GL_QUERY_RESULT` and `GL_QUERY_RESULT_AVAILABLE`; the function types
     of `glGenQueries`, `glDeleteQueries`, `glBeginQuery`, `glEndQuery`,
@@ -5391,12 +5398,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - With timing on, a render makes four timer calls, and asks GL whether
     about two results are there and for them: no wait, and no allocation
     once the four slots are made. Off, nothing changes: no game turns it
-    on until M7.12, under `dev`.
+    on until M7.9, under `dev`.
   - llvmpipe's reading of a context's first drawing is dropped, with one
     warning; a driver whose readings are all wrong shows no times.
   - The blit and the UI share the output's one time.
   - `GL_TIME_ELAPSED` gives lengths, not when: a GPU track in the trace
-    (M7.12) places them, after the processor's `nadir::render` scope or
+    (M7.9) places them, after the processor's `nadir::render` scope or
     one after another from the frame's start, or declares `glQueryCounter`
     with `GL_TIMESTAMP` to read where they began.
   - The renderer has no teardown: its eight timers last until the device
@@ -5404,7 +5411,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A `match` outside the workspace on `ResourceId` or `ResourceKind` with
     no `_` arm stops compiling.
 - **Alternatives considered:**
-  - All of M7.11 across five crates (the user chose the split).
+  - All of M7.8 across five crates (the user chose the split).
   - The GPU times in `FrameStats`: a field more breaks the facade's test
     literal, so the facade would be a fourth crate; and `FrameStats` says
     what this frame drew, not one two renders back.
@@ -5414,21 +5421,21 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A timer begun by `begin_pass` and ended as the `Pass` drops: a drop
     cannot return an error.
   - Reading a render's times as soon as they are there: a latency that
-    changes from render to render, where the spec and M7.3's note give
+    changes from render to render, where the spec and M7.7's note give
     two.
   - Three slots: a GPU one render behind would leave a render in three
     untimed.
-  - Timers past their bound kept: a 12-hour frame in M7.12's graph and
+  - Timers past their bound kept: a 12-hour frame in M7.9's graph and
     trace, on CI's renderer.
   - An untimed drawing made by `Device::new`, to get past llvmpipe's
     first: work in every device for one driver's mistake.
-- **Revisit when:** M7.12 shows the times; M10.2's Metal backend times its
+- **Revisit when:** M7.9 shows the times; M10.2's Metal backend times its
   passes (counter samples at stage boundaries, or a command buffer's
   `GPUStartTime` and `GPUEndTime`, which time the frame alone); a new pass
   in the renderer (debug draw, post) wants a timer of its own; or a Mesa
   release times a context's first drawing right.
 
-## ADR-0061 — M7.12: the profiler's GPU time and the trace's GPU track; timing on in the main loop under `dev`, each time given to its frame by counting renders, a second graph on the processor's scale, and the passes placed one after another from the drawing's start
+## ADR-0061 — M7.9: the profiler's GPU time and the trace's GPU track; timing on in the main loop under `dev`, each time given to its frame by counting renders, a second graph on the processor's scale, and the passes placed one after another from the drawing's start
 
 - **Status:** Accepted: the user accepted, on 2026-11-14, the choices
   as recorded: the GPU graph on the processor's scale, times given to
@@ -5440,9 +5447,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   after the frame before too, and less the trace's rounding
 - **Date:** 2026-11-14
 - **Context:**
-  - M7.11 built the timers (ADR-0060): `Renderer::set_gpu_timing`, and
+  - M7.8 built the timers (ADR-0060): `Renderer::set_gpu_timing`, and
     `Renderer::gpu_times`, each `GpuTimes` read back two renders or more
-    after its render, saying how many (`renders_ago`). M7.12 asks for the
+    after its render, saying how many (`renders_ago`). M7.9 asks for the
     profiler's GPU time beside the processor's, the renderer's timing on
     under `dev`, and a GPU track in the trace.
   - The facade pushes a frame to the profiler as the next starts
@@ -5541,7 +5548,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   frame's passes starting more than a frame later than the trace places
   them.
 
-## ADR-0062 — M7.4: the inspector in nadir-debug, over nadir-ecs and nadir-scene; `World::entities_into`, `Registration::remove` and `Reflect::variants`; edits as values through `apply_value`; prefabs written beside the log
+## ADR-0062 — M7.10: the inspector in nadir-debug, over nadir-ecs and nadir-scene; `World::entities_into`, `Registration::remove` and `Reflect::variants`; edits as values through `apply_value`; prefabs written beside the log
 
 - **Status:** Accepted in part: on 2026-11-14 the user chose a listing of
   every entity alive in nadir-ecs (four crates: ecs, scene, debug and the
@@ -5550,7 +5557,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   is Proposed
 - **Date:** 2026-11-14
 - **Context:**
-  - M7.4 asks for the entity list with a filter, component editors via
+  - M7.10 asks for the entity list with a filter, component editors via
     `Reflect`, adding and removing a component, despawning, and "save as
     prefab", which writes JSONC (`docs/subsystems/debug-tools.md`); its
     test, a component edited through `Reflect` changing the world's
@@ -5674,7 +5681,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The enum's variants from the error of applying an empty name: it
     leans on how a type fails, which a type written by hand need not share.
   - A drag for whole numbers: there is no integer drag past `i32`
-    (M7.2), and a typed number is exact.
+    (M7.4), and a typed number is exact.
   - "Add" from a default value of each type (a `FromValue::empty`, zero
     for numbers, the first variant for an enum): a change to nadir-scene's
     trait, its macros and its built-in impls, and still no way to add a
@@ -5692,20 +5699,20 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   list's length or a `null`; or the inspector's allocations get in the
   way of reading the stats overlay.
 
-## ADR-0063 — M7.5: the console in nadir-debug, commands registered by usage and handed back to run; `log::since` in nadir-core, `AssetServer::reload_all` in nadir-assets; `timescale` scales each frame's length; `god` left to games
+## ADR-0063 — M7.11: the console in nadir-debug, commands registered by usage and handed back to run; `log::since` in nadir-core, `AssetServer::reload_all` in nadir-assets; `timescale` scales each frame's length; `god` left to games
 
 - **Status:** Accepted in part: on 2026-11-14 the user chose `god` left to
-  games, the time scale built now for `timescale` (M7.6 adds its keys),
+  games, the time scale built now for `timescale` (M7.12 adds its keys),
   and `AssetServer::reload_all` in nadir-assets, four crates in all (core,
   assets, debug and the facade); the rest is Proposed
 - **Date:** 2026-11-14
 - **Context:**
-  - M7.5 asks for the command registry, history, completion, the log view
+  - M7.11 asks for the command registry, history, completion, the log view
     and the initial commands (`docs/subsystems/debug-tools.md`: `help`,
     `schedule`, `spawn`, `tp`, `god`, `timescale`, `level`, `reload`,
     `profile dump`, `log level`, `quit`), with unit tests of parsing and
     completion; games register their own commands.
-  - The engine has no health or damage for `god`; no time scale (M7.6's
+  - The engine has no health or damage for `god`; no time scale (M7.12's
     F7); no way to quit but closing the window; and no way to read the
     asset server's paths all at once. A debug window runs after the frame
     stages with `&World`; `load_level` needs `&mut World`.
@@ -5781,7 +5788,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The time scale scales ticks, the frame's `dt`, tiles and clips alike,
     and works under a replay, whose ticks it plays faster or slower; the
     hitch clamp (250 ms) applies after it. It is kept in the debug tools,
-    for M7.6's F7 to set.
+    for M7.12's F7 to set.
   - A console spawn is not the level's: unloading the level leaves it, and
     its assets in `Scope::Level` go. A teleport and a spawn are not input,
     so a replay does not hold them (M4.7's note).
@@ -5817,15 +5824,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     no way to tell which records are new.
   - A `GodMode` resource in the facade: nothing in the engine would read
     it (the user's choice).
-  - Leaving `timescale` to M7.6: the console's command set would ship
-    short of one, and M7.6 would build the same scale.
+  - Leaving `timescale` to M7.12: the console's command set would ship
+    short of one, and M7.12 would build the same scale.
   - `reload` from the hot reload's watcher only: it does not see files
     changed while nothing watched them, nor a source that cannot tell.
-- **Revisit when:** M7.6 adds F7 (the scale's range and keys); M9.1's game
+- **Revisit when:** M7.12 adds F7 (the scale's range and keys); M9.1's game
   states change how levels load; a game needs completion of values (a
   completion hook in the console); or the history should outlive a run.
 
-## ADR-0064 — M7.6: the debug drawing as the facade's sprites in a window of checkboxes on F4; the time controls as the time the clock is given; `CollisionWorld::hash_cells`
+## ADR-0064 — M7.12: the debug drawing as the facade's sprites in a window of checkboxes on F4; the time controls as the time the clock is given; `CollisionWorld::hash_cells`
 
 - **Status:** Accepted in part: on 2026-11-14 the user chose the overlays
   drawn as sprites in the facade (render's `DebugDrawList` left unbuilt),
@@ -5835,7 +5842,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   paths (M9.5)
 - **Date:** 2026-11-14
 - **Context:**
-  - M7.6 asks for F4's overlays (colliders, triggers, the spatial hash's
+  - M7.12 asks for F4's overlays (colliders, triggers, the spatial hash's
     cells, a nav grid, the current paths, chunk bounds, camera bounds) and
     F5 to F7's time controls (pause, step a tick, scale 0.25 to 4), checked
     by hand in the sandbox (`docs/subsystems/debug-tools.md`, "Tools").
@@ -6074,9 +6081,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     takes a version only once, and the tag ruleset keeps a pushed tag
     from being moved or deleted (ADR-0036).
   - 25 commits have landed on `main` since: audio (M6.1 to M6.3, M6.6 to
-    M6.9), text and the UI pass (M7.1, M7.7, M7.8), the debug UI and its
-    tools (M7.2 to M7.6, M7.9 to M7.12), Linux gamepads (M8.1), and a
-    raise of CI's actions with its merge.
+    M6.9), text and the UI pass (M7.1 to M7.3), the debug UI and its
+    tools (M7.4 to M7.12), Linux gamepads (M8.1), and a raise of CI's
+    actions with its merge.
   - Some of them break code built against 0.3.0, among them:
     `PlatformError` becomes `#[non_exhaustive]` (ADR-0047, which expected
     it in 0.3.0, but M6.3 came after the tag); a `Config` literal without
@@ -6162,7 +6169,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     finish at a tick the simulation decides, with or without a window, or
     a replay drifts (ADR-0025, M4.7's note); the release dialog for a
     missing texture was left to this loading state (ADR-0038), which
-    should say a broken pack's error (M5.7's note, ADR-0041).
+    should say a broken pack's error (M5.13's note, ADR-0041).
   - A frame system sees only the last tick's input edges, and the same
     again in a frame of none (`App::add_actions`), so a menu read in
     frames alone misses presses.
@@ -6272,7 +6279,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - a game needs a state the enum does not have, or a system in two kinds
     of state that it cannot add twice;
   - a level's `load_level` takes over the 500 ms level-load budget
-    (M11.5), so the loading screen needs to load in steps;
+    (M11.6), so the loading screen needs to load in steps;
   - a replay drifts at a transition, or M8.4 changes the replay format;
   - or M9.2's menus need frame-queued transitions to be reproduced in
     replays.
@@ -6280,7 +6287,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0068 — M9.4: saves in nadir-scene, the file's bytes in nadir-codec; a CRC-32 over all after it; `SaveId` and the prefab an entity came from in nadir-scene; a load replaces every saved entity, all or nothing
 
 - **Status:** Accepted: the user chose its two open points on 2026-11-18
-  (the scope, scene-level saves with the facade left to M9.7; and spawns
+  (the scope, scene-level saves with the facade left to M9.8; and spawns
   that record their prefab), and accepted it as written the same day;
   ADR-0112 has `ksav::read` refuse a payload's members out of the order
   `SaveData::to_value` writes them; ADR-0141 has the facade flush the save's
@@ -6378,7 +6385,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     saves itself, as the engine has no migrations of a game's data; the
     renames are not followed by a sync of the folder, so a power cut just
     after one may lose the newest save, keeping the one before.
-  - Follow-up, M9.7's (its note): the facade's `App` keeps a `SaveIds`,
+  - Follow-up, M9.8's (its note): the facade's `App` keeps a `SaveIds`,
     saves and loads a slot in the user data folder, marks its components
     saved (`Transform`, `Facing`, `Player`) or not (`Velocity`, `Sprite`,
     `Collider`, `Animator`), reflects `Parent`, and gives a level's
@@ -6402,7 +6409,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - a version 2 of the payload is needed (add its migration and fixture);
   - a game ships an update that removes or reshapes a saved component;
   - a save takes over 100 ms to write or read, or over 1 MiB;
-  - or M9.7 finds the facade needs `restore` to change.
+  - or M9.8 finds the facade needs `restore` to change.
 
 ## ADR-0069 — M9.5: A* with a budgeted request queue and string-pulling for an agent's box in nadir-collision; flow fields; the facade's `Navigation` served by `nadir::navigation` after the triggers, on a grid of its own if given one; F4's nav grid and paths; the sandbox's guards and pack
 
@@ -6426,7 +6433,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     direction field) recomputed when the goal moves to another cell, at
     most once every 10 ticks.
   - nadir-collision depends only on nadir-core. The F4 debug drawing of
-    M7.6 left a nav grid and the current paths to this task (ADR-0064),
+    M7.12 left a nav grid and the current paths to this task (ADR-0064),
     which the facade can draw only if it holds the paths.
   - An agent's position is its feet, which rest on a wall's edge when it
     stands against one: the cell under them can be the wall's.
@@ -6587,7 +6594,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - the queue's default budget takes over 0.5 ms of a tick in the
     profiler, or a path's smoothing shows in it;
   - a level is over 4,096 × 4,096 cells (the arena's 12 bytes a cell);
-  - or M9.7's enemies need more than paths to a point, such as fleeing.
+  - or M9.8's enemies need more than paths to a point, such as fleeing.
 
 ## ADR-0070 — M12: the studio, a development GUI in jabbott.dev's style for assets, LDtk level editing, demo launching with diagnostics, and bug tickets; the core binary of a release
 
@@ -6623,7 +6630,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Decision:**
   - **The studio** (`tools/studio`, package `nadir-studio`, layer 6), a
     milestone of its own, M12, after M11: the game ships as M11 plans, and
-    M12.7 makes the studio the core binary of the releases after it.
+    M12.12 makes the studio the core binary of the releases after it.
   - **Built from the engine:** the facade's window, nadir-debug's UI, the
     codecs, no third-party crate. It runs the cook and the demo as
     processes, so it links neither the game nor the cook (which share its
@@ -6649,9 +6656,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     the renderer reads back from the last frame, the session's records,
     and its replay.
 - **Consequences:**
-  - Seven tasks, M12.1 to M12.7, with new parsers (the diagnostics
-    records, the ticket file) and an LDtk writer, each with fixtures and
-    a fuzz target as `.claude/rules/parsers.md` asks.
+  - Seven tasks, M12.1, M12.4, M12.6, M12.8, M12.9, M12.11 and M12.12,
+    with new parsers (the diagnostics records, the ticket file) and an
+    LDtk writer, each with fixtures and a fuzz target as
+    `.claude/rules/parsers.md` asks.
   - nadir-debug gains a theme, and a way to draw its UI in a release
     build, each needing its own design and ADR in M12.1.
   - The renderer gains a readback of the presented frame, and the facade
@@ -6790,7 +6798,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     task and the platforms, and bugs planted in a copy) and a skeptic for
     each of 12 serious findings, upheld 7, all fixed: the log's copy of an
     unwritten report holding the log, which doubled with each (40 MB after
-    14 panics in the reviewer's trial); the M11.3 note; nadir-core's README;
+    14 panics in the reviewer's trial); the M11.4 note; nadir-core's README;
     the next launch's box before the window's DPI awareness on Windows; and
     three gaps in the tests (the failure path, the Linux description, the
     hook set before and a second install). Of the low ones, fixed too: a
@@ -6798,8 +6806,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     list cut at its newest end, `os-release`'s quoting, a test's file in the
     shared temporary folder, and the child test's backtrace setting.
   - Follow-up: M1.5 and M1.6 (the prompt that opens the folder, the OS
-    version), M11.1 (`NADIR_BUILD_HASH`), M11.3 (minidumps beside the
-    reports), M11.7 (telling players where the reports are).
+    version), M11.1 (`NADIR_BUILD_HASH`), M11.4 (minidumps beside the
+    reports), M11.11 (telling players where the reports are).
 - **Alternatives considered:**
   - The hook from `App::new`: covers a game's setup, but the tests' panics
     would write reports into the player's folder.
@@ -7189,7 +7197,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   one skipped); M8.2 or M8.3 cannot tell a pad's family; or a game needs a
   family the four do not cover, such as the Steam Deck's own labels.
 
-## ADR-0075 — M13: Lua scripting for gameplay, run by an interpreter of our own in Rust (`nadir-script`) that ships inside the engine, before the first release; scripting is no longer a non-goal
+## ADR-0075 — M20: Lua scripting for gameplay, run by an interpreter of our own in Rust (`nadir-script`) that ships inside the engine, before the first release; scripting is no longer a non-goal
 
 - **Status:** Accepted: on 2026-11-22 the user decided that the engine
   uses Lua as its scripting language, with the interpreter included in the
@@ -7205,7 +7213,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   finalizers and weak tables to ADR-0081, which keeps both. ADR-0082
   then makes the language Lunite's own, derived from Lua 5.5. Its
   place before the first release gives way to ADR-0105, on 2026-12-11:
-  the first release ships without scripting, and M21 releases it.
+  the first release ships without scripting, and M22 releases it.
 - **Date:** 2026-11-22
 - **Context:**
   - The user asked for Lua as the engine's scripting language, with its
@@ -7286,13 +7294,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Fuzzing:** `xtask` gains `script` in its row of the dependency
     matrix, for a fuzz target, `lua`, that compiles each input and runs
     what compiles under a small budget and memory cap.
-  - **Place:** a milestone, M13, of eight tasks (M13.1 to M13.8), after
-    M9.7, the vertical slice's level. M11.1 (packaging) waits for M13.8,
-    so the first release can be scripted. The backlog becomes M14+.
+  - **Place:** a milestone, M20, of eight tasks (then M13.1 to M13.8),
+    after M9.8, the vertical slice's level. M11.1 (packaging) waits for
+    M20.5, so the first release can be scripted. The backlog, then
+    numbered as well, becomes M14+.
   - **Conformance:** tests of our own, written from the manual. Lua's own
     test suite (MIT) is not committed, as that would bring third-party
     code into the repository; whether to run it outside the repository as
-    a check is decided with the user in M13.4.
+    a check is decided with the user in the standard library's task (then
+    M13.4).
 - **Consequences:**
   - The largest subsystem yet: XL in the overview's scale (6,000 lines or
     more). It pushes goal 3's estimate (35,000 to 45,000 lines of Rust at
@@ -7302,15 +7312,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     order, or the addresses `tostring` prints), behaves differently here.
     The spec lists the differences.
   - Speed: an interpreter in safe Rust, over arenas and handles, is likely
-    slower than the reference C one. M13.8 measures the sandbox's scripts
+    slower than the reference C one. M20.5 measures the sandbox's scripts
     and proposes a scripting budget for the overview, for the user to set;
-    M11.5 measures it on the min-spec machine with the others.
+    M11.6 measures it on the min-spec machine with the others.
   - New untrusted input: scripts from mods are code. The defenses are the
     sandbox (no files, OS, or clock; bounded memory and time) and the
-    fuzz target, and the security pass (M11.6) covers them.
+    fuzz target, and the security pass (M11.7) covers them.
   - New docs: the spec, the facade's scripting API, a guide example, and
     nadir-script's README for crates.io.
-  - The studio's diagnostics (M12.4) can report script errors as one of
+  - The studio's diagnostics (M12.8) can report script errors as one of
     their checks.
 - **Alternatives considered:**
   - The reference C Lua 5.4, vendored and compiled into the engine: full
@@ -7323,15 +7333,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     for Lua, whose manual, books, editor support, and users already exist.
   - Data files only, as before: what the overview had; the user asked for
     scripting.
-  - M13 after the studio (M12): the first release would ship without
+  - M20 after the studio (M12): the first release would ship without
     scripting. The user chose before the release.
 - **Revisit when:**
-  - the sandbox's scripts miss the scripting budget the user sets in M13.8,
+  - the sandbox's scripts miss the scripting budget the user sets in M20.5,
     after optimization;
   - a game or a mod needs a part of Lua left out here (finalizers, weak
     tables, a library), or a feature of a Lua release after 5.4;
-  - or the interpreter's tasks (M13.1 to M13.4) take more than about eight
-    engineer-weeks, when the reference C interpreter's case under the
+  - or the interpreter's tasks (then M13.1 to M13.4) take more than about
+    eight engineer-weeks, when the reference C interpreter's case under the
     policy's criterion 1 (a build cost above four engineer-weeks, for a
     capability not central to the engine) would be weighed again.
 
@@ -7639,13 +7649,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   the free UI scale (then they read `UiSettings`); or players lose comments
   they wrote and ask for them (then a writer that keeps JSONC comments).
 
-## ADR-0078 — M9.8: the facade's saves, split from M9.7: `Saves` slots in the data folder, made between ticks; a load through its level's loading, restored after the game enters `InGame`; the level file's version 2, each entity with an id made of its LDtk iid; `Parent` reflected and saved
+## ADR-0078 — M9.7: the facade's saves, split from M9.8: `Saves` slots in the data folder, made between ticks; a load through its level's loading, restored after the game enters `InGame`; the level file's version 2, each entity with an id made of its LDtk iid; `Parent` reflected and saved
 
-- **Status:** Accepted: the user chose four points on 2026-11-24: M9.7
-  split in two, the facade's saves first (this task, M9.8) and the
-  level's content after (M9.7); a level's entities saved by ids made of
+- **Status:** Accepted: the user chose four points on 2026-11-24: M9.8
+  split in two, the facade's saves first (this task, M9.7) and the
+  level's content after (M9.8); a level's entities saved by ids made of
   their LDtk instance ids (iids), a change to the level file's format;
-  the content's design for M9.7, which is not built here (gems that open
+  the content's design for M9.8, which is not built here (gems that open
   a gate in the south, whose crossing wins, and enemies whose catch
   sends the person back to the last save point); and the determinism
   test's hashes blessed again for `Parent`'s registration. The user
@@ -7654,7 +7664,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   once its file is on the disk.
 - **Date:** 2026-11-24
 - **Context:**
-  - M9.7 asked for one complete level: LDtk and Aseprite content,
+  - M9.8 asked for one complete level: LDtk and Aseprite content,
     enemies, pickups, music, a save point and a win condition. M9.4's note
     on it (ADR-0068) left the facade's part of saves to it: a `SaveIds` in
     every `App`, a slot in the user data folder written with `write_file`
@@ -7679,8 +7689,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `SaveId` since M9.4; one whose entity has none is written as `null`,
     with a warning, and cannot be read back.
 - **Decision:**
-  - **The split:** M9.8, "facade and cook: saves in the game", is this
-    task, before M9.7 in the roadmap; M9.7 depends on it and keeps the
+  - **The split:** M9.7, "facade and cook: saves in the game", is this
+    task, before M9.8 in the roadmap; M9.8 depends on it and keeps the
     content, with the user's design in its notes.
   - **The level file, version 2** (`crates/codec/src/level.rs`;
     `docs/subsystems/assets-and-codecs.md`, "Level file"): each entity
@@ -7739,7 +7749,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     level cannot give one. The inspector's "Save as prefab" leaves it
     out with `Transform` and `SaveId`.
   - nadir-scene's `restore` and `capture` are unchanged: ADR-0068's
-    revisit trigger ("M9.7 finds the facade needs `restore` to change")
+    revisit trigger ("M9.8 finds the facade needs `restore` to change")
     did not fire.
 - **Consequences:**
   - A level's entity is saved by the same id from one cook to the next,
@@ -7759,7 +7769,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     component, or despawns its saved entities by their `SaveId` when it
     clears. A game entity restored without a prefab gets its saved
     components alone: the sandbox's person needs a prefab for its sprite,
-    collider and animator to come back (M9.7).
+    collider and animator to come back (M9.8).
   - A save is made on the main thread, and `write_file` waits for the
     disk to flush the file (`sync_all`); not yet measured.
   - A load of a save whose level no longer exists fails as any failed
@@ -7768,7 +7778,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     entity without a `SaveId` is written as `null`, and the save does not
     load. Only `Parent` is checked before a save.
 - **Alternatives considered:**
-  - All of M9.7 in one task: four crates and the content in one diff (the
+  - All of M9.8 in one task: four crates and the content in one diff (the
     user chose the split).
   - Ids by the order a level lists its entities: no format change, but a
     level edited between a save and its load gives the save's values to
@@ -7807,7 +7817,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   from a field the designer sets); or a game wants more than one level in
   a save (then the save holds each level's entities, by level).
 
-## ADR-0079 — M13: Lua 5.5 run by Lunite, the user's own Lua in Rust, taken from crates.io as first-party code behind `nadir-script`; the interpreter's work moves to Lunite's roadmap; ADR-0075's parts of Lua left out, limits and engine side stay
+## ADR-0079 — M20: Lua 5.5 run by Lunite, the user's own Lua in Rust, taken from crates.io as first-party code behind `nadir-script`; the interpreter's work moves to Lunite's roadmap; ADR-0075's parts of Lua left out, limits and engine side stay
 
 - **Status:** Accepted: on 2026-11-24 the user said that Nadir's Lua
   scripting will be based on Lunite, and accepted the rest, the agent's
@@ -7829,20 +7839,21 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   widens its first-party rule to every crate that only the user's
   accounts own and publish; Lunite's stay in `nadir-script` alone.
   ADR-0086 asks Lunite for an early crates.io release, after its M4
-  and without its JIT, for M13.1 to wait for in place of its M12.
+  and without its JIT, for M20.1 to wait for in place of its M12.
   Lunite was named Lunaferra until 2026-12-21, when the user renamed it,
   its crates and its command. This log took the new name on 2026-12-29,
-  and no decision changed.
+  and no decision changed. The roadmap's renumbering of 2026-12-30 gave
+  other tasks the IDs of the three tasks this record removes.
 - **Date:** 2026-11-24
 - **Context:**
   - ADR-0075 (Lua 5.4 scripting, run by an interpreter of our own in safe
     Rust that ships inside the engine) puts the whole interpreter in a
-    new crate, `nadir-script`: the lexer (M13.1), the parser and compiler
-    (M13.2), the virtual machine and garbage collector (M13.3), and the
-    standard library (M13.4). M13.5 to M13.8 connect it to the engine,
-    the dev tools and the sandbox. The overview sizes `script` XL (6,000
-    lines or more). No M13 task is started: M13.1 waits for M9.7, which
-    is not ticked, and M11.1 (packaging) waits for M13.8.
+    new crate, `nadir-script`: the lexer (M20.1), the parser and compiler
+    (then M13.2), the virtual machine and garbage collector (then M13.3),
+    and the standard library (then M13.4). M20.2 to M20.5 connect it to
+    the engine, the dev tools and the sandbox. The overview sizes `script`
+    XL (6,000 lines or more). No M20 task is started: M20.1 waits for
+    M9.8, which is not ticked, and M11.1 (packaging) waits for M20.5.
   - ADR-0075 chose Lua 5.4. Among its triggers to revisit is a need for
     "a feature of a Lua release after 5.4".
   - On 2026-11-24 the user said that Nadir's Lua will be based around
@@ -7906,7 +7917,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     of approved dependencies (`docs/05-release.md`). The MIT license asks
     that its copyright and permission notice go with every copy of the
     code, and a game's binary would hold a copy of Lunite's code.
-  - What Nadir needs from its interpreter, all from ADR-0075 and M13:
+  - What Nadir needs from its interpreter, all from ADR-0075 and M20:
     the same order of a table's keys in every run, a seeded
     `math.random`, no clock, a memory cap and an instruction budget that
     no `pcall` catches, no Lua call that recurses on the Rust stack, no
@@ -8000,15 +8011,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `unsafe` to `nadir-sys`, `nadir-platform` and `nadir-gfx`. Turning
     the JIT on needs an ADR of its own.
   - **The roadmap:**
-    - M13.1 becomes "script: the crate over Lunite, its spec, and the
+    - M20.1 becomes "script: the crate over Lunite, its spec, and the
       fuzz target": the crate and its place in the layers, the spec,
       the allowlist entries, and Nadir's tests of the requirements above
-      through `nadir-script`. It depends on M9.7 and on a Lunite
+      through `nadir-script`. It depends on M9.8 and on a Lunite
       release on crates.io that meets them.
-    - M13.2 to M13.4 leave Nadir's roadmap for Lunite's, with a dated
-      note under M13's heading. Their IDs are not reused. M13.5 depends
-      on M13.1.
-    - M13.5 to M13.8 stay as written.
+    - The tasks that were then M13.2 to M13.4 leave Nadir's roadmap for
+      Lunite's, with a dated note under M20's heading. Their IDs are not
+      reused. M20.2 depends on M20.1.
+    - M20.2 to M20.5 stay as written.
   - **The toolchain:** a Lunite crate's `rust-version` must be no newer
     than Nadir's pinned toolchain. Nadir moves to the toolchain that
     Lunite's first release needs, in a commit of its own before the
@@ -8020,7 +8031,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Consequences:**
   - Good:
     - Nadir drops its largest planned subsystem, the XL interpreter, and
-      M13 shrinks from eight tasks to five, so the release waits on less
+      M20 shrinks from eight tasks to five, so the release waits on less
       of Nadir's own work.
     - The user keeps one Lua implementation, not two. Lunite's
       conformance scripts, checked against PUC-Rio's output, catch
@@ -8028,9 +8039,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       could miss.
     - Lunite's analysis tools, once built, can check a game's scripts.
   - Bad:
-    - Nadir's first release waits on another repository's: M13.1 cannot
+    - Nadir's first release waits on another repository's: M20.1 cannot
       start until Lunite is on crates.io and meets the requirements,
-      and M11.1 waits for M13.8. Lunite plans its first crates.io
+      and M11.1 waits for M20.5. Lunite plans its first crates.io
       release as its last milestone (M12), so Nadir waits for all of
       Lunite's plan unless Lunite publishes earlier.
     - As planned on 2026-11-24, Lunite differs from six of the
@@ -8041,7 +8052,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       depends on the JIT's crate (10); and it plans only Linux on x86-64,
       with no macOS on x86-64 or Windows on AArch64 (11). Its new syntax
       also works in every chunk, beyond the Lua 5.5 manual. Each needs a
-      change to Lunite's plan, or a new decision here, before M13.1.
+      change to Lunite's plan, or a new decision here, before M20.1.
     - `Cargo.lock` holds packages from outside the workspace for the
       first time. A takeover of the user's crates.io account would reach
       Nadir; exact pins, and updates reviewed as their own changes, are
@@ -8069,7 +8080,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
         of the scope estimate, and the two risk rows that cite ADR-0075;
       - `docs/01-architecture.md`: the dependency matrix's opening
         sentences;
-      - `docs/roadmap.md`: M13's opening, M13.1 to M13.5;
+      - `docs/roadmap.md`: M20's opening, and what were then M13.1 to
+        M13.5;
       - `docs/features.jsonc`: the Lua scripting summary and its tasks;
       - `docs/05-release.md`: what `LICENSES.txt` lists.
 - **Alternatives considered:**
@@ -8095,14 +8107,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     release drops one;
   - a Lunite crate that Nadir links gains `unsafe`, a dependency from
     outside Lunite, or a crates.io owner other than the user;
-  - M9.7 is ticked and no Lunite release on crates.io meets the
-    requirements yet, which holds M13.1;
-  - the sandbox's scripts miss the scripting budget set in M13.8 with
+  - M9.8 is ticked and no Lunite release on crates.io meets the
+    requirements yet, which holds M20.1;
+  - the sandbox's scripts miss the scripting budget set in M20.5 with
     the interpreter alone (the JIT question);
   - Lunite moves to a Lua release after 5.5;
   - or Lunite's license changes.
 
-## ADR-0080 — M13: each Lua state's hash seed set by the engine from the game's seed; Lunite keeps a random default, bounds the probe steps of a table lookup, and hashes tables and engine values by handle
+## ADR-0080 — M20: each Lua state's hash seed set by the engine from the game's seed; Lunite keeps a random default, bounds the probe steps of a table lookup, and hashes tables and engine values by handle
 
 - **Status:** Accepted: on 2026-11-24 the user chose the agent's three
   recommendations: Lunite's default seed stays random and a host may set
@@ -8125,7 +8137,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     different worlds from the same inputs unless the order is the same in
     every run.
   - A recording is an initial seed plus each tick's actions (ADR-0025,
-    `docs/04-quality.md`), and M13.5 seeds the game's `Pcg32` from the
+    `docs/04-quality.md`), and M20.2 seeds the game's `Pcg32` from the
     game's seed. Saves hold no seed (ADR-0078): a loaded game runs with
     the seed of its new session.
   - Lunite's plan, at its commit `6cb5042`, seeds each state's string
@@ -8178,7 +8190,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - A loaded save runs with a new session's seed, so its tables' keys
       may come in another order than in the session that saved it.
       Nothing replays from a save today.
-    - Lasting script state (M13.6) must not be written in `pairs` order,
+    - Lasting script state (M20.3) must not be written in `pairs` order,
       or a save and the world hash would change with the seed.
     - A game that fixes its seed, as the determinism test does with its
       `SEED`, makes the seed known; bounded probes are then the defense.
@@ -8186,9 +8198,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - Lunite (its own tasks): the seed option, the bounded probes and
       hashing by handle, in its `docs/specs/vm.md`, `docs/specs/sandbox.md`
       and roadmap.
-    - Nadir: M13.1's wrapper takes the seed, and its tests check the order
-      for string keys and for tables and entities used as keys; M13.5
-      derives the seed; M13.6 writes script state in an order that does not
+    - Nadir: M20.1's wrapper takes the seed, and its tests check the order
+      for string keys and for tables and entities used as keys; M20.2
+      derives the seed; M20.3 writes script state in an order that does not
       depend on the seed, and records how in the ADR it already asks for.
 - **Alternatives considered:**
   - A random seed in Nadir too: replays and the determinism test break for
@@ -8207,7 +8219,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - or a Lunite update changes the order, and recordings made before it
     must still replay.
 
-## ADR-0081 — M13: finalizers and weak tables kept; the engine collects Lua's loops at one point of each tick, under a budget of its own; `collectgarbage` answers only `"count"`
+## ADR-0081 — M20: finalizers and weak tables kept; the engine collects Lua's loops at one point of each tick, under a budget of its own; `collectgarbage` answers only `"count"`
 
 - **Status:** Accepted: on 2026-11-24 the user chose the agent's
   recommendation over leaving both out: keep finalizers and weak tables,
@@ -8241,7 +8253,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - before a memory limit stops a script, it collects loops once (its
       M3.2).
   - Nadir runs each entity's hooks under an instruction budget per call,
-    and an error stops that entity's script alone (ADR-0075, M13.5). A
+    and an error stops that entity's script alone (ADR-0075, M20.2). A
     finalizer that runs inside a hook counts against that hook's budget,
     and its error lands there.
   - Game state that depends on when loops are collected, such as a weak
@@ -8302,7 +8314,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       hook that reached the cap.
     - A collection every tick takes time that grows with the number of
       candidates (values whose count fell but not to zero). The profiler
-      shows it (M13.7); a larger n trades memory for time.
+      shows it (M20.4); a larger n trades memory for time.
     - Changing n changes when loop finalizers run and weak entries go, so
       it can make older recordings diverge, as any change to the game's
       build can.
@@ -8313,10 +8325,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - Lunite (its own tasks): the two requirements above; its
       `docs/specs/memory.md` promises the same collections only "on the
       same target".
-    - Nadir: M13.1's wrapper turns the automatic runs off, collects under
-      a budget, and replaces `collectgarbage`; M13.5 places the collection
+    - Nadir: M20.1's wrapper turns the automatic runs off, collects under
+      a budget, and replaces `collectgarbage`; M20.2 places the collection
       in the tick, with n and the budget in `Config`, and gives the
-      determinism test loops with finalizers and a weak table; M13.7 adds
+      determinism test loops with finalizers and a weak table; M20.4 adds
       a profile scope for the collection.
 - **Alternatives considered:**
   - Leave both out, as requirement 7 had it: no game state can depend on
@@ -8332,12 +8344,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     with the frame pace, so replays would diverge.
 - **Revisit when:**
   - the collection at the end of each tick costs more than its share of
-    the scripting budget set in M13.8;
+    the scripting budget set in M20.5;
   - Lunite cannot charge `Lua::collect`'s finalizers to a budget, or
     cannot count bytes alike on Nadir's six targets;
   - or a game needs `collectgarbage` beyond `"count"`.
 
-## ADR-0082 — M13: scripts in Lunite's own language, with Python's operators and 0-based indexes, in place of Lua 5.5; what ADR-0075 and ADR-0081 leave out, and ADR-0079's requirements, stay
+## ADR-0082 — M20: scripts in Lunite's own language, with Python's operators and 0-based indexes, in place of Lua 5.5; what ADR-0075 and ADR-0081 leave out, and ADR-0079's requirements, stay
 
 - **Status:** Accepted: on 2026-11-24 the user accepted the agent's
   proposal as drafted. ADR-0085 replaces its description of the
@@ -8378,7 +8390,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     caps, no recursion on the Rust stack, collection by bytes, safe
     Rust, the six targets and fuzzing. Lunite's ADR-0021 and ADR-0022
     answer ADR-0081's two requests and requirement 10.
-  - Nadir has no script yet: no task of M13 is ticked, the repository
+  - Nadir has no script yet: no task of M20 is ticked, the repository
     holds no `.lua` file, and `nadir-script` does not exist.
 - **Decision** (the agent's proposal, which the user accepted as drafted
   on 2026-11-24):
@@ -8400,7 +8412,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Names wait for Lunite's.** The names in Nadir's plan that say
     Lua (the cook's `assets/scripts/**/*.lua`, the console's `lua`
     command, the `lua` fuzz target) follow the name and extension that
-    Lunite settles; M13.1 renames them, before work starts, if
+    Lunite settles; M20.1 renames them, before work starts, if
     Lunite's differ. Where Nadir's docs say Lua 5.5 for what Nadir
     offers, they say Lunite's language instead.
   - **The non-goal** "Scripting languages other than Lua" in
@@ -8413,14 +8425,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       ranges as written, and a string that holds a number cannot change
       a sum unnoticed.
     - A list the engine hands a script keeps the indexes of its Rust
-      slice, so the script API (M13.6) shifts no index.
+      slice, so the script API (M20.3) shifts no index.
   - Bad:
     - Nadir's scripts are not Lua. Lua tutorials and libraries need
       porting, and lua-language-server, StyLua and luacheck misread the
       files; editor support waits for Lunite's own tools (its M7 and
       M9).
     - The language's details are still moving (its ADR-0024 is
-      proposed, and the extension open), so M13.1's spec and tests wait
+      proposed, and the extension open), so M20.1's spec and tests wait
       for them, as they already wait for a Lunite release.
     - Lua code ported in that squares with `x ^ 2` computes an XOR, with
       no error when `x` is an integer. Lunite's linter reports it (its
@@ -8433,9 +8445,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       `CONTRIBUTING.md`, `docs/00-overview.md` (the non-goal, the
       `script` row and the Lunite risk), `docs/01-architecture.md`,
       `docs/02-dependency-policy.md`, the Lua scripting feature's name
-      and summary in `docs/features.jsonc`, and M13's opening, its
-      language bullet and M13.1 in `docs/roadmap.md`.
-    - M13.1's example error, `slime.lua:3: malformed number near
+      and summary in `docs/features.jsonc`, and M20's opening, its
+      language bullet and M20.1 in `docs/roadmap.md`.
+    - M20.1's example error, `slime.lua:3: malformed number near
       '0x'`, takes Lunite's extension and wording.
 - **Alternatives considered:**
   - Ask Lunite for a Lua 5.5 mode: its ADR-0023 turned down a mode
@@ -8447,16 +8459,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     change.
   - Go back to Nadir's own Lua 5.5 interpreter, as ADR-0075 planned:
     Nadir keeps Lua, but takes back the XL interpreter that ADR-0079
-    moved to Lunite (the removed M13.2 to M13.4).
+    moved to Lunite (the removed tasks, then M13.2 to M13.4).
   - Another Lua 5.5 interpreter: rule 1 allows no third-party crate, and
     none of the dependency policy's reasons applies.
-  - No scripting: gameplay stays in Rust and data files, and M13 is
+  - No scripting: gameplay stays in Rust and data files, and M20 is
     dropped, with its hot-reloaded gameplay code.
 - **Revisit when:** Lunite adds a mode that runs Lua 5.5, changes its
   language again in a release Nadir would pin, or a game needs a Lua
   library it cannot port.
 
-## ADR-0083 — M13: Lunite's crates may contain `unsafe`, first party by their owners, source and tree alone; the JIT stays out of Nadir
+## ADR-0083 — M20: Lunite's crates may contain `unsafe`, first party by their owners, source and tree alone; the JIT stays out of Nadir
 
 - **Status:** Accepted: on 2026-11-24 the user asked that crates with
   `unsafe` code be usable in Nadir as long as the accounts the
@@ -8521,7 +8533,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     that rule 3 names, which a reader of the rule alone could miss.
   - Follow-up: ADR-0079's status line points to this record; the
     dependency rule, `docs/02-dependency-policy.md`, `AGENTS.md`'s rule
-    3 and M13.1's spec follow.
+    3 and M20.1's spec follow.
 - **Alternatives considered:**
   - Keep the condition: every Lunite crate Nadir links stays safe
     Rust, but no release that adds `unsafe` anywhere could be taken.
@@ -8588,7 +8600,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Counts.** The first change that adds a first-party crate other
     than Lunite's makes `cargo xtask deps`'s report and the demo
     page's count of third-party crates count it as first party, as
-    M13.1 does for Lunite's.
+    M20.1 does for Lunite's.
 - **Consequences:**
   - Good: a crate of the user's that serves Nadir, such as a library
     shared with another project, comes in with a reviewed change and no
@@ -8619,7 +8631,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   Nadir links gains a co-owner, or a first-party crate brings a
   third-party one into its tree.
 
-## ADR-0085 — M13: Lunite's f-strings, function-wide locals, lists, tuples and sets, and Python's truth in Nadir's scripts; script state keeps the collections in an order the seed does not set; the console keeps its names between lines
+## ADR-0085 — M20: Lunite's f-strings, function-wide locals, lists, tuples and sets, and Python's truth in Nadir's scripts; script state keeps the collections in an order the seed does not set; the console keeps its names between lines
 
 - **Status:** Accepted: on 2026-11-24 the user asked for a record after
   the agent compared Nadir's plan with Lunite's, and accepted the
@@ -8666,17 +8678,17 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     yet, and its first release is its M12. Nadir has no script yet, and
     `nadir-script` does not exist.
   - What Nadir's plan says that the changes touch:
-    - M13's language bullet in `docs/roadmap.md` lists Lua 5.5's values
+    - M20's language bullet in `docs/roadmap.md` lists Lua 5.5's values
       and Python's operators "as Lunite's ADR-0023 and ADR-0024 define
       them", with no f-strings, collections, scoping or truth.
-    - M13.5 gives each module an environment of its own, "so that one
+    - M20.2 gives each module an environment of its own, "so that one
       script's globals do not leak into another's".
-    - M13.6 hands scripts the engine's values, and keeps a script's
+    - M20.3 hands scripts the engine's values, and keeps a script's
       lasting state in a reflected component "of plain Lua values
       (numbers, strings, booleans, and tables of them)", whose keys are
       written in an order that does not depend on the hash seed
       (ADR-0080). That task designs the shape and records it in an ADR.
-    - M13.7's console command, `lua <code>`, runs a chunk in the game's
+    - M20.4's console command, `lua <code>`, runs a chunk in the game's
       state. Under locals by default, a name that one chunk assigns is a
       local of that chunk, gone when the next line runs. Lunite's own
       prompt (its ADR-0033) compiles each line as if `global *` covered
@@ -8705,11 +8717,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     field that holds `0` tests false, and `docs/subsystems/script.md`
     says so beside the API. An entity has no `__bool`: it is true
     whether or not it is alive, and `e:alive()` is the test.
-  - **Collections in script state.** The plain values of M13.6's script
+  - **Collections in script state.** The plain values of M20.3's script
     state include lists, tuples and sets of plain values. Lists and
     tuples keep their order, `nil` elements included. A set's members
     are written in an order that does not depend on the hash seed, as a
-    table's keys are (ADR-0080). M13.6's ADR settles the shape, as
+    table's keys are (ADR-0080). M20.3's ADR settles the shape, as
     planned.
   - **The console keeps its names.** `lua <code>` compiles each line as
     Lunite's prompt does: as if `global *` covered its top level, in
@@ -8720,14 +8732,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Spec and seeds.** `docs/subsystems/script.md` lists the scoping
     and truth rules first among the ways Lunite's language differs
     from Lua 5.5, as the two that change what ported Lua code does
-    without an error. The `lua` fuzz target's seeds (M13.1) include
+    without an error. The `lua` fuzz target's seeds (M20.1) include
     f-strings, list, tuple and set literals, and `global` and `nonlocal`
     declarations.
 - **Consequences:**
   - Good:
     - A module's top-level assignment is a local of that module unless
       the script declares it `global`, so a typo no longer makes a
-      global that another script sees. M13.5's environment per module
+      global that another script sees. M20.2's environment per module
       now guards only the names a script declares `global`.
     - A list has an exact length, even with `nil` elements, so `#` of a
       list the engine hands a script is the length of its Rust slice.
@@ -8743,31 +8755,31 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       of 0, and a counter in a closure needs `nonlocal`. Nadir runs no
       linter on scripts (ADR-0082); Lunite's porting rules (its M7.2)
       report some of these.
-    - Script state has three more kinds of value for M13.6's save
+    - Script state has three more kinds of value for M20.3's save
       shape, the world hash and the inspector to handle, and every save
       and every hash sorts each set's members.
     - Every truth test of a table reads its metatable and its count of
-      entries (Lunite's ADR-0025), a cost that M13.8's bench
+      entries (Lunite's ADR-0025), a cost that M20.5's bench
       includes.
     - The language may still move: Lunite's ADR-0007 (classes) and
-      ADR-0008 (strict mode) are proposed, so M13.1's spec and tests
+      ADR-0008 (strict mode) are proposed, so M20.1's spec and tests
       still wait for the release Nadir pins.
   - Follow-up, done in the change that accepted this record:
     - ADR-0082's status line names this record.
-    - `docs/roadmap.md`: M13's language bullet; M13.1's spec and seeds;
-      M13.6's API and script state; M13.7's console.
+    - `docs/roadmap.md`: M20's language bullet; M20.1's spec and seeds;
+      M20.3's API and script state; M20.4's console.
     - `docs/00-overview.md`'s `script` row and the scripting summary in
       `docs/features.jsonc` need no change: "derived from Lua 5.5, with
       Python's operators and indexes from 0" stays true.
 - **Alternatives considered:**
   - Leave ADR-0082 as it is: its "as the Lunite release Nadir pins
     implements it" already takes the changes in, but the roadmap and the
-    spec would describe Lua's truth, and M13.6 and M13.7 would not plan
+    spec would describe Lua's truth, and M20.3 and M20.4 would not plan
     for collections or for the console's names.
   - Ask Lunite for Lua's truth or Lua's scoping as an option of the
     host: one file would then mean two things in two hosts and in
     Lunite's tools, and Lunite's plan has no such option.
-  - Script state of tables only, as M13.6 has it: scripts would turn
+  - Script state of tables only, as M20.3 has it: scripts would turn
     their collections into tables before storing them, and a list that
     holds `nil` cannot make that trip.
   - An entity whose `__bool` returns `e:alive()`: `if target then` would
@@ -8784,7 +8796,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   through `nadir-script` finds a `Vec` or a `HashSet` that does not
   convert as Lunite's ADR-0026 says.
 
-## ADR-0086 — M13: Nadir asks Lunite for an early crates.io release of the crates `lunite` links without its JIT, once its M4 and M3.18 are done, so that Nadir's first release does not wait for Lunite's JIT and tools
+## ADR-0086 — M20: Nadir asks Lunite for an early crates.io release of the crates `lunite` links without its JIT, once its M4 and M3.18 are done, so that Nadir's first release does not wait for Lunite's JIT and tools
 
 - **Status:** Accepted: on 2026-11-24 the user asked for a record after
   the agent compared Nadir's plan with Lunite's, and accepted the
@@ -8796,15 +8808,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - As in ADR-0085, a bare `ADR-NNNN` or `M<n>` is Nadir's, and
     Lunite's are always called Lunite's.
   - ADR-0079 (Lunite runs Nadir's scripts, taken from crates.io) makes
-    M13.1 wait for M9.7 and for a Lunite release on crates.io that
+    M20.1 wait for M9.8 and for a Lunite release on crates.io that
     meets its requirements. Nadir takes no Git or path dependency on
     Lunite: `cargo xtask deps` refuses a path package, and crates.io
     refuses a crate whose dependencies are not on crates.io. M11.1
-    (packaging for all three OSes) waits for M13.8, so that the first
+    (packaging for all three OSes) waits for M20.5, so that the first
     release is scripted (ADR-0075).
   - ADR-0079 named the cost: Lunite plans its first release as its
     last milestone, its M12, "so Nadir waits for all of Lunite's plan
-    unless Lunite publishes earlier". It is to be revisited when M9.7
+    unless Lunite publishes earlier". It is to be revisited when M9.8
     is ticked and no such release exists.
   - Lunite's roadmap on 2026-11-24 runs its milestones in this order:
     - M0, the workspace; M1, parsing; M2, the interpreter;
@@ -8845,16 +8857,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     version, once its M4 is done and its M3.18 passes on every target:
     before its JIT and its tools, and without `lunite-jit`. Lunite's
     M12 stays its release of everything.
-  - **M13.1 waits for that release.** M13.1 depends on M9.7 and on that
+  - **M20.1 waits for that release.** M20.1 depends on M9.8 and on that
     release, if it meets ADR-0079's requirements, or else on the first
     release that does, as now.
-  - **M11.1 is unchanged.** Nadir's first release still waits for M13.8.
-    If M9.7 is ticked with no such release on crates.io, ADR-0079's
+  - **M11.1 is unchanged.** Nadir's first release still waits for M20.5.
+    If M9.8 is ticked with no such release on crates.io, ADR-0079's
     trigger brings the question back, with the second alternative below
     as the fallback for the user to weigh.
 - **Consequences:**
   - Good:
-    - Nadir's M13 waits for Lunite's M0 to M4, not for its JIT on two
+    - Nadir's M20 waits for Lunite's M0 to M4, not for its JIT on two
       processors, its tools and its optimizing tier, none of which Nadir
       links.
     - Lunite's embedding API meets a real host before its M12.2, the
@@ -8879,7 +8891,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - Lunite, the user's: a record and a roadmap task for the early
       release.
     - Nadir, done in the change that accepted this record: ADR-0079's
-      status line; M13's opening and M13.1's `Depends` in
+      status line; M20's opening and M20.1's `Depends` in
       `docs/roadmap.md`; the Lunite row in the risk table of
       `docs/00-overview.md`.
 - **Alternatives considered:**
@@ -8887,11 +8899,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     Nadir's first release waits for Lunite's JIT on two processors,
     its analysis tools, its language and debug servers, and its
     optimizing tier.
-  - M11.1 no longer waits for M13.8: Nadir's first release goes on its
-    own schedule and ships without scripting, and M13 comes in a later
+  - M11.1 no longer waits for M20.5: Nadir's first release goes on its
+    own schedule and ships without scripting, and M20 comes in a later
     release. It undoes ADR-0075's choice of a scripted first release,
     which is the user's to change.
-  - An early release after Lunite's M3 instead of its M4: M13.1 could
+  - An early release after Lunite's M3 instead of its M4: M20.1 could
     start sooner, but compound assignment, classes and strict mode would
     come in a later release that changes the language, and the spec,
     the scripts and the seeds would change with it (ADR-0082).
@@ -8899,7 +8911,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     deps` refuses a path, and neither could ship in Nadir's crates.io
     release (ADR-0079).
 - **Revisit when:** Lunite accepts, changes or turns down the early
-  release; Lunite's M4 is done; or M9.7 is ticked with no Lunite
+  release; Lunite's M4 is done; or M9.8 is ticked with no Lunite
   release on crates.io that meets ADR-0079's requirements.
 
 ## ADR-0087 — Cargobay, the user's own IDE, is the IDE integrated with Nadir for a game's scripts and for mods; it stays a program of its own, and the integration's design and mods each wait for a record of their own
@@ -8914,7 +8926,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     and Cargobay's are always called theirs.
   - On 2026-11-25 the user asked that Nadir's docs say Cargobay will be
     the IDE integrated with the engine, for scripting and for modding
-    games. A dated note at the top of M13 in `docs/roadmap.md` records
+    games. A dated note at the top of M20 in `docs/roadmap.md` records
     it. A mod is a player's own change or addition to a game that has
     shipped: new levels, sprites, sounds, or scripts.
   - Cargobay (<https://github.com/jabbott-iii/Cargobay>) is the user's
@@ -8950,10 +8962,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     GUI, which manages assets, edits LDtk projects, and launches the
     game as a demo. The studio reads the demo's records from the child
     process's standard output and sends its settings on standard input,
-    in a format of Nadir's own (M12.4).
-  - Scripts are to be cooked assets (M13.5), reach the engine through
-    the script API (M13.6), and hot reload in `cargo dev`, with a
-    console command that runs a line of script (M13.7). None of M13 is
+    in a format of Nadir's own (M12.8).
+  - Scripts are to be cooked assets (M20.2), reach the engine through
+    the script API (M20.3), and hot reload in `cargo dev`, with a
+    console command that runs a line of script (M20.4). None of M20 is
     built.
   - No task builds mods. A release build reads only its pack,
     `game.kpak` (ADR-0041), and hot reload runs only in development
@@ -9016,9 +9028,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       may mean linking more of Lunite in `nadir-script`, each crate
       approved and pinned as ADR-0079 requires.
     - The docs name modding as a purpose before Nadir decides to support
-      mods. Until the mods' record, the M13 note could read as a promise.
+      mods. Until the mods' record, the M20 note could read as a promise.
   - Follow-up:
-    - Nadir, done in the change that accepted this record: M13's note in
+    - Nadir, done in the change that accepted this record: M20's note in
       `docs/roadmap.md` cites it; the editor non-goal in
       `docs/00-overview.md` names Cargobay; and the backlog in
       `docs/roadmap.md` has a row for each of the two later records,
@@ -9034,14 +9046,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     no editor would be checked against Nadir's scripts, and the user
     asked for Cargobay.
   - A protocol of Nadir's own between the game and Cargobay, like the
-    studio's channel (M12.4): it could reach engine features sooner, but
+    studio's channel (M12.8): it could reach engine features sooner, but
     Nadir would keep a second protocol for what LSP and DAP already
     cover, and Lunite's tools would not speak it.
   - Cargobay inside Nadir, its crates shared or its editor in the
     studio: Nadir's crates and releases would follow Cargobay's, and the
     studio would become the general-purpose editor the non-goal rules
     out.
-- **Revisit when:** M13.6 (the script API) is ticked, so the declaration
+- **Revisit when:** M20.3 (the script API) is ticked, so the declaration
   file can be written; Lunite releases `lunite lsp` or
   `lunite dap`; Cargobay or Lunite drops or postpones a client or
   a tool this plan rests on; or a game needs mods before the mods'
@@ -9877,10 +9889,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     takes a version only once, and the tag ruleset keeps a pushed tag
     from being moved or deleted (ADR-0036).
   - 53 commits have landed on `main` since: game states, saves and the
-    settings file (M9.1, M9.3, M9.4, M9.8), the menu kit (M9.2), paths
+    settings file (M9.1, M9.3, M9.4, M9.7), the menu kit (M9.2), paths
     and enemy AI (M9.5), crash reports (M9.6), pad bindings and button
     prompts (M8.4, M8.5), drawing, sound and gamepads on Windows (M2.6,
-    M6.4, M8.2), the field's level (M9.7, not ticked yet), fixes to the
+    M6.4, M8.2), the field's level (M9.8, not ticked yet), fixes to the
     OS bindings, the site's rebuild (ADR-0088), and the toolchain's move
     to Rust 1.100.0.
   - Some of them break code built against 0.4.0, among them:
@@ -9961,13 +9973,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - the crates reach 1.0, when a break needs a major version;
   - or the crates stop sharing one version.
 
-## ADR-0096 — Crash reports give the program's load address and the backtrace in full; `cargo xtask dist` keeps Linux's symbols in a release archive, read by `cargo xtask symbolicate` with binutils' `addr2line`; M11.3 split, with macOS's part moved to M1.6
+## ADR-0096 — Crash reports give the program's load address and the backtrace in full; `cargo xtask dist` keeps Linux's symbols in a release archive, read by `cargo xtask symbolicate` with binutils' `addr2line`; M11.4 split, with macOS's part moved to M1.6
 
 - **Status:** Accepted: the user chose its four open points on
   2026-12-06 (listed in the context), and accepted the rest on 2026-12-06
 - **Date:** 2026-12-06
 - **Context:**
-  - M11.3 asks for Windows minidumps, symbols archived per build hash, and
+  - M11.4 asks for Windows minidumps, symbols archived per build hash, and
     `xtask symbolicate <report>` "using external tools".
     `docs/05-release.md` named `llvm-symbolizer` for Linux, `atos` for
     macOS and WinDbg or `cdb` for Windows minidumps, and asked that each
@@ -9992,18 +10004,18 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       `.dwp` beside it cannot be read without them.
   - Nothing sets `NADIR_BUILD_HASH` until M11.1 (ADR-0071, the user's
     choice), so no build hash exists to file symbols under.
-  - M11.3 touched nadir-sys, nadir-platform, the facade, xtask, the
+  - M11.4 touched nadir-sys, nadir-platform, the facade, xtask, the
     sandbox and the release build: more than the three crates that
     `CLAUDE.md` gives a task before it counts as scoped wrong.
 - **Decision** (the user chose the split, `addr2line`, the version and
   target as the key, and macOS's part in M1.6, on 2026-12-06):
-  - **The split:** a new task, M11.9, does the work Linux can check end
-    to end: everything below. M11.3 keeps the Windows minidumps and
+  - **The split:** a new task, M11.3, does the work Linux can check end
+    to end: everything below. M11.4 keeps the Windows minidumps and
     Windows's part of symbolication: `program_load_address` from
     `GetModuleHandleW(NULL)`, the `.pdb`s in the symbols archive, and
     `cdb` in `symbolicate`, for reports and `.dmp` files. M1.6 takes
     macOS's part: `program_load_address` from `_dyld_get_image_header`,
-    the `.dSYM`s, and `atos`. M11.8 waits for M11.9 too.
+    the `.dSYM`s, and `atos`. M11.12 waits for M11.3 too.
   - **The report:** a `Program:` line after `Thread:` gives the program's
     file name, its target as `<arch>-<os>` (`std::env::consts`), and its
     load address: `Program: sandbox, x86_64-linux, loaded at
@@ -10017,7 +10029,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `/proc/self/maps`: the mapping that holds this function's code names
     the program's file; the load address is the start of that file's
     mapping of offset 0, the last such at or below the code. It needs no
-    `unsafe`. It returns `None` on Windows until M11.3, and on macOS until
+    `unsafe`. It returns `None` on Windows until M11.4, and on macOS until
     M1.6. The facade reads it once, when `App::run` sets the panic hook.
   - **The symbols archive:** `cargo xtask dist` on Linux builds with
     `debug = "line-tables-only"` (through `--config`, for its build
@@ -10040,7 +10052,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - and prints the report with the functions, files and lines below
       each frame, inlined calls included. A frame of another library
       resolves to nothing, and stays as it is.
-    - It refuses a report of Windows (until M11.3) or macOS (until M1.6),
+    - It refuses a report of Windows (until M11.4) or macOS (until M1.6),
       or one whose load address is unknown, saying why.
   - **The tools:** binutils' `addr2line` and `objcopy` join the OS tools
     that `xtask` runs (`docs/02-dependency-policy.md`).
@@ -10067,7 +10079,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       the sandbox at 20.9 MB and the cook at 12.3 MB unstripped, while
       the shipped copies are 4.2 MB and 2.0 MB, and the game's archive
       3.3 MB.
-  - Follow-up: M11.3 (Windows), M1.6 (macOS), and M11.1, whose hash would
+  - Follow-up: M11.4 (Windows), M1.6 (macOS), and M11.1, whose hash would
     key the archive better than the version.
 - **Alternatives considered:**
   - `llvm-symbolizer`, the spec's choice: it reads PDB and dSYM files
@@ -10223,7 +10235,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   on 2026-12-07
 - **Date:** 2026-12-07
 - **Context:**
-  - M11.3, as ADR-0096 split it, asks for `SetUnhandledExceptionFilter` →
+  - M11.4, as ADR-0096 split it, asks for `SetUnhandledExceptionFilter` →
     `MiniDumpWriteDump`, from `dbghelp.dll` loaded out of the system's
     folder, into `crashes/<ts>.dmp`, named in `unseen.txt`;
     `program_load_address` on Windows from `GetModuleHandleW(NULL)`; the
@@ -10347,7 +10359,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - The DbgHelp structs' layouts were worked out from
       `minidumpapiset.h`'s declarations and its packing to 4 bytes, not
       checked against the SDK.
-  - Follow-up: the Windows checks in M11.3's `⏳` line; M11.1, whose hash
+  - Follow-up: the Windows checks in M11.4's `⏳` line; M11.1, whose hash
     would key the archive better than the version.
 - **Alternatives considered:**
   - Writing the dump on the thread that crashed: after a stack overflow
@@ -10383,10 +10395,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   on 2026-12-07
 - **Date:** 2026-12-07
 - **Context:**
-  - M11.6, the security pass, asks for a nightly fuzz smoke of 30 minutes
+  - M11.7, the security pass, asks for a nightly fuzz smoke of 30 minutes
     for each parser, a review of the limits in every loader, and the
     user's decision on item 29 of the build-or-buy register in
-    `docs/02-dependency-policy.md`. M5.2's note on M11.6 (ADR-0028) asked
+    `docs/02-dependency-policy.md`. M5.2's note on M11.7 (ADR-0028) asked
     for one matrix job per target, a `timeout-minutes` past 30,
     `NADIR_SEED` from the run's id so that each night tries new inputs,
     and `fuzz/crashes/` uploaded when a job fails. `cargo xtask
@@ -10405,7 +10417,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `.claude/rules/dependencies.md` allows a third-party dependency only
     when it is impossible to avoid, and coverage guidance can be written
     in-house, as a large piece of work.
-  - The fuzzer does not count allocations (M3.5's note on M11.6). The
+  - The fuzzer does not count allocations (M3.5's note on M11.7). The
     counter lives in nadir-platform, under its `dev` feature, and the
     dependency matrix (`docs/01-architecture.md`) lets xtask depend on
     nadir-core and nadir-codec only. A normal dependency of xtask's on
@@ -10473,7 +10485,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       through its seeds, the checksums its targets repair, and chance.
     - An allocation below the cap, such as 256 MiB taken from a length a
       few bytes of input claim, still goes unseen; the limits review of
-      M11.6 and each parser's tests are what check those.
+      M11.7 and each parser's tests are what check those.
     - A run the cap aborts saves no input; finding it means running the
       seed again by hand.
     - The targets are listed twice, in `TARGETS` (`xtask/src/fuzz.rs`)
@@ -10481,21 +10493,21 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - GitHub turns off a public repository's scheduled workflows after 60
       days without activity in it.
     - A stalled runner can hold an input past the 2 s hang limit and
-      report a hang that is not one: in M11.6's local runs, on a machine
+      report a hang that is not one: in M11.7's local runs, on a machine
       that was swapping, one `qoi` input took 1.8 s, and the same inputs
       took 0.4 ms at most when run again alone.
   - Follow-up:
-    - M11.6 is ticked once the nightly runs have run clean and their
+    - M11.7 is ticked once the nightly runs have run clean and their
       logs are recorded (its `⏳` line).
-    - What M11.6's review of the limits found is fixed in M11.10, the
-      game's loaders, and M11.11, the development tools' inputs, split
-      from M11.6 on 2026-12-07 (the user's choice).
+    - What M11.7's review of the limits found is fixed in M11.8, the
+      game's loaders, and M11.9, the development tools' inputs, split
+      from M11.7 on 2026-12-07 (the user's choice).
 - **Alternatives considered:**
   - Approving item 29: refused by `.claude/rules/dependencies.md`, and
     it would bring a nightly toolchain, a C++ build, and a `Cargo.lock`
     that `cargo xtask deps` does not read.
   - Evaluating `cargo fuzz` first (`/evaluate-dependency`): it would leave
-    item 29 open, and M11.6 with it.
+    item 29 open, and M11.7 with it.
   - Writing coverage guidance now: on stable Rust, the counters of
     `-C instrument-coverage`, or the callbacks of LLVM's SanitizerCoverage,
     are reached only through linker symbols and `unsafe`, which the user
@@ -10516,7 +10528,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Status:** Accepted: the user chose it on 2026-12-08
 - **Date:** 2026-12-08
 - **Context:**
-  - M11.6's review of the limits (ADR-0099) measured, on x86_64 Linux, that
+  - M11.7's review of the limits (ADR-0099) measured, on x86_64 Linux, that
     a `Value` of nadir-codec's JSON is 32 bytes, and that a KBJ list of
     524,289 `null`s, a file of 524,297 bytes, decodes to a list whose
     buffer is 33,554,432 bytes: 64 times the file. `json::parse` and
@@ -10526,7 +10538,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     a save a player downloads could decode to about 16 GiB, and so could a
     KBJ file in a pack. The overview assumes machines with 4 GB of memory
     (`docs/00-overview.md`).
-  - M11.10's "Decide first" asked whether to count the tree against
+  - M11.8's "Decide first" asked whether to count the tree against
     `max_decoded_bytes` in both decoders, to lower the payload a save may
     claim, or both.
 - **Decision** (the user chose the first on 2026-12-08):
@@ -10567,7 +10579,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       save whose payload is exactly `max_decoded_bytes` can no longer be
       read whole. The payload's own check stays, as the check made before
       the CRC-32 and before anything is decoded.
-  - Follow-up: the rest of M11.10.
+  - Follow-up: the rest of M11.8.
 - **Alternatives considered:**
   - A lower limit on a save's payload alone: no API break, but a save of
     16 MiB could still decode to 1 GiB, and KBJ files in packs or loose
@@ -10592,10 +10604,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   the user's choice of 2026-12-09
 - **Date:** 2026-12-09
 - **Context:**
-  - M11.6's review of the limits found gaps in what the development
-    tools read, which M11.11 closes: the cook's own sources and outputs,
+  - M11.7's review of the limits found gaps in what the development
+    tools read, which M11.9 closes: the cook's own sources and outputs,
     and the crash reports that `cargo xtask symbolicate` reads, which
-    players send. The roadmap's M11.11 lists them.
+    players send. The roadmap's M11.9 lists them.
   - The cook read each file whole with `fs::read`. Its scan takes a FIFO
     (a named pipe), a socket or a device for a file, and opening a FIFO
     waits until a program writes to it, so one in the source folder hung
@@ -10676,7 +10688,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       refused for its file's size, not its samples'.
     - The cook's test of the most frames a sound holds writes a WAV of
       179 MB, and takes about 9 s and 530 MB in a debug build.
-  - Follow-up: M11.11's check on Windows, by hand, that `symbolicate`
+  - Follow-up: M11.9's check on Windows, by hand, that `symbolicate`
     on a dump whose module names a share does not connect to it.
 - **Alternatives considered:**
   - For the `Backtrace:` line, a reader that takes the last such line, or
@@ -10707,12 +10719,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Context:**
   - A prefab's values are made again for each entity spawned of it: its
     components are reflected anew, with its bases' and the entity's
-    overrides applied (ADR-0038). M11.10's review measured, in the test
+    overrides applied (ADR-0038). M11.8's review measured, in the test
     profile on x86_64 Linux, 77–88 ms and 4 MB for each entity of a prefab
     of 1,000,000 integers, so a level of 1,000 such entities would take
     about 80 s and 4 GB (derived). The prefab's file is bounded by the
     codecs' limits, but nothing bounded how often it is made.
-  - M11.12, split from M11.10 on 2026-12-08, the user's choice, asked to
+  - M11.10, split from M11.8 on 2026-12-08, the user's choice, asked to
     count each prefab's values once and refuse a level or save whose
     entities take more than a budget. Its "Decide first" asked for the
     budget's value, and whether it lives in nadir-scene or in
@@ -10761,7 +10773,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A field of `nadir_codec::Limits`: a break in a type games construct,
     and a third crate changed.
   - 256 MiB, as `max_decoded_bytes`: about 650–740 ms at worst in the
-    test profile, estimated from M11.10's measurement, and up to 256 MiB
+    test profile, estimated from M11.8's measurement, and up to 256 MiB
     of component data made. 16 MiB: about 11,000 entities of 1.4 KB, tight
     for a large level of heavier prefabs.
   - Counting values rather than bytes: a prefab of one string of 1 MiB
@@ -10772,7 +10784,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:**
   - a game's own level or save is refused by the default budget;
   - spawning within the budget is measured above 100 ms in release on the
-    min-spec machine M11.5 records;
+    min-spec machine M11.6 records;
   - or reflection gains a cost that the bytes do not follow, such as a
     type whose value is much larger than the data it is read from.
 
@@ -10783,11 +10795,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Context:**
   - The asset server's job channel and its result channels are
     unbounded, and its 1–4 workers (ADR-0030) decoded every job queued
-    whether or not the main thread made the results. M11.10's review noted
+    whether or not the main thread made the results. M11.8's review noted
     that a QOI of one color, 8,192 pixels a side, is about 1.08 MB on disk
     and 256 MiB decoded, so 64 such pages make 16 GiB if the main thread
     stalls (derived).
-  - M11.12 asked for a bound on the decoded assets waiting for the main
+  - M11.10 asked for a bound on the decoded assets waiting for the main
     thread, "such as twice the workers' count (about 2 GiB at 256 MiB
     each), without changing the `Asset` trait". The trait's decoded type is
     opaque, so the bound counts files, not bytes.
@@ -10851,7 +10863,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - or a test or a game finds a wait of the main thread's that the gate
     holds for good.
 
-## ADR-0104 — A second game, `games/fleet`, pulls in the space fleet study's engine gaps, planned as M14 to M19 after the studio; stats and rules become engine crates
+## ADR-0104 — A second game, `games/fleet`, pulls in the space fleet study's engine gaps, planned as M13 to M15 and M17 to M19 after the studio; stats and rules become engine crates
 
 - **Status:** Accepted: the user made the choices below on 2026-12-10,
   and approved the plan on 2026-12-11.
@@ -10876,19 +10888,19 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Decision** (the user chose these on 2026-12-10):
   - A second game, `games/fleet` (a working name): a small
     single-player space fleet game in layer 6, not published, which
-    pulls in M14 to M19 as the sandbox pulls in the rest. It takes the
-    studies' mechanics, not their content.
+    pulls in M13 to M15 and M17 to M19 as the sandbox pulls in the rest.
+    It takes the studies' mechanics, not their content.
   - Six milestones after the studio in the roadmap, each ending with a
-    task in the fleet game: M14 (rotation, polygon hit shapes, blend
-    modes, culling, debug drawing for games), M15 (saved timers,
-    particles, strips, steering), M16 (the game UI toolkit and world
+    task in the fleet game: M13 (rotation, polygon hit shapes, blend
+    modes, culling, debug drawing for games), M14 (saved timers,
+    particles, strips, steering), M15 (the game UI toolkit and world
     views), M17 (data tables, authored shapes, stats), M18 (game speed,
     modes and groups, graph routes, the zooming camera, rules), and M19
     (post-processing, lighting, saves that survive content changes,
     larger worlds).
   - Their tasks depend only on what they use, not on the studio's last
     task, so they can be worked while the release and the studio wait
-    for macOS and a playtester (M9.7).
+    for macOS and a playtester (M9.8).
   - L1 becomes `nadir-stats` (M17.5) and L2 `nadir-rules` (M18.8),
     engine crates whose place each task settles in a record of its own.
   - Data tables (G17) are for the game's own data; mods change data
@@ -10904,7 +10916,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - A second game to cook and test in CI.
     - Every new shader program needs an MSL twin, from M10.3 or from
       its own task (`.claude/rules/shaders.md`).
-  - Follow-up: M14.8 creates the game; each task's `Decide first`
+  - Follow-up: M13.8 creates the game; each task's `Decide first`
     lines; `/draw-diagrams` as the parts are built.
 - **Alternatives considered:**
   - The sandbox pulls the features in: most of the gaps don't fit a
@@ -10917,38 +10929,38 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   its own; or a milestone's game task finds that the milestone built a
   gap the game doesn't use.
 
-## ADR-0105 — The first release no longer waits for scripting; scripting (M13) and mods (M20), with all customization in Lunite files, come after the space fleet milestones, and M21 releases them
+## ADR-0105 — The first release no longer waits for scripting; scripting (M20) and mods (M21), with all customization in Lunite files, come after the space fleet milestones, and M22 releases them
 
 - **Status:** Accepted: the user made the choices below on 2026-12-10,
   and approved the plan on 2026-12-11.
 - **Date:** 2026-12-11
 - **Context:**
-  - ADR-0075 placed scripting (M13) before the first release: M11.1
-    (packaging) waited for M13.8. M13.1 waits for a Lunite release on
+  - ADR-0075 placed scripting (M20) before the first release: M11.1
+    (packaging) waited for M20.5. M20.1 waits for a Lunite release on
     crates.io (ADR-0079, ADR-0086), whose date is still open, and the
     studio (M12) waits for the release (ADR-0070).
   - ADR-0087 made Cargobay the place to write a game's scripts and mods,
     and left mods' design to a record of their own; the backlog's "Mods"
-    row waited for M13.8.
+    row waited for M20.5.
   - On 2026-12-10 the user said that modding, like scripting, will use
     Lunite entirely, and that all customization will go through
     Lunite files, so both can stay near the back while Lunite
     finishes; the user also invited changes to the release tasks. Asked
     that day, the user chose to release first.
 - **Decision** (the user chose this on 2026-12-10):
-  - M11.1 waits for M9.7 alone: the first release ships without
+  - M11.1 waits for M9.8 alone: the first release ships without
     scripting. This replaces ADR-0075's place before the first release;
     the rest of ADR-0075 stands.
-  - The order of work: M11 (the first release), M12 (the studio), M14 to
-    M19 (ADR-0104), M13 (scripting), M20 (mods), M21 (the full release).
-    In the roadmap, M13 follows M19.
+  - The order of work: M11 (the first release), M12 (the studio), M13 to
+    M15 and M17 to M19 (ADR-0104), M20 (scripting), M21 (mods), M22 (the
+    full release). In the roadmap, M20 follows M19.
   - Mods use Lunite entirely: a mod's manifest, its data changes and
     its hooks are Lunite files, run under the scripts' caps; a mod may
-    bring art and sound, which the cook builds. M20 plans mods; its first
+    bring art and sound, which the cook builds. M21 plans mods; its first
     task writes the record ADR-0087 calls for, and settles whether mods
     become a goal in the overview.
-  - M21 releases everything since the first release: a performance pass,
-    with the scripting budget that M13.8 had asked M11.5 to measure; a
+  - M22 releases everything since the first release: a performance pass,
+    with the scripting budget that M20.5 had asked M11.6 to measure; a
     security pass over mods and the new formats; a modder's guide; and a
     dry run.
 - **Consequences:**
@@ -10956,9 +10968,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     scripting and mods arrive together, on data formats that the space
     fleet milestones have settled.
   - Bad: the first release has no scripting, which ADR-0075 wanted; a
-    second round of release work (M21).
-  - Follow-up: dated notes on M11.1, M11.5, M13, M13.6 and M13.8;
-    ADR-0075's status line; the backlog's "Mods" row becomes M20.
+    second round of release work (M22).
+  - Follow-up: dated notes on M11.1, M11.6, M20, M20.3 and M20.5;
+    ADR-0075's status line; the backlog's "Mods" row becomes M21.
 - **Alternatives considered:**
   - The studio, then the space fleet milestones, then the release:
     changes ADR-0070's order, with the studio after the release.
@@ -10967,16 +10979,16 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Keep the release waiting for scripting (ADR-0075): blocks the
     release and the studio on Lunite.
 - **Revisit when:** Lunite's crates.io release (ADR-0086) comes before
-  M11.8 is done, or a game must ship with scripts in its first release.
+  M11.12 is done, or a game must ship with scripts in its first release.
 
 ## ADR-0106 — Entities turn: `Transform` and `Parent` gain a rotation, `Sprite::rotation` is an offset from its entity's, and the tick turns by a `sin_cos` of nadir-core's own, the same bits on every system; saves stay at version 1
 
 - **Status:** Accepted: the user made the three choices below on
-  2026-12-11; the rest is the plan of M14.1, which the user approved that
+  2026-12-11; the rest is the plan of M13.1, which the user approved that
   day (ADR-0104).
 - **Date:** 2026-12-11
 - **Context:**
-  - M14.1 builds the space fleet study's G1 (`docs/space-fleet-games.md`):
+  - M13.1 builds the space fleet study's G1 (`docs/space-fleet-games.md`):
     `Transform { position, rotation }`, a `PrevTransform` that keeps the
     angle, a `Parent` whose offset turns with its parent, and sprites drawn
     turned. Its "Decide first" asked whether `Sprite::rotation` stays
@@ -11005,7 +11017,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     last place for angles up to 2^22 × π/2 in size. `Vec2::rotate` turns by
     it, and tick systems may use both; the platform's functions stay out
     of them (ADR-0025).
-  - As M14.1 planned: `Transform { position, rotation }`, in radians,
+  - As M13.1 planned: `Transform { position, rotation }`, in radians,
     clockwise on screen, never wrapped; `PrevTransform` keeps the angle,
     and frames interpolate it the short way round, `prev +
     angle_delta(prev, current) × alpha`. `Parent { entity, offset,
@@ -11013,12 +11025,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     rotation is its parent's plus its own, along chains of up to 8 steps,
     as before. Frames draw a child where its root is drawn between ticks.
   - Colliders do not turn: a box stays aligned with the axes, and a
-    collider's offset is not turned. M14.4 gives polygon colliders their
+    collider's offset is not turned. M13.4 gives polygon colliders their
     entity's rotation.
   - Saves stay at version 1 of the format (`ksav::VERSION`). `Transform`
     is saved as `{"position": [x, y], "rotation": r}` and `Parent` as
     `{"entity": id, "offset": [x, y], "rotation": r}`; a value without a
-    `rotation`, as every save written before M14.1 has, gives 0. The file
+    `rotation`, as every save written before M13.1 has, gives 0. The file
     and its payload keep their shape, and nothing needs migrating, so a
     new version would change nothing that a reader does. An engine of
     version 0.5.0 that reads a save written now warns of the unknown
@@ -11065,9 +11077,9 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       `atan2` of nadir-core's own.
     - A sprite that must not turn with its entity, such as a shadow, needs
       an entity of its own.
-    - Colliders don't turn until M14.4, and only polygons will.
-  - Follow-up: M14.2 to M14.4 turn polygons in the tick with `Vec2::rotate`;
-    M15.6's steering needs angles in the tick, so it turns by `sin_cos` and
+    - Colliders don't turn until M13.4, and only polygons will.
+  - Follow-up: M13.2 to M13.4 turn polygons in the tick with `Vec2::rotate`;
+    M14.6's steering needs angles in the tick, so it turns by `sin_cos` and
     finds headings without `atan2`, or adds one of nadir-core's own (notes
     on those tasks). The inspector's outline of a sprite stays unturned.
 - **Alternatives considered:**
@@ -11087,62 +11099,62 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     of 0: the same result as reading a member left out, with a fixture and
     a migration to keep.
   - Turning colliders now: boxes would need to stay unturned for
-    move-and-slide anyway, and turned shapes are M14.2 to M14.4's polygons.
+    move-and-slide anyway, and turned shapes are M13.2 to M13.4's polygons.
 - **Revisit when:** CI on Windows or macOS fails `sin_cos`'s test of bits
   or the determinism test's hashes; a game needs a scale; or a profile
   shows `nadir::parent_offsets` or `sin_cos` among a tick's costly
   systems.
 
-## ADR-0107 — The studio's first task, M12.1, no longer waits for the release-candidate dry run (M11.8); the studio's release, M12.7, still waits for M11.2
+## ADR-0107 — The studio's first task, M12.1, no longer waits for the release-candidate dry run (M11.12); the studio's release, M12.12, still waits for M11.2
 
 - **Status:** Accepted: the user chose it on 2026-12-11
 - **Date:** 2026-12-11
 - **Context:**
   - ADR-0070 (the studio, a development GUI) placed its milestone, M12,
     after the first release, M11, so that the game ships first: M12.1
-    depends on M11.8, the release-candidate dry run, and every later
-    studio task depends on M12.1 but M12.4, which depends on M9.6 alone.
+    depends on M11.12, the release-candidate dry run, and every later
+    studio task depends on M12.1 but M12.8, which depends on M9.6 alone.
     ADR-0105 (the first release no longer waits for scripting) kept that
     order: M11, then M12.
-  - On 2026-12-11, M11.8 waits on seven unticked tasks, and none can be
-    finished on Linux alone: M11.1, M11.2, M11.4, M11.5 and M11.7 wait
-    for M9.7's playtester on each OS; M11.3 and M11.11 for checks on
-    Windows; and M11.6 for the nightly workflow's runs on GitHub.
+  - On 2026-12-11, M11.12 waits on seven unticked tasks, and none can be
+    finished on Linux alone: M11.1, M11.2, M11.5, M11.6 and M11.11 wait
+    for M9.8's playtester on each OS; M11.4 and M11.9 for checks on
+    Windows; and M11.7 for the nightly workflow's runs on GitHub.
   - M12.1 builds the studio's crate, its window, its theme and fonts and
     its shell. It uses what is built: the facade's window, nadir-debug's
-    UI, the font pipeline (M7.7) and `cargo xtask golden`. Nothing in M11
+    UI, the font pipeline (M7.1) and `cargo xtask golden`. Nothing in M11
     is among what it uses.
-  - The user asked for M12.1 that day, and, shown that M11.8 blocks it,
+  - The user asked for M12.1 that day, and, shown that M11.12 blocks it,
     chose to lift the dependency.
 - **Decision** (the user chose this on 2026-12-11):
   - M12.1 depends on nothing in M11. Its `Depends` line names the tasks
-    that built what it uses, all done: M7.7 (the cooked font file), M7.10
+    that built what it uses, all done: M7.1 (the cooked font file), M7.6
     (the debug UI in the game) and M9.3 (the settings file, which keeps
     what lasts across runs).
-  - M12.7, which makes the studio the core binary of a release, still
+  - M12.12, which makes the studio the core binary of a release, still
     depends on M11.2 (signing and notarization), as before.
   - The rest of ADR-0070 and ADR-0105 stands: the first release does not
     wait for the studio, and the order of work they set holds where a
     task waits on another.
 - **Consequences:**
-  - Good: M12.1 to M12.6 can be done while M11 waits for a playtester,
-    Windows, macOS and GitHub, and the studio's later tasks follow M12.1
-    by their own `Depends` lines.
+  - Good: M12.1, M12.4, M12.6, M12.8, M12.9 and M12.11 can be done while
+    M11 waits for a playtester, Windows, macOS and GitHub, and the
+    studio's later tasks follow M12.1 by their own `Depends` lines.
   - Bad: the studio's work comes before the first release in time, which
-    ADR-0070 chose against; anything M11's passes change (M11.5's
-    measurements, M11.6's security review) may reach code the studio
+    ADR-0070 chose against; anything M11's passes change (M11.6's
+    measurements, M11.7's security review) may reach code the studio
     already uses, so those passes read the studio's code too once it
     exists.
   - Follow-up, in this change: M12.1's `Depends` line and a dated note
-    on it; ADR-0070's status line; the M14 opening's sentence on what
+    on it; ADR-0070's status line; the M13 opening's sentence on what
     waits.
 - **Alternatives considered:**
-  - Keep M12.1 waiting for M11.8: nothing of the studio can be built
+  - Keep M12.1 waiting for M11.12: nothing of the studio can be built
     until a playtester, Windows, macOS and GitHub have done their checks.
-  - Start with M12.4 (the `diagnostics` feature), which waits for M9.6
+  - Start with M12.8 (the `diagnostics` feature), which waits for M9.6
     alone: possible without a change, but leaves the studio's shell,
     which every page needs, behind M11.
-  - Lift the dependency of the whole of M12, M12.7 included: the studio
+  - Lift the dependency of the whole of M12, M12.12 included: the studio
     would ship before the game's packages are signed, which M11.2
     builds.
 - **Revisit when:** a task of M11 changes the facade's window, nadir-debug,
@@ -11173,7 +11185,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     Its `DebugUi::frame` takes a `DebugInput` and an output size, and
     `Frame::finish` writes into any `UiList`.
   - A frame system sees the world, not the window's events. nadir-input
-    already has `UiEvents` (M7.9), a list of the events a UI reads, which
+    already has `UiEvents` (M7.5), a list of the events a UI reads, which
     nothing in the facade filled.
   - The window's size is a resource (`WindowSize`, physical pixels), but
     its scale factor reached only the debug UI, under `dev`. On Linux,
@@ -11240,8 +11252,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     of the frame's input events (at most 4,096, in memory reused from
     frame to frame).
   - Bad: the cook warns that the license texts beside the baked fonts
-    are not cooked; M12.7 puts the licenses in the release's notices.
-  - Follow-up: M12.7 ships the OFL texts in the release's notices; the
+    are not cooked; M12.12 puts the licenses in the release's notices.
+  - Follow-up: M12.12 ships the OFL texts in the release's notices; the
     backlog holds the window's position; a game's menus may take the
     theme's tokens later, which no task plans yet.
 - **Alternatives considered:**
@@ -11261,39 +11273,39 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   place, the palette's commands) twice; or a build of the sandbox
   without `dev` lists nadir-debug in its tree.
 
-## ADR-0109 — M12.2 split in three; the cook reports its jobs as lines of a JSON format of our own, checks without writing and watches by itself; the studio lists assets from that report and checks the engine's own fields for broken references
+## ADR-0109 — M12.4 split in three; the cook reports its jobs as lines of a JSON format of our own, checks without writing and watches by itself; the studio lists assets from that report and checks the engine's own fields for broken references
 
 - **Status:** Accepted: the user chose the split, the report, the asset
   list from the report, and the engine's fields on 2026-12-13, and the
-  same day moved the studio's Cook tab from M12.8 to M12.9; the report's
-  records, members and names below were written in M12.8, for the user
+  same day moved the studio's Cook tab from M12.2 to M12.3; the report's
+  records, members and names below were written in M12.2, for the user
   to review
 - **Date:** 2026-12-13
 - **Context:**
-  - Roadmap task M12.2 asked the studio for a game's project opened
+  - Roadmap task M12.4 asked the studio for a game's project opened
     through a folder browser of its own; its assets by kind, with
     previews; each cook job's state (up to date, stale, or failed with
     its file and message), "from running `nadir-cook` and its `--watch`
     as processes"; importing a file; and the list of broken references.
   - ADR-0070 (the studio, a development GUI) has the studio run the cook
     as a process, linking neither the game nor the cook.
-  - Before M12.8, `nadir-cook` printed lines for people (`cook: <job>: up
+  - Before M12.2, `nadir-cook` printed lines for people (`cook: <job>: up
     to date`), stopped at its first error, and had no `--watch`:
     `cargo xtask cook --watch` built it once and ran it for each change
-    (ADR-0042, M5.15). Its library's `JobReport` said only whether a job
+    (ADR-0042, M5.14). Its library's `JobReport` said only whether a job
     was cooked.
-  - Scoping M12.2 found it would change the studio, nadir-cook,
+  - Scoping M12.4 found it would change the studio, nadir-cook,
     nadir-codec (a format the studio reads, and whose fuzz target xtask
     runs, while xtask links only nadir-core and nadir-codec), xtask,
     nadir-debug (an image in the UI, for previews) and the facade (the
     studio's assets server reading a project's cooked files). `CLAUDE.md`
     asks to stop when a task spreads past three crates.
 - **Decision** (the user chose each point on 2026-12-13):
-  - **The split.** M12.8 (nadir-codec, nadir-cook, xtask): the cook's
-    report, `--check` and `--watch`. M12.9 (the studio): a project opened
+  - **The split.** M12.2 (nadir-codec, nadir-cook, xtask): the cook's
+    report, `--check` and `--watch`. M12.3 (the studio): a project opened
     through a folder browser, the cook run as a process with each job's
     state in the Cook tab and the status bar, assets listed by kind,
-    importing a file, and broken references. M12.2 keeps the previews (a
+    importing a file, and broken references. M12.4 keeps the previews (a
     texture, a clip playing, a sound through the mixer, a prefab's
     fields) and waits for both.
   - **The report.** `nadir-cook --report` writes, in place of its lines
@@ -11315,10 +11327,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     own process on each change, as ADR-0042 describes the watch; with
     `--report`, each cook is a run of the report. `cargo xtask cook
     --watch` runs `nadir-cook --watch`.
-  - **The asset list** (M12.9) comes from the report's jobs, their
+  - **The asset list** (M12.3) comes from the report's jobs, their
     inputs' roles, and the files not cooked, so the cook's rules stay in
     one place.
-  - **Broken references** (M12.9) are the engine's own fields: a
+  - **Broken references** (M12.3) are the engine's own fields: a
     prefab's `Sprite` atlas and sprite, its `Animator` clip, and the
     prefab an LDtk entity names, each checked against the cooked output.
   - **nadir-cook's API:** `JobReport::cooked` becomes `state`, a
@@ -11326,7 +11338,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `kind` and its `inputs`; `check` joins `cook`. Before 1.0 a break is
     allowed with its record (`AGENTS.md`, rule 6): this is that record.
 - **Consequences:**
-  - Good: each of the three tasks touches at most three crates; M12.8
+  - Good: each of the three tasks touches at most three crates; M12.2
     is checked from the command line alone, before the studio reads it.
   - Good: the studio reads a contract with a version, not lines meant
     for people, and a newer report is refused, not misread.
@@ -11339,10 +11351,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     way.
   - Bad: a game's own components that name assets are not checked for
     broken references.
-  - Follow-up: M12.9 reads the report and runs the watch; M12.2 the
+  - Follow-up: M12.3 reads the report and runs the watch; M12.4 the
     previews.
 - **Alternatives considered:**
-  - M12.2 as one task across the studio, nadir-cook, nadir-codec,
+  - M12.4 as one task across the studio, nadir-cook, nadir-codec,
     nadir-debug and the facade, as M12.1 spread over four: one long
     change to review.
   - The studio parsing the cook's lines for people and watching by
@@ -11367,8 +11379,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   on 2026-12-13
 - **Date:** 2026-12-13
 - **Context:**
-  - Roadmap task M12.2 asks the studio for previews of the assets that
-    M12.9 lists: a texture, a clip playing, a sound through the mixer, a
+  - Roadmap task M12.4 asks the studio for previews of the assets that
+    M12.3 lists: a texture, a clip playing, a sound through the mixer, a
     prefab's fields through reflection; every asset of the sandbox's
     project previewed.
   - A texture is drawn from the GPU, and only the facade's asset server
@@ -11423,13 +11435,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **An LDtk project's preview is a summary** of its levels, read from
     the project's file as the cook reads it: each level's size, its
     layers and their kinds, and its entities by prefab. Drawing a level
-    is left to M12.3, which edits levels.
+    is left to M12.6, which edits levels.
   - The preview loads in the asset server's transient scope, which the
     studio unloads when the preview changes, when a cook's run ends, and
     when another project opens, so a preview always shows the last
     cook's files.
 - **Consequences:**
-  - Good: M12.2 touches the studio and nadir-debug only; the previews
+  - Good: M12.4 touches the studio and nadir-debug only; the previews
     load, decode and play a project's assets as a game does, with the
     engine's own loaders and mixer.
   - Good: the studio's files and the project's never share a path, so a
@@ -11447,15 +11459,15 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     the game's set-up begins: a `Sprite` is not checked at all, an
     `Animator` up to its clip, a `Collider` up to its first layer's
     name. The Problems tab still lists a missing atlas, sprite or clip
-    (M12.9).
+    (M12.3).
   - nadir-debug also gains `Frame::scroll_area_to_top`, so that each
     preview opens at the top of the studio's main area rather than where
     the one before was scrolled to.
-  - Follow-up: M12.3 draws and edits levels; M12.5's demo runs the game
+  - Follow-up: M12.6 draws and edits levels; M12.9's demo runs the game
     with its own set-up.
 - **Alternatives considered:**
   - A facade API that gives the asset server another source or folder:
-    the facade's public API changes, and it overlaps M20.1's mounts in
+    the facade's public API changes, and it overlaps M21.1's mounts in
     load order, which a mod's files need.
   - The studio's own files below a hidden folder, and the project's at
     the root: the renderer finds the studio's fonts' atlas by the path in
@@ -11466,22 +11478,22 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Making each prefab component through reflection, as the game does:
     a `Collider`'s layer names and an `Animator`'s clips come from the
     game's set-up, which the studio does not have.
-  - An LDtk project's levels drawn now: more work in M12.2 for a view
-    that M12.3 builds anyway.
-- **Revisit when:** the asset server gains mounts (M20.1), which could
+  - An LDtk project's levels drawn now: more work in M12.4 for a view
+    that M12.6 builds anyway.
+- **Revisit when:** the asset server gains mounts (M21.1), which could
   read the project's files in place of the studio's source; the facade
   changes how it chooses between a pack and loose files; or the studio
-  runs the game's set-up (M12.5's demo), which could make a prefab's
+  runs the game's set-up (M12.9's demo), which could make a prefab's
   components as the game does.
 
-## ADR-0111 — M12.3 split: the LDtk writer is M12.10, and writes back only the text of what was edited; the studio edits the values of fields that LDtk's definitions declare, and leaves layers with auto-layer rules to LDtk; reloading a level into the demo moves to M12.5
+## ADR-0111 — M12.6 split: the LDtk writer is M12.5, and writes back only the text of what was edited; the studio edits the values of fields that LDtk's definitions declare, and leaves layers with auto-layer rules to LDtk; reloading a level into the demo moves to M12.9
 
 - **Status:** Accepted: the user chose the split, the round trip byte for
   byte, field values only, and refusing layers with auto-layer rules on
-  2026-12-13; ADR-0114 moves the reload into the demo on to M12.12
+  2026-12-13; ADR-0114 moves the reload into the demo on to M12.10
 - **Date:** 2026-12-13
 - **Context:**
-  - Roadmap task M12.3 asked for an LDtk writer beside nadir-codec's
+  - Roadmap task M12.6 asked for an LDtk writer beside nadir-codec's
     reader, which writes back as read what the studio does not edit; the
     editing itself (tiles, the IntGrid, entities and their fields through
     the prefab registry, a level's size, undo and redo); and saving that
@@ -11492,11 +11504,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     (the `ldtk` fuzz target, which xtask runs), the studio, and most
     likely nadir-debug (drawing on a canvas and dragging over it).
     `CLAUDE.md` asks to stop when a task spreads past three crates, as
-    ADR-0109 did for M12.2.
-  - The studio launches no demo before M12.5, which needs M12.4's
+    ADR-0109 did for M12.4.
+  - The studio launches no demo before M12.9, which needs M12.8's
     `diagnostics` feature. A development build of a game (`cargo dev`)
-    already reloads a level whose cooked file changes (M5.8), and the
-    studio runs the project's cook with `--watch` (M12.9).
+    already reloads a level whose cooked file changes (M5.17), and the
+    studio runs the project's cook with `--watch` (M12.3).
   - The sandbox's `assets/levels/field.ldtk` is 3,360 lines in LDtk's
     own layout: tabs, one tile a line, the IntGrid's cells on one line.
     nadir-codec's JSON parser keeps values, not text: written back, the
@@ -11514,11 +11526,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     makes them again only when their IntGrid or a rule is edited in LDtk.
 - **Decision** (the user chose each point on 2026-12-13; the last two
   points follow from them):
-  - **The split.** M12.10 (nadir-codec, xtask): the LDtk writer, its
+  - **The split.** M12.5 (nadir-codec, xtask): the LDtk writer, its
     round trip, and the fuzz check that the reader and writer agree.
-    M12.3 (the studio, with what nadir-debug needs) keeps the editor and
-    saving, and waits for M12.10. Reloading a saved level into a demo
-    that the studio launched moves to M12.5; until then, the cook that
+    M12.6 (the studio, with what nadir-debug needs) keeps the editor and
+    saving, and waits for M12.5. Reloading a saved level into a demo
+    that the studio launched moves to M12.9; until then, the cook that
     the studio runs cooks the saved level again, and a `cargo dev` game
     reloads it.
   - **Byte for byte.** The writer replaces, in the file's text as read,
@@ -11540,7 +11552,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     computes them; a field's value in both its `__value` and its
     `realEditorValues`.
 - **Consequences:**
-  - Good: M12.10 touches two crates and M12.3 two or three; the writer
+  - Good: M12.5 touches two crates and M12.6 two or three; the writer
     is checked by tests and fuzzing on Linux before the studio uses it.
   - Good: unknown members, LDtk's layout and the digits of each number
     are kept, so a level saved by the studio differs from the one read by
@@ -11556,12 +11568,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     among them.
   - Bad: a project whose definitions need a new field or entity, or an
     IntGrid with rules, is edited in LDtk for that part.
-  - Follow-up: M12.3 builds the editor on the writer, and its manual
-    check opens a saved file in LDtk; M12.5 reloads a saved level into
+  - Follow-up: M12.6 builds the editor on the writer, and its manual
+    check opens a saved file in LDtk; M12.9 reloads a saved level into
     the demo it launched.
 - **Alternatives considered:**
-  - M12.3 as one task across four crates: one long change, and a
-    criterion (the demo's reload) that only M12.5 can meet.
+  - M12.6 as one task across four crates: one long change, and a
+    criterion (the demo's reload) that only M12.9 can meet.
   - A file that keeps the same JSON value, written whole in a layout like
     LDtk's: simpler, but the first save rewrites the layout of the whole
     file, and numbers lose their digits.
@@ -11625,7 +11637,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     order, is refused too.
   - `DataErrorKind` is `#[non_exhaustive]`, so the new variant breaks no
     caller.
-  - Follow-up: roadmap task M11.6 (the security pass) needs a nightly run
+  - Follow-up: roadmap task M11.7 (the security pass) needs a nightly run
     with no finding on a commit that has this change.
 - **Alternatives considered:**
   - The target checks that the data read, written back, reads as the same
@@ -11640,13 +11652,13 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   members back in order before `ksav::read` checks them), or a game needs
   to read saves written by another tool.
 
-## ADR-0113 — M12.4 split: the diagnostics channel's format is M12.11, lines of JSON in nadir-codec both ways; a diagnostics build counts allocations and shows placeholders; each check reports at most once a second
+## ADR-0113 — M12.8 split: the diagnostics channel's format is M12.7, lines of JSON in nadir-codec both ways; a diagnostics build counts allocations and shows placeholders; each check reports at most once a second
 
 - **Status:** Accepted: the user chose the split, counting allocations,
   one record a second for each check, and placeholders on 2026-12-14
 - **Date:** 2026-12-14
 - **Context:**
-  - Roadmap task M12.4 asks for the facade's `diagnostics` feature: the
+  - Roadmap task M12.8 asks for the facade's `diagnostics` feature: the
     checks the engine runs, the metrics it samples each second, and a
     channel that writes them, with the log's records, to the game's
     standard output, and reads the studio's settings from its standard
@@ -11662,7 +11674,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     bench; and the sandbox, whose demo build needs a `diagnostics`
     feature of its own. `CLAUDE.md` asks to stop when a task spreads past
     three crates, as ADR-0109 and ADR-0111 did.
-  - Allocations a frame, one of the metrics M12.4 lists, are counted only
+  - Allocations a frame, one of the metrics M12.8 lists, are counted only
     by nadir-platform's `dev`, which makes the counting allocator the
     global allocator: each allocation adds to a thread-local count and a
     relaxed atomic one (`crates/platform/src/alloc_counter.rs`). The
@@ -11672,11 +11684,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A failed asset shows its placeholder in a `dev` build and nothing in
     a release build (`OnFailure`).
 - **Decision** (the user chose the first option of each on 2026-12-14):
-  - **The split.** A new task, M12.11 (codec and xtask: the diagnostics
+  - **The split.** A new task, M12.7 (codec and xtask: the diagnostics
     channel's format), done first, takes the format, its test vectors,
     its documented subset in `docs/subsystems/assets-and-codecs.md` and
-    its fuzz target, `diagnostics`. M12.4 keeps the rest, and depends on
-    M12.11.
+    its fuzz target, `diagnostics`. M12.8 keeps the rest, and depends on
+    M12.7.
   - **Allocations are counted.** The facade's `diagnostics` turns on
     nadir-platform's `dev`, the counting allocator alone. A shipped game
     still has neither feature.
@@ -11698,7 +11710,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - The log's records reach the channel through
       `nadir_core::log::since`, which reads the log's ring buffer and
       allocates nothing, so nadir-core does not change.
-  - **The format, version 1** (M12.11; the spec's "The diagnostics
+  - **The format, version 1** (M12.7; the spec's "The diagnostics
     channel" has it all): the game writes a `diagnostics` line, then
     `log`, `finding`, `metrics` and `dropped` records; the studio writes
     a `studio` line, then `category`, `check` and `log` records, which
@@ -11718,25 +11730,25 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       (`settings::level_name`, `settings::is_module_path`), so a level
       the studio sets reads as the settings file's would.
 - **Consequences:**
-  - Good: M12.11 touches nadir-codec and xtask, and can be checked
-    whole on Linux. M12.4 builds the engine's side over a format already
-    fuzzed, as M12.9 built the studio's cook over M12.8's report.
+  - Good: M12.7 touches nadir-codec and xtask, and can be checked
+    whole on Linux. M12.8 builds the engine's side over a format already
+    fuzzed, as M12.3 built the studio's cook over M12.2's report.
   - Good: the demo shows a fault where it is, and a ticket's screenshot
-    (M12.6) shows it too; the studio can graph allocations.
+    (M12.11) shows it too; the studio can graph allocations.
   - Bad: the demo build differs a little more from what players run: the
     counting allocator, and placeholders.
   - Bad: a check that finds 100 faults in a second sends the first alone,
     and the count; the studio shows one entity of the 100.
-  - Bad: M12.4 still touches the facade, nadir-audio, xtask, bench and
+  - Bad: M12.8 still touches the facade, nadir-audio, xtask, bench and
     the sandbox. Its nadir-audio and xtask parts are a counter and a
     check's second crate name.
-  - Follow-up: M12.11 builds the format now; M12.4 builds the feature,
-    its checks, metrics and threads over it; M12.5 reads the records in
+  - Follow-up: M12.7 builds the format now; M12.8 builds the feature,
+    its checks, metrics and threads over it; M12.9 reads the records in
     the studio and writes its settings.
 - **Alternatives considered:**
-  - M12.4 as one task across six crates: one long change.
+  - M12.8 as one task across six crates: one long change.
   - Leaving allocations out of the metrics: the demo would allocate as a
-    release build does, but M12.4's list of metrics would shrink.
+    release build does, but M12.8's list of metrics would shrink.
   - A record when an entity starts failing a check and one when it
     stops: exact, but the state for each entity grows with the world.
   - Every finding, every tick, with the bounded channel dropping the
@@ -11747,19 +11759,19 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     to write and parse, but a person cannot read a saved session, and
     nadir-codec's JSON reader and its fuzzing already serve the cook's
     report.
-- **Revisit when:** M12.4's benchmark shows the channel's writing costing
+- **Revisit when:** M12.8's benchmark shows the channel's writing costing
   more than a tick can spare; the studio needs a record or a setting that
   version 1 lacks (a new version, read by both); or a game needs every
   fault of a second, not the first and a count.
 
-## ADR-0114 — M12.5 split: a saved level's reload into the demo is M12.12, through the asset hot reload in demo builds; the studio builds the package its manifest marks as the demo, and `NADIR_ASSETS` points a demo build at the project's cooked files
+## ADR-0114 — M12.9 split: a saved level's reload into the demo is M12.10, through the asset hot reload in demo builds; the studio builds the package its manifest marks as the demo, and `NADIR_ASSETS` points a demo build at the project's cooked files
 
 - **Status:** Accepted: the user chose the split, the hot reload in demo
   builds, the package marked in its manifest, and the environment
   variable on 2026-12-14
 - **Date:** 2026-12-14
 - **Context:**
-  - Roadmap task M12.5 asks the studio to build a project's demo (a
+  - Roadmap task M12.9 asks the studio to build a project's demo (a
     release build with the facade's `diagnostics` feature, ADR-0113) or
     run the demo build shipped beside it; to launch it on the project's
     assets, stop it and restart it; to show its records live, filtered by
@@ -11767,12 +11779,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     graph its metrics; to report a demo that exits or crashes, with its
     code and its crash report (M9.6); to save each run's records as a
     session in the project; and, since ADR-0111 (the LDtk writer is
-    M12.10, and reloading a level into the demo moves to M12.5), to
+    M12.5, and reloading a level into the demo moves to M12.9), to
     reload a level saved in the studio into the running demo.
-  - Only a `dev` build reloads what changes (M5.8, ADR-0043): it reads
+  - Only a `dev` build reloads what changes (M5.17, ADR-0043): it reads
     the loose cooked files and watches them. A demo build, like a shipped
     game, reads the cook's pack, `game.kpak`, and reloads nothing
-    (M12.4's note). Reloading needs the facade to change.
+    (M12.8's note). Reloading needs the facade to change.
   - Read on 2026-12-14 with `cargo metadata --no-deps`: two packages of
     the workspace are programs with a `diagnostics` feature, `sandbox`
     and `nadir-bench`. A build of the whole workspace with
@@ -11788,14 +11800,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     the M12 tasks before this one were each split when they grew
     (ADR-0109, ADR-0111, ADR-0113).
 - **Decision** (the user chose the first option of each on 2026-12-14):
-  - **The split.** M12.5 keeps building or finding the demo, launching,
+  - **The split.** M12.9 keeps building or finding the demo, launching,
     stopping and restarting it, the live log and its filters, the
     settings sent to the demo, the metrics' graphs, exits and crashes,
-    and saved sessions. A new task, M12.12 (facade and studio: a saved
-    level reloads into the running demo), after M12.5, takes the reload;
-    M12.7, the studio in the release, waits for it too.
-  - **Demo builds reload their assets** (M12.12). The facade's
-    `diagnostics` turns on M5.8's hot reload of the assets, without its
+    and saved sessions. A new task, M12.10 (facade and studio: a saved
+    level reloads into the running demo), after M12.9, takes the reload;
+    M12.12, the studio in the release, waits for it too.
+  - **Demo builds reload their assets** (M12.10). The facade's
+    `diagnostics` turns on M5.17's hot reload of the assets, without its
     watcher of nadir-render's shader files, and a demo build reads the
     loose cooked files instead of the pack, as a `dev` build does. The
     cook the studio runs with `--watch` cooks a saved level again, and
@@ -11817,7 +11829,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `App::run`.
   - Choices made in writing it, not asked of the user:
     - The demo build shipped beside the studio is the program
-      `nadir-demo`, which M12.7 lays out; the studio runs it when the
+      `nadir-demo`, which M12.12 lays out; the studio runs it when the
       project has no `Cargo.toml`.
     - The studio builds the demo in the project's own target folder, so
       that Cargo reuses what it built before, and takes the program's
@@ -11826,36 +11838,36 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - A session is the demo's lines as the studio read them, one record
       a line in the format of `nadir_codec::diagnostics`, in
       `<project>/target/sessions/<time>.jsonl`, the time it was launched
-      in UTC. It lies under `target/`, which is never committed; M12.6's
+      in UTC. It lies under `target/`, which is never committed; M12.11's
       tickets copy what they need of it.
     - The studio finds a demo's crash report by the line the engine logs
       to the standard error when it writes one, which names the file
       (`the game panicked; its crash report is <path>`).
 - **Consequences:**
-  - Good: M12.5 touches the studio, the facade (the variable) and the
-    sandbox (one line of its manifest); M12.12 touches the facade and
-    the studio, and reuses the hot reload M5.8 built and tested.
+  - Good: M12.9 touches the studio, the facade (the variable) and the
+    sandbox (one line of its manifest); M12.10 touches the facade and
+    the studio, and reuses the hot reload M5.17 built and tested.
   - Good: any game marked as a demo runs from the studio on its
     project's files, with no command-line option of its own.
-  - Bad: from M12.12, a demo build reads loose files where a shipped
+  - Bad: from M12.10, a demo build reads loose files where a shipped
     game reads the pack, and runs a watcher thread: it differs a little
     more from what players run.
   - Bad: a project must mark its demo; one with no marked package says
     how to mark one, rather than guessing.
   - Bad: the crash report is found from a line of the log's text, so a
-    change to that line's words must change the studio too; M12.5's
+    change to that line's words must change the studio too; M12.9's
     tests pin it.
-  - Follow-up: M12.5 builds the rest of the Demo page now; M12.12 the
-    reload; M12.7 lays out `nadir-demo` beside the studio.
+  - Follow-up: M12.9 builds the rest of the Demo page now; M12.10 the
+    reload; M12.12 lays out `nadir-demo` beside the studio.
 - **Alternatives considered:**
-  - M12.5 as one task, the reload included: one long change over the
+  - M12.9 as one task, the reload included: one long change over the
     studio, the facade and the sandbox.
   - A `reload` record in the diagnostics channel, after which the demo
     opens the pack again and makes its level again: the demo keeps the
     pack, but the format changes (nadir-codec, its fuzz seeds), and the
     asset server must swap its source while it runs.
   - Restarting the demo once the cook cooks the saved level again: no
-    engine change, but the run's state is lost, so M12.5's acceptance
+    engine change, but the run's state is lost, so M12.9's acceptance
     would change.
   - Picking the demo package on the Demo page, from every program with a
     `diagnostics` feature, kept for each project in `studio.json`: no
@@ -11863,22 +11875,22 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     programs that are not games, such as `nadir-bench`.
   - Each game taking an `--assets PATH` option, which the studio passes:
     every game would parse it.
-  - The demo's own lookup of its assets until M12.7: a demo shipped
+  - The demo's own lookup of its assets until M12.12: a demo shipped
     beside the studio would read its own files, not the project's.
-- **Revisit when:** M12.7 lays out the release and `nadir-demo` needs
+- **Revisit when:** M12.12 lays out the release and `nadir-demo` needs
   another name or place; a game needs its demo built with more features
   than `diagnostics`; a crash report needs finding without the log's
   text (a record of the channel, in a new version of its format); or a
   project needs more than one demo.
 
-## ADR-0115 — Convex polygon parts hold at most 16 points, stored in the shape; `rebuild_turned` gives each collider its rotation; prefabs and saves read and write polygons from M14.2; casts and moves take a polygon for a box until M14.3
+## ADR-0115 — Convex polygon parts hold at most 16 points, stored in the shape; `rebuild_turned` gives each collider its rotation; prefabs and saves read and write polygons from M13.2; casts and moves take a polygon for a box until M13.3
 
 - **Status:** Accepted: the user made the four choices below on
-  2026-12-14; the rest is M14.2's plan, which the user approved with the
-  roadmap's M14 (ADR-0104).
+  2026-12-14; the rest is M13.2's plan, which the user approved with the
+  roadmap's M13 (ADR-0104).
 - **Date:** 2026-12-14
 - **Context:**
-  - M14.2 builds the first part of the space fleet study's G2
+  - M13.2 builds the first part of the space fleet study's G2
     (`docs/space-fleet-games.md`): `Shape::Polygon(ConvexPolygon)`, a
     shape of a fixed size in local space; overlap queries against it by
     the separating axis test; and a collider's rotation, given at each
@@ -11886,33 +11898,33 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     have, 16 proposed.
   - The plan stores the points in the shape itself, so every `Collider`
     grows with the limit, boxes and circles included: from 32 bytes
-    before M14.2 to about 92 at 8 points, 156 at 16 and 284 at 32.
+    before M13.2 to about 92 at 8 points, 156 at 16 and 284 at 32.
   - `Shape` is an exhaustive public enum of nadir-collision, which
     crates.io gets, so a new variant breaks every exhaustive `match` on
-    it. Two are in the facade, and M14.4 was to rewrite both: the
+    it. Two are in the facade, and M13.4 was to rewrite both: the
     reflection that reads and writes colliders in prefabs and saves
     (`crates/engine/src/reflected.rs`), and F4's collider overlay
     (`crates/engine/src/debug_ui/draw.rs`).
   - `CollisionWorld::rebuild` takes `(id, position, collider)`; the
     roadmap said only that the rotation comes at each rebuild.
   - `segment`, the sweeps and `move_and_slide` meet polygons exactly
-    from M14.3. Until then they must still do something with one, and
+    from M13.3. Until then they must still do something with one, and
     their results must not depend on the spatial hash's layout.
 - **Decision** (the user chose the first four on 2026-12-14):
   - A part holds at most 16 points, `ConvexPolygon::MAX_POINTS`.
-  - In the facade, M14.2 reads and writes polygons: reflection writes
+  - In the facade, M13.2 reads and writes polygons: reflection writes
     `{"Polygon": {"points": [[x, y], ...]}}` and reads it back, refusing
     an array of more than 16 points before reading its elements, and a
     polygon that `ConvexPolygon::new` refuses with
     `ReflectErrorKind::Expected`. F4 draws a polygon's outline, not
-    turned. M14.4 keeps the parts, the glue's rotation and the turned
+    turned. M13.4 keeps the parts, the glue's rotation and the turned
     drawing.
   - `CollisionWorld::rebuild_turned` takes `(id, position, rotation,
     collider)`, the rotation in radians, clockwise on screen.
     `rebuild` stays as it was and gives every collider rotation 0, so
     none of its callers changes; the facade's glue moves to
-    `rebuild_turned` in M14.4.
-  - Until M14.3, casts and `move_and_slide` take a polygon for a box. A
+    `rebuild_turned` in M13.4.
+  - Until M13.3, casts and `move_and_slide` take a polygon for a box. A
     polygon in their way is the box round it as turned at the rebuild,
     which is the box the spatial hash stores. A polygon that moves is
     the square that holds it at every rotation, `Shape::half_extents`.
@@ -11958,17 +11970,17 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Good: a part of up to 16 points, such as a rounded hull's end or an
     asteroid, is one collider. Colliders stay plain values in one
     array, so a steady rebuild allocates nothing.
-  - Good: games can put polygons in prefabs and saves from M14.2, and
+  - Good: games can put polygons in prefabs and saves from M13.2, and
     no caller of `rebuild` changes.
   - Bad: every collider is larger, boxes and circles too (the sizes
-    and timings are in M14.2's roadmap note).
-  - Bad: until M14.4 the facade's glue gives every collider rotation
+    and timings are in M13.2's roadmap note).
+  - Bad: until M13.4 the facade's glue gives every collider rotation
     0, so a polygon on a turned entity does not turn with it; until
-    M14.3 a cast or a move stops at the box round a polygon, in the
+    M13.3 a cast or a move stops at the box round a polygon, in the
     empty space beside a long, turned one.
   - Bad: `rebuild` and `rebuild_turned` are two ways to do one thing.
-  - Follow-up: M14.3 makes casts, sweeps and moves exact against
-    polygons; M14.4 gives the glue's colliders their entity's rotation,
+  - Follow-up: M13.3 makes casts, sweeps and moves exact against
+    polygons; M13.4 gives the glue's colliders their entity's rotation,
     splits outlines into parts and turns F4's drawing.
 - **Alternatives considered:**
   - 8 points, Box2D's limit: colliders of about 92 bytes, but round
@@ -11979,34 +11991,34 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Polygons stored outside the shape, in a store of the world's: small
     colliders whatever the limit, but a collider would no longer be a
     plain value, and the roadmap planned a shape of a fixed size.
-  - Writing polygons in M14.2 but reading them only from M14.4: a save
+  - Writing polygons in M13.2 but reading them only from M13.4: a save
     holding one would not load in between.
   - A rotation in each item of `rebuild`: one method, but every caller
     changes to pass 0.
-  - Casts and moves passing over polygons until M14.3: nothing stops at
+  - Casts and moves passing over polygons until M13.3: nothing stops at
     a hull in between.
 - **Revisit when:** a convex part needs more than 16 points, as a
   traced outline might (M17.4); or `collision_hash_5k`,
   `collision_slide_5k` or `facade_tick_5k` runs more than 10% slower
   than its baseline because colliders grew.
-- **Revisited (2026-12-14, the user's choice):** M14.2 met the second
+- **Revisited (2026-12-14, the user's choice):** M13.2 met the second
   condition. `collision_hash_5k` ran about 12% slower once a `Collider`
-  grew from 32 to 156 bytes (M14.2's notes have the measurements), and
+  grew from 32 to 156 bytes (M13.2's notes have the measurements), and
   the user kept the points in the shape rather than store them apart.
-  That condition now counts from M14.2's numbers: revisit if one of the
+  That condition now counts from M13.2's numbers: revisit if one of the
   three runs more than 10% slower again because colliders grow further.
 
 ## ADR-0116 — Polygons stop what `move_and_slide` moves, axis by axis, but are never moved exactly by it; `SweepHit` gains the contact point and the polygon's edge, and becomes `#[non_exhaustive]`
 
 - **Status:** Accepted: the user made the three choices below on
-  2026-12-14; the rest is M14.3's plan, which the user approved with the
-  roadmap's M14 (ADR-0104).
+  2026-12-14; the rest is M13.3's plan, which the user approved with the
+  roadmap's M13 (ADR-0104).
 - **Date:** 2026-12-14
 - **Context:**
-  - M14.3 builds the second part of the space fleet study's G2
+  - M13.3 builds the second part of the space fleet study's G2
     (`docs/space-fleet-games.md`): `segment` and the sweeps hit a polygon
     by its edges, and polygons stop the boxes and circles that
-    `move_and_slide` moves. Until M14.3 both took a polygon for the box
+    `move_and_slide` moves. Until M13.3 both took a polygon for the box
     round it (ADR-0115).
   - Its "Decide first" asked whether polygons may move under
     `move_and_slide` later. A polygon that turns while it moves would
@@ -12024,7 +12036,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Decision** (the user chose all three on 2026-12-14):
   - Polygons are never moved exactly by `move_and_slide`. A polygon
     that it moves still moves as the square that holds it at every
-    rotation, its `Shape::half_extents`, as since M14.2 (ADR-0115).
+    rotation, its `Shape::half_extents`, as since M13.2 (ADR-0115).
     Games move a ship as a box or a circle, and keep polygons for hits.
   - Moves stay axis by axis (ADR-0021). A polygon stops an axis where
     the mover would start to overlap it. A push straight into a slanted
@@ -12081,7 +12093,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     compiling. The 0.5 series allows the break with this record.
 - **Alternatives considered:**
   - Polygons swept by their outline in `move_and_slide`, as turned at
-    the rebuild: about a third more work and tests in M14.3, and a third
+    the rebuild: about a third more work and tests in M13.3, and a third
     mover shape in the loop that `collision_slide_5k` measures.
   - Sliding along a slanted edge, the rest of the stopped motion spent
     along it: a second move model beside ADR-0021's, which reworks the
@@ -12096,11 +12108,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0117 — A hit names its entity and a part number; a `Hull` component holds an entity's parts beside its `Collider`; colliders that share an id are one body
 
 - **Status:** Accepted: the user made the three choices below on
-  2026-12-14; the rest is M14.4's plan, which the user approved with the
-  roadmap's M14 (ADR-0104).
+  2026-12-14; the rest is M13.4's plan, which the user approved with the
+  roadmap's M13 (ADR-0104).
 - **Date:** 2026-12-14
 - **Context:**
-  - M14.4 builds the third part of the space fleet study's G2
+  - M13.4 builds the third part of the space fleet study's G2
     (`docs/space-fleet-games.md`): a concave outline is several convex
     parts on one entity, each a collider with the entity's id and a part
     number; the facade's glue gives each collider its entity's rotation;
@@ -12174,14 +12186,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Bad: one entity's collision is two components, and the game keeps
     them in step, such as the `Collider`'s circle round the hull.
   - Bad: moves, casts and triggers read each candidate's id once more;
-    M14.4's roadmap note has the timings.
+    M13.4's roadmap note has the timings.
   - Bad: a part's offset does not turn, so the parts of a hull given
     with offsets come apart as it turns.
   - Bad: a `Hull` allocates its list of parts once, when it is made.
   - Follow-up: M17.3 makes colliders from a sprite's named shapes, and
     will make a `Hull` from a shape of several parts.
 - **Alternatives considered:**
-  - A child entity for each part: M14.1 already turns children with
+  - A child entity for each part: M13.1 already turns children with
     their parent, but a hit would name the child, each part would be an
     entity, and the roadmap has one entity.
   - A name for each part: strings to keep and compare, and parts have no
@@ -12196,17 +12208,17 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   traced from a sprite might (M17.4); a game needs a part's offset to
   turn with its entity; a game needs trigger events by part; or the id
   checks make `collision_slide_5k` or `collision_hash_5k` more than 10%
-  slower than the code before them (M14.3's), the two built apart and run
+  slower than the code before them (M13.3's), the two built apart and run
   in alternating rounds on one machine.
 
 ## ADR-0118 — Sprites, texts and UI quads blend in one of three modes; multiply mixes a texel toward white by its alpha, through a `NADIR_MULTIPLY` branch in the sprite and text shaders
 
 - **Status:** Accepted: the user chose how multiply treats a texel's
-  alpha on 2026-12-15; the rest is M14.5's plan, which the user approved
-  with the roadmap's M14 (ADR-0104).
+  alpha on 2026-12-15; the rest is M13.5's plan, which the user approved
+  with the roadmap's M13 (ADR-0104).
 - **Date:** 2026-12-15
 - **Context:**
-  - M14.5 builds the space fleet study's G8
+  - M13.5 builds the space fleet study's G8
     (`docs/space-fleet-games.md`): additive blending for lasers, glows
     and explosions, which add light, and multiply blending for shadows,
     which darken. Until now every sprite, glyph and UI quad was drawn
@@ -12268,7 +12280,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     hashes differently from what the code before this gave.
   - Follow-up: M10.3 writes the Metal sources, which need the same
     variant, as a function constant or a second entry point. Particles
-    (M15.2, M15.3) and strips (M15.4) take the same field, as the study
+    (M14.2, M14.3) and strips (M14.4) take the same field, as the study
     says.
 - **Alternatives considered:**
   - nadir-gfx's `Multiply` weighted by alpha, `dst × src_color +
@@ -12290,14 +12302,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0119 — Extraction culls sprites, and the renderer the world's glyphs, by the view grown by half a pixel; `FrameStats` gains `culled_glyphs`
 
 - **Status:** Accepted: the user chose on 2026-12-15 to cull the world's
-  texts glyph by glyph in nadir-render's text pass; the rest is M14.6's
-  plan, which the user approved with the roadmap's M14 (ADR-0104). Two
+  texts glyph by glyph in nadir-render's text pass; the rest is M13.6's
+  plan, which the user approved with the roadmap's M13 (ADR-0104). Two
   details are the task's own, which the user accepted on 2026-12-15:
   the margin of half a virtual pixel, and a view moved by its shake
   rather than grown by it.
 - **Date:** 2026-12-15
 - **Context:**
-  - M14.6 builds the space fleet study's G12
+  - M13.6 builds the space fleet study's G12
     (`docs/space-fleet-games.md`): skip what the camera's view misses
     before it is sorted and drawn. Until now, `nadir::extract_sprites`
     pushed every entity's sprite into the `RenderFrame` each frame, and
@@ -12365,7 +12377,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     could have the GPU's sine and cosine round its corners by more than
     the half pixel, and lose a pixel at the view's edge. No test has a
     sprite that long.
-  - Follow-up: particles (M15.3) and strips (M15.5) take the same test,
+  - Follow-up: particles (M14.3) and strips (M14.5) take the same test,
     as the study says. A spatial index for sprites that never move waits
     for the backlog's ECS change detection.
 - **Alternatives considered:**
@@ -12374,7 +12386,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Culling whole texts by their laid-out block: a glyph's offset can
     reach past its block, so the box would need a margin that guesses at
     the font.
-  - Sprites only, with texts later (M15): a smaller change, but it
+  - Sprites only, with texts later (M14): a smaller change, but it
     rescoped the task; the user chose the text pass.
   - Culling sprites in the renderer as well: the facade would still push
     every sprite, which the study puts extraction's test in place of; a
@@ -12392,24 +12404,24 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 - **Revisit when:** a profile shows extraction's test taking more than
   10% of a frame of `facade_frame_10k`; the free-zoom camera mode (M18.6)
   changes what the view is; a game reports a missing edge pixel of a long
-  turned sprite; or particles and strips (M15.3, M15.5) take the test.
+  turned sprite; or particles and strips (M14.3, M14.5) take the test.
 
 ## ADR-0120 — The fleet game keeps its working title; its assets cook from `games/fleet/assets/` into `target/cooked-fleet/`; `cargo xtask ci` cooks and tests it, and `release-no-dev` checks its release tree too
 
 - **Status:** Accepted: the user made the choices below on 2026-12-15.
 - **Date:** 2026-12-15
 - **Context:**
-  - M14.8 creates `games/fleet`, the second game that ADR-0104 (a small
-    space fleet game pulls in M14 to M19's engine gaps) planned. Its
-    `Decide first` line asked three questions: the game's name and
-    setting; where its assets live and how `cargo xtask cook` cooks
-    them, recommending `games/fleet/assets/` and
+  - M13.8 creates `games/fleet`, the second game that ADR-0104 (a small
+    space fleet game pulls in the engine gaps of M13 to M15 and M17 to
+    M19) planned. Its `Decide first` line asked three questions: the
+    game's name and setting; where its assets live and how
+    `cargo xtask cook` cooks them, recommending `games/fleet/assets/` and
     `cargo xtask cook --game fleet` into `target/cooked/fleet/`; and
     whether `cargo xtask ci` cooks and tests it and
     `cargo xtask release-no-dev` checks it, recommending yes to both.
   - The study asks each game to take the original games' mechanics, not
     their content: a setting, names, art and maps of its own
-    (`docs/space-fleet-games.md`). In M14.8 the art is shapes that
+    (`docs/space-fleet-games.md`). In M13.8 the art is shapes that
     scripts draw, so the setting shows only in names and colors.
   - `cargo xtask cook` cooks `assets/` into `target/cooked/`, then
     `tools/studio/assets/` into `target/cooked-studio/` (M12.1). The
@@ -12426,7 +12438,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The game keeps its working title, "Fleet": its window, its data
     folders and its docs say "Fleet", and its setting stays plain, the
     player's ship against raiders. A name and a setting of its own wait
-    until its content matters, at M16.6 (the refit screen) or later.
+    until its content matters, at M15.6 (the refit screen) or later.
   - Its sources live in `games/fleet/assets/`, and cook into
     `target/cooked-fleet/`, with a pack `game.kpak` of its own there.
     `cargo xtask cook` cooks the sandbox's assets, then fleet's, then the
@@ -12446,10 +12458,10 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     development build and the pack it ships never see fleet's.
   - Bad: CI cooks a third folder and builds and tests a second game on
     every run, on all three OSes.
-  - Bad: a working title until M16.6 or later. Renaming the game then
+  - Bad: a working title until M15.6 or later. Renaming the game then
     moves its settings, saves and logs, whose folders are named after
     `Config::game`.
-  - Follow-up: M14.8 builds the cook's step, the checks and the game;
+  - Follow-up: M13.8 builds the cook's step, the checks and the game;
     the release (`cargo xtask dist`, the demo page) stays the sandbox's
     alone, as `games/fleet` is not published (ADR-0104).
 - **Alternatives considered:**
@@ -12461,21 +12473,21 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     of its own, and its folder would mix two games' outputs.
   - CI cooks and tests fleet, but `release-no-dev` checks the sandbox
     alone: fleet's release tree would go unchecked.
-  - Neither: fleet's tests would run only by hand, against M14.8's
+  - Neither: fleet's tests would run only by hand, against M13.8's
     acceptance criterion that `cargo xtask ci` passes with the game in
     it.
 - **Revisit when:** the fleet game's content needs a name of its own
-  (M16.6 or later); a third game joins the workspace; or the fleet game
+  (M15.6 or later); a third game joins the workspace; or the fleet game
   is dropped or moved to a repository of its own (ADR-0104's trigger).
 
 ## ADR-0121 — Saved timers: keys of the game's that name their entity through `TimerKey`, one `Timers` resource for every key type, a clock that counts the ticks that move the world, and a save that keeps the timers of saved entities
 
 - **Status:** Accepted: the user chose on 2026-12-15 that a key names its
-  entity as an `Entity`, through a trait, and accepted the rest, M15.1's
+  entity as an `Entity`, through a trait, and accepted the rest, M14.1's
   own, on 2026-12-15.
 - **Date:** 2026-12-15
 - **Context:**
-  - M15.1 builds the space fleet study's G5
+  - M14.1 builds the space fleet study's G5
     (`docs/space-fleet-games.md`): a `Timers` resource of `(due_tick,
     sequence, key)`, keyed by a reflected value of the game's, with
     `schedule_in`, `schedule_every` and `cancel`; an engine system first
@@ -12574,18 +12586,18 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   (M17.5) or rules (M18.8) need what the timers do not give; or a save's
   timers are found to fire at another tick than the run that wrote them.
 
-## ADR-0122 — Particles: at most 20,000 alive at once, with a budget of their own; emitter files read by nadir-codec; the renderer draws the pools' runs from M15.3
+## ADR-0122 — Particles: at most 20,000 alive at once, with a budget of their own; emitter files read by nadir-codec; the renderer draws the pools' runs from M14.3
 
 - **Status:** Accepted: the user chose the cap, the budget and where the
   drawing goes on 2026-12-15, and approved the change across five crates
   the same day.
 - **Date:** 2026-12-15
 - **Context:**
-  - M15.2 builds the first part of the space fleet study's G9
+  - M14.2 builds the first part of the space fleet study's G9
     (`docs/space-fleet-games.md`, ADR-0104: a small space fleet game
-    pulls in M14 to M19's engine gaps): a `particles` module in
-    nadir-render that knows nothing of entities, with a pool of a fixed
-    size for each emitter, and an `EmitterDef` cooked from
+    pulls in the engine gaps of M13 to M15 and M17 to M19): a `particles`
+    module in nadir-render that knows nothing of entities, with a pool of
+    a fixed size for each emitter, and an `EmitterDef` cooked from
     `data/particles/*.jsonc` and checked by the cook. Its `Decide first`
     line asked for the cap on live particles, 20,000 recommended, and
     whether particles count in the 10,000-sprite budget of
@@ -12595,7 +12607,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     10,000.
   - On this x86_64 Linux machine, the `sprite_sort_batch` benchmark sorts
     and batches 10,000 sprites in 0.74 ms (`bench/baseline.json`); no
-    min-spec machine is named yet (roadmap M11.5).
+    min-spec machine is named yet (roadmap M11.6).
   - The dependency matrix (`docs/01-architecture.md`) lets the cook use
     nadir-codec but not nadir-render, so a format both read lives in
     nadir-codec, as the prefab file's reader does (ADR-0038).
@@ -12609,7 +12621,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - At most 20,000 particles are alive at once, in every pool together:
     `nadir_codec::emitter::MAX_PARTICLES`, which `nadir_render` gives as
     `MAX_PARTICLES`. No emitter's capacity is larger; the facade keeps
-    the total to it from M15.3.
+    the total to it from M14.3.
   - Particles get a budget of their own in `docs/00-overview.md`, beside
     the sprites': 20,000 alive at once at 60 fps on min-spec, on top of
     the 10,000 sprites, moved and packed in 2 ms or less a frame, with
@@ -12621,25 +12633,25 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     fuzz target, `emitter`. Its rate is kept as an `f64`, so that a
     pool's count of particles is exact, and its bursts' times to the
     millisecond.
-  - M15.2 builds the pools: `ParticlePool`, which moves its particles,
+  - M14.2 builds the pools: `ParticlePool`, which moves its particles,
     makes them at its rate and in its bursts, and packs them as sprite
     instances in `ParticleRun`s, each with its emitter's one sort key
     (its layer, a depth, and its blend mode). Drawing those runs, with
-    `RenderFrame`, the plan and `FrameStats`, moves to M15.3, which has
+    `RenderFrame`, the plan and `FrameStats`, moves to M14.3, which has
     the golden scene of a burst that checks it.
 - **Consequences:**
   - Good: a game can fill the sprite budget and still have its effects;
-    the two budgets are measured apart, and together in M11.5 and M21.1.
+    the two budgets are measured apart, and together in M11.6 and M22.1.
   - Good: a malformed emitter fails the cook, naming its file and field,
     before the game reads it; the game's reader is the cook's.
   - Good: the renderer's plan, which every sprite goes through, changes
     once, in the task whose golden scene checks it.
   - Bad: 30,000 quads at once is twice the sprites the min-spec budget
     was set for, and large additive particles cost fill rate on an
-    integrated GPU; nothing measures that until M11.5 names a machine.
-  - Bad: until M15.3, the pools draw nothing; their packing is tested on
+    integrated GPU; nothing measures that until M11.6 names a machine.
+  - Bad: until M14.3, the pools draw nothing; their packing is tested on
     the processor alone.
-  - Follow-up: M15.3 draws the runs, keeps the total to the cap, counts a
+  - Follow-up: M14.3 draws the runs, keeps the total to the cap, counts a
     pool's refusals in F1's stats, culls particles, and loads emitter
     files as assets, checking that each one's clip is in an atlas.
 - **Alternatives considered:**
@@ -12650,17 +12662,17 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Particles inside the 10,000-sprite budget, sharing its 30 draw calls:
     no new budget, but the cap could not be above 10,000, and busy effects
     leave the game fewer sprites.
-  - Drawing the runs in M15.2: checked only by tests of the batcher on the
-    processor until M15.3's golden scene, and a larger change to code
+  - Drawing the runs in M14.2: checked only by tests of the batcher on the
+    processor until M14.3's golden scene, and a larger change to code
     every sprite goes through.
-  - Splitting M15.2 into a task for the emitter file and one for the
+  - Splitting M14.2 into a task for the emitter file and one for the
     pools: two tasks for one feature that neither finishes alone.
   - The emitter file's type in nadir-render: the cook could not check it
     without depending on nadir-render, which the dependency matrix
     forbids.
-- **Revisit when:** M11.5 or M21.1 measures 20,000 particles over the 2 ms
+- **Revisit when:** M11.6 or M22.1 measures 20,000 particles over the 2 ms
   budget, or 30,000 quads below 60 fps, on the min-spec machine; a game
-  refuses particles in normal play, as F1's count shows from M15.3; or a
+  refuses particles in normal play, as F1's count shows from M14.3; or a
   game needs an emitter of more than 20,000 particles.
 
 ## ADR-0123 — Particles in the facade: each pool reserves its capacity under the 20,000 cap; `Clips::add_atlas` gives an untagged sprite a clip of its own; `ParticleEmitter` is added in code; `FrameStats` gains `particles`
@@ -12670,14 +12682,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   foresaw.
 - **Date:** 2026-12-16
 - **Context:**
-  - M15.3 builds the facade's half of the space fleet study's G9
+  - M14.3 builds the facade's half of the space fleet study's G9
     (`docs/space-fleet-games.md`, ADR-0104): a `ParticleEmitter`
     component, `Particles::burst`, the renderer drawing the pools'
     `ParticleRun`s, refusals counted in F1's stats, and emitter files
     loaded as assets whose clip is checked. ADR-0122 caps the particles
     alive in every pool together at 20,000 (`MAX_PARTICLES`), and leaves
     keeping the total to the facade.
-  - A `ParticlePool` (M15.2) allocates its arrays for its whole capacity,
+  - A `ParticlePool` (M14.2) allocates its arrays for its whole capacity,
     up to 20,000 particles, when it is made, and never again; its update
     takes no limit from outside. A particle takes 48 bytes in its arrays.
   - An emitter file names the clip its particles show (`"clip"`).
@@ -12689,7 +12701,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     for its emitter file, its offset and its angle.
   - `FrameStats` is a published struct (v0.5.0) whose fields are all
     public and which is not `#[non_exhaustive]`: a new field breaks code
-    that builds one with a struct literal. ADR-0122 accepted that M15.3
+    that builds one with a struct literal. ADR-0122 accepted that M14.3
     adds a count to it.
 - **Decision** (the user chose the recommended option of each of the first
   three questions on 2026-12-16):
@@ -12726,7 +12738,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     sprite `a` with a tag `b`) makes the atlas refused with
     `ClipError::NameTaken`.
   - Bad: games that build a `FrameStats` themselves must add the field.
-  - Follow-up: the fleet sizes its emitters in M15.7; reflecting
+  - Follow-up: the fleet sizes its emitters in M14.7; reflecting
     `ParticleEmitter` waits for the backlog's item.
 - **Alternatives considered:**
   - Sharing the room as the pools run: each pool told before its update
@@ -12747,11 +12759,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0124 — Strips snap as a whole by their first point, in the world and the UI; fills snap to whole pixels; a strip stands at its first point
 
 - **Status:** Accepted: the user chose the snapping of strips on
-  2026-12-16, and accepted the rest, M15.4's own design, as it stands on
-  2026-12-16, when M15.5 was started.
+  2026-12-16, and accepted the rest, M14.4's own design, as it stands on
+  2026-12-16, when M14.5 was started.
 - **Date:** 2026-12-16
 - **Context:**
-  - M15.4 builds the space fleet study's G10 (`docs/space-fleet-games.md`;
+  - M14.4 builds the space fleet study's G10 (`docs/space-fleet-games.md`;
     ADR-0104, the space fleet milestones): strips, a run of points, each
     with a width, a color and a `u` coordinate along a texture, drawn as
     two vertices a point, and shapes built on them. Its roadmap entry
@@ -12780,7 +12792,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **In the world and the UI.** The UI's strips move the same way: to
     the center of a UI unit at a pixel scale, and of an output pixel at a
     free scale.
-  - Proposed, M15.4's own:
+  - Proposed, M14.4's own:
     - **Fills snap to whole pixels.** The shapes that fill an area, not
       a line along a path, move their first point to the nearest whole
       pixel (halves up), as a sprite's corner moves: the outline of a
@@ -12809,7 +12821,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     moves shifts its older points by up to half a pixel.
   - Bad: a y-sorted arc sorts by its start, which may not be where it
     looks to stand; such a strip takes a `Fixed` depth.
-  - Follow-up: M15.5 draws trails and the facade's debug drawing with
+  - Follow-up: M14.5 draws trails and the facade's debug drawing with
     strips; the native-resolution mode (M18.6) leaves strips unsnapped, as
     it leaves sprites.
 - **Alternatives considered:**
@@ -12831,18 +12843,18 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0125 — Debug drawing goes in the UI as strips a window pixel wide; trails keep a ring of their ticks' places, in code only
 
 - **Status:** Accepted: the user chose where the debug lines go and that
-  trails are not saved on 2026-12-16, and accepted the rest, M15.5's own
-  design, on 2026-12-17, when M15.7 was started.
+  trails are not saved on 2026-12-16, and accepted the rest, M14.5's own
+  design, on 2026-12-17, when M14.7 was started.
 - **Date:** 2026-12-16
 - **Context:**
-  - M15.5 builds the rest of the space fleet study's G10
+  - M14.5 builds the rest of the space fleet study's G10
     (`docs/space-fleet-games.md`; ADR-0104, the space fleet milestones) on
-    M15.4's strips (ADR-0124, strips snap as a whole by their first
+    M14.4's strips (ADR-0124, strips snap as a whole by their first
     point): a `Trail` component, an entity's last positions drawn as a
     strip that narrows and fades; and F4's overlays and the game's marks
-    of `DebugDraw` (M14.7) drawn with strips, a screen pixel wide at any
+    of `DebugDraw` (M13.7) drawn with strips, a screen pixel wide at any
     zoom (`debug-tools.md`, "Debug drawing for games").
-  - Until M15.5, both drew sprites of the debug UI's white texel into the
+  - Until M14.5, both drew sprites of the debug UI's white texel into the
     world's sprites, in layer 255 at a fixed depth, a virtual pixel wide:
     `1 / zoom` world units. The world is drawn into the virtual image,
     which is then scaled up into the window, so a line in it can be no
@@ -12866,7 +12878,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - **Trails in code only.** A `Trail` is added in code, never read from
     a prefab, written to a save or counted in the world's hash; a loaded
     entity's trail starts empty.
-  - Proposed, M15.5's own:
+  - Proposed, M14.5's own:
     - **A ring of ticks' places.** `Trail::new(draw, ticks, width, color)`
       keeps `ticks + 1` places, `ticks` held to 1 through
       `MAX_TRAIL_TICKS` (3,600, a minute at 60 Hz). The system
@@ -12926,11 +12938,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 - **Status:** Accepted: the user chose who picks the desired velocity, how
   a neighbor that steers is predicted and a `Steering` added in code on
-  2026-12-16, and accepted the rest, M15.6's own design, on 2026-12-17,
-  when M15.7 was started.
+  2026-12-16, and accepted the rest, M14.6's own design, on 2026-12-17,
+  when M14.7 was started.
 - **Date:** 2026-12-16
 - **Context:**
-  - M15.6 builds G7 of the space fleet study
+  - M14.6 builds G7 of the space fleet study
     (`docs/space-fleet-games.md`; ADR-0104, the space fleet milestones):
     pure steering functions in `nadir-collision`, avoidance by sampling 16
     directions round the desired one against at most eight neighbors and
@@ -12986,7 +12998,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     prefab, written to a save or counted in the world's hash; a game adds
     it again after a load. Its effect on `Velocity` and `Transform`, which
     are hashed, is checked by replays.
-  - Proposed, M15.6's own:
+  - Proposed, M14.6's own:
     - **The score.** The 16 candidates have the desired speed, at
       sixteenths of a turn from the desired direction, tried in the order
       0, 1, -1, 2, -2, … 7, -7, 8 steps (positive clockwise on screen).
@@ -13050,7 +13062,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     late.
   - Bad: tiles are not neighbors: an agent dodging toward a wall slides
     along it.
-  - Follow-up: M15.7 moves the fleet's raiders onto `Steering`.
+  - Follow-up: M14.7 moves the fleet's raiders onto `Steering`.
 - **Alternatives considered:**
   - The component naming a behavior: less code in a game, but the engine
     would hold targets by entity, follow `Navigation`'s paths itself, and
@@ -13072,11 +13084,11 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 
 - **Status:** Accepted: the user chose on 2026-12-19 that the toolkit is a
   crate of its own, `nadir-ui`, and that nadir-debug's UI keeps its own
-  code, and accepted the rest, M16.1's own design, which the decision
+  code, and accepted the rest, M15.1's own design, which the decision
   lists as proposed, later that day.
 - **Date:** 2026-12-19
 - **Context:**
-  - M16.1 starts G16 of the space fleet study, the game UI toolkit
+  - M15.1 starts G16 of the space fleet study, the game UI toolkit
     (`docs/space-fleet-games.md`; ADR-0104, the space fleet milestones):
     rows, columns, grids and overlays, ids from a hash of the label path,
     focus that moves to the nearest widget in the pressed direction, and
@@ -13095,14 +13107,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A crate depends only on crates in lower layers
     (`docs/01-architecture.md`, "Layers"), and nadir-render is at layer 3,
     so a crate over nadir-render cannot be at layer 3 itself.
-  - No golden scene drew the sandbox's menus, which M16.1's acceptance
+  - No golden scene drew the sandbox's menus, which M15.1's acceptance
     names.
   - The user was asked on 2026-12-19, with each option's cost: a crate,
     with a README, copies of `LICENSE` and `NOTICE`, a row in the
     dependency matrix and the diagrams, or the facade, which grows and
     which nadir-debug could never share; and nadir-debug kept apart, or
     sharing ids and layout at the cost of reworking it and the studio
-    within M16.1.
+    within M15.1.
 - **Decision** (the user chose the first two on 2026-12-19):
   - **A crate of its own, `nadir-ui`,** published to crates.io with the
     others, which makes 16, and re-exported by the facade as `nadir::ui`.
@@ -13110,12 +13122,12 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     nadir-render, and nadir-platform for its tests' allocation counter,
     as a dev-dependency only, as nadir-audio's tests use it. It sits at
     layer 4, beside nadir-debug, not at layer 3 as the question said,
-    because it depends on nadir-render. In M16.1 it uses nadir-core and
-    nadir-render; nadir-input joins when its widgets read input (M16.2,
-    M16.3).
+    because it depends on nadir-render. In M15.1 it uses nadir-core and
+    nadir-render; nadir-input joins when its widgets read input (M15.2,
+    M15.3).
   - **nadir-debug's UI keeps its own code.** nadir-debug does not depend
     on nadir-ui, and its row in the matrix is unchanged.
-  - Proposed, M16.1's own:
+  - Proposed, M15.1's own:
     - **Ids.** A `UiId` is a 64-bit hash, by nadir-core's `FxLikeHasher`,
       of its parent's id and a key: a label, or an explicit key, such as
       a list row's index or its item's id, that stays the same while the
@@ -13194,7 +13206,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     settles.
   - Bad: a menu page that starts with `MenuPage::space` now has its panel
     include that space; no page of the sandbox's does.
-  - Follow-up: M16.2 to M16.4 build their widgets, drag and drop and
+  - Follow-up: M15.2 to M15.4 build their widgets, drag and drop and
     styles in nadir-ui, with the facade's glue (their titles say
     "facade").
 - **Alternatives considered:**
@@ -13205,7 +13217,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     layer, which the layers forbid.
   - nadir-debug sharing ids and layout: two models (live frames for
     developers, replayed ticks for players), and the studio's UI at risk
-    for nothing M16 needs (the user chose to keep them apart).
+    for nothing M15 needs (the user chose to keep them apart).
   - A retained tree of widgets: ADR-0076 chose immediate mode, which
     keeps a screen's items beside what they do.
   - Containers given as closures, as nadir-debug's `horizontal` is: the
@@ -13217,7 +13229,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     grid or between columns.
 - **Revisit when:** nadir-debug and nadir-ui grow the same part a second
   time beyond ids and simple layout, such as text measurement or scroll
-  areas (M16.2); the studio needs a widget styled for players; or a
+  areas (M15.2); the studio needs a widget styled for players; or a
   layout's one-pass settling shows on screen in a game.
 
 ## ADR-0128 — Threads: a job pool in nadir-core, background jobs that land on a fixed tick, and a parallel schedule a game may choose; the single-threaded schedule stays; no `unsafe` unless absolutely necessary
@@ -13226,27 +13238,27 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   pool and background jobs for the single-threaded schedule, and a
   parallel schedule a game may choose instead, with `unsafe` only if
   absolutely necessary. On 2026-12-22 the user accepted the pool's design,
-  in `nadir_core::jobs` (M22.1). As built in M22.2, `Config::threads` is a
+  in `nadir_core::jobs` (M16.1). As built in M16.2, `Config::threads` is a
   new public field of `Config`, a break for a game that gives every field,
   and holds a `Workers`, `Count(0)` by default. On 2026-12-22 the user also
-  accepted the background jobs' design (M22.3): they run on the pool's own
+  accepted the background jobs' design (M16.3): they run on the pool's own
   workers, a job's ticks stand still while the game is paused, a result not
   taken in the tick it lands on is dropped, and frame systems get no result
   sooner until a game asks. On 2026-12-22 the user accepted the design of
-  a world threads can share too (M22.4, split into M22.8, M22.9 and M22.4),
+  a world threads can share too (M16.6, split into M16.4, M16.5 and M16.6),
   with no store for a resource that can't be thread-safe until a game needs
-  one: inserting such a resource doesn't compile. Measured in M22.4 on an
+  one: inserting such a resource doesn't compile. Measured in M16.6 on an
   i7-11800H, the locks change a tick of 5,000 entities by less than its
   runs differ, and make spawning and despawning 100 entities through
   commands take 13.6 µs in place of 7.3 µs, a cost the user accepted. On
-  2026-12-22 the user accepted the rest of the design too (M22.5): declared
+  2026-12-22 the user accepted the rest of the design too (M16.7): declared
   access, checked under both schedules, and the world lent to the workers
   in an `Arc`. The threads take systems from a list they share, for which
   `nadir_core::jobs` gets a method, `Background::invite`. As built, nadir-ecs's
   `SystemInfo` borrows its system's access, so it has a lifetime and one
   more public field, a break for code that names or builds one. On
   2026-12-24 the user chose a field of its own for a game's choice of
-  schedule (M22.6): `Config::schedule`, `ScheduleMode::Serial` by default,
+  schedule (M16.8): `Config::schedule`, `ScheduleMode::Serial` by default,
   beside `Config::threads`. As built, nadir-core's `ScopeRecord` also says
   which thread recorded it. Each is one more public field, a break for code
   that gives every field.
@@ -13291,29 +13303,29 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     way stops and asks, with its measurements, and that decision gets a
     record of its own. Rule 3 still holds.
   - Proposed, the design:
-    - **The pool is `nadir_core::jobs::JobPool`** (M22.1), in the one
+    - **The pool is `nadir_core::jobs::JobPool`** (M16.1), in the one
       crate every other can reach. Its workers start once, 0 for none,
       and the calling thread works too. `map_chunks` splits a slice into
       chunks whose size depends on its length alone, never on the number
       of workers, and writes the results in chunk order, so 0 workers or
       16 give the same bits. A chunk's data is copied into buffers the
-      workers own, swapped through bounded channels, which M22.1 checks
+      workers own, swapped through bounded channels, which M16.1 checks
       allocate nothing once warm. Lending the caller's slices to threads
       that outlive the call would need `unsafe`.
     - **The facade's `Config::threads`** sets the workers
       (`Workers::Auto`, one fewer than the cores, or
-      `Workers::Count(n)`), and from M22.6 the schedule:
+      `Workers::Count(n)`), and from M16.8 the schedule:
       `ScheduleMode::Serial`, the default, or `ScheduleMode::Parallel`.
-    - **Background jobs land on a fixed tick** (M22.3). A job's result
+    - **Background jobs land on a fixed tick** (M16.3). A job's result
       comes back the number of ticks after its start that its system
       gave. That tick waits for it if no worker has finished it, so a
       slow machine gives the same world as a fast one.
-    - **A world threads can share** (M22.4). Storages, resources, the
+    - **A world threads can share** (M16.6). Storages, resources, the
       entity allocator and the command queue move from `RefCell` to
       `std::sync` locks taken without waiting, so a conflicting borrow
       still panics, naming the system and the type. `Component` and
       resources become `Send + Sync`. One world serves both schedules.
-    - **Declared access** (M22.5). A system lists the component,
+    - **Declared access** (M16.7). A system lists the component,
       resource and event types it reads and writes, and whether it
       spawns entities. In the parallel mode, a stage runs at once the
       systems whose accesses don't conflict, keeps insertion order
@@ -13324,7 +13336,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
       system's access panics. So the parallel schedule gives the world
       the serial one gives.
     - **The world reaches the workers without `unsafe`**, and without an
-      allocation a tick (M22.5). Keeping it in an `Arc` that the
+      allocation a tick (M16.7). Keeping it in an `Arc` that the
       schedule lends the workers for a stage is the first way to try.
 - **Consequences:**
   - Good: games use more than one core for heavy loops, slow searches
@@ -13336,14 +13348,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     component or resource holds an `Rc` or a `Cell`, a break of
     nadir-ecs's public API that is allowed before 1.0 with this record.
     A resource that can't be thread-safe needs a store of the main
-    thread's, as M22.4 decides.
+    thread's, as M16.6 decides.
   - Bad: every borrow of a storage takes a lock in place of a `RefCell`
-    count, under the serial schedule too; M22.4 measures it.
+    count, under the serial schedule too; M16.6 measures it.
   - Bad: copying chunks into the workers' buffers costs time that
-    borrowing would not; M22.1 measures it.
+    borrowing would not; M16.1 measures it.
   - Bad: the parallel schedule helps only a game whose systems declare
     their access, and a dual-core machine gets one worker.
-  - Follow-up: M22.1 to M22.7 build it; M22.6 makes the profiler and the
+  - Follow-up: M16.1 to M16.9 build it; M16.8 makes the profiler and the
     trace export show the workers' scopes.
 - **Alternatives considered:**
   - rayon: third party (`AGENTS.md`, rule 1).
@@ -13361,7 +13373,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Staying single-threaded (ADR-0006): the user chose to add threads.
 - **Revisit when:** copying into the workers' buffers takes more than a
   quarter of a pooled loop's time in its benchmark; the locks make a
-  serial tick more than 10% slower (M22.4); or the parallel schedule
+  serial tick more than 10% slower (M16.6); or the parallel schedule
   gives a different world hash from the serial one on any OS.
 
 ## ADR-0129 — The UI toolkit's widgets: a pass over the layout that records its draws, text measured through a trait, icons in no-break spaces, and typed text from the events since the last tick
@@ -13370,7 +13382,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   2026-12-21.
 - **Date:** 2026-12-19
 - **Context:**
-  - M16.2 builds the game UI toolkit's widgets on M16.1's layout
+  - M15.2 builds the game UI toolkit's widgets on M15.1's layout
     (ADR-0127: the toolkit is the crate `nadir-ui`, at layer 4 over
     nadir-render, in immediate mode, laid out in one pass over the sizes
     of the pass before): nine-slice panels, labels that wrap, rich text
@@ -13383,7 +13395,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     `nadir_render::Font` is decoded from its file through nadir-assets
     and nadir-codec, which nadir-ui may not use, so its tests cannot make
     one. nadir-debug met the same problem with a trait of text metrics
-    (M7.9).
+    (M7.5).
   - The menu kit (ADR-0076) reads the game's actions in ticks, so that a
     replay replays what the keys and a pad did, and draws in frames.
   - The facade's `UiEvents` resource holds one frame's typed text and
@@ -13445,27 +13457,27 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     and `nadir::read_ui_input`, which reads a `UiInput` from the world as
     `MenuInput::read` does, with the wheel and the typed events added.
     `MenuInput` is left as it is.
-  - **`UiStyle` in code,** with default sizes and colors; M16.4 cooks it
+  - **`UiStyle` in code,** with default sizes and colors; M15.4 cooks it
     from data.
 - **Consequences:**
   - Good: every widget is tested without a GPU or a font file; a warm
     pass of a screen of every kind of widget allocates nothing
     (`crates/ui/tests/allocations.rs`); `ui_500`, a screen of 500
     widgets laid out and replayed, takes 0.10 to 0.11 ms on an
-    i7-11800H, for M16.4's budget.
+    i7-11800H, for M15.4's budget.
   - Good: the layout grows without a break: `Container` is
     `#[non_exhaustive]`, and `Layout` gains `current`, `extent` and
     `scope`.
   - Bad: what the wheel and the scroll bar do shows a pass later, as the
     area's content is measured only as it closes.
-  - Bad: the pointer, the wheel and typed text are not in replays; M16.3
+  - Bad: the pointer, the wheel and typed text are not in replays; M15.3
     makes a click that changes the game an action or an event that a
     replay records.
   - Bad: `TickUiEvents` keeps the events while no tick runs, and drops
     the oldest half past 4,096, as `UiEvents` does.
   - Bad: an icon needs the font to have a space.
-  - Follow-up: M16.3 builds drag and drop, tooltips, modal windows and
-    context menus on these widgets; M16.4 cooks `UiStyle` from data,
+  - Follow-up: M15.3 builds drag and drop, tooltips, modal windows and
+    context menus on these widgets; M15.4 cooks `UiStyle` from data,
     makes the menu kit's look the default, and sets the UI budget from
     `ui_500`.
 - **Alternatives considered:**
@@ -13482,7 +13494,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     an exhaustive struct break the games that build one.
   - Scrolling by dragging the content: no supported OS has a touch
     screen as its main input (`AGENTS.md`, "Targets").
-- **Revisit when:** `ui_500` takes more than the UI budget M16.4 sets; a
+- **Revisit when:** `ui_500` takes more than the UI budget M15.4 sets; a
   game needs icons in a font with no space; or a player's report asks to
   drag a list's content.
 
@@ -13493,7 +13505,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   day.
 - **Date:** 2026-12-21
 - **Context:**
-  - M16.3 adds to the game UI toolkit's widgets (ADR-0129) drag and drop,
+  - M15.3 adds to the game UI toolkit's widgets (ADR-0129) drag and drop,
     with a payload of a game type that each target accepts or refuses, by
     the pointer and by a pad (confirm picks up, the focus moves, confirm
     drops); tooltips; modal dialogs; and context menus. It asks that a
@@ -13605,8 +13617,8 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     behind, and one in the first pass that does not show it reaches
     nothing.
   - Bad: one type of player commands for each app.
-  - Follow-up: M16.4 cooks the new colors with the rest of `UiStyle`; the
-    fleet's refit and cargo screens (M16.6) send their moves as player
+  - Follow-up: M15.4 cooks the new colors with the rest of `UiStyle`; the
+    fleet's refit and cargo screens (M15.6) send their moves as player
     commands.
 - **Alternatives considered:**
   - Recording the pointer, the wheel and typed text in replays: the UI
@@ -13620,7 +13632,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - A new boxed payload each pass: a drag would allocate in every pass.
   - Naming the types `Commands`: the ECS's `Commands` is in the prelude.
 - **Revisit when:** a game needs two types of commands, as from a mod
-  (M21); a replay's commands grow past the size of its actions in a
+  (M22); a replay's commands grow past the size of its actions in a
   recorded session; or a player's report says a pad cannot carry an
   item between two windows.
 
@@ -13631,7 +13643,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   same day.
 - **Date:** 2026-12-21
 - **Context:**
-  - M16.4 builds the last part of the space fleet study's G16 (ADR-0104):
+  - M15.4 builds the last part of the space fleet study's G16 (ADR-0104):
     a `UiStyle` cooked from data, checked by the cook, reloaded while
     `cargo dev` runs, with the menu kit's look as the default style and
     every golden scene unchanged under it.
@@ -13694,7 +13706,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     equals `MenuStyle::new(…)`, which a test holds.
   - Good: `style` allocates nothing, so asking each frame costs a few
     lookups by path.
-  - Bad: the shade behind a modal window is darker than M16.3 drew it, by
+  - Bad: the shade behind a modal window is darker than M15.3 drew it, by
     default.
   - Bad: a game that asks for its style once, at its start, does not
     follow a reload.
@@ -13707,7 +13719,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - Bad: an atlas packed anew without a sprite the style names is not
     logged as the style's fault: `style` gives `None`, and the last look
     stays with the regions of the old page.
-  - Follow-up: M16.6's screens read a style of their own; M11.5 measures
+  - Follow-up: M15.6's screens read a style of their own; M11.6 measures
     the budget on the min-spec machine.
 - **Alternatives considered:**
   - Two files, or one for the toolkit alone: the menus and the screens
@@ -13731,14 +13743,14 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
 ## ADR-0132 — World views inside the UI: up to four more cameras a frame in named slots, each with a mask of layers, drawn only while the UI shows them, into pooled targets of premultiplied color; `FrameStats` gains `ui_views`, `views` and `view_draws`
 
 - **Status:** Accepted: the cap of four, the camera, the size and the mask
-  of each view, and the pooled targets are M16.5's plan, which the user
-  approved with the roadmap's M16 (ADR-0104). The user accepted the rest
+  of each view, and the pooled targets are M15.5's plan, which the user
+  approved with the roadmap's M15 (ADR-0104). The user accepted the rest
   of the design as written on 2026-12-21.
 - **Date:** 2026-12-21
 - **Context:**
-  - M16.5 builds the space fleet study's G15
+  - M15.5 builds the space fleet study's G15
     (`docs/space-fleet-games.md`): minimaps, radars, and a ship turning on
-    a pedestal in a refit screen. M16.6, the fleet's screens, uses it.
+    a pedestal in a refit screen. M15.6, the fleet's screens, uses it.
   - Until now a frame had one camera. The renderer planned one world pass,
     drew it into the virtual image, and then drew the UI over the scaled
     image (ADR-0055).
@@ -13807,7 +13819,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     as it cannot reach the UI below.
   - Bad: a map cannot show less than a pixel a unit in the world, nor a
     fractional zoom, until M18.6.
-  - Follow-up: M16.6 uses a view for its minimap or its refit screen;
+  - Follow-up: M15.6 uses a view for its minimap or its refit screen;
     M18.6 brings its zooms to views; M10.3's Metal sources mind that a
     view's image is stored from its bottom row on OpenGL alone.
 - **Alternatives considered:**
@@ -13854,7 +13866,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     five macOS runs from 2026-12-20 on, against about 0.6 s when it passes
     at the first try, so they passed at a later one.
   - The last failure stopped the Windows job before the sandbox's tests,
-    which roadmap task M22.7 needed from it. No change to the asset server
+    which roadmap task M16.9 needed from it. No change to the asset server
     came between it and the run before, whose storm passed at the first
     try, and the test passed six times of six on the i7-11800H beside
     other programs.
@@ -13918,7 +13930,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     JSONC, or how the schema file is written.
   - Later tasks rely on the answers: the fleet's hulls, weapons and items
     (M17.6), rule tables "from M17.2's CSV or JSONC" (M18.8), and mods that
-    change records "checked against the tables' schemas" (M20.3).
+    change records "checked against the tables' schemas" (M21.3).
   - Every cell of a CSV file is text (M17.1). Neither of the workspace's
     games has a CSV file or a schema yet, so nothing in it breaks.
 - **Decision:**
@@ -13945,7 +13957,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     - A CSV file cannot be tried without writing a schema first.
     - A list whose strings hold commas cannot be written in CSV: such a
       table is written in JSONC.
-    - A game has no schemas at run time. M20.3 needs them there, so it has
+    - A game has no schemas at run time. M21.3 needs them there, so it has
       to ship them, and move their reader and the checks, which are in
       `nadir-cook`, to a crate that the game links.
     - A file named `<name>.schema.jsonc` below `data/` was plain data
@@ -13963,7 +13975,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
     better, and a spreadsheet puts the quotes they need around the cell
     itself.
 - **Revisit when:** a table needs a list of strings with commas and has to
-  stay in a spreadsheet; or M20.3 ships the schemas with the game.
+  stay in a spreadsheet; or M21.3 ships the schemas with the game.
 
 ## ADR-0135 — A sprite's sidecar lists its points and shapes by name, a slice's point is its pivot or its box's center, and prefabs don't name them yet
 
@@ -13981,7 +13993,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   - The atlas file is at version 2 (ADR-0035), and its reader refuses a
     member it does not know.
   - Which outlines are convex was `nadir-collision`'s to say
-    (`ConvexPolygon::new`, M14.2). Neither `nadir-codec` nor the cook may
+    (`ConvexPolygon::new`, M13.2). Neither `nadir-codec` nor the cook may
     depend on that crate.
 - **Decision** (the user chose the first three on 2026-12-26):
   - `points` and `shapes` are lists of entries, each with its own `name`. An
@@ -14467,7 +14479,7 @@ new ADR and set the old one's status to `Superseded by ADR-NNNN`.
   on 2026-12-28; the rest is how they were built.
 - **Date:** 2026-12-28
 - **Context:**
-  - Since M9.8 (ADR-0078), the engine wrote a save's file on the main thread,
+  - Since M9.7 (ADR-0078), the engine wrote a save's file on the main thread,
     between two ticks. `write_file` makes the file's bytes, writes them to a
     temporary file, has the system force that to the disk (`sync_all`), and
     renames it over the save before, which it keeps as a backup. Since M9.3

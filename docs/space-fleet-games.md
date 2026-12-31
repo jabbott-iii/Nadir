@@ -8,9 +8,9 @@ scheduled. Each engine gap becomes a roadmap task, with a decision record where 
 design, only when the user schedules it.
 
 Note (2026-12-11): the user has since scheduled every gap and both libraries. The roadmap plans
-them in M14 to M19, with a small space fleet game, `games/fleet`, that pulls them in, and plans
-mods, made of Lunite files, in M20, after scripting (ADR-0104, ADR-0105). This note stays the
-study it was; the roadmap's tasks and the specs are the plan.
+them in M13 to M15 and M17 to M19, with a small space fleet game, `games/fleet`, that pulls them
+in, and plans mods, made of Lunite files, in M21, after scripting (ADR-0104, ADR-0105). This note
+stays the study it was; the roadmap's tasks and the specs are the plan.
 
 ## Summary
 
@@ -57,12 +57,12 @@ These facts hold at `e743602`, and stay true unless a decision record changes th
 
 - **Entity budget.** `docs/00-overview.md` sets 5,000 active entities with collision in 4 ms a
   tick or less, and 10,000 sprites at 60 fps in 30 draw calls or fewer, on a minimum-spec
-  machine that isn't named yet (task M11.5 names it and measures every budget). Every ship,
+  machine that isn't named yet (task M11.6 names it and measures every budget). Every ship,
   drone, fighter, missile, and projectile on screen counts.
 - **One simulation thread.** ADR-0006 (Nadir's own entity component system, or ECS, run on one
   thread in a fixed order) rules out a thread per galaxy or per map. Anything the player isn't
   looking at must cost little. ADR-0128 plans a job pool, background jobs and a parallel schedule
-  a game may choose (M22), which spread one tick's work over the cores, still in one world.
+  a game may choose (M16), which spread one tick's work over the cores, still in one world.
 - **A fixed 60 Hz tick and determinism.** The clock never reads the time, and `Pcg32` random
   number streams come from one world seed and match on every OS. Replays play recorded input
   and check a hash of the world (ADR-0025). Any input from the real clock, such as the hours
@@ -83,7 +83,7 @@ These facts hold at `e743602`, and stay true unless a decision record changes th
   resolution, scales it up by a whole number, and rounds the zoom to a whole number of at least
   1 (ADR-0018). So the camera can't show more than the virtual resolution's area of the world.
 - **Scripts and mods.** Scripts in Lunite's language (the user's own language, derived from
-  Lua 5.5), with memory and time caps, are planned for M13 (ADR-0075, ADR-0079); until then,
+  Lua 5.5), with memory and time caps, are planned for M20 (ADR-0075, ADR-0079); until then,
   gameplay is Rust. A release build reads only its pack file (ADR-0041), and mods wait for a
   decision record of their own, as the roadmap's backlog says.
 - **Sound.** The cook encodes music as QOA and effects as its own sound files, so the second
@@ -162,10 +162,10 @@ Three choices follow from Part 1:
 | Circular orbits | Nothing specific | An orbit system | G1 |
 | Terrain zones that change speed and sensor range; storms simulated only near the player | Trigger colliders and `circle` queries | Zone effects, a simulation bubble around the player | G2, G3, G4 |
 | Sensors: detection per pair of fleets; unseen, blip, and identified states | `circle` queries | Sensor rules and visibility states | G12, G15 |
-| Fleet AI and scripts that run every frame; an event and intel framework | The planned `Script` component, with its hook each tick (M13.5) | Assignment queues (patrol, travel, raid, trade), intel | G5 |
+| Fleet AI and scripts that run every frame; an event and intel framework | The planned `Script` component, with its hook each tick (M20.2) | Assignment queues (patrol, travel, raid, trade), intel | G5 |
 | Markets with abstract supply levels, colonies, accessibility | Data files, saves | The economy | G17 |
 | Encounters: intercept, dialog, deploy, salvage; battles between AI fleets resolved by a calculator | The engine's game states | The battle calculator and the encounter flow | G4, G16 |
-| Dialog run by rules in a spreadsheet, with commands and a memory whose entries expire | Data files; game functions callable from scripts (M13.6) | The rule engine | L2, G5, G17 |
+| Dialog run by rules in a spreadsheet, with commands and a memory whose entries expire | Data files; game functions callable from scripts (M20.3) | The rule engine | L2, G5, G17 |
 | Mods: folders laid out like the game's, a manifest, scripts compiled at startup, plugins picked by priority, a reload key | A virtual file system with loose files and a pack | Nothing until the engine has mods | G19, G20 |
 | Refit screens with drag and drop, a codex, map markers and notes | The menu kit | The screens | G15, G16 |
 | A combat simulator, a console, hot reload, data checks, a hull editor | The console, hot reload in development builds, the inspector | A simulator mode | G17, G18, G21 |
@@ -467,7 +467,7 @@ Every design here keeps Nadir's rules:
     their velocities, and by danger zones the game registers, each with a weight. Take the best,
     breaking ties the same way every run. Reciprocal velocity obstacles (each agent takes half
     the work of avoiding the other) are more exact but need a small linear-programming solver,
-    so sampling comes first. As built in M15.6, a neighbor that steers is moved on at the
+    so sampling comes first. As built in M14.6, a neighbor that steers is moved on at the
     velocity it wants, not the one it last chose, and a small cost on turning counterclockwise
     makes two agents pass on opposite sides (ADR-0126: tests of pairs and crowds showed plain
     and reciprocal sampling switching direction tick after tick).
@@ -494,7 +494,7 @@ Every design here keeps Nadir's rules:
   only the Metal pipeline states differ. The sort order stays layer then depth; a batch breaks
   where the mode changes, as it does where the texture changes, so effects belong in a layer of
   their own. Blending happens in linear space (sRGB framebuffers), so additive light sums
-  correctly. Particles (G9), strips (G10), and the UI take the same field. As built in M14.5,
+  correctly. Particles (G9), strips (G10), and the UI take the same field. As built in M13.5,
   multiply needed one shader change: ADR-0118 (a multiply texel mixes toward white by its alpha,
   in a branch that a define turns on in the sprite and text shaders) explains why.
 - **Tests.** A golden scene of each mode over dark and light backgrounds; batch counts when modes
@@ -524,9 +524,9 @@ Every design here keeps Nadir's rules:
     by its layer and depth, so an emitter on one atlas page is one draw.
   - A global cap of 20,000 particles alive at once, with a budget of its own beside the
     10,000 sprites: moved and packed in 2 ms or less a frame (ADR-0122). A full pool refuses new
-    particles and counts them in the frame's stats. As built in M15.2, the pools, the emitter
-    file and the cook's check are in place, and drawing the pools' runs moved to M15.3
-    (ADR-0122). As built in M15.3, the renderer draws the runs, and the facade has the
+    particles and counts them in the frame's stats. As built in M14.2, the pools, the emitter
+    file and the cook's check are in place, and drawing the pools' runs moved to M14.3
+    (ADR-0122). As built in M14.3, the renderer draws the runs, and the facade has the
     component, the bursts, culling by a pool's box, and the counts in F1; each pool reserves
     its emitter's capacity under the cap (ADR-0123: pools share the cap by reserving their
     capacity, and a sprite with no tags is a clip of its first frame).
@@ -558,7 +558,7 @@ Every design here keeps Nadir's rules:
   - The world list and the UI list (`UiList`) both take strips, the UI's inside its views and
     clips.
   - A `Trail` component in the facade keeps an entity's last N positions, one per tick, in a ring
-    buffer, and draws them as a strip that narrows and fades. As built in M15.5, the strip runs
+    buffer, and draws them as a strip that narrows and fades. As built in M14.5, the strip runs
     from where the entity is drawn between ticks, and its end lies between its two oldest
     places, so it shrinks smoothly; trails are added in code and never saved (ADR-0125: debug
     drawing goes in the UI as strips a window pixel wide, and trails are not saved).
@@ -632,7 +632,7 @@ Every design here keeps Nadir's rules:
     pass that is off costs nothing. Game-written shaders are left for a later decision,
     because each one would need an MSL twin.
 - **Tests.** A golden scene per pass; no pass drawn when all are off; render targets reused; each
-  pass's GPU time in the profiler (M7.11 added GPU timings per pass).
+  pass's GPU time in the profiler (M7.8 added GPU timings per pass).
 - **Size.** M.
 
 #### G14. 2D lighting and normal maps
@@ -677,7 +677,7 @@ Every design here keeps Nadir's rules:
 - **Today.** The menu kit (M9.2, ADR-0076) is immediate-mode: tick systems read it from the
   game's actions, and frame systems draw it. It has titles, text, buttons, binding rows,
   toggles, and sliders in one column, with focus moving by keys and pads, and a pointer that
-  focuses, clicks, and drags sliders. The UI pass (M7.8) draws in views, each with a scale and a
+  focuses, clicks, and drags sliders. The UI pass (M7.3) draws in views, each with a scale and a
   clip. `Input` has a text input mode. Fonts are bitmap fonts; a TrueType rasterizer is in the
   backlog. The debug UI's windows exist only in development builds and aren't styled for
   players.
@@ -777,7 +777,7 @@ Every design here keeps Nadir's rules:
 
 - **Today.** A release build reads only `game.kpak`, or the loose files where there's no pack
   (ADR-0041). Mods wait for a decision record of their own: ADR-0087 made Cargobay (the user's
-  own IDE) the place to write them, and left their design open. The planned scripts (M13) run
+  own IDE) the place to write them, and left their design open. The planned scripts (M20) run
   without access to files, the OS, or the clock, under memory and time caps (ADR-0075), which is
   what a mod's scripts need.
 - **Why games need it.** Game B's audience is built on mods, and its study warns that mod support
@@ -824,8 +824,8 @@ Every design here keeps Nadir's rules:
     at the next save, so removing a mod and adding it back loses nothing, or `Drop`, which logs
     each type once.
   - A reflected `CustomData` component that maps string keys to values, for scripts and mods;
-    M13.6's planned script state should share its shape.
-  - Rebuilding what isn't saved stays where M9.8 put it: systems that run on entering `InGame`,
+    M20.3's planned script state should share its shape.
+  - Rebuilding what isn't saved stays where M9.7 put it: systems that run on entering `InGame`,
     which `Saves::loading` tells that a load is coming.
 - **Tests.** The version 1 fixture still loads; each policy with an unknown component; a
   `KeepAside` round trip keeps the bytes; `CustomData` round trips; a save loaded without one of
@@ -847,7 +847,7 @@ Every design here keeps Nadir's rules:
   text, each with a color and a lifetime of one frame or N ticks, in world or screen space, in
   front of every sprite. `App::add_debug_overlay(name)` adds a checkbox to F4, and a system
   draws only while its box is ticked. It draws with G10's strips, or with today's thin sprites
-  until G10 lands. As built in M15.5, F4's overlays and the game's marks draw their lines as
+  until G10 lands. As built in M14.5, F4's overlays and the game's marks draw their lines as
   strips in the UI, a pixel of the window wide at any zoom, over the game's HUD and under the
   debug windows (ADR-0125).
 - **Tests.** Nothing drawn while the box is off; lifetimes; no allocation in a steady frame; not
@@ -901,10 +901,10 @@ game, and move it into the engine only when a second game uses it.
   scopes (global, faction, entity, person) whose entries expire. Quest and dialog systems in any
   narrative game have the same shape.
 - **Shape.** Rule tables from G17's CSV or JSONC; matching by trigger, then by the most specific
-  conditions; commands as Rust functions registered by name, or as script functions (M13.6 lets
+  conditions; commands as Rust functions registered by name, or as script functions (M20.3 lets
   Rust add functions to scripts); memory scopes with expiry through G5; tables reloaded while
   `cargo dev` runs.
-- **Where.** On top of M13 and G17.
+- **Where.** On top of M20 and G17.
 - **Size.** M.
 
 ## Part 5: order, risks, and limits of this note
@@ -935,7 +935,7 @@ and Game B's flux and armor rules, are game code that unit tests can check with 
 - **Mods freeze formats.** Once mods exist, data tables, prefabs, and the script API become
   public, and changing them breaks other people's work.
 - **Budgets are unmeasured.** Projectiles, particles, and AI ships against 5,000 entities and
-  10,000 sprites stay guesses until M11.5 names the minimum-spec machine.
+  10,000 sprites stay guesses until M11.6 names the minimum-spec machine.
 - **Game risks the engine can't remove.** Game B's study names combat AI quality and the balance
   of armor and flux; Game A's names the amount of content. Both are game work.
 
@@ -947,7 +947,7 @@ and Game B's flux and armor rules, are game code that unit tests can check with 
 - **Assumptions.** Both games are top-down 2D with sprite art; each loads one map or battle at a
   time; fleets are tens of ships a side, not hundreds; sizes are rough estimates on the
   overview's scale.
-- **Unknowns.** Whether 5,000 entities fit in 4 ms on the minimum-spec machine (M11.5); when
-  scripts arrive, since M13 waits for a Lunite release; whether rotated pixel art looks good
+- **Unknowns.** Whether 5,000 entities fit in 4 ms on the minimum-spec machine (M11.6); when
+  scripts arrive, since M20 waits for a Lunite release; whether rotated pixel art looks good
   enough, or the games need painted art and G11's linear filtering, which only an art test can
   show; and the second study's own unknowns, such as how its source game merges modded tables.

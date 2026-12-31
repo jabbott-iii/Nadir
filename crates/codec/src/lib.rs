@@ -59,13 +59,13 @@
 //!
 //! Today the game reads QOI textures, atlas files, prefab files and level
 //! files, which the engine's `load_level` loads into the world. The pack
-//! file's reader is built (roadmap M5.13); the cook writes packs, and
-//! nadir-assets' `PackSource` reads them (M5.14), as the engine's release
-//! builds do (M5.7). QOA's encoder and decoder are built (M6.1), and the
-//! sound file's (M6.8): the cook writes both, and the mixer plays QOA
-//! (M6.2); the game loads them as assets from M6.9. The font file's reader
-//! is built (M7.7), and the cook reads back each font file it writes;
-//! nadir-render's `Font` asset reads it (M7.1). The save file's reader and
+//! file's reader is built (roadmap M5.11); the cook writes packs, and
+//! nadir-assets' `PackSource` reads them (M5.12), as the engine's release
+//! builds do (M5.13). QOA's encoder and decoder are built (M6.1), and the
+//! sound file's (M6.6): the cook writes both, and the mixer plays QOA
+//! (M6.2); the game loads them as assets from M6.7. The font file's reader
+//! is built (M7.1), and the cook reads back each font file it writes;
+//! nadir-render's `Font` asset reads it (M7.2). The save file's reader and
 //! writer are built (M9.4): nadir-scene writes and reads saves with them.
 //! The settings file's reader and writer are built (M9.3): the engine
 //! reads the file as the game starts, and writes it as a setting changes.
@@ -75,7 +75,7 @@
 //! makes 16-bit samples of `f32` ones ([`pcm::to_i16`]): the cook resamples
 //! sounds to 48 kHz with it, and nadir-audio's `Sound` converts a sound
 //! cooked at another rate that ends in quiet, its last 2 ms within
-//! −48 dBFS, to 48 kHz with it as it loads (M6.9).
+//! −48 dBFS, to 48 kHz with it as it loads (M6.7).
 //!
 //! Read only by the cook:
 //!
@@ -97,12 +97,12 @@
 //! | [`cook_report`] | The cook's report, the lines `nadir-cook --report` writes: each run's jobs, with their state and source files, the files not cooked, the warnings and a failure | [`cook_report::read`], [`cook_report::write`] |
 //! | [`diagnostics`] | The diagnostics channel: the lines a game built with the facade's `diagnostics` feature writes (its log, the faults its checks find, its metrics), and the lines the studio writes back to set what it sends | [`diagnostics::read`], [`diagnostics::write`], [`diagnostics::read_control`], [`diagnostics::write_control`] |
 //!
-//! The cook writes its report (roadmap M12.8), and the studio reads it
+//! The cook writes its report (roadmap M12.2), and the studio reads it
 //! from another process, which is why the reader checks each line as
-//! untrusted input (M12.9). The diagnostics channel's lines cross between
+//! untrusted input (M12.3). The diagnostics channel's lines cross between
 //! two processes too: a game built with the facade's `diagnostics`
-//! feature writes them (M12.4), and the studio reads them, and writes its
-//! own back (M12.5).
+//! feature writes them (M12.8), and the studio reads them, and writes its
+//! own back (M12.9).
 //!
 //! [`json`] reads JSON (RFC 8259) with the JSONC extensions, `//` and
 //! `/* */` comments and trailing commas, into a [`json::Value`]

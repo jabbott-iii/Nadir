@@ -44,7 +44,7 @@ use crate::{Collisions, JobId, Jobs};
 ///
 /// One made by [`in_background`](Self::in_background) searches each request
 /// whole in a background job instead, whose path comes a fixed number of
-/// ticks later (roadmap M22.3, ADR-0128).
+/// ticks later (roadmap M16.3, ADR-0128).
 ///
 /// Its queue holds the budget and the limit on one search
 /// ([`queue_mut`](Self::queue_mut)), and F4's debug drawing draws its paths.

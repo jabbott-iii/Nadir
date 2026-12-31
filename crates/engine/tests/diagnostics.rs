@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! A demo build's steady frames, with every check of the `diagnostics`
-//! feature at work and finding nothing, allocate nothing (M12.4, ADR-0113).
+//! feature at work and finding nothing, allocate nothing (M12.8, ADR-0113).
 //!
 //! One test, alone in its process: the log is the process's, and the
 //! records of a test running beside it would be sent, and allocate, in this

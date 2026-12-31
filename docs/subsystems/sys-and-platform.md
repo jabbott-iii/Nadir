@@ -24,7 +24,7 @@ crates/sys/src/
 │   ├── opengl32.rs       # WGL functions, the WGL_ARB/WGL_EXT constants and function types (M2.6)
 │   ├── wasapi.rs         # IUnknown, IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudioRenderClient vtables, their GUIDs, WAVEFORMATEXTENSIBLE (M6.4)
 │   ├── xinput.rs         # XINPUT_STATE, the button bits, the XInput dynlib! table (M8.2)
-│   ├── dbghelp.rs        # the DbgHelp dynlib! table: MiniDumpWriteDump, its structs packed to 4 (M11.3)
+│   ├── dbghelp.rs        # the DbgHelp dynlib! table: MiniDumpWriteDump, its structs packed to 4 (M11.4)
 ├── macos/
 │   ├── objc.rs           # objc_* runtime fns, Class/Sel/Id/BOOL types, msg_send! macro
 │   ├── foundation.rs appkit.rs   # NSRect/NSPoint/NSSize, enum constants
@@ -296,7 +296,7 @@ impl HeadlessGl {
 - If this proves fragile, fall back to the two-thread design described in
   `docs/03-platforms.md` and record an ADR.
 
-### Typed text (M7.9, ADR-0057)
+### Typed text (M7.5, ADR-0057)
 
 - `Event::Text(char)` comes after the key press that typed it: one a
   character, a composed one included, again with each repeat, never a
@@ -457,7 +457,7 @@ it requires `unsafe impl GlobalAlloc`.
 - Each window has its own event sequence. Events are delivered in OS order.
 - Focus loss emits a synthetic release for every held key and button,
   right after `Focused(false)`, so that a reader can tell them from the
-  user's own (ADR-0057; they came before it until M7.9).
+  user's own (ADR-0057; they came before it until M7.5).
 - `Key` values are physical. Text comes only through `Event::Text`, after
   the key press that typed it.
 - A gamepad's events, from its `GamepadConnected` to its
@@ -543,13 +543,13 @@ it requires `unsafe impl GlobalAlloc`.
     based, with the variables passed in, touching no folder)
   - a manual interactive test binary, `cargo run -p nadir-platform --example events`,
     which prints every event; used in milestone exit checks on each OS
-  - typed text (M7.9): the shared rules (control characters, shortcuts,
+  - typed text (M7.5): the shared rules (control characters, shortcuts,
     UTF-16 surrogates, Apple's function keys) on every system; each
     translator's text after its key, repeats, composed text, shortcuts and,
     on Linux, an input method's copies; on Linux, an ignored test (run with
     `--ignored --test-threads=1` in an X session) that sends key presses to
     its own window through the server and its input method
-  - crash dumps (M11.3): `set_crash_dump_handler` succeeds twice on every
+  - crash dumps (M11.4): `set_crash_dump_handler` succeeds twice on every
     system. The facade's `a_native_crash_writes_a_dump_on_windows`
     overflows a child process's stack on Windows, and checks its exit
     code, the dump's signature, its comment, the program named without

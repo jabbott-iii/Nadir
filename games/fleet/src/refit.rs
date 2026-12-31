@@ -14,7 +14,7 @@
 
 //! The refit screen: the ship's slots and its hold, whose items the player
 //! drags from one to another with the mouse, or carries with the keys or a
-//! pad (roadmap M16.6); and the ship's stats, which the weapons in the slots
+//! pad (roadmap M15.6); and the ship's stats, which the weapons in the slots
 //! change (roadmap M17.6). A stat under the pointer or the focus says where
 //! its number comes from: the ship's own, then what each weapon and each of
 //! the pilot's skills makes of it.

@@ -10,7 +10,7 @@ Replace the comments below, and remove the sections that do not apply.
 
 Closes #
 
-- Roadmap task: <!-- such as M5.9, or "none" -->
+- Roadmap task: <!-- such as M5.5, or "none" -->
 - [ ] A maintainer confirmed the change on the linked issue.
 
 ## Summary

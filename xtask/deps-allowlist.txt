@@ -7,5 +7,5 @@
 #
 #     name version ADR-NNNN
 #
-# None is listed yet: the approved third-party set is empty, and M13.1
+# None is listed yet: the approved third-party set is empty, and M20.1
 # lists Lunite's crates.

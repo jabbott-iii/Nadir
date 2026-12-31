@@ -1673,7 +1673,7 @@ mod tests {
         // each compared with every one before it. `j × K⁻¹` has the product
         // `j`, whose bits from 31 up are all 0 for `j` below 2^31.
         const K: u64 = 0x517c_c1b7_2722_0a95;
-        // Measured on x86_64 Linux in the test profile (M11.10): checked in
+        // Measured on x86_64 Linux in the test profile (M11.8): checked in
         // a hash map, 20,000 ids made to collide took 2.8 to 3.2 s, and
         // others 17 to 26 ms, over 100 times less; checked in order, the
         // colliding ones took 1.05 to 1.2 times as long as the others. The

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! What is drawn over the battle, in the widgets of the game UI toolkit
-//! (roadmap M16.6): a bar over each ship that has been hit, anchored to
+//! (roadmap M15.6): a bar over each ship that has been hit, anchored to
 //! where the ship is on the screen, and the map of the battle in a corner.
 //!
 //! None of it is used, only seen, so its pass takes no input, and runs in

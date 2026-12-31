@@ -14,7 +14,8 @@
 
 //! Fleet, the second game: a game of ships in space, which pulls in what
 //! the engine needs for such games (`docs/space-fleet-games.md`, roadmap
-//! M14 to M21, ADR-0104). Its name is a working title (ADR-0120).
+//! M13 to M15, M17 to M19, M21 and M22, ADR-0104). Its name is a working
+//! title (ADR-0120).
 //!
 //! The player flies a ship by hand among the stars: W or the up arrow
 //! thrusts ahead, S or the down arrow astern, at half the thrust, and A
@@ -2158,7 +2159,7 @@ mod tests {
         let mut app = battle(Opening::Quiet);
         raider_at(&mut app, Vec2::new(100.0, 40.0), 1.0);
         // The engine draws the overlays' lines as strips in the frame's UI,
-        // a pixel of the window wide (M15.5): count the strips of a color.
+        // a pixel of the window wide (M14.5): count the strips of a color.
         let colored = |app: &App, color: Color| {
             let out = app.world().resource::<RenderFrame>();
             let drawn = out.ui.iter().filter(|(draw, _)| {

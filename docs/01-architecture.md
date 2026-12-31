@@ -218,7 +218,7 @@ The snapshot and the extract are the engine's own systems,
 context, makes the loaded assets, and returns the pixels. The sandbox's
 `--capture` records the demo page's scenes with it (ADR-0029).
 
-Sound (M6.6, ADR-0051): `App::new` makes the mixer and the `Audio`
+Sound (M6.8, ADR-0051): `App::new` makes the mixer and the `Audio`
 resource, and `App::run` hands the mixer to the audio output once the
 window and the device are open. Each frame, the engine's `nadir::sound`,
 in `Extract`, sends the listener, the emitters and the music areas to the
@@ -226,7 +226,7 @@ mixer and calls `Audio::update`. Only `App::run` opens the output:
 `App::update`'s first call drops a mixer the app still holds, so tests,
 headless runs and `App::offscreen` are silent.
 
-Demo builds (M12.4): with the facade's `diagnostics` feature, `App::update`
+Demo builds (M12.8): with the facade's `diagnostics` feature, `App::update`
 also runs the engine's checks after each tick and each frame, and
 `App::run` connects them to the studio over the game's standard input and
 output ("Demo builds: the `diagnostics` feature", below).
@@ -315,28 +315,28 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
 
 - Systems run in stage order, then insertion order within a stage. The main
   loop logs the order at debug level when it starts (`Schedule::describe`),
-  and the debug console's `schedule` command prints it (M7.5).
+  and the debug console's `schedule` command prints it (M7.11).
 - `App::new` adds the engine's systems first in their stages (ADR-0022), so a
   game's systems in the same stage run after them:
 
   | Stage | Engine system | Does |
   | :- | :- | :- |
   | tick `Input` | `nadir::snapshot` | copies `Transform` into `PrevTransform` |
-  | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each load that `Saves` made between ticks, and each save whose file was written, since the last tick (M9.8, ADR-0078, ADR-0141) |
-  | tick `Input` | `nadir::jobs` | lands the background jobs of `Jobs` due this tick, waiting for those not finished, and gives `Navigation` the paths among them (M22.3, ADR-0128) |
-  | tick `Input` | `nadir::trails` | keeps where the last tick left each entity with a `Trail` in its ring of places (M15.5, ADR-0125) |
-  | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M15.1, ADR-0121) |
+  | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each load that `Saves` made between ticks, and each save whose file was written, since the last tick (M9.7, ADR-0078, ADR-0141) |
+  | tick `Input` | `nadir::jobs` | lands the background jobs of `Jobs` due this tick, waiting for those not finished, and gives `Navigation` the paths among them (M16.3, ADR-0128) |
+  | tick `Input` | `nadir::trails` | keeps where the last tick left each entity with a `Trail` in its ring of places (M14.5, ADR-0125) |
+  | tick `Gameplay` | `nadir::timers` | sends a `TimerFired` for each timer of the `Timers` that is due, by due tick, then by the order they were scheduled (M14.1, ADR-0121) |
   | tick `Gameplay` | `nadir::stat_expiry` | removes from each `Stats` the modifiers whose timer fired this tick, in a game with stats (`App::add_stats`, M17.5, ADR-0137) |
-  | tick `Movement` | `nadir::steering` | writes into each `Steering` entity's `Velocity` the velocity its AI wants, turned aside from its neighbors in last tick's `Collisions` and from the `Dangers` (M15.6, ADR-0126) |
+  | tick `Movement` | `nadir::steering` | writes into each `Steering` entity's `Velocity` the velocity its AI wants, turned aside from its neighbors in last tick's `Collisions` and from the `Dangers` (M14.6, ADR-0126) |
   | tick `Movement` | `nadir::movement` | rebuilds `Collisions`, moves each `Velocity`, at its entity's `TimeScale` (M18.1), sliding `Collider`s |
   | tick `PostMovement` | `nadir::parent_offsets` | puts each `Parent`'s child at its root plus the offsets |
   | tick `PostMovement` | `nadir::triggers` | sends `TriggerEnter` and `TriggerExit` |
-  | tick `PostMovement` | `nadir::navigation` | forgets despawned entities' paths, then searches the `Navigation` requests on the grid, within its budget (M9.5, ADR-0069), or starts a background job for each (M22.3) |
+  | tick `PostMovement` | `nadir::navigation` | forgets despawned entities' paths, then searches the `Navigation` requests on the grid, within its budget (M9.5, ADR-0069), or starts a background job for each (M16.3) |
   | frame `Animate` | `nadir::animate` | advances each `Animator` by the clock's step, times its entity's `TimeScale` (M18.1), writes its frame into its `Sprite`, sends `AnimationFinished`, mirrors each Sprite that faces left and unmirrors the rest with a `Facing` (ADR-0024) |
   | frame `Extract` | `nadir::sound` | puts the listener at the first `AudioListener` or the camera, plays each `AudioEmitter` at its entity between the last two ticks, sends the track of the `MusicArea` the listener is in, then calls `Audio::update` (ADR-0051) |
-  | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those that the camera's view, and the frame's world views, miss, which it culls (M14.6, ADR-0119; M16.5, ADR-0132) |
+  | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those that the camera's view, and the frame's world views, miss, which it culls (M13.6, ADR-0119; M15.5, ADR-0132) |
   | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |
-  | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view and the frame's world views miss (M15.5, ADR-0125) |
+  | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view and the frame's world views miss (M14.5, ADR-0125) |
 
   `nadir::jobs`, `nadir::trails`, `nadir::timers`, `nadir::stat_expiry`,
   `nadir::steering`, `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
@@ -486,31 +486,31 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 | Thread | Owns | Talks to others via |
 | :- | :- | :- |
 | Main | Window, GPU context, ECS world, renderer, input | Channels to workers; a command queue to audio |
-| Audio (one), `nadir-audio`: started by `nadir_platform::open_audio` (on Linux from M6.3, ADR-0047), which calls the mixer through `AudioRender`; the facade's `App::run` starts it with the game's mixer (M6.6, ADR-0051) | Mixer state, voices, streaming decoders, OS audio device | Command queue in; atomic counters/status out; logs only when the device is lost and when it opens again |
+| Audio (one), `nadir-audio`: started by `nadir_platform::open_audio` (on Linux from M6.3, ADR-0047), which calls the mixer through `AudioRender`; the facade's `App::run` starts it with the game's mixer (M6.8, ADR-0051) | Mixer state, voices, streaming decoders, OS audio device | Command queue in; atomic counters/status out; logs only when the device is lost and when it opens again |
 | Workers (N = clamp(cores − 2, 1, 4), the asset server's, ADR-0030) | File reads, decode (QOI, QOA, data) | `std::sync::mpsc` jobs in, results out, at most `read_ahead` files (2N unless set) held until main makes them (ADR-0103); GPU uploads happen on main |
-| Hot-reload watcher, `nadir-assets-watch` (M5.16; the facade starts it under `dev` in `App::new`, M5.8, ADR-0042) | Polling of the mtimes of the loaded cooked files every 250 ms; `cargo xtask cook --watch` cooks, in its own process | Channel of changed paths to main |
-| Shader watcher, `nadir-shader-watch` (M5.8; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
+| Hot-reload watcher, `nadir-assets-watch` (M5.15; the facade starts it under `dev` in `App::new`, M5.17, ADR-0042) | Polling of the mtimes of the loaded cooked files every 250 ms; `cargo xtask cook --watch` cooks, in its own process | Channel of changed paths to main |
+| Shader watcher, `nadir-shader-watch` (M5.17; the facade's, under `dev`, from `App::run`, ADR-0043) | Polling of the mtimes of render's shader files every 250 ms | An atomic mask of the changed programs, read by main |
 | Log writers, `nadir-log` and, unless stderr is a terminal, `nadir-log-err` (`nadir_core::log::Writer`'s, which the facade keeps while `App::run` runs, ADR-0140) | `nadir.log`, and the standard error | A queue each, of at most 1 MiB of lines, behind a lock that is held only to copy a line in or to take those that wait. No thread that logs waits on it: a line with no room is left out and counted. `App::run` waits for them at its end, and the panic hook after a report, for 30 s at most |
 | Disk writer, `nadir-disk` (the facade's, while `App::run` runs, ADR-0141) | The writes of the saves and of `settings.jsonc`, one at a time, each forced to the disk | A queue behind a lock that is never held during a write, with at most one write waiting for each file: the settings, and the saves of at most 16 slots. How a write went comes back in a cell that is set once, which main looks at each tick. The lock of the file `saves.lock`, held from the first write until none waits, so that the runs of a game take turns. `App::run` waits for the thread once the window has closed, for as long as it takes |
-| Diagnostics writer, `nadir-diagnostics-out` (M12.4; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output, locked for one line at a time: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
-| Diagnostics reader, `nadir-diagnostics-in` (M12.4, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
-| Job workers, `nadir-jobs-N`: those of the app's `nadir_core::jobs::JobPool` (M22.1, ADR-0128), a resource that `App::new` makes with as many as `Config::threads` asks for, none by default (M22.2) | Chunks of a loop: `nadir::steering`'s from 128 entities, `nadir::triggers`' from 1,000 triggers, and those a game's systems split; and background jobs, those a game starts with `Jobs` and the searches of a `Navigation` made for them (M22.3). Under the parallel schedule, which `Config::schedule` chooses, whole systems (M22.5, M22.6) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. A queue of background jobs behind a lock; the tick that a job lands on waits for it, or runs it there if no worker has begun it |
+| Diagnostics writer, `nadir-diagnostics-out` (M12.8; the facade's, under `diagnostics`, from `App::run`, ADR-0113) | The standard output, locked for one line at a time: each record main sends, written as a line of `nadir_codec::diagnostics` | A bounded channel of 1,024 records in, which main never waits on; `App::run` waits up to 1 s for it at the end |
+| Diagnostics reader, `nadir-diagnostics-in` (M12.8, as above) | The standard input: the studio's settings, a line of at most 64 KiB at a time | A bounded channel of 64 settings out, which main drains at the start of each frame; left blocked on the input when the game ends |
+| Job workers, `nadir-jobs-N`: those of the app's `nadir_core::jobs::JobPool` (M16.1, ADR-0128), a resource that `App::new` makes with as many as `Config::threads` asks for, none by default (M16.2) | Chunks of a loop: `nadir::steering`'s from 128 entities, `nadir::triggers`' from 1,000 triggers, and those a game's systems split; and background jobs, those a game starts with `Jobs` and the searches of a `Navigation` made for them (M16.3). Under the parallel schedule, which `Config::schedule` chooses, whole systems (M16.7, M16.8) | Bounded channels of chunks in and results out; the thread that calls works too, and waits for the loop's last chunks. A queue of background jobs behind a lock; the tick that a job lands on waits for it, or runs it there if no worker has begun it |
 
 - No thread touches the GPU except main.
 - No thread touches an `App`'s ECS except main, and under the parallel
   schedule the job workers.
 - An `App`'s systems run one at a time, on main (ADR-0006), unless the game
-  chooses the parallel schedule (`Config::schedule`, M22.6).
-- A system may split a heavy loop across the job pool (M22.1), and
-  `nadir::steering` and `nadir::triggers` do (M22.2; `ecs.md`, "The pool in
+  chooses the parallel schedule (`Config::schedule`, M16.8).
+- A system may split a heavy loop across the job pool (M16.1), and
+  `nadir::steering` and `nadir::triggers` do (M16.2; `ecs.md`, "The pool in
   the facade"). What the loop reads is copied out of the ECS world, or
   behind an `Arc`, and the result is the same, bit for bit, with any number
   of workers.
 - A system may also start work that takes longer than a tick, as a
-  background job (`Jobs`, M22.3; `ecs.md`, "Background jobs"). Its input is
+  background job (`Jobs`, M16.3; `ecs.md`, "Background jobs"). Its input is
   its own, and its result lands on a tick fixed when it starts, which waits
   for it, so the workers' speed never changes the world.
-- Under the parallel schedule (M22.5, M22.6; `ecs.md`, "The parallel
+- Under the parallel schedule (M16.7, M16.8; `ecs.md`, "The parallel
   schedule"), main and the workers run a stage's systems at the same time on
   the shared world, each within the types it declares. A system that declares
   none runs alone, on main. It gives the serial schedule's world (ADR-0128).
@@ -519,16 +519,16 @@ OS events ─► platform::Event ─► input (device state, edge accumulation)
 
 | Feature | Crates | Enables |
 | :- | :- | :- |
-| `dev` | `nadir`, `platform`, `sandbox` | A failed asset shows its placeholder; the allocation counter is the global allocator, read through `FrameAllocs` (and `thread_alloc_counts`, `process_alloc_counts`); hot reload: `App::run` reloads the loose files and shaders that change (M5.8, ADR-0043); the debug UI: the windows a game adds with `App::add_debug_window`, each on a key of its own, drawn over the game's UI in the engine's font, holding the game's input back while they have the pointer or a field, their places kept in `debug_ui.jsonc` (M7.10, ADR-0058); the engine's own windows, the stats overlay on F1 and the profiler on F3, with nadir-core's `profile` feature on, so that each system's scope and the engine's are recorded, and its traces written beside the log file (M7.3, ADR-0059). the inspector on F2 (M7.4, ADR-0062), the console on the backtick (M7.5, ADR-0063), and the debug drawing on F4 and the time controls on F5 to F7 (M7.6, ADR-0064), with the game's own overlays in F4, which it draws through `DebugDraw` (M14.7) |
-| `diagnostics` | `nadir`, `sandbox`, `bench`; it turns on `platform`'s `dev` | Demo builds, which the studio runs (M12.4, ADR-0113): a release build that runs the engine's checks, samples metrics each second, and sends them with the log's records over standard output, reading the studio's settings from standard input ("Demo builds", below); `App::add_diagnostic` and `App::connect_diagnostics`; a failed asset shows its placeholder; the allocation counter is the global allocator, for the metrics. `cargo xtask bench` turns it on in a build of its own, which runs only the `diagnostics_*` benchmarks, so the counter slows no other |
-| (none) | — | Release behavior: a failed asset shows nothing, there is no allocation counter, and no debug code is compiled in. Assets load from the cook's pack, `game.kpak`, in `Config::assets`, or from its loose files where there is no pack (M5.7, ADR-0041); with `dev`, from the loose files |
+| `dev` | `nadir`, `platform`, `sandbox` | A failed asset shows its placeholder; the allocation counter is the global allocator, read through `FrameAllocs` (and `thread_alloc_counts`, `process_alloc_counts`); hot reload: `App::run` reloads the loose files and shaders that change (M5.17, ADR-0043); the debug UI: the windows a game adds with `App::add_debug_window`, each on a key of its own, drawn over the game's UI in the engine's font, holding the game's input back while they have the pointer or a field, their places kept in `debug_ui.jsonc` (M7.6, ADR-0058); the engine's own windows, the stats overlay on F1 and the profiler on F3, with nadir-core's `profile` feature on, so that each system's scope and the engine's are recorded, and its traces written beside the log file (M7.7, ADR-0059). the inspector on F2 (M7.10, ADR-0062), the console on the backtick (M7.11, ADR-0063), and the debug drawing on F4 and the time controls on F5 to F7 (M7.12, ADR-0064), with the game's own overlays in F4, which it draws through `DebugDraw` (M13.7) |
+| `diagnostics` | `nadir`, `sandbox`, `bench`; it turns on `platform`'s `dev` | Demo builds, which the studio runs (M12.8, ADR-0113): a release build that runs the engine's checks, samples metrics each second, and sends them with the log's records over standard output, reading the studio's settings from standard input ("Demo builds", below); `App::add_diagnostic` and `App::connect_diagnostics`; a failed asset shows its placeholder; the allocation counter is the global allocator, for the metrics. `cargo xtask bench` turns it on in a build of its own, which runs only the `diagnostics_*` benchmarks, so the counter slows no other |
+| (none) | — | Release behavior: a failed asset shows nothing, there is no allocation counter, and no debug code is compiled in. Assets load from the cook's pack, `game.kpak`, in `Config::assets`, or from its loose files where there is no pack (M5.13, ADR-0041); with `dev`, from the loose files |
 
 Run dev builds with `cargo dev` (the alias above), and the sandbox's demo
 build with `cargo run -p sandbox --release --features diagnostics`.
 Release builds never include `dev` or `diagnostics`. `cargo xtask
 release-no-dev` checks this in the sandbox's dependency tree, without its
 features: `nadir-debug` must not appear in it, and neither the facade's
-`dev` or `diagnostics` nor nadir-platform's `dev` may be on (M12.4).
+`dev` or `diagnostics` nor nadir-platform's `dev` may be on (M12.8).
 
 A member turns a `dev` or `diagnostics` feature on only from its
 `[features]` table or a dev-dependency, never from a normal dependency
@@ -540,10 +540,10 @@ checks the other members.
 
 ## Demo builds: the `diagnostics` feature
 
-Built in M12.4 (ADR-0113: each check reports at most once a second, and a
+Built in M12.8 (ADR-0113: each check reports at most once a second, and a
 demo build counts allocations and shows placeholders). A demo build is a
 release build of the game with the facade's `diagnostics` feature, which
-the studio runs as a process of its own (M12.5). It runs the engine's
+the studio runs as a process of its own (M12.9). It runs the engine's
 checks over the world, samples metrics each second, and sends both, with
 the log's records, to the studio over the process's standard output. It
 reads the studio's settings from its standard input. Both directions are
@@ -553,7 +553,7 @@ lines of `nadir_codec::diagnostics` ("The diagnostics channel" in
 
 **The assets.** A demo build's `App::new` reads its assets from the
 folder in the environment variable `NADIR_ASSETS`, when it is set and not
-empty, in place of `Config::assets`, and logs that it did (M12.5,
+empty, in place of `Config::assets`, and logs that it did (M12.9,
 ADR-0114). The studio sets it to the open project's `target/cooked/`, so
 a game that finds its assets beside its program, as the sandbox does,
 runs on the project's own cooked files. A build without `diagnostics`
@@ -667,7 +667,7 @@ less than its noise from one run to the next. `cargo xtask bench` now runs
 the `facade_*` benchmarks in a build without the counting allocator and
 the `diagnostics_*` ones in a build with it (`docs/04-quality.md`); its
 first full run gave the ticks 2.3 ms against 2.5 ms and the frames 370 µs
-against 391 µs. The min-spec machine is not named yet (M11.5).
+against 391 µs. The min-spec machine is not named yet (M11.6).
 
 ## Configuration and user data
 
@@ -698,7 +698,7 @@ against 391 µs. The min-spec machine is not named yet (M11.5).
   the file is written; comments are not.
   - A file that cannot be read, or anything there that is not a regular
     file, such as a folder or a FIFO, refused before it is opened
-    (M11.10), is the defaults, and is kept as
+    (M11.8), is the defaults, and is kept as
     `settings.jsonc.bad` the next time the settings are written, so that a
     hand edit gone wrong is not lost.
   - A file of a newer version, which a newer game wrote, is the defaults
@@ -710,7 +710,7 @@ against 391 µs. The min-spec machine is not named yet (M11.5).
     writer").
 - Development builds (`dev`) keep the debug UI's windows' places in
   `debug_ui.jsonc` beside it, which only `App::run` reads and writes
-  (M7.10, ADR-0058).
+  (M7.6, ADR-0058).
 - Saves live in the user data directory: binary format, versioned, written
   atomically (see `docs/subsystems/scene.md`), by the same thread as the
   settings. `App::run` returns once all are written; a game that is killed

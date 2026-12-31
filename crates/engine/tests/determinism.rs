@@ -25,14 +25,14 @@
 //! it. Every random number comes from one seeded [`Pcg32`], at setup and
 //! then in fixed systems, in a fixed order.
 //!
-//! Particles are on too (roadmap M15.3): each walker with a flag trails
+//! Particles are on too (roadmap M14.3): each walker with a flag trails
 //! them ([`ParticleEmitter`]), and each pickup bursts as it is scored
 //! ([`Particles::burst`]). They run in the frames, on random numbers of
 //! their own, so they differ from one pacing to another; the hashes,
 //! blessed before they were added, show that the world does not.
 //!
 //! The same replay reaches the same hashes under the parallel schedule
-//! ([`ScheduleMode::Parallel`], roadmap M22.6), with 1 worker and with 4. The
+//! ([`ScheduleMode::Parallel`], roadmap M16.8), with 1 worker and with 4. The
 //! game's systems declare the types they use, so some of a stage's run at
 //! the same time.
 //!

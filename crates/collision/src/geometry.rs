@@ -223,7 +223,7 @@ pub(crate) fn boxes_overlap(a: Rect, b: Rect) -> bool {
 /// precision.
 // Inlined, with `CollisionWorld::placed`, into each query's loop: left to
 // itself, the compiler stopped inlining them when polygons came, and a
-// query of boxes ran about 25% slower (`collision_hash_5k`, M14.2).
+// query of boxes ran about 25% slower (`collision_hash_5k`, M13.2).
 #[inline(always)]
 pub(crate) fn overlaps_rect(placed: Placed, rect: Rect) -> bool {
     let center = placed.center;

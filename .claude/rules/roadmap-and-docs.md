@@ -39,7 +39,9 @@ so they can fill them in.
   names (`core`, `sys`, `platform`, `gfx`, `render`, `codec`, `ecs`, `input`, `audio`, `assets`,
   `collision`, `scene`, `debug`, and the planned `script` and `studio`), `facade` for
   `crates/engine`, `cook`, `xtask`, `sandbox`, `fleet`, `content`, and `dev tools`, with the OS in
-  parentheses for platform work, as in `M1.5 — sys + platform (Windows)`.
+  parentheses for platform work, as in `M1.5 — sys + platform (Windows)`. The user had them
+  renumbered once, on 2026-12-30, in the order they are listed; "Old task numbers" in
+  `docs/roadmap.md` maps the old IDs, which commits from before that day use.
 - **Environments:** Linux, then Windows, then macOS, within every milestone; then real hardware
   (gamepads, audio devices) and a person, for the checks by hand. Claude Code sessions here
   usually run Linux (x86_64) only.

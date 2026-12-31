@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What the Demo page draws (roadmap M12.5). Its side panel lists the
+//! What the Demo page draws (roadmap M12.9). Its side panel lists the
 //! sessions: the live one and the project's saved ones. The main area says
 //! where the demo is, with the buttons that launch and stop it, and holds
 //! its settings, the graphs of its last two minutes, its crash report, and

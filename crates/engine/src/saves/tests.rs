@@ -686,7 +686,7 @@ fn what_a_save_names_as_its_level_is_quoted_short_when_no_level_has_that_name() 
 
 /// The engine's version 1 save fixture, `tests/saves/v1.ksav`: written by
 /// `Saves::save` at commit 8556768, of version 0.5.0, before entities
-/// turned (M14.1), so with no rotation in its `Transform` or its `Parent`.
+/// turned (M13.1), so with no rotation in its `Transform` or its `Parent`.
 /// It holds a hero, a `Player` at (3, 4) facing left, of id 1, and a child
 /// of id 2 at offset (0, -8) from the hero, at (3, -4).
 fn version_1_fixture() -> PathBuf {

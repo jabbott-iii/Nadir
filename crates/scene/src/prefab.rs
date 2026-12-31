@@ -268,7 +268,7 @@ impl PrefabLibrary {
     /// Removes the prefab `name`, and returns it, if it is loaded, so that
     /// the next [`PrefabLibrary::load`] of it reads its file again: as the
     /// facade does under `dev`, for a prefab whose file was unloaded, and
-    /// so is no longer watched for hot reload (roadmap M5.8). A prefab that
+    /// so is no longer watched for hot reload (roadmap M5.17). A prefab that
     /// extends it keeps its own file, and its chain gives
     /// [`PrefabError::MissingBase`] until this one is loaded again.
     pub fn remove(&mut self, name: &str) -> Option<Prefab> {

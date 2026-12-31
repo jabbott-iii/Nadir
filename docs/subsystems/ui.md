@@ -1,23 +1,23 @@
 # Subsystem: `nadir-ui`
 
 The game UI toolkit: the screens a player uses, such as menus, a refit
-screen, a cargo grid or a label over a ship. M16.1 built its layout, as
+screen, a cargo grid or a label over a ship. M15.1 built its layout, as
 described here: ids from a hash of the label path, rows, columns, grids
 and overlays placed in one pass a tick or a frame, anchors to the
 screen's edges or to points in the world, and a focus that the keys or a
 pad move to the nearest widget in the pressed direction. The menu kit
 (`nadir::menu`, ADR-0076: menus read from the game's actions in ticks)
-lays its column out with it. M16.2 built its widgets on that layout:
+lays its column out with it. M15.2 built its widgets on that layout:
 nine-slice panels, text that wraps or holds colors and icons, images,
 buttons, toggles, sliders, progress bars, lists, scroll areas, tabs and
 text fields, run in a pass that records its draws (ADR-0129). It is the
 crate `nadir-ui`, at layer 4 over nadir-core, nadir-input and
 nadir-render, and the facade re-exports it as `nadir::ui` (ADR-0127:
 the toolkit is a crate of its own, and the debug UI keeps its own code).
-M16.3 added drag and drop, tooltips, modal windows and context menus,
+M15.3 added drag and drop, tooltips, modal windows and context menus,
 and player commands, through which what a click or a drop changes in the
-game reaches replays (ADR-0130). M16.4 added styles read from data, which
-the menu kit's look comes from too (ADR-0131). M16.5 added the widget that
+game reaches replays (ADR-0130). M15.4 added styles read from data, which
+the menu kit's look comes from too (ADR-0131). M15.5 added the widget that
 shows a world view, such as a minimap (ADR-0132).
 
 ## Why this design
@@ -87,7 +87,7 @@ pub struct Container {
     pub spacing: f32,
     pub align: Alignment,
     pub scope: Scope,
-    pub scroll: Vec2,           // ZERO by default (M16.2)
+    pub scroll: Vec2,           // ZERO by default (M15.2)
 }
 // Container::row(), column(), grid(columns, cell), overlay(), then
 // .anchored(a), .width(l), .height(l), .min(v), .max(v), .padding(i),
@@ -176,7 +176,7 @@ impl Layout {
     pub fn finish(&mut self);
     pub fn size(&self) -> Vec2;
     pub fn rect(&self, id: UiId) -> Option<Rect>;   // from the last finished pass
-    // Added in M16.2, for the widgets:
+    // Added in M15.2, for the widgets:
     pub fn current(&self) -> Rect;    // the open container's rect, at its size as it opened
     pub fn extent(&self) -> Vec2;     // its children's extent so far, unscrolled
     pub fn scope(&self) -> UiId;      // the scope its focusable widgets join
@@ -274,7 +274,7 @@ unchanged (`crates/engine/src/menu.rs`):
 
 ## Widgets
 
-Built in M16.2 as described here (ADR-0129). A game keeps a `Ui`, and
+Built in M15.2 as described here (ADR-0129). A game keeps a `Ui`, and
 runs one pass of it a tick: `Ui::begin` gives a `UiPass`, whose methods
 are the widgets. Each widget measures itself, is placed at once by
 `Layout::widget` or `Layout::focusable`, reads what the player did to it,
@@ -293,7 +293,7 @@ recording into the frame's UI list.
   needs its text's size as it is placed. `FontMeasure` measures with a
   loaded `nadir_render::Font`. nadir-ui's tests cannot make a `Font`,
   which is decoded through nadir-assets and nadir-codec, so they use a
-  fake of fixed widths, as nadir-debug's do (M7.9).
+  fake of fixed widths, as nadir-debug's do (M7.5).
 - **Nothing allocates once warm.** The recording, the glyphs and the
   rich text keep their buffers from pass to pass.
 
@@ -313,7 +313,7 @@ impl Ui {
     pub fn editing(&self) -> Option<UiId>;         // the text field being edited
     pub fn scroll_offset(&self, id: UiId) -> Option<f32>;
     pub fn set_scroll_offset(&mut self, id: UiId, offset: f32);
-    pub fn carried<T: Copy + 'static>(&self) -> Option<T>; // M16.3
+    pub fn carried<T: Copy + 'static>(&self) -> Option<T>; // M15.3
     pub fn carried_from(&self) -> Option<UiId>;
     pub fn let_go(&mut self);
 }
@@ -321,7 +321,7 @@ impl Ui {
 pub struct UiInput<'a> {
     pub up: Press, pub down: Press, pub left: Press, pub right: Press,
     pub confirm: Press, pub back: Press, pub click: Press,
-    pub menu: Press,             // opens a context menu (M16.3)
+    pub menu: Press,             // opens a context menu (M15.3)
     pub pointer: Option<Vec2>,   // in UI units
     pub wheel: Vec2,             // lines turned, +Y away from the player
     pub size: Vec2,              // the UI's size, in UI units
@@ -357,7 +357,7 @@ pub struct Press { pub held: bool, pub just_pressed: bool, pub just_released: bo
 | `label(text)`, `wrapped(text, width)` | Text, with the font's color markup, on one line or wrapped at `width` | its rect |
 | `rich(text, width, icons)` | Text with `{i:N}` drawing `icons[N]` inline | its rect |
 | `image(sprite)` | A sprite, at its size | its rect |
-| `world_view(slot, size)` | The picture of one of the frame's world views, stretched to `size` (M16.5) | its rect |
+| `world_view(slot, size)` | The picture of one of the frame's world views, stretched to `size` (M15.5) | its rect |
 | `progress(fraction, size)` | A bar filled from its left | its rect |
 | `button(label)` | A box, nine-sliced from `UiStyle::button` or plain, its label in the middle | activated |
 | `toggle(label, &mut bool)` | A box filled while on, then its label | flipped |
@@ -435,7 +435,7 @@ tag is text. The font needs a space glyph.
 
 ### Drag and drop, tooltips and popups
 
-Built in M16.3 as described here (ADR-0130).
+Built in M15.3 as described here (ADR-0130).
 
 #### Why
 
@@ -567,7 +567,7 @@ scroll bar 4, wheel 14) and `UiColors`. `UiStyle::new` makes one in code,
 in the menu kit's look: `UiColors` holds all of that kit's colors, its
 `title` and `dim` among them, which no widget here draws.
 
-A game can keep its style in a file instead (M16.4, ADR-0131),
+A game can keep its style in a file instead (M15.4, ADR-0131),
 `data/ui/<name>.jsonc`, which the cook checks (`assets-and-codecs.md`, "UI
 styles"):
 
@@ -671,7 +671,7 @@ impl nadir::menu::MenuStyle {
   arrangement with padding and spacing, alignment in fixed and fitting
   containers, `Stretch`, fills of known and unknown space, minimum and
   maximum, a fill along a fitting column that does not grow (the
-  regression test of a bug found in M16.1's review) and one across it
+  regression test of a bug found in M15.1's review) and one across it
   that settles, space before and after the children, nesting, anchors by edge,
   point and pass before, a container of unknown size placed by its
   minimum, ids under open containers, the rects of the pass before and
@@ -728,7 +728,7 @@ impl nadir::menu::MenuStyle {
 - `crates/engine/tests/drags.rs` records a session of drags in a hold of
   slots, by the pointer and the keys, one refused, with its commands,
   and replays it over live input that drags other items: each tick
-  holds what the session's did (M16.3's acceptance).
+  holds what the session's did (M15.3's acceptance).
 - The golden scene `ui_widgets` (`crates/engine/src/debug_ui/golden.rs`,
   `cargo xtask golden`) draws a reference screen of every widget in the
   engine's font, its frames nine-sliced from textures of 12 texels, and

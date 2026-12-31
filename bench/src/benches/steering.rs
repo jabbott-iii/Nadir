@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The steering benchmark (M15.6, ADR-0126): a tick of local avoidance for
+//! The steering benchmark (M14.6, ADR-0126): a tick of local avoidance for
 //! a crowd of 1,000 agents.
 
 use std::hint::black_box;

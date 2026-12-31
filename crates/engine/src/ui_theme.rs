@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! UI styles read from data (roadmap M16.4, ADR-0131): the [`UiTheme`]
+//! UI styles read from data (roadmap M15.4, ADR-0131): the [`UiTheme`]
 //! asset, a UI style file the cook checked, which gives the game UI
 //! toolkit's [`UiStyle`], and through
 //! [`MenuStyle::of`](crate::menu::MenuStyle::of) the menu kit's.

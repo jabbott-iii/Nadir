@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A replay of a session with drags matches it (roadmap M16.3): a hold of
+//! A replay of a session with drags matches it (roadmap M15.3): a hold of
 //! slots in nadir-ui's widgets, whose items the player drags by the pointer
 //! and by the keys, made changes to the game by player commands
 //! (ADR-0130). The session is recorded with its commands, and played back

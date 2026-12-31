@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use nadir_codec::Limits;
 use nadir_codec::json::{self, Value};
 
-/// The demo build shipped beside the studio's program, which roadmap M12.7
+/// The demo build shipped beside the studio's program, which roadmap M12.12
 /// lays out.
 pub(crate) const SHIPPED: &str = "nadir-demo";
 

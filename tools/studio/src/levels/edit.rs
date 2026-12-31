@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! The edits the level editor makes, each a change to a layer of the LDtk
-//! reader's [`Level`](nadir_codec::ldtk::Level) that M12.10's writer then
+//! reader's [`Level`](nadir_codec::ldtk::Level) that M12.5's writer then
 //! writes (ADR-0111): tiles and IntGrid cells painted, erased and filled,
 //! entities found, placed and moved, and fields' values read from text.
 //! Then what the editor shows beside them: the value a field overrides in

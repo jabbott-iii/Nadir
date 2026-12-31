@@ -1096,8 +1096,8 @@ mod tests {
 
     #[test]
     fn a_file_of_version_1_or_2_is_not_supported() {
-        // The sandbox's sprites, as the cook wrote them at M5.9, before
-        // clips, and at M5.5, before points and shapes.
+        // The sandbox's sprites, as the cook wrote them at M5.5, before
+        // clips, and at M5.6, before points and shapes.
         let files: [(i64, &[u8]); 2] = [
             (1, include_bytes!("../tests/atlas/version_1.kbj")),
             (2, include_bytes!("../tests/atlas/version_2.kbj")),

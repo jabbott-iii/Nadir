@@ -16,9 +16,9 @@
 //! `tests/golden/<scene>.qoi` (`docs/04-quality.md`, ADR-0017), drawn
 //! offscreen as render's scenes are drawn: a fixed layout of debug windows
 //! over the game's UI, in the engine's font; a trail behind an entity
-//! that turns a corner (roadmap M15.5); a reference screen of the game UI
-//! toolkit's widgets, in the engine's font too (roadmap M16.2); and a panel
-//! of two views of the world (roadmap M16.5).
+//! that turns a corner (roadmap M14.5); a reference screen of the game UI
+//! toolkit's widgets, in the engine's font too (roadmap M15.2); and a panel
+//! of two views of the world (roadmap M15.5).
 //!
 //! When `NADIR_GOLDEN_DIR` names a directory, each scene writes its pixels
 //! there as `<scene>.pam`; without it, it still draws and checks them.

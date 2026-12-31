@@ -15,7 +15,7 @@ below is our own code (dependency policy items 26–28).
 | Golden-image tests | `xtask golden`; scenes in the GL test binaries and the facade's, the studio's and the sandbox's unit tests, references in `tests/golden/` | Linux CI (llvmpipe); Windows and macOS locally before release | Rendering regressions, backend divergence |
 | Determinism tests | `crates/engine/tests/determinism.rs`, `threads.rs` for the same hashes with any number of worker threads, and `drags.rs` for a UI's drags replayed as player commands | `cargo test` | Replays producing different world state |
 | Fuzz smoke | `xtask fuzz-smoke` | CI (30 s a target); the nightly workflow (30 minutes a target, ADR-0099) | Panics, hangs, huge allocations in parsers |
-| Soak tests | `xtask soak --audio` (M6.7; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
+| Soak tests | `xtask soak --audio` (M6.9; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
 | Benchmarks | `nadir-bench` | Manual; not yet in the nightly workflow, which only fuzzes (ADR-0099) | Performance regressions versus the stored baseline, and a median over its benchmark's limit (ADR-0133) |
 
 ## Own harnesses
@@ -98,25 +98,25 @@ pub fn check_sized<T: std::fmt::Debug>(
     - `animated_tiles_0ms` and `animated_tiles_350ms` (M4.5): four
       animated or flipped tiles at two fixed times, one of them wrapping
       past the tile set's last tile
-    - `text_alignment` (M7.1): a pixel font's text aligned left, in the
+    - `text_alignment` (M7.2): a pixel font's text aligned left, in the
       middle and right in a box, over a panel at its depth; a paragraph
       wrapped and kerned, with a glyph left of its block; a color run; the
       fallback for a missing character; a glyph with a black ring in its
       own colors and as a mask; and a text placed by its middle
-    - `ui_pass` (M7.8): the UI over a 64×36 image upscaled by 2 into
+    - `ui_pass` (M7.3): the UI over a 64×36 image upscaled by 2 into
       151×91, with bars of uneven widths: in pixel UI, a panel and its
       label, a text clipped through a glyph, and a sprite cut at the
       image's corner; at a free scale of 3, pushed later, a panel over a
       pixel-UI sprite and over the bars, with its label
-    - `blend_modes` (M14.5, ADR-0118): a row for each blend mode, alpha,
+    - `blend_modes` (M13.5, ADR-0118): a row for each blend mode, alpha,
       additive and multiply, over a dark half and a light half, each with
       a world sprite, a yellow text and a UI sprite; the sprites' texels
       are clear black, clear white, and opaque orange and blue
-    - `particle_burst` (M15.3, ADR-0123): four additive particles of a
+    - `particle_burst` (M14.3, ADR-0123): four additive particles of a
       two-frame clip, y-sorted in front of one sprite and behind a post
       that hides one, and above, in layer 1, a particle at a fixed depth
       in front of a sprite at that depth
-    - the strips (M15.4, ADR-0124), each strip moved whole onto the pixel
+    - the strips (M14.4, ADR-0124), each strip moved whole onto the pixel
       grid by its first point: `strip_joins`, a right angle and a zigzag
       mitered, a sharp V beveled, a line narrowing from 7 pixels to 1, and
       a texture repeated along a strip; `strip_thin_lines`, lines 1 pixel
@@ -128,7 +128,7 @@ pub fn check_sized<T: std::fmt::Debug>(
 
     Each sprite is drawn at a whole number of pixels per texel, with its
     corner on a whole pixel, so that every GPU draws it alike.
-  - The facade's scenes, from M7.10, draw through `App::offscreen` in its
+  - The facade's scenes, from M7.6, draw through `App::offscreen` in its
     unit tests behind `dev`, in `crates/engine/src/debug_ui/golden.rs`:
     - `debug_window`, two debug windows at a free scale of 1 in the
       engine's font over a game's UI box: `Tools`, behind, with a label, a
@@ -136,17 +136,17 @@ pub fn check_sized<T: std::fmt::Debug>(
       separator, a combo and a tree node, too tall for it, so that it
       shows a scrollbar; and `Stats`, collapsed, in front (ADR-0058). It
       has no plot, whose lines are rotated sprites.
-    - `trail` (M15.5, ADR-0125): a trail 30 ticks long and 8 pixels wide
+    - `trail` (M14.5, ADR-0125): a trail 30 ticks long and 8 pixels wide
       behind an entity that turns a right-angled corner, drawn half way
       between two ticks, with a square in front where the entity is
       drawn: it narrows and fades to nothing, mitered at the corner.
-    - `ui_widgets` (M16.2, ADR-0129): a reference screen of the game UI
+    - `ui_widgets` (M15.2, ADR-0129): a reference screen of the game UI
       toolkit's widgets at 1 pixel a unit in the engine's font, in a
       panel nine-sliced from a frame of 12 texels: tabs, colored text,
       text that wraps, text with icons, an image, progress bars, buttons
       framed by a second nine-slice, a toggle, a slider, a list scrolled
       part way, its rows clipped, and a text field being edited.
-    - `world_views` (M16.5, ADR-0132): a panel of the toolkit's with two
+    - `world_views` (M15.5, ADR-0132): a panel of the toolkit's with two
       views of the world: a map that draws only the layer of its icons,
       twice as large, over the panel's own ground, and leaves out a slab
       of another layer; and the ship from close by, over a ground of its
@@ -165,7 +165,7 @@ pub fn check_sized<T: std::fmt::Debug>(
     the facade's; they need the studio's cooked fonts, which
     `cargo xtask cook` makes and CI's `cargo xtask ci` makes before
     `cargo xtask golden`.
-  - The sandbox's scenes, from M16.1, draw its menus through
+  - The sandbox's scenes, from M15.1, draw its menus through
     `App::offscreen` in its unit tests, in `games/sandbox/src/golden.rs`,
     at 480×270 in its cooked font, three ticks after each page opens on
     the main menu: `menu_main`, `menu_display`, `menu_audio` and
@@ -242,7 +242,7 @@ pub fn check_sized<T: std::fmt::Debug>(
   player, 200 walkers on a grid of tiles, triggers and pickups, all from one
   seeded `Pcg32`. The walkers spin as they walk, and every tenth carries a
   flag that turns with it and swings, the first with a pennant on its flag
-  (M14.1): a replay of turning entities and their turned children.
+  (M13.1): a replay of turning entities and their turned children.
 - Before each tick, and after the last, it hashes the world
   (`TypeRegistry::hash_world`: reflection, a byte form, FNV-1a 64), whole
   and by type. It compares the sequence with the stored one in
@@ -257,12 +257,12 @@ pub fn check_sized<T: std::fmt::Debug>(
     every frame, so that some frames run no tick and some the 32 that a
     frame may (M18.1);
   - for that replay under the parallel schedule, with 1 worker and with 4
-    (M22.6). The game's systems declare the types they use, but for the one
+    (M16.8). The game's systems declare the types they use, but for the one
     that hashes the world, which runs alone.
 - A run played live while its `SimSpeed` changes every frame records a
   replay that reaches that run's hashes in real time, and at other speeds
   (M18.1).
-- Both games' replay tests run under both schedules too (M22.7): a replay
+- Both games' replay tests run under both schedules too (M16.9): a replay
   recorded under either gives the same world hashes under the other, with 4
   workers. The tests record what they play, so no hash is compared between
   two systems.
@@ -286,7 +286,7 @@ pub fn check_sized<T: std::fmt::Debug>(
 - A game's UI replays only through the actions and player commands: what
   the pointer, the wheel or typed text change in the game is sent as a
   `PlayerCommand`, which a recorder made by `InputRecorder::with_commands`
-  (replay format version 2) records (M16.3, ADR-0130).
+  (replay format version 2) records (M15.3, ADR-0130).
   `crates/engine/tests/drags.rs` records a session of drags in a UI by
   the pointer and the keys, and checks that its replay, over other live
   input, holds each tick's state.
@@ -334,7 +334,7 @@ pub fn check_sized<T: std::fmt::Debug>(
     run with `memory allocation of <n> bytes failed`. Without the cap, an
     allocation of several gigabytes that is never written to succeeds on
     Linux, which overcommits memory. An allocation below the cap goes
-    unseen; the limits review of M11.6 and each parser's tests check
+    unseen; the limits review of M11.7 and each parser's tests check
     those.
   - A stack overflow or an aborted allocation kills the fuzzer, and the
     input is then not saved. The seed, which the fuzzer prints, makes the
@@ -353,9 +353,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   a fuzz target, and so does the settings loader: `settings`, nadir-codec's
   reader of `settings.jsonc` (M9.3, ADR-0077); the reader of the cook's
   report, `cook_report`, which the studio reads from the cook's process
-  (M12.8, ADR-0109); and the readers of the diagnostics channel,
+  (M12.2, ADR-0109); and the readers of the diagnostics channel,
   `diagnostics`, whose lines a demo build of the game and the studio send
-  each other (M12.11, ADR-0113).
+  each other (M12.7, ADR-0113).
   - A target may do more than call its parser. One whose format carries
     checksums repairs a copy of each input, so that mutations get past
     them (`png`, `kpak`, `ksav`). One that can check its own answers asserts them, so that
@@ -387,7 +387,7 @@ pub fn check_sized<T: std::fmt::Debug>(
   count for the last frame in the resource `FrameAllocs`: from the end of
   the frame before to the end of this one. The sandbox reports it once a
   second.
-- The stats overlay (F1 in `cargo dev`, M7.3) shows the last frame's
+- The stats overlay (F1 in `cargo dev`, M7.7) shows the last frame's
   allocations and their bytes.
 - Tests assert **0 allocations** in steady state:
   - the facade's unit test `steady_frames` in `crates/engine/src/app.rs`
@@ -421,7 +421,7 @@ pub fn check_sized<T: std::fmt::Debug>(
     identical passes of 120 frames of a tick, and counts the third, on
     the one thread: `nadir::sound`'s plays, stops, moves and tracks,
     `Audio::update` and the mixer's render. Each pass starts and stops
-    voices and changes area twice (M6.6);
+    voices and changes area twice (M6.8);
   - the sandbox's stress scene, `--scene stress-sprites`, runs 100 frames
     through `App::update`, without a GPU.
 - The sandbox's `--scene stress-entities` (5,000 colliding entities)
@@ -437,21 +437,21 @@ pub fn check_sized<T: std::fmt::Debug>(
   loop, such as a QOI file too short for its size being refused before
   anything is allocated.
 - `crates/engine/tests/jobs.rs` counts the allocations of a warm job pool
-  (`nadir_core::jobs`, M22.1) on every thread, its workers' included: 0 in
+  (`nadir_core::jobs`, M16.1) on every thread, its workers' included: 0 in
   1,000 rounds of two loops. The count is the whole process's, so the file
   has that one test. `crates/engine/tests/worker_allocations.rs` does the
   same for 60 warm ticks of an app whose steering and triggers the workers
-  share, with 0, 1 and 4 of them (M22.2), and with 1 and 4 under the
-  parallel schedule, where every thread runs a system in each tick (M22.6).
+  share, with 0, 1 and 4 of them (M16.2), and with 1 and 4 under the
+  parallel schedule, where every thread runs a system in each tick (M16.8).
   `crates/engine/tests/job_allocations.rs`
-  counts a background job's (M22.3): 0 in a tick that starts none, even as
+  counts a background job's (M16.3): 0 in a tick that starts none, even as
   one runs or lands, and 3 to start one, or up to 5 on macOS.
 - `crates/audio/tests/allocations.rs` counts every `Mixer::render` of a
   new mixer, from its first, through steals, refusals, music frames,
   loops and crossfades, a change of rate and a main thread that does not
   call `update` for a while: 0 allocations and 0 deallocations, the audio
   thread's rule. The test lets go of each sound once it is queued, so that
-  one freed in `render` would be counted (M6.2): since M6.9 it plays each
+  one freed in `render` would be counted (M6.2): since M6.7 it plays each
   from a handle, loaded in a scope of its own that it unloads once the
   sound is queued, and checks that only the mixer holds it before the
   render it counts.
@@ -468,7 +468,7 @@ pub fn check_sized<T: std::fmt::Debug>(
 
 - Run with `cargo xtask bench [filter]`, which builds in release mode and
   runs the benchmarks whose name contains the filter.
-  - It runs two builds of the harness, one after the other (M12.4). The
+  - It runs two builds of the harness, one after the other (M12.8). The
     `diagnostics_*` benchmarks need nadir-bench's `diagnostics` feature,
     which makes the counting allocator the global allocator, and that
     slows the benchmarks that allocate most: on December 14, 2026, in two
@@ -506,42 +506,42 @@ pub fn check_sized<T: std::fmt::Debug>(
     `ecs_spawn_despawn` for churn, M4.1)
   - spatial hash rebuild and query (`collision_hash_5k`, M4.3, with
     `collision_slide_5k` for a tick of movement, ADR-0021), and the same
-    for 5,000 turned convex polygons (`collision_polygons_5k`, M14.2,
+    for 5,000 turned convex polygons (`collision_polygons_5k`, M13.2,
     ADR-0115)
   - a whole tick of the facade for 5,000 colliding entities
     (`facade_tick_5k`, M4.4, ADR-0022), with a frame of 10,000 animated
     sprites (`facade_frame_10k`, M4.6, ADR-0024), and a frame of 50,000
     sprites, half of them turned and about 1% in view, which extraction
-    culls (`facade_cull_50k`, M14.6, ADR-0119)
+    culls (`facade_cull_50k`, M13.6, ADR-0119)
   - a tick of the facade with 5,000 steering ships (`facade_steer_5k`), and
     that tick and `facade_tick_5k`'s with a worker for each core but one
-    (`facade_steer_5k_pool`, `facade_tick_5k_pool`, M22.2, ADR-0128), whose
+    (`facade_steer_5k_pool`, `facade_tick_5k_pool`, M16.2, ADR-0128), whose
     times depend on the machine's cores; and the second again under the
-    parallel schedule (`facade_tick_5k_parallel`, M22.6), and while a
+    parallel schedule (`facade_tick_5k_parallel`, M16.8), and while a
     worker runs `astar_256`'s search in the background
-    (`facade_tick_5k_search`, M22.3)
+    (`facade_tick_5k_search`, M16.3)
   - a tick of the facade with 100,000 timers waiting, about 77 firing in a
     tick, and a cancel among them (`timers_tick_100k`,
-    `timers_cancel_100k`, M15.1, ADR-0121)
+    `timers_cancel_100k`, M14.1, ADR-0121)
   - 20,000 particles in 40 pools of 500, moved and packed into sprite
-    instances in a frame (`particles_20k`, M15.2, ADR-0122: at most 20,000
+    instances in a frame (`particles_20k`, M14.2, ADR-0122: at most 20,000
     alive at once, moved and packed in 2 ms or less)
   - the same tick and frame in a demo build, with every check of the
     `diagnostics` feature at work and finding nothing
-    (`diagnostics_tick_5k`, `diagnostics_frame_10k`, M12.4, ADR-0113),
+    (`diagnostics_tick_5k`, `diagnostics_frame_10k`, M12.8, ADR-0113),
     against the two above for what a demo build costs: its checks, and its
     counting allocator, which a steady tick or frame does not call
   - A* on 256×256 (`astar_256`, M9.5: from corner to corner of 256 × 256
     cells, 30% solid, smoothed for a 10 × 6 box, ADR-0069)
-  - a loop shared by the job pool (`jobs_map_5k`, M22.1, ADR-0128: the
+  - a loop shared by the job pool (`jobs_map_5k`, M16.1, ADR-0128: the
     5,000 moves of `collision_slide_5k`, with a worker for each core but
     one, so its time depends on the machine's cores), and the same with no
     workers (`jobs_map_5k_alone`)
-  - a tick of steering for 1,000 agents (`steering_1k`, M15.6, ADR-0126:
+  - a tick of steering for 1,000 agents (`steering_1k`, M14.6, ADR-0126:
     each agent's neighbors found by a `circle` query in a square of 2,048
     px, and its velocity chosen among 16 or more against them and 4
     danger zones)
-  - a pass of the game UI toolkit over 500 widgets (`ui_500`, M16.2,
+  - a pass of the game UI toolkit over 500 widgets (`ui_500`, M15.2,
     ADR-0129: 50 rows of ten kinds of widget in a scroll area, laid out,
     hit-tested and recorded, then replayed into the frame's UI list; the
     renderer's glyphs and batches are left out), against the budget of
@@ -622,7 +622,7 @@ pub fn check_sized<T: std::fmt::Debug>(
 | `unsafe-audit` | Scans `*.rs`, ignoring comments and string literals: no `unsafe` outside `sys`/`platform`/`gfx`; `allow`, `expect` or `warn(unsafe_code)` only in those three crate roots; every `unsafe {` / `unsafe impl` preceded by a `// SAFETY:` comment that ends at most 3 lines above it; prints a per-crate `unsafe` count (reviewed if it grows) |
 | `headers` | Walks the workspace (not the top-level `target`, nor hidden folders but `.github`) for source files, by extension or name: `.rs`, `.glsl`, `.metal`, `.py`, `.sh`, `.js`, `.css`, `.html`, `Makefile`, `Dockerfile` and `.github/workflows/*.yml` (or `.yaml`). Each must start with the Apache-2.0 header of `LICENSE`'s appendix in its comment syntax, then a blank line: on line 1, or after a GLSL `#version` line, a `#!` line or an HTML doctype. Names the first line that differs and what it should be (ADR-0037) |
 | `workflows` | Reads each file of `.github/workflows` line by line (ADR-0032). Fails a workflow with no row in its table of the actions each may use and the jobs that may grant `write`, with the permissions each may; an action not in its row, not pinned by a full commit SHA, or with no `# v…` tag comment on its line (a list item is read however it is spaced); top-level permissions other than `{}` or `contents: read`, or none; a job's `write` on any permission its row does not name, or permissions written on one line (`write-all`, `read-all`, `{ … }`); `pull_request_target`; and an `actions/checkout` without `persist-credentials: false` |
-| `release-no-dev` | Runs `cargo tree -p sandbox -e normal --prefix none -f "{p} [{f}]"` without the sandbox's features, then the same for `fleet`, and fails if `nadir-debug` appears in either tree, or if the facade (`nadir_engine`) has its `dev` or `diagnostics` feature on or nadir-platform its `dev` (M12.4, ADR-0113, ADR-0120) |
+| `release-no-dev` | Runs `cargo tree -p sandbox -e normal --prefix none -f "{p} [{f}]"` without the sandbox's features, then the same for `fleet`, and fails if `nadir-debug` appears in either tree, or if the facade (`nadir_engine`) has its `dev` or `diagnostics` feature on or nadir-platform its `dev` (M12.8, ADR-0113, ADR-0120) |
 | `features` | Reads `docs/features.jsonc` with `nadir-codec::json` and the roadmap's task lines (`- [x] **M3.3 — …**`, or `[X]`). Fails when a line looks like a task's (a list item, indented, quoted or numbered or not, with a checkbox of one character and, anywhere after it, the start of a task ID such as `M5.3` or `m5.3`, bold or not, outside a longer word) but cannot be read as one, two tasks share an ID, a ticked task belongs to no feature, a feature's `ticked` (the tasks ticked when its summary was written) is not what the roadmap ticks or names a task the feature does not need, a feature names a task the roadmap lacks or names one twice, two features share a name, or an entry is not an object of `name`, `area`, `summary` (none blank) and `tasks` (at least one ID). Notes how many features are shipped, in progress and planned (ADR-0029) |
 | `ci` | All of the above in order; stops at the first failure and prints a summary table |
 
@@ -745,7 +745,7 @@ understood.
        release build reads from the pack there, `game.kpak` (ADR-0041);
      - packs the sandbox and its cooked assets, the pack `game.kpak` of
        `target/cooked` and nothing else of that folder, in `assets/`
-       beside it (M5.7), with a
+       beside it (M5.13), with a
        `README.txt`, `LICENSE` and `NOTICE` (ADR-0037), into
        `downloads/nadir-sandbox-linux-x86_64.tar.gz`, with its SHA-256 and
        the oldest glibc it runs on, read from the version names in the

@@ -239,7 +239,7 @@ mod tests {
         let report = run(&root).expect("cargo metadata runs");
         assert_eq!(report.violations, Vec::<String>::new());
         // Every crate the facade needs, nadir-debug among them since the
-        // facade's `dev` uses it (M7.10), nadir-ui since M16.1 and
+        // facade's `dev` uses it (M7.6), nadir-ui since M15.1 and
         // nadir-stats since M17.5, with the cook; not the demo, the tools,
         // nor the benchmarks.
         assert_eq!(

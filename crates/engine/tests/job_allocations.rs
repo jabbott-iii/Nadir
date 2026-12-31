@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What background jobs allocate (roadmap M22.3, ADR-0128), counted by the
+//! What background jobs allocate (roadmap M16.3, ADR-0128), counted by the
 //! allocation counter of the `dev` feature: nothing in a tick that starts
 //! none, whether one runs or lands in it, and a few times in a tick that
 //! does.

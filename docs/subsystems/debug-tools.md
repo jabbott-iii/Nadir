@@ -29,7 +29,7 @@ its own (M12.1, ADR-0108: the studio drives the UI itself, with no facade
 - **Rendering:** UI sprites and text go into `RenderFrame.ui_sprites` /
   `texts` at native resolution, scaled by the UI scale setting, after the
   game UI.
-  - As built in M7.8 (ADR-0055), the renderer's UI is `RenderFrame::ui`,
+  - As built in M7.3 (ADR-0055), the renderer's UI is `RenderFrame::ui`,
     a `UiList` drawn in the order pushed: the debug UI sets its own view
     (`UiView::new(UiScale::Free(setting))`), and pushes after the game's
     UI, which puts it on top; a window's clip is `UiView::clipped`, which
@@ -39,22 +39,22 @@ its own (M12.1, ADR-0108: the studio drives the UI itself, with no facade
   text field has focus, the UI reports `wants_mouse`/`wants_keyboard` and the
   facade suppresses gameplay actions.
 
-### As built (M7.2)
+### As built (M7.4)
 
 The UI core is nadir-debug's alone (ADR-0056): the engine feeds it, draws
-it, holds the game's input off and saves its windows' places in M7.10. The
+it, holds the game's input off and saves its windows' places in M7.6. The
 window's typed text and the keys' repeats reach it through
 `nadir_input::UiEvents`, and `nadir_input::Input::set_capture` holds the
-game's actions off (M7.9, ADR-0057). It depended on core and render at
-M7.2; it now depends on codec, core, ecs, render, and scene, for the
-trace's JSON and the inspector (M7.3, M7.4).
+game's actions off (M7.5, ADR-0057). It depended on core and render at
+M7.4; it now depends on codec, core, ecs, render, and scene, for the
+trace's JSON and the inspector (M7.7, M7.10).
 
 ```rust
 pub struct DebugInput;   // pointer_moved, button, wheel, key(key, pressed, repeat), text, focus_lost, clear
 pub trait TextMetrics: Send + Sync { fn line_height(&self) -> f32; fn caret_x(&self, text: &str, byte: usize) -> f32; }
 pub struct FontMetrics;  // FontMetrics::new(font: Font): TextMetrics of a copy of the font
 pub struct DebugUi;      // new(font, metrics, white), set_font, style, style_mut, frame,
-                         // wants_mouse, is_over (M7.10), wants_keyboard, places,
+                         // wants_mouse, is_over (M7.6), wants_keyboard, places,
                          // set_place, places_revision
 pub struct Frame<'a>;    // window(title, first: Rect, add) -> bool, finish(&mut UiList)
 pub struct Ui<'a>;       // with_id, horizontal, key_pressed, focus_next, label, label_colored,
@@ -129,10 +129,10 @@ pub struct WindowPlace<'a> { title, rect, collapsed }; pub struct Style { scale,
   when in view, tooltips, window options (no title bar, a close box),
   wider integers, copy and paste. They are additive, for a tool that
   needs them: the stats overlay, the profiler, the inspector, and the
-  console (M7.3 to M7.5) were built without them. The golden of a debug
-  window is M7.10's.
+  console (M7.7, M7.10 and M7.11) were built without them. The golden of
+  a debug window is M7.6's.
 
-### As built (M7.10): the debug UI in the game
+### As built (M7.6): the debug UI in the game
 
 The facade shows the debug UI in development builds (feature `dev`;
 ADR-0058), and re-exports this crate as `nadir::debug`.
@@ -183,7 +183,7 @@ pub struct WindowSize(pub UVec2);   // a resource: the window's inside, physical
   `{ "version": 1, "windows": [ { "name", "x", "y", "w", "h",
   "collapsed" } ] }`. A file that cannot be read, or anything there that
   is not a regular file, such as a folder or a FIFO, refused before it is
-  opened (M11.10), is a warning; a window not whole in it is left out;
+  opened (M11.8), is a warning; a window not whole in it is left out;
   other members are ignored.
 - **The golden:** `debug_window`, the facade's (`docs/04-quality.md`).
 
@@ -198,7 +198,7 @@ widgets of a tool's window; the debug tools use neither, and look as they
 did.
 
 ```rust
-pub struct Style { /* M7.2's fields, and: */ inset, text_secondary, text_muted, text_hot,
+pub struct Style { /* M7.4's fields, and: */ inset, text_secondary, text_muted, text_hot,
                    line, line_strong, row_hover, row_selected, popup, shade, ok, busy, error,
                    bracket, rule, focus_ring, label_case }          // non_exhaustive
 pub enum TextStyle { Body, Label, Eyebrow, Mono }                  // non_exhaustive
@@ -269,7 +269,7 @@ pub struct Palette;   // new, open, close, is_open, query
   pick, Enter or a click runs one and closes it, Escape or a press
   outside closes it.
 
-### As built (M12.2): images, and an area scrolled to its top
+### As built (M12.4): images, and an area scrolled to its top
 
 The studio's previews draw a project's sprites and glyphs (ADR-0110), so
 a `Ui` paints an image from a texture beside its boxes, lines and text;
@@ -296,7 +296,7 @@ impl Frame<'_> {
   called, if the area comes after it, or else from the next. It keeps
   nothing for an area not drawn yet, which starts at its top anyway.
 
-### As built (M12.3): a canvas, and the width of a row
+### As built (M12.6): a canvas, and the width of a row
 
 The studio's level editor draws a level on a canvas of its own: a widget
 it paints itself with `Ui::hit`, which says whether the canvas is held,
@@ -325,11 +325,11 @@ impl Ui<'_> {
   wider by the insets, so text measured against them runs past the
   padding.
 
-### As built (M7.3): the stats overlay and the profiler
+### As built (M7.7): the stats overlay and the profiler
 
 Two windows of the engine's, in the facade's debug UI (ADR-0059). The GL
-timer queries are M7.11's (ADR-0060), and the profiler's GPU time
-M7.12's (ADR-0061, below).
+timer queries are M7.8's (ADR-0060), and the profiler's GPU time
+M7.9's (ADR-0061, below).
 
 ```rust
 // nadir-debug:
@@ -354,12 +354,12 @@ pub struct Profiler;   // new, push(timing, records), len, is_empty, frames, fra
   rate; the last frame's processor time; this frame's ticks and how long
   they took (`TickStats`, set before the window is filled); the draw calls
   of the last frame drawn (`batches + chunks + view_draws +
-  ui_batches` of `FrameStats`, the world views' since M16.5: the blit onto
+  ui_batches` of `FrameStats`, the world views' since M15.5: the blit onto
   the window is not counted);
-  the world's sprites drawn; since M14.6 (ADR-0119), the sprites that
+  the world's sprites drawn; since M13.6 (ADR-0119), the sprites that
   `nadir::extract_sprites` culled this frame and the world's glyphs the
   last frame drawn culled (`FrameStats::culled_glyphs`), on one line,
-  `culled 9880 sprites, 31 glyphs`; since M15.3 (ADR-0123), the particles
+  `culled 9880 sprites, 31 glyphs`; since M14.3 (ADR-0123), the particles
   the last frame drew (`FrameStats::particles`) and those
   `nadir::extract_particles` culled this frame, `particles 300, culled
   50`, and the particles `Particles` refused so far with the emitters on
@@ -383,7 +383,7 @@ pub struct Profiler;   // new, push(timing, records), len, is_empty, frames, fra
   `nadir::tick` around each tick, `nadir::frame_stages`,
   `nadir::debug_ui`, and in `App::run` `nadir::render`, `nadir::present`
   and `nadir::finish_loads`. The job pool's workers' scopes are collected
-  too (M22.6, below).
+  too (M16.8, below).
 - **The ring:** the last 300 frames, their records in one pool of 32,768,
   made at the first push; each frame's records are one run of the pool,
   and a frame that does not fit before the pool's end starts at its
@@ -420,17 +420,17 @@ pub struct Profiler;   // new, push(timing, records), len, is_empty, frames, fra
   from `App::run`, to `trace-<UTC time>.json` in the logs folder, beside
   `nadir.log`, and say where in the window's note and the log; elsewhere
   the note says traces are written only by `App::run`. The console's
-  `profile dump [path]` is M7.5's.
+  `profile dump [path]` is M7.11's.
 
-### As built (M7.12): the GPU's time in the profiler
+### As built (M7.9): the GPU's time in the profiler
 
-The renderer's timers (M7.11) feed the profiler in development builds
+The renderer's timers (M7.8) feed the profiler in development builds
 (ADR-0061).
 
 ```rust
 // nadir-debug:
 #[non_exhaustive] pub struct GpuTiming { pub submitted: Instant, pub world: Duration,
-                                         pub views: [Option<Duration>; MAX_WORLD_VIEWS],  // M16.5
+                                         pub views: [Option<Duration>; MAX_WORLD_VIEWS],  // M15.5
                                          pub output: Duration }   // new, with_views, total
 // ProfiledFrame gains `pub gpu: Option<GpuTiming>`; Profiler gains
 // next_index() -> u64 and set_gpu(index, GpuTiming) -> bool.
@@ -455,12 +455,12 @@ The renderer's timers (M7.11) feed the profiler in development builds
   (without the GPU's part when it has none), and selects the one clicked.
   Under the selected frame's line, `GPU 4.366 ms: world 2.157, output
   2.209`, or `no GPU time`, then its tree. When the frame drew world views
-  (M16.5, ADR-0132), a line below gives each one's time, by its slot:
+  (M15.5, ADR-0132), a line below gives each one's time, by its slot:
   `view A 0.120, view C 0.040`.
 - **The trace:** when a frame held has a GPU time, a second track, `tid`
   2, named `gpu`: for each frame with a time, an event `frame` (`args`:
   `index`, `gpu_ms`) over its passes: `world`, each world view drawn
-  (`view A` to `view D`, M16.5), then `output`. The timers
+  (`view A` to `view D`, M15.5), then `output`. The timers
   give lengths, not when: a frame's passes start at the later of when its
   drawing started on the processor and when the frame before on the track
   ended, one after the other, as a GPU does one frame's work after
@@ -479,7 +479,7 @@ The renderer's timers (M7.11) feed the profiler in development builds
   a dot: `Ui::plot` draws a value with no finite one beside it as a dot,
   not only a plot's one value.
 
-### As built (M22.6): the workers in the profiler
+### As built (M16.8): the workers in the profiler
 
 With workers (`Config::threads`), `profile::take_frame` gives the scopes that
 each recorded after the main thread's, with its number
@@ -497,13 +497,13 @@ that a loop's function or a background job opens.
 - A frame past the pool's 32,768 records drops the last workers' first, as
   theirs come last.
 
-### As built (M7.4): the inspector
+### As built (M7.10): the inspector
 
 A window of the engine's, in the facade's debug UI, over a world's
 entities and the scene's reflection (ADR-0062).
 
 ```rust
-// nadir-debug (depends on nadir-ecs and nadir-scene since M7.4):
+// nadir-debug (depends on nadir-ecs and nadir-scene since M7.10):
 #[non_exhaustive] pub struct InspectorResponse { pub save_prefab: bool }
 pub struct Inspector;  // new, selected, select, prefab_name, set_note,
                        // show(world, ui, cx) -> InspectorResponse,
@@ -578,7 +578,7 @@ pub struct Inspector;  // new, selected, select, prefab_name, set_note,
 - **Not built:** picking an entity in the world, setting an option that is
   `None`, a list's length or a `null`, scrolling the list past a page.
 
-### As built (M7.5): the console
+### As built (M7.11): the console
 
 A window of the engine's, in the facade's debug UI, over the engine's log
 (ADR-0063).
@@ -653,7 +653,7 @@ impl App { pub fn add_console_command(self, usage: &str, help: &str,
   until a line is run, which brings it to its newest so that the line's
   output is in view (found in the check of `cargo dev`); one at its bottom
   shows the newest.
-- **Input** (`DebugInput`, since M7.5): a frame's events end at a press of
+- **Input** (`DebugInput`, since M7.11): a frame's events end at a press of
   Enter (the keypad's too), Tab, Up, Down, PageUp or PageDown, the keys a
   text field leaves to its caller, so a caller handling them after the
   field sees each after the typing before it and before what follows:
@@ -698,7 +698,7 @@ impl App { pub fn add_console_command(self, usage: &str, help: &str,
   its accent comes with the next key, after the frame that opens the
   console, and is typed, or combined, into its line.
 
-### As built (M7.6): debug drawing and time control
+### As built (M7.12): debug drawing and time control
 
 In the facade's debug UI, under `dev` (ADR-0064): F4's window, whose ticked
 overlays draw over the world, and the time keys F5 to F7, a label in the
@@ -712,7 +712,7 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 ```
 
 - **The window** (F4, `nadir::debug_draw`, first at (952, 8) to (1092,
-  178), 162 before M15.6's row and 128 before M9.5's two): a checkbox for
+  178), 162 before M14.6's row and 128 before M9.5's two): a checkbox for
   each overlay, its name in its color. While the
   window is open, collapsed or not, the ticked overlays draw; closed, none
   do. At first: colliders, triggers, the tile grid, the paths and
@@ -722,20 +722,20 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 
   | Overlay | Drawn | Color |
   | :- | :- | :- |
-  | Colliders | each solid `Collider`'s, and each solid part of a `Hull`'s: a box, a circle, or a polygon's outline turned by its entity's rotation (M14.2, M14.4), at its entity's `Transform` | cyan |
+  | Colliders | each solid `Collider`'s, and each solid part of a `Hull`'s: a box, a circle, or a polygon's outline turned by its entity's rotation (M13.2, M13.4), at its entity's `Transform` | cyan |
   | Triggers | the same, of each trigger | magenta |
   | Tile grid | the collision grid's solid cells, filled | cyan, faint |
   | Nav grid | a dot two virtual pixels wide in the middle of each open cell of the grid paths cross: `Navigation`'s own, or else the collision grid (M9.5) | green |
   | Paths | each path of `Navigation` found: its legs, and a mark three pixels wide at each point after its first (M9.5) | yellow |
-  | Steering | for each entity with a `Steering`, two arrows from its center, its `Collider`'s or else its position: its `desired` velocity and its `Velocity`, each as far as it would take it in the `Steering`'s horizon; and each zone of `Dangers`, a circle (M15.6, ADR-0126) | lavender, mint and the dangers red-orange |
+  | Steering | for each entity with a `Steering`, two arrows from its center, its `Collider`'s or else its position: its `desired` velocity and its `Velocity`, each as far as it would take it in the `Steering`'s horizon; and each zone of `Dangers`, a circle (M14.6, ADR-0126) | lavender, mint and the dangers red-orange |
   | Spatial hash | each cell that holds colliders, as the last tick's rebuild left it (`hash_cells`), with its count | white, faint |
   | Tile chunks | each chunk of each tile layer drawn this frame, `TileLayer::CHUNK` tiles a side, cut at the layer's edge | orange |
   | Camera | a cross at the camera's position, 6 virtual pixels each way, and the view's rect: the zoom rounded to a whole number, at least 1, about the position and the shake | red |
 
   The nav grid and the paths are M9.5's (ADR-0069), and steering's is
-  M15.6's. The engine has no
+  M14.6's. The engine has no
   camera limits, so the camera's overlay is its view.
-- **Drawing** (since M15.5, ADR-0125; until then, sprites a virtual
+- **Drawing** (since M14.5, ADR-0125; until then, sprites a virtual
   pixel wide in the world's top layer): render's strips of the debug UI's
   white texel in the frame's UI, 1 pixel of the output wide at any zoom
   and upscale, in a view at a free scale of 1 cut to where the virtual
@@ -795,9 +795,9 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
 
 ### Debug drawing for games
 
-Built in M14.7 as described here, from `docs/space-fleet-games.md`, G21
+Built in M13.7 as described here, from `docs/space-fleet-games.md`, G21
 (ADR-0104, which planned the engine work the space fleet games need), and
-drawn with strips since M15.5 (ADR-0125). F4's overlays are the engine's,
+drawn with strips since M14.5 (ADR-0125). F4's overlays are the engine's,
 with no public API, so before it a game tuning its AI couldn't draw what
 it sees.
 
@@ -807,7 +807,7 @@ it sees.
   number of ticks, in world or screen space, over the game.
 - `App::add_debug_overlay(name)` adds a checkbox to F4, and the game's
   system draws only while it is ticked.
-- It draws as F4's overlays do: until M15.5 with thin sprites a virtual
+- It draws as F4's overlays do: until M14.5 with thin sprites a virtual
   pixel wide, and since, with render's strips, a screen pixel wide at any
   zoom (`render.md`, "Strips and vector shapes").
 
@@ -833,7 +833,7 @@ impl DebugPen<'_> {
 }
 ```
 
-What the code settled (M14.7):
+What the code settled (M13.7):
 
 - **The overlays:** each name the game adds is a checkbox under the
   engine's eight in F4's window, named in the text's color, ticked at
@@ -857,11 +857,11 @@ What the code settled (M14.7):
   image's pixels from its top-left corner. The lines of both, and the
   texts on the screen, go into the frame's UI before the debug UI's
   windows, which cover them, and the list's view is put back after
-  (M15.5: the lines in the view of F4's own; the screen's texts in the
+  (M14.5: the lines in the view of F4's own; the screen's texts in the
   default view).
 - **Shapes:** angles are radians, clockwise on screen from +X. A circle is
   one strip, as a collider's is, and so is an arc, its sweep held to a
-  turn either way, which draws the curve alone (until M15.5, 24 lines a
+  turn either way, which draws the curve alone (until M14.5, 24 lines a
   circle). An arrow's head is two lines, one strip joined at the tip, 4
   virtual pixels long, or half the arrow if shorter, turned half a radian
   each way back from it. A rectangle is an outline inside its rect, as a box
@@ -891,7 +891,7 @@ What the code settled (M14.7):
 - `schedule` (prints system order)
 - `spawn <prefab> [x y]`
 - `tp <x> <y>`
-- `god`: left to games (M7.5, the user's choice): the engine has no health
+- `god`: left to games (M7.11, the user's choice): the engine has no health
   or damage to act on
 - `timescale <f>`
 - `level <name>`
@@ -902,14 +902,14 @@ What the code settled (M14.7):
 - `quit`
 
 Games register their own commands with `console.register(name, help, fn)`;
-as built (M7.5), `App::add_console_command(usage, help, command)`, over
+as built (M7.11), `App::add_console_command(usage, help, command)`, over
 nadir-debug's `Console::register(usage, help, command)`.
 
 ## Profiler
 
 - `nadir_core::profile_scope!` records into a buffer for each thread.
   `profile::take_frame` collects the main thread's and the job pool's
-  workers' at frame end (M22.6).
+  workers' at frame end (M16.8).
 - Ring buffer of the last 300 frames.
 - **Export format:** Chrome Trace Event JSON, which opens in Perfetto UI or
   `chrome://tracing`.
@@ -922,10 +922,10 @@ nadir-debug's `Console::register(usage, help, command)`.
 - **GPU timings (optional):** GL timer queries (`GL_TIME_ELAPSED`, core in
   3.3) around each pass, read back two frames later so we never stall.
   Metal: the command buffer's `GPUStartTime`/`GPUEndTime`. The timers are
-  built (M7.11, ADR-0060): nadir-render's `Renderer::gpu_times`, each
+  built (M7.8, ADR-0060): nadir-render's `Renderer::gpu_times`, each
   render's two passes read back two renders later. The profiler shows
-  them beside the processor's time, and the trace has a GPU track (M7.12,
-  ADR-0061, "As built (M7.12)" above).
+  them beside the processor's time, and the trace has a GPU track (M7.9,
+  ADR-0061, "As built (M7.9)" above).
 
 ## Tests
 
@@ -935,7 +935,7 @@ nadir-debug's `Console::register(usage, help, command)`.
   - slider clamping
   - text input editing
 - **Inspector:** round-trip editing a component through `Reflect` changes
-  the world value. As built (M7.4): nadir-debug's
+  the world value. As built (M7.10): nadir-debug's
   `editing_a_component_through_reflect_changes_the_world_value` edits a
   number, a float, an enum, a checkbox, a pair, a color, a nested field
   and a string through the window and reads the world's value back.
@@ -954,13 +954,13 @@ nadir-debug's `Console::register(usage, help, command)`.
   `tests/palette.rs` checks the palette's ranking, keys, clicks, closing
   and limits. The studio's golden scenes draw the theme
   (`docs/subsystems/studio.md`).
-- **Images and scrolling to the top (M12.2):** `tests/layout.rs` checks
+- **Images and scrolling to the top (M12.4):** `tests/layout.rs` checks
   that an image is drawn from its texture and region, tinted, in its
   place between two boxes, cut to its area; and that an area scrolled to
   its top shows its first row, at once when called before the area and
   from the next frame when after it, found by its ID, with another area's
   scroll left alone and nothing kept for an area not drawn.
-- **Debug drawing for games (M14.7):** `crates/engine/src/debug_draw.rs`
+- **Debug drawing for games (M13.7):** `crates/engine/src/debug_draw.rs`
   checks the pen given only while F4's window is open and the box ticked,
   lifetimes counted off by ticks (0 lasting as 1), the marks of an overlay
   that stops drawing dropped, and texts kept whole as the marks round them

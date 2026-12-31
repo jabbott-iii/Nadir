@@ -30,14 +30,14 @@ Nothing here is planned work: the diagrams show only what is built. The
 Metal backend, audio's output on macOS, and gamepads on macOS are not
 built yet (see `docs/roadmap.md`), so they do not appear; audio's mixer
 is (M6.2), its output on Linux and Windows (M6.3, M6.4), its
-assets (M6.9), and the game's sound (M6.6); bitmap text in the world is
-(M7.1), the UI pass (M7.8), the debug UI (M7.2), which the facade's `dev`
-shows (M7.10), its stats overlay and profiler (M7.3), and the inspector,
-console and other debug tools (M7.4 to M7.6); saves are (M9.4),
+assets (M6.7), and the game's sound (M6.8); bitmap text in the world is
+(M7.2), the UI pass (M7.3), the debug UI (M7.4), which the facade's `dev`
+shows (M7.6), its stats overlay and profiler (M7.7), and the inspector,
+console and other debug tools (M7.10 to M7.12); saves are (M9.4),
 pathfinding (M9.5), and gamepads on Linux and Windows (M8.1, M8.2,
 M8.4), whose types are in the input crate's docs rather than here.
 The members only the `dev` feature compiles, the facade's hot reload's
-(roadmap M5.8), are marked `dev`. One member that exists in the code for
+(roadmap M5.17), are marked `dev`. One member that exists in the code for
 planned work, `ShaderSource::msl`, carries a note.
 
 ## Overview: types across crates
@@ -781,8 +781,8 @@ bytes: loose files, or the cook's pack `game.kpak`. In builds without the
 there but does not open, the facade's private `Unopened` source fails every
 read with the error that opening gave. `Source::modified` gives a file's
 time of change to the asset server's watcher thread, `nadir-assets-watch`,
-which asks it for each loaded path every 250 ms (M5.16), and which the
-facade starts under `dev` (M5.8). Of these sources only `LooseSource`
+which asks it for each loaded path every 250 ms (M5.15), and which the
+facade starts under `dev` (M5.17). Of these sources only `LooseSource`
 overrides its default, `None`.
 
 ```mermaid
@@ -861,7 +861,7 @@ classDiagram
     Source <|.. PackSource
     Source <|.. Unopened
     Source ..> AssetPath : reads by
-    note for Source "modified: the times of change the watcher compares, M5.16."
+    note for Source "modified: the times of change the watcher compares, M5.15."
 ```
 
 ## scene: reflection
@@ -2336,8 +2336,8 @@ master. The sounds it is done with go back through the return queue,
 and `Audio::update` drops them. `Sound` and `Music`, nadir-assets
 assets, hold `SoundData` and `MusicData` in `Arc`s: `play`, `play_at` and
 `play_music` look a handle up in the `AssetServer` and play what is under
-it (M6.9, ADR-0050). The facade's `nadir::sound` drives `Audio` from its
-components (M6.6, "engine: sound" below).
+it (M6.7, ADR-0050). The facade's `nadir::sound` drives `Audio` from its
+components (M6.8, "engine: sound" below).
 
 ```mermaid
 classDiagram
@@ -2452,7 +2452,7 @@ Linux; the default device, through WASAPI, on Windows) and calls the
 `AudioRender` for each period, until the
 `AudioStream` is dropped. The facade's private `MixerOutput` wraps the
 `Mixer` in an `AudioRender`, whose `underrun` calls
-`Mixer::count_underrun`, and `App::run` opens the output with it (M6.6).
+`Mixer::count_underrun`, and `App::run` opens the output with it (M6.8).
 
 ```mermaid
 classDiagram

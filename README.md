@@ -104,7 +104,7 @@ hold (`cargo run -p fleet`).
   - demo builds (the `diagnostics` feature), for the studio to run: the
     engine's checks of the world, each second's metrics, and the log,
     sent as lines of JSON on the game's standard output, with the
-    studio's settings read from its standard input (roadmap task M12.4);
+    studio's settings read from its standard input (roadmap task M12.8);
   - the studio (`cargo run -p nadir-studio`), a desktop tool for making a
     game, drawn with the debug UI in a theme of its own: a title strip, a
     bar of its pages, side and bottom panels beside splitters, a status
@@ -118,14 +118,14 @@ hold (`cargo run -p fleet`).
     an LDtk project's levels. It builds and launches the project's demo
     build, shows its log, findings and metrics live, sends it which
     checks to run, and saves each run as a session to reopen; this is not
-    yet run by hand on Windows and macOS (M12.5).
+    yet run by hand on Windows and macOS (M12.9).
 - **On Windows and macOS,** everything builds and passes the tests. Windows
   draws, through OpenGL 3.3, plays sound, through WASAPI, and reads Xbox
   pads and pads that act as one, through XInput (roadmap task M8.2); on
   macOS the window stays empty until its OpenGL context lands (M2.7).
   Windows's crash dumps, of crashes that no panic reports, and reading
   Windows's reports and dumps with `cargo xtask symbolicate`, are written
-  but not yet run on Windows (M11.3).
+  but not yet run on Windows (M11.4).
 - **Audio:** on Linux the game plays its sound through ALSA: a mixer of
   voices on four buses, with QOA music streamed as it plays; sounds that
   play at entities, panned and faded by where they are from the listener;
@@ -141,8 +141,8 @@ hold (`cargo run -p fleet`).
   what the file holds that the engine does not know is kept (roadmap task
   M9.3).
 - **Not built yet:** gamepads on macOS (roadmap task M8.3), the Metal
-  backend (M10), and the rest of the studio: levels and tickets (M12.3
-  and M12.6).
+  backend (M10), and the rest of the studio: levels and tickets (M12.6
+  and M12.11).
 
 ## Build and run
 

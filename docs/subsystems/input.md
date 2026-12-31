@@ -6,7 +6,7 @@ reads keys or buttons directly.
 Built so far: keyboard and mouse bindings, latching, text mode, rebind
 conflict detection, and replays (M3.1); a UI's events, typed text
 (`Event::Text`) among them, and capture of the keyboard or the mouse
-(M7.9, ADR-0057); gamepad bindings, deadzones, the pads held back in the
+(M7.5, ADR-0057); gamepad bindings, deadzones, the pads held back in the
 background, and the active device (M8.4, ADR-0073). Button prompts for each
 family of pad are the facade's: its `Gamepads` resource keeps each pad's
 family, and its `ButtonPrompts` asset each family's labels (M8.5,
@@ -15,7 +15,7 @@ ADR-0074). Rebinding, where the next press becomes a binding, is
 sandbox's controls menu use. Replays of format version 2 also hold each
 tick's player commands: the changes the player asks for through a game's
 UI, which the pointer and typed text, not being actions, would not replay
-(M16.3, ADR-0130).
+(M15.3, ADR-0130).
 
 ## Layers
 
@@ -268,7 +268,7 @@ impl<A: ActionSet> ActionState<A> {
     hidden from gameplay actions until they are released.
   - A press just before text mode begins, in the same tick, is a tap.
 
-## Capture (M7.9, ADR-0057)
+## Capture (M7.5, ADR-0057)
 
 ```rust
 pub struct Capture { pub keyboard: bool, pub mouse: bool }   // NONE, KEYBOARD, MOUSE, ALL
@@ -279,7 +279,7 @@ impl Input {
 ```
 
 - For a UI that has the keyboard or the pointer, such as the debug UI's
-  `wants_keyboard` and `wants_mouse` (M7.10).
+  `wants_keyboard` and `wants_mouse` (M7.6).
 - A captured device's keys or buttons, held when its capture begins or
   pressed while it lasts, are hidden from every action until released,
   `ui_allowed` ones too: Escape that leaves a debug field does not pause the
@@ -290,7 +290,7 @@ impl Input {
 - Text mode is unchanged. A key or button is hidden if either hides it.
 - Replays are not captured: while one plays, the actions come from it.
 
-## A UI's events (M7.9, ADR-0057)
+## A UI's events (M7.5, ADR-0057)
 
 ```rust
 pub enum UiEvent {
@@ -359,7 +359,7 @@ impl UiEvents {
       least significant bit of the first byte
     - an `i16` per `Axis1` and two per `Axis2`, in index order
     - a button's value is 1 while it is held, so it is not stored
-- Format version 2 (M16.3, ADR-0130) is version 1 with each tick's record
+- Format version 2 (M15.3, ADR-0130) is version 1 with each tick's record
   followed by the tick's player commands: a `u32` count of bytes, then
   those bytes, which nadir-input does not read. The facade's
   `PlayerCommands` writes them, each command as a `u32` length and the

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Reloads behind a handle, and the watcher, on real files (M5.16).
+//! Reloads behind a handle, and the watcher, on real files (M5.15).
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};

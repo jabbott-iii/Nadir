@@ -40,7 +40,7 @@
 //! ADR-0077): the menus save nothing themselves.
 //!
 //! Their look, the font, colors, row height and gap, is a UI style file,
-//! `assets/data/ui/menu.jsonc` (roadmap M16.4, ADR-0131), which they ask
+//! `assets/data/ui/menu.jsonc` (roadmap M15.4, ADR-0131), which they ask
 //! for each frame: under `cargo dev`, an edit of it shows at once.
 //!
 //! The menus read their actions in ticks, so a recording replays a menu

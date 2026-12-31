@@ -600,7 +600,7 @@ fn a_frame_with_no_new_pool_allocates_nothing() {
     assert_eq!(particles(&app).refused(), 0);
 }
 
-/// Hot reload, under `dev` (M5.8).
+/// Hot reload, under `dev` (M5.17).
 #[cfg(feature = "dev")]
 mod reloaded {
     use std::path::Path;

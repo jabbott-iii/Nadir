@@ -392,7 +392,7 @@ fn a_style_asked_for_again_allocates_nothing() {
     assert_eq!(allocated, nadir_platform::AllocCounts::default());
 }
 
-/// Hot reload, under `dev` (M5.8).
+/// Hot reload, under `dev` (M5.17).
 #[cfg(feature = "dev")]
 mod reloaded {
     use std::path::Path;

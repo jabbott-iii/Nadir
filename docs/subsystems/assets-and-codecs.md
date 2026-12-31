@@ -34,8 +34,8 @@ Every decoder:
 | `qoi` | qoiformat.org spec | ✓ | ✓ | yes | Textures, golden references |
 | `qoa` | qoaformat.org spec | ✓ | ✓ | yes | Music and long SFX; LMS predictor, 20-sample slices; a frame at a time, for music as it plays. See subset below |
 | `wav` | RIFF/WAVE | — | ✓ | no | PCM 16/24-bit int, 32-bit float; mono/stereo. See subset below |
-| `kpcm` | The sound file, version 1, below | ✓ | ✓ | yes | 16-bit samples of 1 or 2 channels as they are, for short sounds (M6.8, ADR-0049). See below |
-| `pcm` | Below | — | — | yes (a sound's conversion as it loads, M6.9) | `resample`, a windowed sinc the same bits on every system, and `to_i16`. See below |
+| `kpcm` | The sound file, version 1, below | ✓ | ✓ | yes | 16-bit samples of 1 or 2 channels as they are, for short sounds (M6.6, ADR-0049). See below |
+| `pcm` | Below | — | — | yes (a sound's conversion as it loads, M6.7) | `resample`, a windowed sinc the same bits on every system, and `to_i16`. See below |
 | `klz` | Below | ✓ | ✓ | yes | Pack entry compression. See below |
 | `json` | RFC 8259 + JSONC (`//`, `/* */`, trailing commas) | ✓ | ✓ | yes (a prefab's source JSON, development data, the settings file) | Order-preserving objects: `Vec<(String, Value)>` |
 | `kbj` | Below | ✓ | ✓ | yes | Binary form of the JSON value tree for cooked data. See below |
@@ -43,12 +43,12 @@ Every decoder:
 | `csv` | RFC 4180, in UTF-8 | — | ✓ | no (cook only) | A header that names the columns, then rows of text cells (M17.1). See subset below |
 | `aseprite` | Aseprite's `--format json-array` sprite sheet data | — | ✓ | no (cook only) | Frames, sheet, tags expanded to clips (ADR-0035), slices (M17.3, ADR-0135). See subset below |
 | `atlas` | The cook's atlas file, version 3, below | — | ✓ | yes | KBJ, then checked strictly; read by render's `Atlas` asset (ADR-0033, ADR-0035, ADR-0135). See below |
-| `font` | The cook's font file, version 1, below | — | ✓ | yes | KBJ, then checked strictly; the cook reads back what it writes (M7.7, ADR-0053), and render's `Font` asset reads it (M7.1, ADR-0054). See below |
-| `ldtk` | LDtk 1.5.3's project `.ldtk` and level `.ldtkl` JSON | ✓ | ✓ | no (cook only; the studio writes) | The members the cook uses, checked against the project's definitions (ADR-0038). `Writer` writes a level back with its edits, into the text as read (M12.10, ADR-0111). See subset and writer below |
+| `font` | The cook's font file, version 1, below | — | ✓ | yes | KBJ, then checked strictly; the cook reads back what it writes (M7.1, ADR-0053), and render's `Font` asset reads it (M7.2, ADR-0054). See below |
+| `ldtk` | LDtk 1.5.3's project `.ldtk` and level `.ldtkl` JSON | ✓ | ✓ | no (cook only; the studio writes) | The members the cook uses, checked against the project's definitions (ADR-0038). `Writer` writes a level back with its edits, into the text as read (M12.5, ADR-0111). See subset and writer below |
 | `level` | The cook's level file, version 2, below | — | ✓ | yes | KBJ, then checked strictly (ADR-0038). See below |
 | `prefab` | The prefab file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (ADR-0038). See below |
-| `emitter` | The particle emitter file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (M15.2, ADR-0122). See "Emitter file reader" |
-| `ui_style` | The UI style file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (M16.4, ADR-0131). See "UI style file reader" |
+| `emitter` | The particle emitter file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (M14.2, ADR-0122). See "Emitter file reader" |
+| `ui_style` | The UI style file, below | — | ✓ | yes | KBJ, or its source's JSON, then checked strictly (M15.4, ADR-0131). See "UI style file reader" |
 | `kpak` | The pack file, version 1, below | — | ✓ | yes | Header, TOC and string table checked strictly; each entry's CRC before its KLZ (ADR-0041). See below |
 | `ksav` | The save file, version 1, below | ✓ | ✓ | yes | A 24-byte header with a CRC-32 over the whole file, then a KBJ payload, checked strictly (M9.4, ADR-0068). See "Save file reader and writer" |
 | `settings` | The settings file, version 1, below | ✓ | ✓ | yes | JSONC, read leniently: each setting falls back to the game's default alone, and members it does not know are kept when it is written (M9.3, ADR-0077). See "Settings file reader and writer" |
@@ -315,7 +315,7 @@ pub enum Value {
 - **Where each value is:** `parse_spans`, inside the crate, parses as
   `parse` does and also returns each value's byte range in the text, and
   its items' or members' ranges, for the LDtk writer, which replaces the
-  text of a value and keeps the rest (M12.10, ADR-0111). It accepts
+  text of a value and keeps the rest (M12.5, ADR-0111). It accepts
   exactly what `parse` accepts: the ranges are not counted against
   `max_decoded_bytes`.
 - **Vectors:** `crates/codec/tests/json/`.
@@ -428,7 +428,7 @@ file  := "KBJ1" value
 `wav::decode(&[u8], Limits)` reads a WAV file into a `Wave`: its sample
 rate, its channels, how it stored its samples, and the samples as `f32`,
 interleaved. The cook turns those below `audio/` into the sound file or
-QOA (M6.8; below, "Sounds").
+QOA (M6.6; below, "Sounds").
 
 - **Supported:** `WAVE_FORMAT_PCM` at 16 and 24 bits,
   `WAVE_FORMAT_IEEE_FLOAT` at 32 bits, and `WAVE_FORMAT_EXTENSIBLE` with
@@ -462,7 +462,7 @@ QOA (M6.8; below, "Sounds").
   exported again than cooked.
 - **Limits:** the samples, at 4 bytes each as `f32`, at most
   `max_decoded_bytes`: with the default, about 11.6 minutes of stereo at
-  48 kHz. The cook reads WAVs within 512 MiB, about 23 minutes (M6.8).
+  48 kHz. The cook reads WAVs within 512 MiB, about 23 minutes (M6.6).
 - **Errors:** `CodecError::Wav { offset, kind }`, with the byte offset of
   the chunk or field at fault (for an extensible format, the subformat's
   tag or its valid bits), or of the sample for a NaN.
@@ -559,7 +559,7 @@ frame (ADR-0045).
 "Sound file"), of 16-bit samples, interleaved; `kpcm::decode(&[u8], Limits)`
 reads one back into a `Sound`, its header and its samples. The format is
 lossless and canonical: a file that decodes encodes back to its own bytes.
-As built in M6.8 (ADR-0049).
+As built in M6.6 (ADR-0049).
 
 - **Accepted:** version 1; 1 or 2 channels, the mixer's; a sample rate of 1
   to 384,000 Hz (`kpcm::MAX_SAMPLE_RATE`, nadir-audio's); 1 frame or more;
@@ -597,8 +597,8 @@ As built in M6.8 (ADR-0049).
 
 `pcm::resample(&[f32], channels, from, to, looped, Limits)` changes a
 sound's rate; `pcm::resampled_frames` says how many frames it gives;
-`pcm::to_i16` makes a 16-bit sample of an `f32` one. As built in M6.8
-(ADR-0049), for the cook, and for M6.9's conversion at load.
+`pcm::to_i16` makes a 16-bit sample of an `f32` one. As built in M6.6
+(ADR-0049), for the cook, and for M6.7's conversion at load.
 
 - **The filter:** a windowed sinc over 32 zero crossings each side, under a
   Kaiser window of β = 9, its −6 dB cutoff at 0.91 of the lower of the two
@@ -614,7 +614,7 @@ sound's rate; `pcm::resampled_frames` says how many frames it gives;
   by 48 times at most (`pcm::MAX_FALL`, 384,000 Hz to 8,000), which bounds
   the kernel's reach to 1,688 input frames each side of a point, and
   rising by 48 times at most (`pcm::MAX_RISE`, 8,000 Hz to 384,000), so
-  that each input frame makes at most 48 output frames (M11.11,
+  that each input frame makes at most 48 output frames (M11.9,
   ADR-0101): from 1 Hz to 384,000, a second of input would make 384,000.
 - **Length and place:** `frames × to / from` frames, rounded to the
   nearest, 1 or more; output frame `n` is at input frame `n × frames /
@@ -647,7 +647,7 @@ sound's rate; `pcm::resampled_frames` says how many frames it gives;
 `Font`: its face, size, line height and base, its pages' size and files,
 its glyphs, its kerning pairs, what each channel of the pages holds, and
 its fallback glyph, if it has one. The cook turns it into the glyphs'
-frames of an atlas and a font file (M5.5; below, "Font file").
+frames of an atlas and a font file (M5.6; below, "Font file").
 
 - **Lines:** a tag, then `key=value` pairs, separated by spaces or tabs. A
   value is an integer, a list of integers with commas, or a string in
@@ -680,12 +680,12 @@ frames of an atlas and a font file (M5.5; below, "Font file").
   distance-field generators).
 - **Not checked here:** that the page files exist, are PNG, are
   `scaleW × scaleH`, and have safe paths; the cook does that, and checks
-  their alpha (M5.5).
+  their alpha (M5.6).
 - **Limits:** `max_string_bytes` for each string the font keeps (the face
   and the page files; the strings of keys it ignores are not copied),
   `max_entries` for the pages, the glyphs (the fallback glyph among them,
   wherever its line is) and the kerning pairs, and for the pairs of each
-  line (M11.11, ADR-0101). Each line is split into its pairs as it is
+  line (M11.9, ADR-0101). Each line is split into its pairs as it is
   reached, and refused at the first pair past the limit, so a limit or an
   error stops the parse there.
   Repeated keys on a line of more than 16 pairs are found at the line's
@@ -710,7 +710,7 @@ sprite sheet, `aseprite -b in.aseprite --sheet out.png --data out.json
 --format json-array --list-tags --list-slices`, into an `Export`: the
 sheet's file name and size, its `ExportFrame`s, its `Tag`s, each expanded to
 the clip it makes, and its `Slice`s, named boxes over its frames. Only the
-cook reads it (M5.5, ADR-0035; slices in M17.3, ADR-0135). Checked against
+cook reads it (M5.6, ADR-0035; slices in M17.3, ADR-0135). Checked against
 Aseprite's exporter (`src/app/doc_exporter.cpp`), player
 (`src/doc/playback.cpp`) and slices (`src/doc/slice.cpp`).
 
@@ -786,7 +786,7 @@ Aseprite's exporter (`src/app/doc_exporter.cpp`), player
 each sprite a `SpriteKind::Pivot` or `SpriteKind::Tiles` with its `Frame`s,
 its `ClipEntry`s, its `PointEntry`s and its `ShapeEntry`s, each of
 `PartEntry`s. The structs are `#[non_exhaustive]`: only the reader makes
-them. As built in M5.9 (ADR-0033), given clips in M5.5 (version 2,
+them. As built in M5.5 (ADR-0033), given clips in M5.6 (version 2,
 ADR-0035), and points and shapes in M17.3 (version 3, ADR-0135):
 
 - **KBJ first**, with the KBJ decoder and its limits; a file that is not
@@ -826,7 +826,7 @@ ADR-0035), and points and shapes in M17.3 (version 3, ADR-0135):
   `at` a member path such as `sprites[2].frames[0].w`, since a KBJ value
   carries no byte offset; empty for the file as a whole.
 - **Tests:** a rule a test, from hand-written JSON text encoded to KBJ, in
-  `crates/codec/src/atlas.rs`, and the sandbox's file as M5.9 and as M5.5
+  `crates/codec/src/atlas.rs`, and the sandbox's file as M5.5 and as M5.6
   cooked it, `version_1.kbj` and `version_2.kbj` in
   `crates/codec/tests/atlas/`, refused. **Fuzz target:** `atlas`, with
   seeds in `fuzz/corpus/atlas/` (the sandbox's cooked file, with its clips,
@@ -841,9 +841,9 @@ ADR-0035), and points and shapes in M17.3 (version 3, ADR-0135):
 (below, "Font file") into a `FontFile`: the face, size, line height and
 base, the atlas file and sprite of the glyphs' frames, its `Glyph`s by
 character, its `Kerning` pairs, and its `Fallback`. The types are
-`#[non_exhaustive]`: only the reader makes them. As built in M7.7
+`#[non_exhaustive]`: only the reader makes them. As built in M7.1
 (ADR-0053); the cook reads back each font file it writes with it, and
-render's `Font` asset reads it (M7.1, ADR-0054):
+render's `Font` asset reads it (M7.2, ADR-0054):
 
 - **KBJ first**, with the KBJ decoder and its limits, which bound the
   glyphs and kerning pairs by `max_entries` and the strings by
@@ -892,7 +892,7 @@ render's `Font` asset reads it (M7.1, ADR-0054):
 `LayerDef`s, `EntityDef`s and `Level`s, each level's `LayerInstance`s with
 their `TileInstance`s and `EntityInstance`s, and fields as
 `FieldInstance`s: a type's name and the JSON value. The types are
-`#[non_exhaustive]`. As built in M5.10 (ADR-0038), for the cook only:
+`#[non_exhaustive]`. As built in M5.7 (ADR-0038), for the cook only:
 
 - **JSON first**, with the JSON parser and its limits; its errors keep
   their line and column.
@@ -911,7 +911,7 @@ their `TileInstance`s and `EntityInstance`s, and fields as
   its `parse(&str, Limits)` reads each level file as `parse_level` does,
   finding each definition by a binary search. `parse_level` sorts them
   again for each file, so a project of many definitions and level files
-  read with it alone takes time that grows with their product (M11.11,
+  read with it alone takes time that grows with their product (M11.9,
   ADR-0101).
 - **Definitions:** tile sets, layers and entities each of a uid of their
   own; a tile set's grid of `__cWid` × `__cHei` at most `max_entries`
@@ -952,11 +952,11 @@ their `TileInstance`s and `EntityInstance`s, and fields as
 ### LDtk writer (documented, tested)
 
 `ldtk::Writer` writes a level of an LDtk project back with its edits, for
-the studio's level editor (M12.3). It replaces, in the text of the file as
+the studio's level editor (M12.6). It replaces, in the text of the file as
 read, only the text of the values an edit changed, so that a file written
 with no edit is the same bytes, and a saved file differs from the one read
 by the edit alone: LDtk's layout, the members neither LDtk nor the cook
-reads, and the digits of each number stay as they were. Built in M12.10
+reads, and the digits of each number stay as they were. Built in M12.5
 as described here (ADR-0111):
 
 ```rust
@@ -1183,12 +1183,12 @@ reaches the parser.
 (below, "Level file") into a `LevelFile` of `TilesetEntry`s (with their
 `Animation`s), `LayerEntry`s (with their `Cell`s), a `GridEntry`,
 `TallEntry`s, `EntityEntry`s and `Bounds`. The types are
-`#[non_exhaustive]`. As built in M5.10 (ADR-0038):
+`#[non_exhaustive]`. As built in M5.7 (ADR-0038):
 
 - **KBJ first**; a file that is not KBJ is a `CodecError::Kbj`.
 - **The version first:** any whole number other than 2 is `Version
   { found }`, "not supported", whatever else the file holds. Version 1,
-  from before entities had ids (M9.8, ADR-0078), is refused as any other:
+  from before entities had ids (M9.7, ADR-0078), is refused as any other:
   cook the level again.
 - **Strict:** each object has its members and no others; `grid`, `music`,
   `ambience` and `camera` may be left out.
@@ -1200,22 +1200,22 @@ reaches the parser.
   each entity's `id` from `level::MIN_ID`, 2^62, to 2^63 − 1, which no
   entity before it in the level has (`DuplicateId`), checked with an
   ordered set, not a hash map: `FxLikeHasher` has no seed, and ids made
-  to collide in a hash map would make the check quadratic (M11.10).
+  to collide in a hash map would make the check quadratic (M11.8).
 - **Errors** name where: `CodecError::Level { at, kind }`, such as
   `layers[0].cells[130]` or `entities[2].overrides.Health`. An
   override's name in `at`, and a name in the error's text, are cut to
   their first 64 characters, then `…`; the error's fields keep the whole
-  name (M11.10).
+  name (M11.8).
 - **Tests:** a rule a test, from hand-written JSON text encoded to KBJ, in
   `crates/codec/src/level.rs`. **Fuzz target:** `level`, with seeds in
   `fuzz/corpus/level/`, cooked from JSONC by the cook's data pipeline: a
   level of every member, the least a level can be (a size and a
   background, and empty lists), and one of two tile sets and layers, mirrored
   every way; and the sandbox's field, `field.klvl`, as the cook writes it
-  from `assets/levels/field.ldtk` (M5.12). The target asserts the promises
-  above. Since version 2 (M9.8), the first three seeds' entities have ids
+  from `assets/levels/field.ldtk` (M5.9). The target asserts the promises
+  above. Since version 2 (M9.7), the first three seeds' entities have ids
   from 2^62 up, in their order, and `field.klvl` is the field as the cook
-  of M9.8 writes it.
+  of M9.7 writes it.
 
 ### Prefab file reader (documented, tested)
 
@@ -1224,7 +1224,7 @@ reaches the parser.
 the same from a value, so that the cook can check a prefab's JSONC before
 it writes it, into a `PrefabFile`: its name, the one it extends, and its
 components' values in the file's order, which nadir-scene reflects. As
-built in M5.10 (ADR-0038):
+built in M5.7 (ADR-0038):
 
 - **Strict:** `name` and `components`, `extends` if it has a base, no
   other member.
@@ -1247,7 +1247,7 @@ built in M5.10 (ADR-0038):
 `emitter::read(&Value)` the same from a value, so that the cook can check
 an emitter's JSONC before it writes it, into an `EmitterDef`, which
 nadir-render's particle pools run on (`render.md`, "Particles"). As built
-in M15.2 (ADR-0122: at most 20,000 particles alive at once, which is the
+in M14.2 (ADR-0122: at most 20,000 particles alive at once, which is the
 largest `capacity`):
 
 ```
@@ -1285,7 +1285,7 @@ largest `capacity`):
   A color is `#rrggbb` or `#rrggbbaa`, sRGB, as a `Color` is written in a
   prefab.
 - **The clip:** a name, not empty. The reader cannot know the game's
-  clips, so the facade checks it as it draws (M15.3, ADR-0123): an
+  clips, so the facade checks it as it draws (M14.3, ADR-0123): an
   emitter whose clip is not in `Clips`, or has a frame with no
   placement, draws nothing, with a warning logged once, until the clip
   is there.
@@ -1305,7 +1305,7 @@ largest `capacity`):
 `ui_style::parse(bytes, limits)` reads a cooked UI style file,
 `data/ui/<name>.kbj` (below, "UI styles"), and `ui_style::read(&Value)`
 the same from a value, so that the cook can check a style's JSONC before
-it writes it, into a `UiStyleDef`. As built in M16.4 (ADR-0131: one file
+it writes it, into a `UiStyleDef`. As built in M15.4 (ADR-0131: one file
 gives the look of the game UI toolkit and of the menu kit):
 
 ```
@@ -1357,7 +1357,7 @@ stored bytes, so that a reader of a file takes only the parts it needs;
 `kpak::parse` and `Toc::read` do the same for a pack in memory.
 `Toc::find(path)` is a binary search of the path hashes; with a string
 table, an entry of another path is not found. The format is below
-(`nadir-assets`, "Pack file `.kpak` (version 1)"). As built in M5.13
+(`nadir-assets`, "Pack file `.kpak` (version 1)"). As built in M5.11
 (ADR-0041):
 
 The checks run in the order below, and the first that fails is the error:
@@ -1577,7 +1577,7 @@ another version of the game may have written it:
   one warning for all of them that gives their count (`TooManyTargets`):
   written back one to a line, a file of 1 MiB of short targets, about
   81,000, took about 1.7 MB, more than the reader takes, while 1,024
-  targets of 256 bytes take 281,604 bytes (M11.10).
+  targets of 256 bytes take 281,604 bytes (M11.8).
 
 Warnings name the member, as in `input.bindings.move[1]`, with control
 characters escaped, so that a name from the file cannot forge a log line,
@@ -1617,7 +1617,7 @@ read and written over itself is the same text.
 
 `nadir_codec::cook_report` is the format that `nadir-cook --report` writes
 in place of its lines for people, and that the studio reads to show
-each cook job's state (M12.9). Built in M12.8 as described here
+each cook job's state (M12.3). Built in M12.2 as described here
 (ADR-0109). It is one JSON object a line (a format often called JSON
 Lines): the cook writes each line when it has something to say, and a
 reader can act on each line as it comes, which a watching cook needs.
@@ -1689,7 +1689,7 @@ reads it back.
   what the studio relies on: every path and job's name one that
   `is_path` takes, the version in range, and each record written back as
   one line that reads as the same record and is written again the same.
-  A run of 60 s with the default seed tried 1,317,679 inputs (M12.8).
+  A run of 60 s with the default seed tried 1,317,679 inputs (M12.2).
 
 ### The diagnostics channel (documented, tested)
 
@@ -1697,11 +1697,11 @@ reads it back.
 a game built with the facade's `diagnostics` feature, run as a demo, and
 the studio that runs it. The game writes its log, the faults its checks
 find and its metrics on its standard output, and the studio writes what
-it wants sent on the game's standard input. Built in M12.11 as described
+it wants sent on the game's standard input. Built in M12.7 as described
 here (ADR-0113, the diagnostics channel is lines of JSON in nadir-codec);
-the game's side is the facade's, built in M12.4 (`docs/01-architecture.md`,
+the game's side is the facade's, built in M12.8 (`docs/01-architecture.md`,
 "Demo builds: the `diagnostics` feature"), and the studio's is its Demo
-page, built in M12.5 (`docs/subsystems/studio.md`, "The demo"). Like the
+page, built in M12.9 (`docs/subsystems/studio.md`, "The demo"). Like the
 cook's report, it is one JSON object a line, so each side acts on each
 line as it comes. `write(&record)` and `write_control(&control)` make a
 line; `read(line, limits)` and `read_control(line, limits)` check one and
@@ -1813,7 +1813,7 @@ The studio writes:
   one the format takes, every text within its limit, and each record
   written back as one line within the limit that reads as the same record
   and is written again the same.
-  A run of 60 s with the default seed tried 743,148 inputs (M12.11).
+  A run of 60 s with the default seed tried 743,148 inputs (M12.7).
 
 ## `nadir-assets`
 
@@ -1821,14 +1821,14 @@ The studio writes:
 
 As built in M3.2 and M5.3 (ADR-0030): loading on worker threads from a
 `Source`, finalizing on the main thread within a frame budget, and freeing
-by scope. As built in M5.16 (ADR-0042): reloading behind a handle, and the
+by scope. As built in M5.15 (ADR-0042): reloading behind a handle, and the
 watcher (below, "Hot reload (dev)").
 
 ```rust
 pub use nadir_core::Handle;                 // { id: GenIndex, marker: PhantomData<fn() -> T> }: Copy, Eq, Hash
 pub struct Assets<T> { arena: GenArena<Entry<T>>, by_path, pending: Vec<Handle<T>>, /* result channel, released, reloading, swapped */ }
 struct Entry<T> { path: String, scopes, slot: Slot<T>, reads: u64, landed: u64, reloaded: Option<Read<T>> }
-type Read<T> = (Result<T::Decoded, AssetError>, Permit);   // M11.12: the read and its place among the workers' reads
+type Read<T> = (Result<T::Decoded, AssetError>, Permit);   // M11.10: the read and its place among the workers' reads
 enum Slot<T> { Decoding, Pending(Read<T>), Loaded(T), Failed { error: AssetError, placeholder: Option<T> }, Finalizing }
 pub enum LoadState { Loading, Loaded, Failed }   // Loading: decoding, or waiting to be finalized
 pub enum OnFailure { Placeholder, Nothing }
@@ -1840,7 +1840,7 @@ impl AssetServer {
     pub fn load<T: Asset>(&mut self, path: &str) -> Handle<T>;                    // load_in(path, Scope::Global)
     pub fn load_in<T: Asset>(&mut self, path: &str, scope: Scope) -> Handle<T>;   // dedups by path; queues the read
     pub fn load_now<T: Asset>(&mut self, path: &str, ctx: &mut FinalizeCtx<'_>) -> Result<Handle<T>, AssetError>;  // load_now_in(.., Global, ..)
-    pub fn load_now_in<T: Asset>(&mut self, path: &str, scope: Scope, ctx: &mut FinalizeCtx<'_>) -> Result<Handle<T>, AssetError>; // M5.9: made before it returns
+    pub fn load_now_in<T: Asset>(&mut self, path: &str, scope: Scope, ctx: &mut FinalizeCtx<'_>) -> Result<Handle<T>, AssetError>; // M5.5: made before it returns
     pub fn unload_scope(&mut self, scope: Scope) -> usize;                        // how many went
     pub fn get<T: Asset>(&self, h: Handle<T>) -> Option<&T>;        // loaded, or a failed one's placeholder
     pub fn state<T: Asset>(&self, h: Handle<T>) -> Option<LoadState>;  // None: nothing under that handle
@@ -1849,18 +1849,18 @@ impl AssetServer {
     pub fn assets<T: Asset>(&self) -> Option<&Assets<T>>;
     pub fn has_pending(&self) -> bool;                             // loads or reloads out, or assets to free
     pub fn set_finish_budget(&mut self, budget: Duration);         // 2 ms unless set
-    pub fn read_ahead(&self) -> usize;                             // M11.12: files the workers hold at once; twice the workers unless set
+    pub fn read_ahead(&self) -> usize;                             // M11.10: files the workers hold at once; twice the workers unless set
     pub fn set_read_ahead(&mut self, files: usize);                // 1 at least
     pub fn finish_completed_loads(&mut self, ctx: &mut FinalizeCtx<'_>); // main thread, once a frame; never waits
     pub fn finish_all_loads(&mut self, ctx: &mut FinalizeCtx<'_>);       // waits for every load: tools, tests, offscreen frames
-    pub fn reload(&mut self, path: &str) -> usize;                 // M5.16: each type at the path; how many
-    pub fn reload_all(&mut self) -> usize;                         // M7.5: every asset's file, as reload; how many
-    pub fn start_watcher(&mut self) -> std::io::Result<()>;        // M5.16: the thread nadir-assets-watch
-    pub fn reload_changed(&mut self) -> usize;                     // M5.16: once a frame; allocates nothing when nothing changed
-    pub fn drain_swapped<T: Asset>(&mut self) -> impl Iterator<Item = Handle<T>> + '_; // M5.16: the handles a reload swapped
+    pub fn reload(&mut self, path: &str) -> usize;                 // M5.15: each type at the path; how many
+    pub fn reload_all(&mut self) -> usize;                         // M7.11: every asset's file, as reload; how many
+    pub fn start_watcher(&mut self) -> std::io::Result<()>;        // M5.15: the thread nadir-assets-watch
+    pub fn reload_changed(&mut self) -> usize;                     // M5.15: once a frame; allocates nothing when nothing changed
+    pub fn drain_swapped<T: Asset>(&mut self) -> impl Iterator<Item = Handle<T>> + '_; // M5.15: the handles a reload swapped
 }
 
-pub trait Asset: Sized + Send + Sync + 'static {                  // Sync since M22.8: threads may share the server
+pub trait Asset: Sized + Send + Sync + 'static {                  // Sync since M16.4: threads may share the server
     type Decoded: Send + 'static;                                  // made on a worker
     const EXTENSIONS: &'static [&'static str];
     fn decode(bytes: &[u8], ctx: &DecodeCtx<'_>) -> Result<Self::Decoded, AssetError>;
@@ -1885,7 +1885,7 @@ pub struct FinalizeCtx<'a> { /* up to 4 `&mut dyn Any` resources, by type: no al
   - With no thread started, jobs run on the thread that asks for the load.
   - Dropping the server drops the jobs still queued and waits for those
     running.
-  - **Read-ahead** (M11.12, ADR-0103): the workers hold at most
+  - **Read-ahead** (M11.10, ADR-0103): the workers hold at most
     `read_ahead()` files at once, being read, being decoded, or decoded
     and waiting to be made: twice the workers unless `set_read_ahead`
     changes it, and 1 at least. A worker takes a place before it reads a
@@ -1919,7 +1919,7 @@ pub struct FinalizeCtx<'a> { /* up to 4 `&mut dyn Any` resources, by type: no al
     over those still decoding, so a later load can be made first. The
     types share the budget and take turns at going first, so one type's
     backlog cannot hold another's back for long.
-  - `load_now` (M5.9, ADR-0033) gives the handle `load_in` would, and
+  - `load_now` (M5.5, ADR-0033) gives the handle `load_in` would, and
     makes the asset before it returns: a new path is read and decoded on
     the calling thread; one a worker is decoding is waited for, and one
     waiting to be made is made now. It makes and frees nothing else, and
@@ -1966,7 +1966,7 @@ pub struct FinalizeCtx<'a> { /* up to 4 `&mut dyn Any` resources, by type: no al
   - Levels declare their asset list. Unloading a level frees every asset
     scoped to it that no other scope also holds.
   - The facade's `Clips` and `TileLayers` are not assets (ADR-0023,
-    ADR-0024): `load_level` removes a level's own (M5.6).
+    ADR-0024): `load_level` removes a level's own (M5.10).
   - This is explicit, predictable, and has no hidden `Drop` cost.
 - **Placeholders in dev:**
   - The server's `OnFailure::Placeholder` shows them. It is a runtime
@@ -1976,10 +1976,10 @@ pub struct FinalizeCtx<'a> { /* up to 4 `&mut dyn Any` resources, by type: no al
     `Failed`, and `get` gives the placeholder.
   - A failed sound becomes a frame of silence, which plays as silence, and
     a failed music track a QOA frame of silence, which the music fades to
-    (nadir-audio's `Sound` and `Music`, M6.9, ADR-0050).
+    (nadir-audio's `Sound` and `Music`, M6.7, ADR-0050).
   - Failures log with the path and the error.
 - **Release:** a missing level file or prefab is an error from `load_level`
-  (a `LevelError`, M5.6), and a missing texture a hard error with a dialog
+  (a `LevelError`, M5.10), and a missing texture a hard error with a dialog
   in M9.1's loading state (ADR-0038): a texture of the level that failed,
   of its tile sets, atlases or entities' sprites, ends `App::run` with
   `Error::Level` once the level's loads are done (ADR-0067). Elsewhere, with
@@ -2002,23 +2002,23 @@ pub trait Source: Send + Sync {
   `Limits::default().max_decoded_bytes` (256 MiB, the most a pack's entry
   stores) is refused as `Read(FileTooLarge)` before it is read, and the
   read takes at most one byte past that, so a file that grows after the
-  check is refused too (M11.10).
-- **Which the engine reads** (M5.7, ADR-0041): `App::new` reads
+  check is refused too (M11.8).
+- **Which the engine reads** (M5.13, ADR-0041): `App::new` reads
   `<Config::assets>/game.kpak` through a `PackSource` in builds without
   `dev`, and the loose files when there is no pack there
   (`PackSource::open` gives `NotFound`); with `dev` it reads the loose
-  files, which hot reload watches (M5.8). A pack that is there but does
+  files, which hot reload watches (M5.17). A pack that is there but does
   not open (`Read`, or `Decode` for one the reader refuses) is logged, and
   every load then fails with that error, rather than reading loose files
   that may not be its cook's. The release files and the demo page's
   download ship `assets/game.kpak` alone.
 - **`PackSource`** reads the cook's pack, `game.kpak`
   (`PackSource::FILE_NAME`), through `nadir_codec::kpak`. As built in
-  M5.14 (ADR-0041):
+  M5.12 (ADR-0041):
   - `PackSource::open(path)` opens a regular file alone, as
     `LooseSource` does: a folder is refused as `Read(IsADirectory)`, and a
     FIFO, a socket or a device as `Read(InvalidInput)`, before it is
-    opened (M11.10). It reads the header and the TOC, within the game's
+    opened (M11.8). It reads the header and the TOC, within the game's
     `Limits`, and keeps the file open: `NotFound` with nothing there,
     `Read` for one that cannot be read, `Decode` with the codec's
     `CodecError::Kpak` for one the reader refuses.
@@ -2036,7 +2036,7 @@ pub trait Source: Send + Sync {
 
 #### Mounts
 
-Not built: M20.1 will build them, with the decision record on mods that
+Not built: M21.1 will build them, with the decision record on mods that
 ADR-0087 calls for (ADR-0105; `docs/space-fleet-games.md`, G19). Mods are
 made entirely of Lunite files, with the art and sound the cook builds
 for them.
@@ -2054,7 +2054,7 @@ for them.
 
 Numbers are little-endian; ADR-0041 filled in what the TOC's and the
 entries' CRCs cover, the string table and where the TOC ends. Read by
-`nadir_codec::kpak` (M5.13, above).
+`nadir_codec::kpak` (M5.11, above).
 
 ```
 header (32 bytes):
@@ -2068,7 +2068,7 @@ toc (toc_size bytes at toc_offset, a multiple of 16, to the end of the file; toc
 
 - Hash collisions between distinct paths are detected at cook time, which
   fails the build: `CookError::OutputCollision`, whose message says so.
-- **The writer** (`tools/cook/src/kpak.rs`, M5.14): every cook writes
+- **The writer** (`tools/cook/src/kpak.rs`, M5.12): every cook writes
   `OUT/game.kpak` of the outputs its cache lists, after the stale files
   are removed and before the cache is written. The files are laid out in
   path order, each at a multiple of 16, one of the same bytes as an
@@ -2080,7 +2080,7 @@ toc (toc_size bytes at toc_offset, a multiple of 16, to the end of the file; toc
   nothing leaves it as it was. A file larger than the game reads, more
   files than it reads, or a TOC larger, is `CookError::Encode`, as is a
   pack the reader refuses; a path longer than 65,535 bytes is
-  `CookError::BadPath`. When M5.14 was built, the sandbox's six cooked
+  `CookError::BadPath`. When M5.12 was built, the sandbox's six cooked
   files, 19,030 bytes, packed into 5,304, each smaller as KLZ. At version
   0.4, with its sounds and its level cooked too, its 10 files, 721,558
   bytes, pack into 697,109, 3% smaller: most of those bytes are sound,
@@ -2092,11 +2092,11 @@ toc (toc_size bytes at toc_offset, a multiple of 16, to the end of the file; toc
 
 ### Hot reload (dev)
 
-Built in four tasks (ADR-0042): M5.15, the cook's side, M5.16
-(nadir-assets), M5.17 (nadir-render) and M5.8, the game's side, in the
+Built in four tasks (ADR-0042): M5.14, the cook's side, M5.15
+(nadir-assets), M5.16 (nadir-render) and M5.17, the game's side, in the
 facade (ADR-0043).
 
-- **The cook's side** (M5.15; moved into the cook in M12.8, ADR-0109):
+- **The cook's side** (M5.14; moved into the cook in M12.2, ADR-0109):
   `nadir-cook --watch [--force] SOURCE OUT` cooks, `--force` for that
   first cook alone, and `cargo xtask cook --watch [--force]` runs it,
   built in release, on `assets/` and `target/cooked/`. It then looks below
@@ -2120,11 +2120,11 @@ facade (ADR-0043).
   sandbox's assets, an edit is cooked 0.15 to 0.20 s after it is saved: a
   prefab's comment, which rewrites the cache alone, and a sprite's pixel,
   its page, the cache and the pack.
-- **The game's watcher** (M5.16): a thread polls the times of change of
+- **The game's watcher** (M5.15): a thread polls the times of change of
   the loaded loose cooked files every 250 ms, through `Source::modified`,
   and hands the changed paths to the main thread. It is nadir-assets',
   compiled in every build, and the facade starts it under `dev`, in
-  `App::new` (M5.8).
+  `App::new` (M5.17).
   As built:
   - `AssetServer::start_watcher` starts the thread, `nadir-assets-watch`;
     starting it again does nothing, and dropping the server stops it.
@@ -2151,13 +2151,13 @@ facade (ADR-0043).
     look.
   - `AssetServer::reload_changed`, once a frame on the main thread, reloads
     each path received, and allocates nothing when nothing changed.
-- **Reload** (M5.16) swaps the data behind an existing handle, so
+- **Reload** (M5.15) swaps the data behind an existing handle, so
   references stay valid. GPU textures are re-uploaded in `finalize`. A
   reload that fails keeps the value it had. As built:
   - `AssetServer::reload(path)` queues a read of the file for each type
     with an asset at the path, and returns how many; a path that failed
     its type's check has no file to read again. `reload_all` does so for
-    every asset (M7.5, the debug console's `reload`).
+    every asset (M7.11, the debug console's `reload`).
   - Each entry numbers its reads. A result older than one already back is
     dropped: up to four workers read at once, so two reloads can finish
     out of order, and the later read's value is the one that stays. A
@@ -2174,15 +2174,15 @@ facade (ADR-0043).
     unloaded while it reloads is dropped, as a load is.
   - `AssetServer::drain_swapped::<T>()` gives the handles of type `T` that
     a reload was swapped in for since the last call, each once, so that a
-    game can find again what it copied out of them (M5.8).
-- **Shaders and textures** (M5.17, M5.8): nadir-render rebuilds a program
+    game can find again what it copied out of them (M5.17).
+- **Shaders and textures** (M5.16, M5.17): nadir-render rebuilds a program
   from sources it is given (`Renderer::reload_program`), keeping the one
   it had when they do not compile or do not match its interface, and draws
   a texture reloaded behind its handle from the next frame, with no change
   of its own (`docs/subsystems/render.md`, "Reloading"). Under `dev` the
   facade reads render's shader files as they change, and hands them over
-  (M5.8).
-- **The game's side** (M5.8, ADR-0043), in the facade, under `dev`:
+  (M5.17).
+- **The game's side** (M5.17, ADR-0043), in the facade, under `dev`:
   `App::new` starts the asset watcher, so that the files the game's setup
   reads are watched from before they are read, and `App::run`, where there
   is a device, starts the hot reload and its shader watcher, a thread,
@@ -2199,7 +2199,7 @@ facade (ADR-0043).
     file replaces it in the `PrefabLibrary`, under its name, and the bases
     it now extends are loaded and checked; one naming another prefab is
     refused, and the prefab stays as it was;
-  - it takes the UI styles a reload swapped in (`UiTheme`, M16.4), and
+  - it takes the UI styles a reload swapped in (`UiTheme`, M15.4), and
     once no load or reload is pending, so that the rest of the same cook
     is in, loads the font, the atlas and the pages each names now, in
     `Scope::Global`. A style that cannot be drawn with them, as one whose
@@ -2242,11 +2242,11 @@ facade (ADR-0043).
   - Measured on the sandbox, from the save of a source to the game's log
     line of its reload, which the next frame draws: 0.05 to 0.43 s for a
     sprite's pixels, an Aseprite export's tags, a prefab, the LDtk level
-    and a shader, the level slowest (M5.8's notes in `docs/roadmap.md`).
+    and a shader, the level slowest (M5.17's notes in `docs/roadmap.md`).
 
 ## `nadir-cook` (library + CLI)
 
-As built in M5.4, M5.5, M5.12, M5.14 and M6.8 (ADR-0031, ADR-0035,
+As built in M5.4, M5.6, M5.9, M5.12 and M6.6 (ADR-0031, ADR-0035,
 ADR-0038, ADR-0041, ADR-0049): the atlas pipeline, with PNGs, Aseprite
 exports and BMFont fonts; sounds; data, its prefabs checked; LDtk
 projects' levels; the pack of every output (above, "Pack file"); the
@@ -2289,7 +2289,7 @@ symbolic links. Names starting with `.` are left out.
   lowercased, so that `Σ`, `σ` and `ς` are one, as Windows and macOS see
   them. Each is an error naming the file.
 - A file the cook reads must also be a regular file of at most 512 MiB
-  (M11.11, ADR-0101). A FIFO (a named pipe), a socket or a device is
+  (M11.9, ADR-0101). A FIFO (a named pipe), a socket or a device is
   `CookError::Config` before it is opened, as opening a FIFO waits for a
   program to write to it and a device such as `/dev/zero` never ends; a
   larger file is `CookError::Config` before it is read. What was opened
@@ -2575,11 +2575,11 @@ in this order:
   none). Each error names the `.fnt`.
 - The cook reads back each font file it writes with the game's reader
   (above, "Font file reader"), as it does the atlas file, and refuses one
-  the reader would (M7.7); render's `Font` asset reads it (M7.1).
+  the reader would (M7.1); render's `Font` asset reads it (M7.2).
 
 ### Sounds `audio/<path>.kpcm` and `audio/<path>.qoa`
 
-As built in M6.8 (ADR-0049). Each `.wav` below the source's `audio/` is a
+As built in M6.6 (ADR-0049). Each `.wav` below the source's `audio/` is a
 job of its own, `audio/<path without .wav>`, whose inputs are the WAV and
 its sidecar, `<stem>.sound.jsonc` beside it, if it has one. Its output has
 its path, with the extension of how it is stored: `audio/sfx/step.wav`
@@ -2603,7 +2603,7 @@ cooks to `audio/sfx/step.kpcm`, and `audio/music/field.wav` to
   encoded, and read back with the codec's reader before it is written, as
   the game reads it: a sound, PCM16 or QOA, whole, within half the game's
   limits, as nadir-audio's `Sound` does, which holds its samples as `f32`
-  (M6.9, ADR-0050); music, QOA below `audio/music/`, a frame at a time, as
+  (M6.7, ADR-0050); music, QOA below `audio/music/`, a frame at a time, as
   the game's `Music` plays it. A PCM16 sound below `audio/music/` is a
   sound: `Music` reads only QOA.
 - **Why by folder, not by length:** the output's name is its path, which
@@ -2617,7 +2617,7 @@ cooks to `audio/sfx/step.kpcm`, and `audio/music/field.wav` to
   below the one to cook it to (`pcm::MAX_RISE`: below 1,000 Hz, cooked to
   48 kHz), as a short WAV of 1 Hz below `audio/music/`, which the game's
   limit below does not hold, would ask the resampler for 512 MiB and
-  minutes (M11.11, ADR-0101); one that resampled would have more
+  minutes (M11.9, ADR-0101); one that resampled would have more
   than `u32::MAX` frames, or take more than 512 MiB as `f32`; a sound, not
   music, whose samples would take the game more than its 256 MiB as `f32`,
   2²⁶ of them, about 11.6 minutes of 48 kHz stereo (`CookError::Config`,
@@ -2772,7 +2772,7 @@ nothing can refer to it. Each field has a `type`:
 
 ### Particle emitters
 
-As built in M15.2 (ADR-0122; `render.md`, "Particles"). Each `.jsonc`
+As built in M14.2 (ADR-0122; `render.md`, "Particles"). Each `.jsonc`
 below `assets/data/particles/`, at any depth, is an emitter file (above,
 "Emitter file reader"): its rate and bursts; ranges of lifetime, speed
 and spread; drag and acceleration; size and color over a particle's life
@@ -2783,13 +2783,13 @@ layer. Its job is a data job (above, "Data"): the cook reads it with
 `CookError::Decode`, naming its file and, through
 `CodecError::Emitter`, its field. The cook does not check that its clip
 exists, as an emitter may name a clip the game makes in code. Since
-M15.3 the game loads it as the facade's `Emitter` asset, which reloads
+M14.3 the game loads it as the facade's `Emitter` asset, which reloads
 while `cargo dev` runs, its pools starting anew (`render.md`,
 "Particles").
 
 ### UI styles
 
-As built in M16.4 (ADR-0131; `ui.md`, "Styles"). Each `.jsonc` below
+As built in M15.4 (ADR-0131; `ui.md`, "Styles"). Each `.jsonc` below
 `assets/data/ui/`, at any depth, is a UI style file (above, "UI style file
 reader"): the font, the frames, the sizes and the colors that a game's
 screens and menus are drawn in. Its job is a data job (above, "Data"): the
@@ -2812,7 +2812,7 @@ Each `.ldtk` the cook finds is a job, `ldtk/<its path without .ldtk>`, that
 writes each of its levels as a level file (below, "Level file"), by
 ADR-0038's conventions. A project whose name without `.ldtk` ends in a dot
 or a space, which would make a job's name the cache cannot keep, is an
-error. As built in M5.12:
+error. As built in M5.9:
 
 - **Names:** a level is `levels/<its identifier in snake_case>.klvl`
   (`Field` → `levels/field.klvl`, `CaveEntry` → `levels/cave_entry.klvl`):
@@ -2859,7 +2859,7 @@ error. As built in M5.12:
   order, spawns the prefab of its identifier in snake_case (`BigRock` →
   `big_rock`), which must be a `data/prefabs/<name>.jsonc` the cook found;
   its position is its pivot's, `px`, with its layer's offset.
-- **Ids** (M9.8, ADR-0078): an entity's `id` is 2^62 plus the low 62 bits
+- **Ids** (M9.7, ADR-0078): an entity's `id` is 2^62 plus the low 62 bits
   of the 64-bit FNV-1a hash of its LDtk instance id, `iid`, a string LDtk
   gives each entity when it is placed and keeps as it is moved or edited.
   So the id stays the same from one cook to the next, and the game's saves
@@ -2892,7 +2892,7 @@ error. As built in M5.12:
   cooks it again. Each image is read, and decoded, once however many tile
   sets take it.
 - **`Counts::Levels`**, a project's levels and their entities, is what the
-  job reports; `Counts` became `#[non_exhaustive]` for it in M5.12, a
+  job reports; `Counts` became `#[non_exhaustive]` for it in M5.9, a
   break (ADR-0038).
 
 ### Level file `levels/<name>.klvl` (version 2)
@@ -2953,7 +2953,7 @@ The cook reads each prefab directly in `data/prefabs/` with
 is its file's stem; a `.jsonc` in a folder below is data, not a prefab. The
 game reads it with `nadir_codec::prefab::parse` (above, "Prefab file
 reader"); what the values mean, and the chain of bases, nadir-scene checks
-(M5.11).
+(M5.8).
 
 ### Incremental cache `OUT/.cache.kbj` (version 1)
 
@@ -2986,7 +2986,7 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
   and the cache last, each only when its bytes change, so that a file
   keeps its time of change unless they do; within an atlas job, the
   pages come before the atlas file, which names them, and the fonts'
-  files after it (M5.15, ADR-0042). The cook owns `OUT/atlas/`, `OUT/audio/`,
+  files after it (M5.14, ADR-0042). The cook owns `OUT/atlas/`, `OUT/audio/`,
   `OUT/data/` and `OUT/levels/`: every file there that no job wrote is removed; and it
   writes `OUT/game.kpak`, above, over whatever is there. The output folder and the source folder may not hold
   each other. Two outputs of one name, or of names that fold alike, are
@@ -2994,7 +2994,7 @@ reader"); what the values mean, and the chain of bases, nadir-scene checks
 
 ### Mods
 
-Not built: M20.5 will build it (ADR-0105; `docs/space-fleet-games.md`,
+Not built: M21.5 will build it (ADR-0105; `docs/space-fleet-games.md`,
 G19). The cook will build a mod's folder into a pack of its own: its art
 and sound as the game's are, its Lunite files compiled to check them,
 and its manifest read; a script that doesn't compile fails the cook with
@@ -3009,20 +3009,20 @@ its place. A mod's paths follow the cook's rules.
   length and rate, as `PCM16, 0.25 s at 48000 Hz`; a project's levels and
   their entities) or up to date, then the pack's files and size, read
   from its header, and warns on standard error.
-- `--check` (M12.8) writes nothing, not even the output folder, and
+- `--check` (M12.2) writes nothing, not even the output folder, and
   prints each job `stale` or `up to date`, as a cook would decide by the
   same cache (above): the library's `check`. It reads every source file,
   and runs the checks a cook runs before its jobs, so it fails where they
   do; a file that only a job's cooking refuses, such as a data file that
   is not JSON, leaves that job stale. It exits 0 whatever it finds stale.
-- `--report` (M12.8) writes the cook's report (above, "The cook's
+- `--report` (M12.2) writes the cook's report (above, "The cook's
   report") on standard output, and nothing on standard error. A cook that
   fails, which stops at its first error, is followed by a check: its
   records give the other jobs' states, and the first stale job, in the
   cook's order, that reads the file the error names is `failed`. A failure
   in the checks before the jobs fails the check too, so such a run gives
   no jobs.
-- `--watch` (M12.8; above, "Hot reload (dev)") cooks again whenever a file
+- `--watch` (M12.2; above, "Hot reload (dev)") cooks again whenever a file
   below `SOURCE` changes, until stopped; it does not go with `--check`.
 - `cargo xtask cook [--force]` runs it, built in release mode, on
   `assets/` and `target/cooked/`, then on the studio's fonts; `cargo xtask
@@ -3066,7 +3066,7 @@ its place. A mod's paths follow the cook's rules.
 compressed streams produce, and the sizes a pack's table of contents, a
 pack entry's stored bytes and a save's payload claim. JSON and KBJ count
 the tree of values they build against it too (ADR-0100, the user's choice
-in M11.10): 32 bytes, a `Value`'s size, for the top value and each item of
+in M11.8): 32 bytes, a `Value`'s size, for the top value and each item of
 an array, 56, a `(String, Value)`'s, for each member of an object, and the
 bytes of each string, keys included. The first value past the limit is
 refused with `TooLarge`; KBJ counts an array's or object's entries when it
@@ -3083,7 +3083,7 @@ spare room.
 
 The readers of levels, atlases, saves, LDtk projects and Aseprite exports
 reserve room for at most 1,024 items of a list before they check them,
-and grow the list as items pass, as KBJ's decoder does (M11.10): reserving
+and grow the list as items pass, as KBJ's decoder does (M11.8): reserving
 a list of `max_entries` items whole took up to 88 MB for an atlas's
 sprites (176 MB for an LDtk level's layers, in the cook) before its first
 item was checked. The codec's errors and the settings file's warnings
@@ -3093,7 +3093,7 @@ since one may be 1 MiB long.
 The cook raises `max_texture_dimension` for its source PNGs, and
 `max_decoded_bytes` to 512 MiB for its WAVs and their resampled samples; a
 job of a sound that size holds at most about 1.5 GiB at once: the WAV's
-bytes, as the cook reads no file larger than 512 MiB (M11.11, ADR-0101),
+bytes, as the cook reads no file larger than 512 MiB (M11.9, ADR-0101),
 its samples and the resampled ones, which take the WAV's samples' place
 before the file is encoded.
 
@@ -3140,17 +3140,17 @@ before the file is encoded.
   - The settings file: hand-written files, and the writer's exact text, in
     `crates/codec/tests/settings/`
 - **Fuzz targets** (fuzz smoke): every decoder above, the atlas file reader
-  (`atlas`, M5.9), the Aseprite reader (`aseprite`, M5.5), the LDtk reader
+  (`atlas`, M5.5), the Aseprite reader (`aseprite`, M5.6), the LDtk reader
   (`ldtk`), the level file reader (`level`) and the prefab file reader
-  (`prefab`, all three M5.10), the pack file reader (`kpak`, M5.13), the
-  sound file reader (`kpcm`, M6.8), the font file reader (`font`, M7.7),
+  (`prefab`, all three M5.7), the pack file reader (`kpak`, M5.11), the
+  sound file reader (`kpcm`, M6.6), the font file reader (`font`, M7.1),
   the save file reader (`ksav`, M9.4), the settings file reader
-  (`settings`, M9.3), the emitter file reader (`emitter`, M15.2), the
-  UI style file reader (`ui_style`, M16.4) and the CSV reader (`csv`,
+  (`settings`, M9.3), the emitter file reader (`emitter`, M14.2), the
+  UI style file reader (`ui_style`, M15.4) and the CSV reader (`csv`,
   M17.1).
 - **Integration:** cook the sandbox assets twice and compare the hashes;
   read every cooked file through `PackSource` and `LooseSource`, and find
-  the same bytes (`tools/cook/tests/cook/workspace.rs`, M5.14).
+  the same bytes (`tools/cook/tests/cook/workspace.rs`, M5.12).
 - **The cook** (`tools/cook`): the scan's rules on lists of names made by
   hand, so that names differing only in case are tested on every system,
   and on disk where the file system can hold both; MaxRects over random
@@ -3161,7 +3161,7 @@ before the file is encoded.
   stale files removed, and the workspace's `assets/` cooked to its PNGs'
   pixels, cell by cell, into a file the game's reader takes, with the
   person's clips, and its sounds, the sound files sample for sample as
-  their WAVs and the tunes QOA that the game's reader takes (M6.6);
+  their WAVs and the tunes QOA that the game's reader takes (M6.8);
   Aseprite exports placed in their canvas, their clips,
   their sidecars and their mistakes; fonts' frames and files, their
   fallbacks and their mistakes; sounds, by their folders and sidecars,
@@ -3196,7 +3196,7 @@ before the file is encoded.
   is checked by the benchmark `asset_storm_1k`, which fails if the longest
   frame of the median storm spends over 4 ms on assets, the 1,000 calls to
   `load` included: `cargo xtask bench asset_storm` (ADR-0133).
-- **Read-ahead** (M11.12): the gate's own tests (`workers.rs`) hold a job
+- **Read-ahead** (M11.10): the gate's own tests (`workers.rs`) hold a job
   until a place is given back, let one past while the main thread waits,
   and let a waiting worker go when the pool is dropped. `server.rs` counts
   the decoded values alive: a main thread that finishes nothing holds at

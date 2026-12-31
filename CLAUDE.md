@@ -108,7 +108,7 @@ and the final summary. The rest:
   in progress.
 - Since 2026-11-24, the user's choice, messages are Conventional Commits:
   `<type>(<scope>): <summary>`, with a roadmap task's ID in parentheses at
-  the end, as in `feat(scene): restore a save over its level (M9.8)`.
+  the end, as in `feat(scene): restore a save over its level (M9.7)`.
   Commits before that date have the old shape,
   `M8.1 core, sys and platform: Linux gamepads from evdev`.
 - **No attribution lines:** no `Co-Authored-By:`, `Signed-off-by:`,

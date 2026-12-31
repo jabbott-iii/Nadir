@@ -4301,7 +4301,7 @@ mod tests {
     }
 
     /// A hitch's frame of 15 ticks of a turning ship, with a turned turret
-    /// and a gun on the turret, all drawn, allocates nothing (M14.1).
+    /// and a gun on the turret, all drawn, allocates nothing (M13.1).
     #[cfg(feature = "dev")]
     #[test]
     fn a_frame_of_ticks_of_turning_parents_allocates_nothing() {
@@ -4659,7 +4659,7 @@ mod tests {
         }
     }
 
-    /// The hot reload, under `dev` (M5.8): files rewritten while the loop
+    /// The hot reload, under `dev` (M5.17): files rewritten while the loop
     /// runs reach the game behind the handles it holds.
     #[cfg(feature = "dev")]
     mod hot_reload {
@@ -5083,10 +5083,10 @@ mod tests {
 
     /// A steady frame of 10,000 sprites allocates nothing (roadmap M3.5),
     /// now drawn from entities, over a level's tile layer, which the
-    /// engine's `nadir::extract_level` draws (M5.6), with the hot reload
-    /// watching its files and nothing changing (M5.8), and with strips
-    /// that move in the world and one in the UI (M15.4), and with a world
-    /// view in the UI (M16.5).
+    /// engine's `nadir::extract_level` draws (M5.10), with the hot reload
+    /// watching its files and nothing changing (M5.17), and with strips
+    /// that move in the world and one in the UI (M14.4), and with a world
+    /// view in the UI (M15.5).
     #[cfg(feature = "dev")]
     mod steady_frames {
         use std::env;
@@ -5572,7 +5572,7 @@ mod tests {
         }
     }
 
-    /// The profiler shows each drawn frame's GPU time (roadmap M7.12): the
+    /// The profiler shows each drawn frame's GPU time (roadmap M7.9): the
     /// main loop times every render, and gives each time read back to the
     /// frame it was timed in.
     #[cfg(feature = "dev")]

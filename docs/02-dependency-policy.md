@@ -56,7 +56,7 @@ party, and the ADR that lists it is revisited before that crate is updated.
 
 The first are Lunite's crates (<https://github.com/jabbott-iii/Lunite>),
 the user's own language, derived from Lua 5.5, and its interpreter in Rust,
-which will run Nadir's scripts from M13.1 (ADR-0079, ADR-0082). They go in
+which will run Nadir's scripts from M20.1 (ADR-0079, ADR-0082). They go in
 `nadir-script`'s manifest alone. Nadir links Lunite's interpreter only,
 never its just-in-time (JIT) compiler, which the `lunite` crate brings in
 only with its `jit` feature, off by default; turning the JIT on needs an ADR
@@ -84,7 +84,7 @@ First-party crates come in this way, without the exception process below:
   each one the game links (`docs/05-release.md`).
 
 First-party crates in use, each with the workspace crates that use it and
-whether it allows `unsafe`: none yet. M13.1 adds Lunite's.
+whether it allows `unsafe`: none yet. M20.1 adds Lunite's.
 
 Every other crate from outside the workspace is third party.
 
@@ -181,7 +181,7 @@ The **fallback** column is a pre-evaluated crate we would consider if the
 | 32 | Timestamps | Build | UTC civil date from `SystemTime` (days-to-civil algorithm) | `chrono`, `time` | Not expected |
 | 33 | Error plumbing | Build | Per-crate error enums | `anyhow`, `thiserror` | Not expected |
 | 34 | Byte casting (`Pod`) | Build | `unsafe trait Pod` in `nadir-gfx`, implemented only for primitives and their arrays | `bytemuck` | Not expected |
-| 35 | Scripting language (Lunite's, derived from Lua 5.5) | Build | Lunite, the user's own language and interpreter in safe Rust, first party, from crates.io by exact pins behind `nadir-script`, shipped inside the game; its interpreter only, no JIT (ADR-0075, ADR-0079, ADR-0082, M13) | The reference C Lua 5.5 (MIT), vendored, which runs Lua 5.5, not Lunite's language; not evaluated yet | Lunite cannot meet one of ADR-0079's requirements, or the sandbox's scripts miss the scripting budget after optimization |
+| 35 | Scripting language (Lunite's, derived from Lua 5.5) | Build | Lunite, the user's own language and interpreter in safe Rust, first party, from crates.io by exact pins behind `nadir-script`, shipped inside the game; its interpreter only, no JIT (ADR-0075, ADR-0079, ADR-0082, M20) | The reference C Lua 5.5 (MIT), vendored, which runs Lua 5.5, not Lunite's language; not evaluated yet | Lunite cannot meet one of ADR-0079's requirements, or the sandbox's scripts miss the scripting budget after optimization |
 
 ## Enforcement
 

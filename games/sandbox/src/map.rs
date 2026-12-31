@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! The field's map, as it was built by hand until the field became the
-//! LDtk level `assets/levels/field.ldtk` (roadmap M5.12, M5.6): 64 × 48
+//! LDtk level `assets/levels/field.ldtk` (roadmap M5.9, M5.10): 64 × 48
 //! tiles of 16 pixels, written as rows of letters. Its ground is a tile
 //! layer of the tile set `assets/sprites/tiles.png`, cooked, with the
 //! collision grid under it; the tall walls, trees and rocks stand on it as

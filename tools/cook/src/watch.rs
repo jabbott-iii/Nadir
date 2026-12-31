@@ -14,7 +14,7 @@
 
 //! `nadir-cook --watch` (ADR-0042, ADR-0109): cooks the source folder
 //! again whenever a file in it changes, for a game that reloads what
-//! changed. Before M12.8 this was `cargo xtask cook --watch`, which ran
+//! changed. Before M12.2 this was `cargo xtask cook --watch`, which ran
 //! the cook's executable for each cook; now the cook watches by itself,
 //! and cooks in its own process.
 //!

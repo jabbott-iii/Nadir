@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Hot reload, under `dev` (roadmap M5.8, ADR-0042, ADR-0043): the game
+//! Hot reload, under `dev` (roadmap M5.17, ADR-0042, ADR-0043): the game
 //! reloads what changed while it runs. [`App::run`](crate::App::run)
 //! starts it, and each drawn frame [`HotReload::frame`]:
 //!

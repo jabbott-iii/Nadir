@@ -2654,7 +2654,7 @@ mod tests {
         }
     }
 
-    /// Roadmap M12.2's acceptance: every asset of the sandbox's project, a
+    /// Roadmap M12.4's acceptance: every asset of the sandbox's project, a
     /// copy of the workspace's `assets` cooked by the real cook as
     /// `cargo xtask cook` builds it, is previewed.
     #[test]

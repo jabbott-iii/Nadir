@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Steering (roadmap M15.6, ADR-0126): agents driven tick by tick that
+//! Steering (roadmap M14.6, ADR-0126): agents driven tick by tick that
 //! pass head on and cross without overlapping, checked between ticks too,
 //! and that keep clear of colliders that do not steer and of danger zones;
 //! arrive, orbit, follow_path and pursue; intercept points against an

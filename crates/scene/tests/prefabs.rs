@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Prefabs, levels' entities and asset handles (roadmap M5.11, ADR-0038):
+//! Prefabs, levels' entities and asset handles (roadmap M5.8, ADR-0038):
 //! prefab files written by hand as JSON, encoded as the cook encodes them,
 //! and read through an asset server from memory.
 

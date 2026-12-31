@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The job pool's benchmarks (M22.1, ADR-0128): a tick of movement for 5,000
+//! The job pool's benchmarks (M16.1, ADR-0128): a tick of movement for 5,000
 //! entities, shared between all of the machine's cores, and on one.
 
 use std::cell::RefCell;

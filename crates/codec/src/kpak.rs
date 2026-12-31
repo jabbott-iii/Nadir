@@ -14,7 +14,7 @@
 
 //! The pack file, `game.kpak`, version 1: the cooked files of a game in one
 //! file, each found by its path, KLZ-compressed where that makes it smaller
-//! (ADR-0041). The cook writes it (roadmap M5.14), and the game reads it
+//! (ADR-0041). The cook writes it (roadmap M5.12), and the game reads it
 //! through nadir-assets' `PackSource`.
 //!
 //! This module reads a pack and does not open files: [`header`] reads its

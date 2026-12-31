@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Steering (roadmap M15.6, ADR-0126): behaviors that each give the
+//! Steering (roadmap M14.6, ADR-0126): behaviors that each give the
 //! velocity an agent wants, and avoidance, which turns that velocity to
 //! keep the agent clear of its neighbors and of danger zones.
 //!

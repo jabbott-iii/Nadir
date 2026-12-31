@@ -130,7 +130,7 @@ Built:
 - crash reports: from the start of `App::run`, each of a run's first 8
   panics, on any thread, writes a report into the game's data folder, and on Windows a
   crash that no panic reports writes a crash dump there (roadmap task
-  M11.3, not yet run on Windows); the next launch tells the player;
+  M11.4, not yet run on Windows); the next launch tells the player;
 - saves: slots in the game's data folder, taken between ticks, and written by
   a thread while the game goes on, through a temporary file beside a backup of
   the save before; they load through the save's level, whose entities are
@@ -1184,8 +1184,8 @@ files. `App::load_level`
 loads a level file into the world, its prefabs with it. A cooked font is
 `nadir::render::Font`: `Font::load_now_in` loads it with its atlas and
 pages, and a system pushes texts into `RenderFrame::texts`, drawn in the
-world (M7.1), or into `RenderFrame::ui` with the UI's sprites, drawn on the
-window after it (M7.8). The engine has no asset type for the other data files yet.
+world (M7.2), or into `RenderFrame::ui` with the UI's sprites, drawn on the
+window after it (M7.3). The engine has no asset type for the other data files yet.
 
 ## Features
 

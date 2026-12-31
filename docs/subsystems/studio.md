@@ -9,17 +9,17 @@ layout of Cargobay, the user's own integrated development environment
 immediate-mode UI itself, in a release build, so a shipped game still has
 no nadir-debug (ADR-0108). Today it is its shell (M12.1), and it opens a
 project, runs the project's cook as a process of its own, reads the
-cook's report (M12.8), lists the project's assets by kind, imports files
-into them, and lists broken references (M12.9; ADR-0109, the asset list
-comes from the cook's report). It previews each asset (M12.2; ADR-0110,
+cook's report (M12.2), lists the project's assets by kind, imports files
+into them, and lists broken references (M12.3; ADR-0109, the asset list
+comes from the cook's report). It previews each asset (M12.4; ADR-0110,
 the studio reads a project's cooked files through an asset server of its
-own), and edits an LDtk project's levels on its Levels page (M12.3;
+own), and edits an LDtk project's levels on its Levels page (M12.6;
 ADR-0111, the studio edits only what LDtk's definitions declare). Its
 Demo page builds and launches the project's demo, shows its records live
 in the Log tab, sends it settings, and keeps each run as a session
-(M12.5; ADR-0114, the studio builds the package marked as the demo and
+(M12.9; ADR-0114, the studio builds the package marked as the demo and
 points it at the project's cooked files). The Tickets page comes from
-M12.6.
+M12.11.
 
 ## Why the studio drives the debug UI itself
 
@@ -111,7 +111,7 @@ them itself.
 
 ## The project
 
-Built in M12.9. A project is a folder with an `assets` folder in it: the
+Built in M12.3. A project is a folder with an `assets` folder in it: the
 game's source assets. The studio cooks them into the project's
 `target/cooked/`, and the cook packs that into
 `target/cooked/game.kpak`, the layout `cargo xtask cook` gives the
@@ -218,7 +218,7 @@ are parts of other assets, so they are not listed.
 
 ## Previews
 
-Built in M12.2 (ADR-0110). A click on an asset in the list shows its
+Built in M12.4 (ADR-0110). A click on an asset in the list shows its
 preview in the main area, and marks its row in the teal of a row picked.
 The preview stays until another view takes the main area (the folder
 browser, the import form or a notice), another asset is clicked, or
@@ -334,7 +334,7 @@ checked.
 
 ## Editing levels
 
-Built in M12.3 (ADR-0111). The Levels page's side panel lists each LDtk
+Built in M12.6 (ADR-0111). The Levels page's side panel lists each LDtk
 project of the last run's asset list, by its path, with its levels below
 it; a project that cannot be read says why. A click on a level opens it
 in the level editor, which takes the main area: a canvas that draws the
@@ -434,14 +434,14 @@ Core i7-11800H on Linux, that write takes 0.17 ms in a release build and
 0.63 ms in a debug build.
 
 **Saving.** Command+S, or **Save**, writes the level through nadir-codec's
-LDtk writer (M12.10), which replaces only the text of what was edited, so
+LDtk writer (M12.5), which replaces only the text of what was edited, so
 LDtk still opens the files: first the level's own file, if it has one,
 then the project's. Each is written to a hidden file beside it,
 `.<name>.studio-save`, which the cook leaves out, then renamed over it,
 so the cook never reads half of one; a write that fails leaves no hidden
 file. Undo and redo stay. The cook the studio runs sees the change and
 cooks the level again, and a game run with `dev` (`cargo dev`) reloads
-it (M5.8); reloading it into the demo the studio launches is M12.12's
+it (M5.17); reloading it into the demo the studio launches is M12.10's
 (ADR-0114).
 
 - A save is refused when a file changed on disk since the editor read
@@ -460,7 +460,7 @@ lost then.
 
 ## The demo
 
-Built in M12.5, and checked on Linux; launching, the pipes and a crash
+Built in M12.9, and checked on Linux; launching, the pipes and a crash
 still need a check by hand on Windows and macOS. The demo is the
 project's game as a release build with the facade's `diagnostics`
 feature (ADR-0113), which writes its log, its checks' findings and its
@@ -493,7 +493,7 @@ the studio finds and builds it, and points it at the project's files.
   Cargo's standard error shows on the page while it builds, and says why
   a build failed.
 - A project with no `Cargo.toml` runs `nadir-demo` beside the studio's
-  program, the sandbox's demo build that M12.7 lays out.
+  program, the sandbox's demo build that M12.12 lays out.
 
 **Running it.** The demo runs in the project's folder, with
 `NADIR_ASSETS` set to the project's `target/cooked/`, the folder a demo
@@ -568,7 +568,7 @@ them, up to 64 MiB; past that the page says the rest is not saved.
 `target/` is never committed. A saved session reopens through the same
 reader, and only a name in that folder with `.jsonl` opens.
 
-A saved level reloading into the running demo is M12.12's (ADR-0114).
+A saved level reloading into the running demo is M12.10's (ADR-0114).
 
 ## The theme
 
@@ -603,7 +603,7 @@ The TrueType files (Saira 1.101, JetBrains Mono 2.304) are in
 `tools/studio/fonts/`, and the baked files in `tools/studio/assets/fonts/`,
 each with its SIL Open Font License 1.1 text beside it. The cook packs the
 glyphs and a white image, which the UI's boxes are drawn of, into one
-atlas, and warns that it does not cook the license texts. M12.7 puts them
+atlas, and warns that it does not cook the license texts. M12.12 puts them
 in the release's notices.
 
 ## What lasts across runs
@@ -695,11 +695,11 @@ logical pixels, the panels shown and the last project.
   padding; Delete idle while the level's width field has the keyboard;
   another level or project asking first, a level that cannot be opened
   saying why, and a save refused for a file changed on disk; and, for
-  M12.3's acceptance, the sandbox's field, in a copy of its `assets`
+  M12.6's acceptance, the sandbox's field, in a copy of its `assets`
   folder cooked by the real cook, opened with its tile set's image and
   prefabs, a tree's prefab and its want of fields shown, a cell of its
   collision grid made solid and saved, and the real cook's next run
-  cooking it solid; and, for M12.2's acceptance, every asset of
+  cooking it solid; and, for M12.4's acceptance, every asset of
   a copy of the sandbox's `assets` folder, cooked by the real cook,
   listed by kind and previewed with no error, each preview's pages let go
   when the next opens; then a long preview scrolled down, another shown

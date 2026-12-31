@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! That background jobs change nothing but when the work is done (roadmap
-//! M22.3, ADR-0128): a replay of a game that finds its paths and plans in
+//! M16.3, ADR-0128): a replay of a game that finds its paths and plans in
 //! background jobs reaches the same world hashes with no workers and with
 //! four, and with jobs made to end after the tick they land on has begun.
 //!

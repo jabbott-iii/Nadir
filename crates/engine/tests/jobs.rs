@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! That a warm job pool allocates nothing, on any thread (M22.1, ADR-0128),
+//! That a warm job pool allocates nothing, on any thread (M16.1, ADR-0128),
 //! counted by the allocation counter of the `dev` feature. It is here because
 //! nadir-core, which has the pool, may not depend on nadir-platform, which
 //! has the counter.

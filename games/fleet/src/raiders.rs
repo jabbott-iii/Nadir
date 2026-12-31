@@ -33,7 +33,7 @@
 //! - **Keeping clear:** the engine's steering turns each raider's velocity
 //!   aside from the hulls near it, the other raiders' and the player's
 //!   ship's, which replaced the raiders' own push away from each other
-//!   (M15.6's note).
+//!   (M14.6's note).
 //!
 //! With no player's ship, a raider slows to a stop where it is, and holds
 //! its fire.

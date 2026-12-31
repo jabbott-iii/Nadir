@@ -99,7 +99,7 @@ impl World {
   (ADR-0022).
 - The world also has `is_registered`, `contains_resource` and
   `entity_count`; `spawn()` returns an `EntityMut` with `with(component)`
-  and `id()`. `entities_into(&mut Vec<Entity>)` (M7.4, ADR-0062) empties
+  and `id()`. `entities_into(&mut Vec<Entity>)` (M7.10, ADR-0062) empties
   the buffer and puts every entity alive in it, by slot number, keeping its
   allocation and holding no borrow after: the inspector's list.
 - **Runtime borrow checking:** storages and resources sit behind locks that
@@ -187,7 +187,7 @@ impl<T: Clone> Events<T> {
   what they send would pile up there (M18.1).
 - Writers must be ordered before readers, either by stage or by insertion
   order. Use `Schedule::describe` to check, as the debug console's
-  `schedule` command does (M7.5).
+  `schedule` command does (M7.11).
 
 ## Schedule
 
@@ -195,13 +195,13 @@ impl<T: Clone> Events<T> {
 pub struct Schedule {
     fixed: [Vec<Entry<Tick>>; FixedStage::ALL.len()],
     frame: [Vec<Entry<Frame>>; FrameStage::ALL.len()],
-    parallel: Option<Parallel>,              // None for the serial schedule (M22.5)
+    parallel: Option<Parallel>,              // None for the serial schedule (M16.7)
 }
 struct Entry<C> {
     name: &'static str,
     run: fn(&World, &C),
     condition: Option<fn(&World) -> bool>,   // run condition, e.g. "only in GameState::InGame"
-    access: Option<Arc<Access>>,             // what it may borrow; anything, if None (M22.5)
+    access: Option<Arc<Access>>,             // what it may borrow; anything, if None (M16.7)
 }
 ```
 
@@ -211,7 +211,7 @@ struct Entry<C> {
     `fn(&World) -> bool`, asked right before each run.
   - `add_fixed_with`, `add_frame_with`, `add_fixed_if_with` and
     `add_frame_if_with` do the same for a system with its `Access`, and
-    `set_workers` chooses the parallel schedule (M22.5, "The parallel
+    `set_workers` chooses the parallel schedule (M16.7, "The parallel
     schedule").
   - `run_fixed(&mut World, &Tick)`: clear the tick events, run the fixed
     stages, apply the commands.
@@ -231,7 +231,7 @@ struct Entry<C> {
   `SystemInfo { stage, name, conditional, access }`, which displays as
   `tick  Gameplay: player_move`, or with its access as
   `tick  Movement: move [reads Velocity; writes Position]`. The engine's
-  systems show theirs since M22.6.
+  systems show theirs since M16.8.
 
 ## Supporting patterns
 
@@ -253,7 +253,7 @@ struct Entry<C> {
   world-level counter. Saves never store raw `Entity` values. Both are
   nadir-scene's since M9.4 (ADR-0068): `SaveId`, which the facade
   re-exports, and `SaveIds`, the counter, a resource of every `App` since
-  M9.8, which gives out ids from 1; a level's entities have ids from 2^62
+  M9.7, which gives out ids from 1; a level's entities have ids from 2^62
   up, which the cook made of their LDtk instance ids (ADR-0078).
 - **Tags:** zero-sized components (`struct Enemy;`) use the normal
   `SparseSet<T>`. `Vec<ZST>` never allocates, so tags cost only the
@@ -261,7 +261,7 @@ struct Entry<C> {
 
 ### Rotation
 
-Built in M14.1 as described here (ADR-0106), from the reasoning in
+Built in M13.1 as described here (ADR-0106), from the reasoning in
 `docs/space-fleet-games.md`, G1. Entities turn, and their children turn
 with them, so a game keeps no heading of its own to copy into sprites and
 offsets, and a turning ship is drawn turning smoothly between ticks.
@@ -294,7 +294,7 @@ pub struct Parent {
   sprite that must not turn, such as a shadow, goes on an entity of its
   own.
 - A polygon collider turns with its entity, about its center, and so do
-  the polygon parts of a `Hull` (M14.4, ADR-0117); a box stays aligned
+  the polygon parts of a `Hull` (M13.4, ADR-0117); a box stays aligned
   with the axes, and a collider's offset is not turned (`collision.md`).
 - The turning in the tick uses `Vec2::rotate`, whose sine and cosine are
   nadir-core's own `math::sin_cos`, the same bits on every system, so that a
@@ -317,7 +317,7 @@ pub struct Parent {
 
 ### Saved timers
 
-Built in M15.1 as described here (ADR-0121), from the reasoning in
+Built in M14.1 as described here (ADR-0121), from the reasoning in
 `docs/space-fleet-games.md`, G5, in the facade's `timers` module. Games
 schedule work by tick, such as a factory that finishes, a cooldown, a
 respawn or an entry that expires, without counting ticks themselves, and
@@ -438,23 +438,23 @@ Not built: M18.4 will build them (ADR-0104), from
   grid do per group, as a world has one of each today.
 - Groups will be saved, so a save made in a battle loads into the battle.
 
-## Threads (M22)
+## Threads (M16)
 
-The job pool is built, in nadir-core (M22.1; `core.md`, "Jobs"), the
-facade's heavy loops use it (M22.2, "The pool in the facade" below), and
-its workers run background jobs (M22.3, "Background jobs" below); and the
-world is one that threads can share (M22.4, "A world threads can share"
-below). nadir-ecs has the parallel schedule (M22.5), and a game chooses it
-(M22.6, "The parallel schedule" below). ADR-0128 gives the simulation
+The job pool is built, in nadir-core (M16.1; `core.md`, "Jobs"), the
+facade's heavy loops use it (M16.2, "The pool in the facade" below), and
+its workers run background jobs (M16.3, "Background jobs" below); and the
+world is one that threads can share (M16.6, "A world threads can share"
+below). nadir-ecs has the parallel schedule (M16.7), and a game chooses it
+(M16.8, "The parallel schedule" below). ADR-0128 gives the simulation
 threads in two forms that a game chooses between: the single-threaded
 schedule described above, the default, whose systems may use a job pool and
 background jobs; or the parallel schedule, which runs systems at the same time
 when their data does not overlap. Both give the same world with any number of
-workers. The sandbox and the fleet run under either (M22.7).
+workers. The sandbox and the fleet run under either (M16.9).
 
-### The pool in the facade (M22.2)
+### The pool in the facade (M16.2)
 
-Built in M22.2 as described here.
+Built in M16.2 as described here.
 
 - `Config::threads` sets the workers of the `JobPool` (`core.md`,
   "Jobs"): `Workers::Auto`, one fewer than the cores, or
@@ -488,9 +488,9 @@ Built in M22.2 as described here.
   loop shares and lets go of before it ends, so the next system can change
   the world again.
 
-### Background jobs (M22.3)
+### Background jobs (M16.3)
 
-Built in M22.3 as described here (ADR-0128, the background jobs' design,
+Built in M16.3 as described here (ADR-0128, the background jobs' design,
 which the user accepted on 2026-12-22).
 
 ```rust
@@ -548,10 +548,10 @@ impl Jobs { // a resource of every app
   "Pathfinding"). It is off by default (the user's choice, 2026-12-22): with no
   workers a whole search runs in one tick, where a budget spreads it.
 
-### A world threads can share (M22.4)
+### A world threads can share (M16.6)
 
-Built in M22.4 as described here (ADR-0128, the shared world's design,
-which the user accepted on 2026-12-22), but for what M22.5 changed, which the
+Built in M16.6 as described here (ADR-0128, the shared world's design,
+which the user accepted on 2026-12-22), but for what M16.7 changed, which the
 points below say. `World` is `Send + Sync`, with no `unsafe`. The parallel
 schedule shares one between threads.
 
@@ -560,7 +560,7 @@ schedule shares one between threads.
   conflicting borrow panics at once, naming the system and the type, as
   a `RefCell`'s did, whichever thread holds the other. Waiting would hide
   the conflict, or hang the thread when it holds the other borrow itself.
-- **One lock that waits: the entity allocator's** (M22.5). A system may ask
+- **One lock that waits: the entity allocator's** (M16.7). A system may ask
   `is_alive` at the moment another spawns, which is no conflict, so the call
   waits for the spawn to end. It can't hang: a call holds this lock only
   until it returns, and runs none of the game's code meanwhile.
@@ -588,14 +588,14 @@ schedule shares one between threads.
   lock where it counted a `RefCell` borrow. A borrow is taken once for a
   whole loop, so loops and ticks cost about the same as before. Each command
   takes one lock, and spawning and despawning through commands takes about
-  1.8 times as long as it did with `RefCell` (M22.4's notes in the roadmap
-  have the numbers, which M22.5 left as they were).
+  1.8 times as long as it did with `RefCell` (M16.6's notes in the roadmap
+  have the numbers, which M16.7 left as they were).
 
-### The parallel schedule (M22.5, M22.6)
+### The parallel schedule (M16.7, M16.8)
 
-Built in nadir-ecs in M22.5 (ADR-0128, whose design the user accepted on
+Built in nadir-ecs in M16.7 (ADR-0128, whose design the user accepted on
 2026-12-22), and in the facade, the profiler and the engine's own systems in
-M22.6, as described here.
+M16.8, as described here.
 
 ```rust
 let access = Access::new().reads::<Velocity>().writes::<Position>();
@@ -665,7 +665,7 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
 
   A wave takes as long as its longest system, so one heavy system is better
   added with no access and split with the pool.
-- **Choosing it (M22.6).** `Config::schedule` is `ScheduleMode::Serial`, the
+- **Choosing it (M16.8).** `Config::schedule` is `ScheduleMode::Serial`, the
   default, or `ScheduleMode::Parallel`, and `Config::threads` says how many
   workers there are. The parallel schedule with no workers logs a warning, and
   the systems run one at a time.
@@ -699,7 +699,7 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   parallel one with 15 workers. Its medians ran from 2.6 to 3.3 ms and from
   2.7 to 3.6 ms, in three runs of each on a machine that other programs also
   used (i7-11800H, December 24, 2026).
-- **The sandbox and the fleet (M22.7)** take `--schedule serial|parallel`:
+- **The sandbox and the fleet (M16.9)** take `--schedule serial|parallel`:
   serial by default, and parallel with a worker for each core but one. Their
   systems declare their access, but for these, which run alone:
   - the sandbox's `report`, which counts the main thread's allocations under
@@ -717,7 +717,7 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   stops in the middle of a system. So both games keep the serial schedule by
   default.
 - **What the tools show.** The profiler has a node, and its trace a track, for
-  each worker (`debug-tools.md`, "As built (M22.6)"). The log at the start and
+  each worker (`debug-tools.md`, "As built (M16.8)"). The log at the start and
   the console's `schedule` list each system's access.
 - **A system's panic on a worker** goes on in the thread that runs the app,
   where the panic hook does not run again. `App::run` finds the report that the
@@ -758,12 +758,12 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   schedules; each kind of borrow outside an access, under both schedules;
   panics, and the schedule and the world used after them; and a steady run
   whose buffers don't grow.
-- Choosing the schedule (M22.6), in the facade: two systems that wait for
+- Choosing the schedule (M16.8), in the facade: two systems that wait for
   each other run at the same time, however they are added; the determinism
   test's replay reaches the stored hashes under the parallel schedule with 1
   and 4 workers, and a crowd of 5,000 the serial schedule's; and a warm tick
   in which every thread runs a system allocates nothing on any thread.
-- Both schedules in the games (M22.7), the parallel one with 4 workers: a
+- Both schedules in the games (M16.9), the parallel one with 4 workers: a
   fight and a refit of the fleet's, and a walk of the sandbox's, replay to
   the recording's world hashes; a recording made under either
   schedule is the same file, and plays to its end under the other; the fight

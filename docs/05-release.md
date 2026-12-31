@@ -134,7 +134,7 @@ instead.
 ships the engine must carry (the license's section 4(d)), and the
 licenses of the crates from outside the workspace that the game links.
 Today there are none, so that's just ours. Once the facade links
-`nadir-script` (M13.5), which brings in Lunite (ADR-0079), it also
+`nadir-script` (M20.2), which brings in Lunite (ADR-0079), it also
 lists Lunite's MIT license and copyright notice, which that license
 asks to go with every copy. Fonts and other content have their own
 entries.
@@ -384,7 +384,7 @@ M11.2. Until then the workflow publishes the engine's releases above.
     in full, and the last 200 log lines from the in-memory ring buffer.
     Each line of the message is indented by two spaces, so that no
     message, whatever it says, holds a line that reads `Backtrace:`, the
-    line after which `symbolicate` reads the frames (M11.11, ADR-0101).
+    line after which `symbolicate` reads the frames (M11.9, ADR-0101).
     The program is its file's name, without its folder, which can hold the
     player's user name; its target, as `<arch>-<os>`; and its load address
     (`nadir_platform::program_load_address`), or `an unknown address`
@@ -400,7 +400,7 @@ M11.2. Until then the workflow publishes the engine's releases above.
     `<data>`, `<logs>`, `<config>` and `<home>`, so
     `/home/ada/.local/share/Sandbox/saves/slot1.ksav` shows as
     `<data>/saves/slot1.ksav`: the longest folder is replaced first, and a
-    root is never replaced (M11.10). Then the panic's message and each log
+    root is never replaced (M11.8). Then the panic's message and each log
     line are cut to their first 4 KiB, never inside a character, followed
     by `…`, so that the 200 lines take about 820 KB at most and a report
     stays under about 1 MB unless its backtrace, which is not cut, is
@@ -408,14 +408,14 @@ M11.2. Until then the workflow publishes the engine's releases above.
     folder's path would leave a part of the user name that no placeholder
     matches. The ninth panic of a run, and each after it, gets no report:
     the ninth logs one line saying that it and later panics get none
-    (M11.10).
+    (M11.8).
   - A panic that ends `App::run` is shown, once unwinding has closed the
     window and the saves and the settings are written (ADR-0141: a thread
     writes them), in a native message box (`MessageBoxW` / `NSAlert` / stderr on
     Linux, `show_error_dialog`) pointing to the file, or saying why it has
     none, then unwinds on. A system's panic on a worker, under the parallel
     schedule, ends `App::run` too, and the box points to the report written
-    on that worker (M22.6). A
+    on that worker (M16.8). A
     panic on another thread, such as an asset worker's or the audio
     thread's, which the engine survives, gets its report and no box.
   - The hook waits for the threads that write the log (ADR-0140): for up to
@@ -427,7 +427,7 @@ M11.2. Until then the workflow publishes the engine's releases above.
     next launch.
 - **Native crashes** (crashes that no panic reports, such as an access
   violation or a stack overflow; ADR-0098):
-  - Windows (M11.3): `App::run` sets
+  - Windows (M11.4): `App::run` sets
     `nadir_platform::set_crash_dump_handler` with the panic hook. Its
     filter of unhandled exceptions (`SetUnhandledExceptionFilter`) has a
     thread started beforehand, `crash-dumps`, write a minidump through
@@ -467,7 +467,7 @@ M11.2. Until then the workflow publishes the engine's releases above.
     offers to open the folder is M1.6's (ADR-0071).
     A list that is not a regular file, such as a folder or a FIFO (a named
     pipe, whose opening waits for a writer), is not opened: the log says
-    it cannot be read, and the player is told of nothing (M11.10).
+    it cannot be read, and the player is told of nothing (M11.8).
   - An opt-in uploader is backlog, and would require a privacy review: no
     personal data, no file paths containing user names.
 - **Symbolication** (ADR-0096): turning a report's addresses back into
@@ -488,7 +488,7 @@ M11.2. Until then the workflow publishes the engine's releases above.
     (`target/dist` if not given), and unpacks it into
     `target/symbolicate`. Reports come from players, so it refuses a
     version with anything but letters, digits, `.`, `+` and `-`, which
-    could otherwise lead outside that folder (M11.6), and a program's name
+    could otherwise lead outside that folder (M11.7), and a program's name
     that is not a bare file name. It checks that the program is
     position-independent (ELF type `ET_DYN`), runs binutils' `addr2line`
     once over every frame's address less the load address, less one (a
@@ -497,7 +497,7 @@ M11.2. Until then the workflow publishes the engine's releases above.
     there, below it. A frame of another library, libc's say, resolves to
     nothing and stays as it is. It exits 1 if no frame was found, which
     happens when the archive is not the build's that wrote the report.
-  - **Its limits** (M11.11, ADR-0101): it reads a report's first 1 MiB,
+  - **Its limits** (M11.9, ADR-0101): it reads a report's first 1 MiB,
     and looks up its first 1,024 frames, saying after its summary when it
     left any of either; the engine's reports stay under about 1 MB, and a
     backtrace has some tens of frames, or some thousands where a function
@@ -513,7 +513,7 @@ M11.2. Until then the workflow publishes the engine's releases above.
     (`SYMOPT_IGNORE_CVREC`) has it ignore the path to its PDB that a
     program's headers give, which a dump's modules copy: a dump can name a
     share, `\\host\share\game.pdb`, which Windows would connect to,
-    signing in as the user (M11.11). `symbolicate` tells a dump from a
+    signing in as the user (M11.9). `symbolicate` tells a dump from a
     report by its first bytes, `MDMP`, and finds a dump's symbols by its
     comment's `Engine:` and `Program:` lines, as a report's by its own.
     For a report, cdb opens the

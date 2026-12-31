@@ -1,7 +1,7 @@
 # Subsystem: `nadir-collision`
 
 Kinematic collision and spatial queries for top-down games, plus
-pathfinding (M9.5) and steering (M15.6). It is a pure library: it depends only on `nadir-core`. The
+pathfinding (M9.5) and steering (M14.6). It is a pure library: it depends only on `nadir-core`. The
 facade wires it to the ECS. There is no rigid-body physics (ADR-0011).
 
 ## Shapes and colliders
@@ -22,7 +22,7 @@ pub struct Collider {
   every layer, colliding with every layer. Sizes are finite and not
   negative. Other sizes give meaningless results, but nothing panics or
   returns NaN.
-- A convex polygon of 3 to 16 points is the third shape (M14.2,
+- A convex polygon of 3 to 16 points is the third shape (M13.2,
   ADR-0115); "Polygons" below says how it is made, turned and met.
 - Shapes that only touch do not overlap. A point on an edge is outside.
 - Who meets whom:
@@ -99,7 +99,7 @@ pub struct Collider {
   3. the rest by cell, row by row, then by index.
 - `CollisionWorld::hash_cells(each)` gives each cell that holds colliders,
   its rect and how many, row by row, as the last rebuild left them, with
-  no allocation: the facade's debug drawing (F4) outlines them (M7.6,
+  no allocation: the facade's debug drawing (F4) outlines them (M7.12,
   ADR-0064). Colliders kept aside are in no cell.
 
 ## Movement: move-and-slide
@@ -173,7 +173,7 @@ pub fn move_and_slide(
   never in its own trigger, and its parts enter and leave as one.
 - `Triggers::update_with(&pool, &world)` gives the same pairs in the same
   order, with the triggers' searches split across a `JobPool`'s workers
-  (`core.md`, "Jobs"; M22.2, ADR-0128). It takes the world in an `Arc`,
+  (`core.md`, "Jobs"; M16.2, ADR-0128). It takes the world in an `Arc`,
   and lets go of it before it returns. Fewer than 1,000 triggers, or a
   pool with no workers, are searched on the calling thread. A split loop
   returns values of one size, so each search returns up to 8 colliders and
@@ -184,7 +184,7 @@ pub fn move_and_slide(
 
 The facade's systems drive the world each tick (ADR-0022):
 
-- `nadir::steering` (first in `Movement`, M15.6, ADR-0126) writes the
+- `nadir::steering` (first in `Movement`, M14.6, ADR-0126) writes the
   `Velocity` of each entity with a `Steering`, giving one to an entity
   that has none: the velocity its `desired` field wants, turned aside by
   `avoid` from its neighbors and the `Dangers` resource's zones. It reads
@@ -197,7 +197,7 @@ The facade's systems drive the world each tick (ADR-0022):
   neighbors expect it to move at its whole velocity. Every entity's velocity
   is chosen before any is written, so their
   order does not matter, and from 128 entities the job pool's workers
-  share the choices (M22.2; `ecs.md`, "The pool in the facade"). It does
+  share the choices (M16.2; `ecs.md`, "The pool in the facade"). It does
   not run while the game is paused.
 - `nadir::movement` (after `nadir::steering`) rebuilds the world, with
   `rebuild_turned`, from every entity with a `Transform` and a `Collider`,
@@ -254,7 +254,7 @@ The facade's systems drive the world each tick (ADR-0022):
   in the parent's mask, since the parent moves while the child is still
   where the last tick left it.
 - A box does not turn with its entity, and a circle needs no turning
-  (M14.1, ADR-0106); a polygon turns with it (M14.4, ADR-0117). A
+  (M13.1, ADR-0106); a polygon turns with it (M13.4, ADR-0117). A
   collider's `offset` is not turned by the entity's rotation, so the
   parts of one outline give their points from the entity's position, with
   no offset, to turn together. A child of a turned parent is still placed
@@ -373,7 +373,7 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
     or a cell set since it began (each `TileGrid` edit takes a new stamp).
   - The facade's `Navigation` is one, keyed by entity, which searches a
     grid of its own when the game gives it one (`set_grid`).
-- **In the background** (M22.3, ADR-0128): a game that inserts
+- **In the background** (M16.3, ADR-0128): a game that inserts
   `Navigation::in_background(ticks)` has each request searched whole by a
   background job (`ecs.md`, "Background jobs") instead of by the queue.
   - The path comes `ticks` ticks after the tick that asked, at its start,
@@ -404,11 +404,11 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
 
 ## Polygons
 
-Built in M14.2, M14.3 and M14.4 as described here: the shape, its checks,
+Built in M13.2, M13.3 and M13.4 as described here: the shape, its checks,
 its rotation and the overlap queries (ADR-0115), casts and moves against
 polygons (ADR-0116), and outlines of several parts on one entity, turned
 with it (ADR-0117). The reasoning is in `docs/space-fleet-games.md`, G2. Boxes and circles stay as they
-are, and boxes stay axis-aligned when their entity turns (M14.1, "The
+are, and boxes stay axis-aligned when their entity turns (M13.1, "The
 facade's glue"): movement keeps using them, and polygons are for exact
 hits, as a hull's outline with a circle round it for the first, cheap
 test.
@@ -456,11 +456,11 @@ impl CollisionWorld {
   are kept in the reverse order, so `points()` always runs clockwise on
   screen, with +Y down.
 - **The size.** The points are kept in the shape, so a `Shape` is 136
-  bytes and a `Collider` 156, boxes and circles too: before M14.2 a
+  bytes and a `Collider` 156, boxes and circles too: before M13.2 a
   `Collider` was 32 bytes. Both stay `Copy`. The world's queries read a
   record of 32 bytes instead ("Broadphase"), but copying colliders, into
   the world at each rebuild and in the facade's component storage, costs
-  more: M14.2's roadmap note has the timings.
+  more: M13.2's roadmap note has the timings.
 - **The rotation.** `rebuild_turned` takes each collider's rotation, in
   radians, clockwise on screen, and turns a polygon about the collider's
   center, its entity's position plus its `offset`. The offset does not
@@ -547,7 +547,7 @@ impl CollisionWorld {
     corners of its square (ADR-0116).
 - Left out: sweeps of a polygon that turns. Casts and moves meet a
   polygon as it was turned at the rebuild.
-- **Outlines of several parts** (M14.4, ADR-0117). A concave outline,
+- **Outlines of several parts** (M13.4, ADR-0117). A concave outline,
   such as an L-shaped hull, is several convex parts on one entity, in the
   facade's `Hull` component beside its `Collider`: each part a collider of
   its own, with the entity's id. The world takes colliders of one id for
@@ -562,7 +562,7 @@ impl CollisionWorld {
 
 ## Steering
 
-Built in M15.6 (ADR-0126, from `docs/space-fleet-games.md`, G7): agents
+Built in M14.6 (ADR-0126, from `docs/space-fleet-games.md`, G7): agents
 that keep clear of each other and of danger zones as they move. A game's
 AI picks the velocity each agent wants, and avoidance turns it aside from
 what is in its way; the engine only avoids.
@@ -888,7 +888,7 @@ aren't a battle's pixels, rather than one world.
     grid moved or edited at once; a point off the field has no way.
   - A steady tick of requests keeps every buffer of the queue
     (`src/path.rs`).
-- **Steering** (`tests/steering.rs`, M15.6, ADR-0126):
+- **Steering** (`tests/steering.rs`, M14.6, ADR-0126):
   - 2,000 random head-on pairs and 1,000 random crossings, of 4 to 16 px
     at 40 to 200 px/s with horizons of 0.5 to 2 s, driven tick by tick as
     the facade drives them: the closest the two circles come, within a
@@ -917,7 +917,7 @@ aren't a battle's pixels, rather than one world.
     an entity; nothing steers while paused; the same world hashes every
     run; and a steady tick of 40 steering ships allocates nothing
     (feature `dev`). `debug_ui.rs` checks F4's arrows and circles.
-  - With workers (M22.2): 300 ships among drifting, still and despawned
+  - With workers (M16.2): 300 ships among drifting, still and despawned
     neighbors, hulls and danger zones choose the same velocities, to the
     bit, with 0, 1 and 4 workers, and 127 ships are not shared.
     `crates/engine/tests/threads.rs` runs 5,000 ships, a quarter of them
@@ -933,17 +933,17 @@ aren't a battle's pixels, rather than one world.
   - `facade_tick_5k` (`cargo xtask bench facade`): the same crowd as
     entities, a tenth of them triggers, through a whole tick of the facade,
     after 60 ticks have jammed it: most moves are stopped (ADR-0022);
-  - `facade_steer_5k` (`cargo xtask bench facade`, M22.2): a whole tick of
+  - `facade_steer_5k` (`cargo xtask bench facade`, M16.2): a whole tick of
     the facade for 5,000 ships that steer round each other and 4 danger
     zones, as crowded as `steering_1k`'s; and `facade_tick_5k_pool` and
     `facade_steer_5k_pool`, the two ticks with a worker for each core but
-    one; `facade_tick_5k_search` (M22.3) is `facade_tick_5k_pool`'s tick
+    one; `facade_tick_5k_search` (M16.3) is `facade_tick_5k_pool`'s tick
     while a worker runs `astar_256`'s search in the background;
   - `astar_256` (`cargo xtask bench astar`, M9.5): A* from corner to
     corner of 256 × 256 cells, 30% solid, smoothed for a 10 × 6 box: about
     22,000 expansions, 5.3 ms on an i7-11800H, of which the smoothing is
     1.1 ms.
-  - `steering_1k` (`cargo xtask bench steering`, M15.6): a tick of
+  - `steering_1k` (`cargo xtask bench steering`, M14.6): a tick of
     steering for 1,000 agents of 6 to 9 px heading across a square of
     2,048 px at 60 to 120 px/s, among 4 danger zones, about 400 of them
     turning aside: 3.1 to 3.4 ms on an i7-11800H, of which the `circle`

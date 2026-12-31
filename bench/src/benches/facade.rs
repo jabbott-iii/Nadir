@@ -112,7 +112,7 @@ pub(crate) fn tick(bencher: &mut Bencher) {
 }
 
 /// `facade_tick_5k_pool`: the same with a worker for each of the machine's
-/// cores but one (M22.2, ADR-0128). Nothing in this crowd steers, its 500
+/// cores but one (M16.2, ADR-0128). Nothing in this crowd steers, its 500
 /// triggers are too few to share, and moving along walls and neighbors
 /// can't be split, so it shows what idle workers cost.
 pub(crate) fn tick_pool(bencher: &mut Bencher) {
@@ -120,7 +120,7 @@ pub(crate) fn tick_pool(bencher: &mut Bencher) {
 }
 
 /// `facade_tick_5k_parallel`: the same as `facade_tick_5k_pool` under the
-/// parallel schedule (M22.6, ADR-0128). The engine's heavy systems use one
+/// parallel schedule (M16.8, ADR-0128). The engine's heavy systems use one
 /// another's types, so they run one after another here too, and it shows
 /// what that schedule costs a tick it can't speed up.
 pub(crate) fn tick_parallel(bencher: &mut Bencher) {
@@ -162,7 +162,7 @@ fn searching(threads: Workers) -> App {
 
 /// `facade_tick_5k_search`: the tick of `facade_tick_5k_pool`, while a
 /// worker runs the search of `astar_256` in the background, one after
-/// another (M22.3, ADR-0128): what a long search costs the ticks it runs
+/// another (M16.3, ADR-0128): what a long search costs the ticks it runs
 /// beside, which without a worker would wait for the whole of it.
 pub(crate) fn tick_search(bencher: &mut Bencher) {
     ticks(bencher, searching(Workers::Auto));
@@ -240,7 +240,7 @@ pub(crate) fn steer(bencher: &mut Bencher) {
 }
 
 /// `facade_steer_5k_pool`: the same with a worker for each of the machine's
-/// cores but one, which share the steering (M22.2, ADR-0128). The time
+/// cores but one, which share the steering (M16.2, ADR-0128). The time
 /// depends on the number of cores.
 pub(crate) fn steer_pool(bencher: &mut Bencher) {
     ticks(bencher, fleet(Workers::Auto));

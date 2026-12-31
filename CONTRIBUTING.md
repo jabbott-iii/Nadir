@@ -324,11 +324,13 @@ Update the docs in the same pull request when the change affects them:
   `crates/engine`, or `cook`, `xtask`, `sandbox`, `bench`, `site`, `docs`,
   `ci` or `claude`, and is left out when a change spans several. A commit
   for a roadmap task ends its summary with the task's ID, as in
-  `feat(scene): restore a save over its level (M9.8)`. The body says what
+  `feat(scene): restore a save over its level (M9.7)`. The body says what
   changed and why, wrapped at 72 columns.
 - Commits before 2026-11-24 have the older shape, the task's ID and the
   crates first, as in
   `M8.1 core, sys and platform: Linux gamepads from evdev, with inotify hotplug`.
+- Commits before 2026-12-30 use the tasks' old numbers. "Old task numbers",
+  at the end of `docs/roadmap.md`, gives today's.
 - Keep a pull request to one issue or task. Split unrelated work into
   issues of its own.
 - Do not commit build output (`target/`), captures or other generated

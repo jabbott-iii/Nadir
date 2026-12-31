@@ -52,7 +52,7 @@ Audio (handle) ──► CommandQueue ──try_lock──► Mixer::render(out,
 
 ## Game-facing API
 
-Built in M6.2 (ADR-0046), with the handles of M6.9 (ADR-0050): `play`,
+Built in M6.2 (ADR-0046), with the handles of M6.7 (ADR-0050): `play`,
 `play_at` and `play_music` look a handle up in the `AssetServer` they are
 given, on the main thread, as the renderer looks up its textures; the
 calls that take the asset itself play a sound or track as it is, such as
@@ -111,11 +111,11 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
 
 - **Format:** interleaved `f32` stereo at the device rate (normally 48 kHz).
   The cook resamples sounds and music to 48 kHz unless their sidecars say
-  otherwise, with a windowed sinc (M6.8, ADR-0049); a sound at another
+  otherwise, with a windowed sinc (M6.6, ADR-0049); a sound at another
   rate, from 8,000 to 384,000 Hz, that ends in quiet (its last 2 ms within
   −48 dBFS, as the cook asks of a sound that does not loop) is converted
   to `LOAD_RATE`, 48 kHz, the output's default, **at load time**, on a
-  worker, by the same sinc, as a sound that does not loop (M6.9,
+  worker, by the same sinc, as a sound that does not loop (M6.7,
   ADR-0050), so most voices play without resampling. A sound that ends
   louder may be a loop, which that would break at its seam: it keeps its
   rate, as does a sound at another rate than those, and the mixer
@@ -149,7 +149,7 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
     plays from its start: for those 5 ms the slot sounds both, and is not
     stolen from.
   - `AudioStats::stolen` counts the voices stolen while they still sounded
-    (M12.4), for a demo build's check `voice_stolen`
+    (M12.8), for a demo build's check `voice_stolen`
     (`docs/01-architecture.md`, "Demo builds"); a voice fading out already
     is not counted.
 - **Fades:** per-sample linear ramps on volume changes, so there are no
@@ -159,7 +159,7 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
   no ramp: one would silence sounds shorter than two ramps, so a sound's
   data should end at 0. The cook does not change it, as a fade would break
   a loop's seam, but warns of a sound that does not loop and ends above
-  −48 dBFS (M6.8).
+  −48 dBFS (M6.6).
 - **Master limiter:** a cheap soft clip (`x / (1 + |x|)`-shaped curve above
   −1 dBFS). It's never hit in normal mixes; it's there to protect speakers
   on stacking. Its output stays below 1 for any input, and NaN gives 0.
@@ -181,10 +181,10 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
 
 | Asset | Source | Cooked | Runtime representation |
 | :- | :- | :- | :- |
-| `Sound` (SFX) | WAV PCM 16/24-bit or float, mono/stereo, below `audio/` | The sound file (`.kpcm`, PCM16) or QOA, by its sidecar, or by its folder (QOA below `audio/music/`), at 48 kHz unless the sidecar gives a rate (M6.8) | `Arc<SoundData>`: `f32` interleaved, at 48 kHz (`LOAD_RATE`) if it loaded from 8,000 to 384,000 Hz, else at its own rate; 4 bytes a sample, about 66 MiB for three minutes of stereo |
+| `Sound` (SFX) | WAV PCM 16/24-bit or float, mono/stereo, below `audio/` | The sound file (`.kpcm`, PCM16) or QOA, by its sidecar, or by its folder (QOA below `audio/music/`), at 48 kHz unless the sidecar gives a rate (M6.6) | `Arc<SoundData>`: `f32` interleaved, at 48 kHz (`LOAD_RATE`) if it loaded from 8,000 to 384,000 Hz, else at its own rate; 4 bytes a sample, about 66 MiB for three minutes of stereo |
 | `Music` | WAV, below `audio/` (`audio/music/` by default) | QOA (`.qoa`), looped | `Arc<MusicData>`: the QOA file, compressed, about 6.9 MB for three minutes of 48 kHz stereo, decoded a frame at a time as it plays |
 
-- **Loading** (`nadir_assets::Asset`, M6.9, ADR-0050): on a worker, a
+- **Loading** (`nadir_assets::Asset`, M6.7, ADR-0050): on a worker, a
   QOA's header is checked first (1 or 2 channels, 1 to 384,000 Hz), a
   sound's samples are decoded within half the server's limits, so that
   their `f32` copy is held to them, then converted; a track's file is held
@@ -217,7 +217,7 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
 - Underruns are counted and exposed in `AudioStats`, and logged once per
   second at most. The platform's `AudioRender::underrun` reports each, on
   the audio thread, and the facade's wrapper of the mixer passes it to
-  `Mixer::count_underrun` (M6.6).
+  `Mixer::count_underrun` (M6.8).
 
 ## Pausing with the game
 
@@ -233,7 +233,7 @@ of 0 (`SimSpeed`, M18.1) or the development keys (F5–F7) stop the ticks.
 
 ## The game's sound: the facade
 
-Built in M6.6 (ADR-0051). nadir-audio knows nothing of the ECS
+Built in M6.8 (ADR-0051). nadir-audio knows nothing of the ECS
 (ADR-0014): the facade, `nadir`, opens the output, defines the components
 and plays them, and re-exports the crate as `nadir::audio`.
 
@@ -311,7 +311,7 @@ and plays them, and re-exports the crate as `nadir::audio`.
   `audio.set_bus_volume(bus, volumes.gain(bus), fade)` for a fade of its
   own, which the file does not keep. There is no master volume.
 - **A sound played once**, as something happens, a footstep say, plays
-  only if it has loaded: load it first with `load_now` (M6.9).
+  only if it has loaded: load it first with `load_now` (M6.7).
 - **Not built yet:** a level's own `music` and `ambience`, which
   `load_level` does not play, as the cook writes neither (the roadmap's
   backlog, ADR-0051); the components in prefabs and levels; an emitter
@@ -337,8 +337,8 @@ and plays them, and re-exports the crate as `nadir::audio`.
     stereo; resampled from 44.1 kHz, against the interpolation computed in
     the test; a crossfade back to a track still fading out
   - each played from a handle, of a sound or track written as the cook
-    writes it and loaded through an `AssetServer` in memory (M6.9)
-- **Assets** (`crates/audio/tests/assets.rs`, M6.9): `.kpcm` and `.qoa`
+    writes it and loaded through an `AssetServer` in memory (M6.7)
+- **Assets** (`crates/audio/tests/assets.rs`, M6.7): `.kpcm` and `.qoa`
   sounds and music loaded on the server's workers play as the same samples
   made in code; a sound at another rate that ends in quiet converts as
   `pcm::resample` does, from `.kpcm` and from QOA, one at 48 kHz or below
@@ -366,8 +366,8 @@ and plays them, and re-exports the crate as `nadir::audio`.
 - **Resampler:** a sine at 48 kHz played at 44.1 kHz keeps its frequency
   (zero-crossing count) and amplitude (±0.5 dB), and stays within linear
   interpolation's error of the sine itself: the mixer resamples a loaded
-  sound only when the output's rate is not its own (M6.9).
-- **The facade** (`crates/engine/src/sound.rs`, M6.6): with the mixer
+  sound only when the output's rate is not its own (M6.7).
+- **The facade** (`crates/engine/src/sound.rs`, M6.8): with the mixer
   taken and rendered offline at 48 kHz stereo, and sounds and tracks the
   test writes as the cook does into an asset server in memory, so that
   `dev` changes nothing: `MixerOutput` renders the mixer and counts its
@@ -389,7 +389,7 @@ and plays them, and re-exports the crate as `nadir::audio`.
   emitter's parameters. With `dev`, a steady frame of
   40 emitters moving in and out of range, a listener and two areas
   allocates nothing (`docs/04-quality.md`).
-- **The sandbox** (M6.6): its four sounds load from the loose files and
+- **The sandbox** (M6.8): its four sounds load from the loose files and
   from the pack; the player's footsteps, one at the first tick it moves
   and then every 12 ticks, panned to its side of a listener beside its
   path, and none once it stops; in `stress-sprites`, with the camera as
@@ -409,7 +409,7 @@ and plays them, and re-exports the crate as `nadir::audio`.
   person's side; and `cargo run -p sandbox`, the pack, the same.
 - **Bench:** `mixer_32_voices` (`cargo xtask bench mixer`), a callback of
   512 frames with 32 voices and a track.
-- **Soak** (`cargo xtask soak --audio [--minutes N] [--silent]`, M6.7,
+- **Soak** (`cargo xtask soak --audio [--minutes N] [--silent]`, M6.9,
   ADR-0052; manual or nightly on hardware): 10 minutes, by default, of 32
   random voices plus music through the default device, with zero
   underruns and no late callbacks on min-spec. `docs/04-quality.md`

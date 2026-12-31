@@ -107,7 +107,7 @@ body:
     id: context
     attributes:
       label: Related tasks, decisions and context
-      description: A roadmap task or ADR this touches (such as M5.9 or ADR-0031), screenshots or recordings, and anything else that helps.
+      description: A roadmap task or ADR this touches (such as M5.5 or ADR-0031), screenshots or recordings, and anything else that helps.
   - type: checkboxes
     id: checks
     attributes:

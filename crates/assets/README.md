@@ -47,7 +47,7 @@ Built:
   says which assets were swapped.
 
 The engine's facade starts the watcher under its `dev` feature, and its
-`App::run` reloads what changed each frame (M5.8).
+`App::run` reloads what changed each frame (M5.17).
 
 The engine's asset types are in nadir-render, `Texture` (`.qoi`),
 `Atlas` (`.kbj`), and `Font` (`.font.kbj`), in nadir-scene, `Level`

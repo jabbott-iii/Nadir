@@ -9,7 +9,7 @@ It is part of [Nadir](https://github.com/jabbott-iii/Nadir), a 2D engine for
 top-down games on Windows, macOS and Linux, written in Rust with no
 third-party crates. Depend on it directly to use it on its own, as below;
 the engine's facade, [nadir_engine](https://crates.io/crates/nadir_engine),
-plays a game's sound through it from roadmap task M6.6.
+plays a game's sound through it from roadmap task M6.8.
 
 ## Status
 

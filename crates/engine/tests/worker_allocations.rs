@@ -14,7 +14,7 @@
 
 //! That a warm tick allocates nothing on any thread when the engine's loops
 //! are shared by worker threads, or when the parallel schedule runs systems
-//! on them (roadmap M22.2 and M22.6, ADR-0128), counted by the allocation
+//! on them (roadmap M16.2 and M16.8, ADR-0128), counted by the allocation
 //! counter of the `dev` feature.
 //!
 //! The counter is the whole process's, so this file has one test: another

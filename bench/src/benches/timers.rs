@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The saved timers' benchmarks (M15.1): a tick of the facade with 100,000
+//! The saved timers' benchmarks (M14.1): a tick of the facade with 100,000
 //! timers waiting, and a cancel among them.
 
 use std::hint::black_box;

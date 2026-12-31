@@ -9,7 +9,7 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
 - Tilemap chunks: build, cull, animate.
 - The camera; virtual resolution with integer upscaling.
 - Bitmap text: layout and rendering.
-- Strips and vector shapes: lines, curves and fills (M15.4).
+- Strips and vector shapes: lines, curves and fills (M14.4).
 - Debug draw: lines, rects, circles.
 - A fixed pass list: world → (lights, later) → post → upscale → UI → debug.
 - The texture, atlas and font asset types, and their loaders, registered with
@@ -39,38 +39,38 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
     flipped tiles, and tile layers ordered among the sprites
   - golden scenes: `tile_layers`, `animated_tiles_0ms` and
     `animated_tiles_350ms`
-- M5.9: the `Atlas` asset, a cooked atlas's regions (ADR-0033), below
-- M5.5: the atlas's clips, and flips about the pivot (ADR-0035), below
-- M5.17: a program rebuilt from new sources, and a texture reloaded behind
+- M5.5: the `Atlas` asset, a cooked atlas's regions (ADR-0033), below
+- M5.6: the atlas's clips, and flips about the pivot (ADR-0035), below
+- M5.16: a program rebuilt from new sources, and a texture reloaded behind
   its handle drawn (ADR-0042), in "Reloading" below
-- M7.1: bitmap text in the world (ADR-0054), in "Text" below: the `Font`
+- M7.2: bitmap text in the world (ADR-0054), in "Text" below: the `Font`
   asset, layout, the `text` program, the fallback, and the golden scene
   `text_alignment`
-- M7.8: the UI pass (ADR-0055), in "The UI pass" below: `UiList`,
+- M7.3: the UI pass (ADR-0055), in "The UI pass" below: `UiList`,
   `UiView`, `UiScale`, `UiSpace`, and the golden scene `ui_pass`
-- M7.11: the GPU's time over the two passes (ADR-0060), in "GPU timings"
+- M7.8: the GPU's time over the two passes (ADR-0060), in "GPU timings"
   below: `Renderer::set_gpu_timing`, `gpu_times` and `GpuTimes`
-- M14.5: blend modes per sprite, text and UI quad (ADR-0118), in "Blend
+- M13.5: blend modes per sprite, text and UI quad (ADR-0118), in "Blend
   modes" below: `SpriteBlend`, three pipelines each for the sprite and
   text programs, and the golden scene `blend_modes`
-- M15.2: particle pools (ADR-0122), in "Particles" below: `ParticlePool`,
+- M14.2: particle pools (ADR-0122), in "Particles" below: `ParticlePool`,
   `ParticleClip`, `ParticleFrame`, `EmitterPlace`, `ParticleRun` and
   `MAX_PARTICLES`
-- M15.3: drawing the particle pools' runs (ADR-0123), in "Particles"
+- M14.3: drawing the particle pools' runs (ADR-0123), in "Particles"
   below: `RenderFrame::particles`, `ParticleList`, `ParticleRun::y`,
   `ParticlePool::restart` and `bounds`, `FrameStats::particles`, and the
   golden scene `particle_burst`
-- M15.4: strips and vector shapes (ADR-0124), in "Strips and vector
+- M14.4: strips and vector shapes (ADR-0124), in "Strips and vector
   shapes" below: `StripList`, `StripPoint`, `StripDraw`, `StripFill`,
   `StripShape`, `StripVertex`, `STRIP_MITER_LIMIT`, `RenderFrame::strips`,
   `UiList::strip` and `shape`, the `strip` program,
   `FrameStats::strips` and `ui_strips`, and the golden scenes
   `strip_joins`, `strip_thin_lines` and `strip_arcs`
-- M15.5: `WorldToScreen`, which maps world points onto an output with no
+- M14.5: `WorldToScreen`, which maps world points onto an output with no
   renderer (ADR-0125), for the facade's debug drawing, which now draws
   with strips, as do its trails ("Debug draw" and "Strips and vector
   shapes" below)
-- M16.5: world views (ADR-0132), in "Views inside the UI" below:
+- M15.5: world views (ADR-0132), in "Views inside the UI" below:
   `RenderFrame::views`, `WorldView`, `WorldViews`, `ViewSlot`,
   `ViewLayers`, `MAX_WORLD_VIEWS`, `UiList::view_image`, `ViewImage`,
   `RenderFrame::culling`, `WorldCulling`, `GpuTimes::views`, and
@@ -86,32 +86,32 @@ The 2D renderer, built on `nadir-gfx`. It is ECS-agnostic: it consumes a
 impl Renderer {
     pub fn new(device: &mut Device, config: &RenderConfig) -> Result<Self, RenderError>;
     /// Inside a device frame: the world pass into the virtual image, each world
-    /// view the UI shows into its image (M16.5), then the blit into `output` (the window, or a render target; Rgba8Srgb).
+    /// view the UI shows into its image (M15.5), then the blit into `output` (the window, or a render target; Rgba8Srgb).
     pub fn render(&mut self, device: &mut Device, assets: &AssetServer, tiles: &TileLayers,
                   frame: &RenderFrame, output: Output) -> Result<FrameStats, RenderError>;
     pub fn reload_program(&mut self, device: &mut Device, program: Program,
                           source: ShaderSource<'_>) -> Result<(), RenderError>;  // "Reloading"
     pub fn upscale(&self, output_size: UVec2) -> Upscale;          // factor + where the image lands
-    pub fn ui_space(&self, scale: UiScale, output_size: UVec2) -> UiSpace;  // M7.8: where the UI lands
+    pub fn ui_space(&self, scale: UiScale, output_size: UVec2) -> UiSpace;  // M7.3: where the UI lands
     pub fn screen_to_world(&self, camera: &Camera2D, output_size: UVec2, screen: Vec2) -> Vec2;
     pub fn world_to_screen(&self, camera: &Camera2D, output_size: UVec2, world: Vec2) -> Vec2;
-    pub fn set_gpu_timing(&mut self, on: bool);                    // M7.11: off at first
+    pub fn set_gpu_timing(&mut self, on: bool);                    // M7.8: off at first
     pub fn gpu_timing(&self) -> bool;
     pub fn gpu_times(&self) -> &[GpuTimes];                         // read back by the last render, oldest first
 }
 #[non_exhaustive] pub struct GpuTimes { pub renders_ago: u32, pub world: Duration,
-                        pub views: [Option<Duration>; MAX_WORLD_VIEWS],          // M16.5: by slot
+                        pub views: [Option<Duration>; MAX_WORLD_VIEWS],          // M15.5: by slot
                         pub output: Duration }                                   // total()
 pub struct Output { pub target: PassTarget, pub size: UVec2 }      // the caller knows the window's size
 pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
                         pub tiles: u32, pub chunks: u32,
-                        pub texts: u32, pub glyphs: u32, pub skipped_texts: u32,  // texts: M7.1
+                        pub texts: u32, pub glyphs: u32, pub skipped_texts: u32,  // texts: M7.2
                         pub ui_sprites: u32, pub ui_glyphs: u32, pub ui_texts: u32,
-                        pub ui_batches: u32,                                     // the UI: M7.8
-                        pub culled_glyphs: u32,                                  // M14.6
-                        pub particles: u32,                                      // M15.3
-                        pub strips: u32, pub ui_strips: u32,                     // M15.4
-                        pub ui_views: u32, pub views: u32, pub view_draws: u32 } // M16.5
+                        pub ui_batches: u32,                                     // the UI: M7.3
+                        pub culled_glyphs: u32,                                  // M13.6
+                        pub particles: u32,                                      // M14.3
+                        pub strips: u32, pub ui_strips: u32,                     // M14.4
+                        pub ui_views: u32, pub views: u32, pub view_draws: u32 } // M15.5
 ```
 
 - Textures are looked up in the `AssetServer`.
@@ -120,15 +120,15 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
     whatever its `uv`, when the server shows placeholders. Without them
     (`OnFailure::Nothing`) it is skipped too.
 - `RenderFrame` so far has `camera`, `clear`, `sprites`, since M4.5
-  `tile_layers` and `time`, since M7.1 `texts`, a `TextList` (ADR-0054),
-  and since M7.8 `ui`, a `UiList` (ADR-0055), in place of the planned
-  `ui_sprites`, since M15.3 `particles`, a `ParticleList` (ADR-0123), and
-  since M15.4 `strips`, a `StripList` (ADR-0124), and since M16.5 `views`,
+  `tile_layers` and `time`, since M7.2 `texts`, a `TextList` (ADR-0054),
+  and since M7.3 `ui`, a `UiList` (ADR-0055), in place of the planned
+  `ui_sprites`, since M14.3 `particles`, a `ParticleList` (ADR-0123), and
+  since M14.4 `strips`, a `StripList` (ADR-0124), and since M15.5 `views`,
   a `WorldViews` (ADR-0132). The other fields below
   come with their tasks: it is
-  `#[non_exhaustive]` since M7.1, made with `RenderFrame::new`.
+  `#[non_exhaustive]` since M7.2, made with `RenderFrame::new`.
   `Camera2D` has no rotation yet.
-- **`Atlas`** (M5.9, ADR-0033; clips in M5.5, ADR-0035; points and shapes
+- **`Atlas`** (M5.5, ADR-0033; clips in M5.6, ADR-0035; points and shapes
   in M17.3, ADR-0135): the asset of a cooked atlas file,
   `atlas/<group>.kbj`, version 3, read with
   `nadir_codec::atlas::parse`
@@ -180,7 +180,7 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
     order falls to the order they were drawn in, not to their textures'
     handles (see "Sort keys").
 - `FrameStats.batches` counts the draws of sprites, of texts' glyphs,
-  from M15.3 of runs of particles, and from M15.4 of runs of strips, a
+  from M14.3 of runs of particles, and from M14.4 of runs of strips, a
   batch split by a tile layer or a run counting twice; `particles` counts
   the particles drawn, `strips` the strips, and `skipped` those of runs,
   and the strips, whose texture is not ready, with the sprites. `tiles` and `chunks` count
@@ -188,10 +188,10 @@ pub struct FrameStats { pub sprites: u32, pub skipped: u32, pub batches: u32,
   image are `batches + chunks`. `texts` counts the texts laid out,
   `glyphs` their glyph quads drawn, and `skipped_texts` the texts not laid
   out; `skipped` counts the glyphs whose page is not ready with the
-  sprites. The UI's are apart (M7.8, ADR-0055): `ui_sprites`, `ui_glyphs`,
-  `ui_texts` and, from M15.4, `ui_strips`, and `ui_batches` its draws onto
+  sprites. The UI's are apart (M7.3, ADR-0055): `ui_sprites`, `ui_glyphs`,
+  `ui_texts` and, from M14.4, `ui_strips`, and `ui_batches` its draws onto
   the output, after the blit; a quad or a strip wholly outside its view's
-  clip is in none. The world views' are apart too (M16.5, ADR-0132):
+  clip is in none. The world views' are apart too (M15.5, ADR-0132):
   `views` drawn, `view_draws` their draws and chunks, and `ui_views` the
   images of them on the UI. `skipped` and
   `skipped_texts` count the UI's with the world's. `SpriteBatcher::stats`
@@ -211,10 +211,10 @@ pub struct RenderFrame {
     pub sprites: Vec<SpriteDraw>,         // world-space sprites
     pub tile_layers: Vec<TileLayerDraw>,  // layers in the TileLayers store + layer/depth info
     pub texts: TextList,                  // world space (ADR-0054)
-    pub ui: UiList,                       // the UI's sprites, texts and strips, in push order (M7.8, ADR-0055)
-    pub particles: ParticleList,          // packed particles and their runs (M15.3, ADR-0123)
-    pub strips: StripList,                // strips and shapes, made into vertices as pushed (M15.4, ADR-0124)
-    pub views: WorldViews,                // cameras besides `camera`, for the UI to show (M16.5, ADR-0132)
+    pub ui: UiList,                       // the UI's sprites, texts and strips, in push order (M7.3, ADR-0055)
+    pub particles: ParticleList,          // packed particles and their runs (M14.3, ADR-0123)
+    pub strips: StripList,                // strips and shapes, made into vertices as pushed (M14.4, ADR-0124)
+    pub views: WorldViews,                // cameras besides `camera`, for the UI to show (M15.5, ADR-0132)
     pub debug: DebugDrawList,             // lines/rects/circles, cleared per frame
     pub post: PostSettings,               // fade, tint, color grade LUT handle (optional)
     pub time: Duration,                   // for animated tiles/shaders (and the facade's clips, ADR-0024); whole ms reach the shader
@@ -231,7 +231,7 @@ pub struct SpriteDraw {
     pub layer: u8,
     pub sort: SortMode,                   // YSort | Fixed(u32)
     pub flip: Flip,                       // mirrors about the pivot (ADR-0035)
-    pub blend: SpriteBlend,               // Alpha | Additive | Multiply (M14.5, ADR-0118)
+    pub blend: SpriteBlend,               // Alpha | Additive | Multiply (M13.5, ADR-0118)
 }
 ```
 
@@ -260,7 +260,7 @@ Every world sprite gets a `u64` key, and the keys are sorted with
   - As built, the renderer sorts by the layer and depth (`key >> 24`),
     then a group, 0 for a sprite and its text's place plus 1 for a glyph,
     then the texture bits, then the submission index, so the full index
-    breaks ties instead of `seq` (M7.1, ADR-0054). At one layer and depth,
+    breaks ties instead of `seq` (M7.2, ADR-0054). At one layer and depth,
     every sprite then goes before every text's glyphs, whatever their
     textures, and the texts keep the order they were pushed in.
   - Ties then keep their submission order exactly, even when sprites are
@@ -271,13 +271,13 @@ Every world sprite gets a `u64` key, and the keys are sorted with
 - `Fixed(0)` is behind, and `Fixed(u32::MAX)` in front of, every y-sorted
   sprite of its layer. In-world UI goes in a higher layer.
 - A tile layer goes before the sprites and glyphs of its layer and
-  depth, and a run of particles after them (M15.3), its depth its
+  depth, and a run of particles after them (M14.3), its depth its
   `ParticleRun::y` when it is y-sorted: where its emitter was. A strip
-  goes after the particles (M15.4), its depth the y of its first point
+  goes after the particles (M14.4), its depth the y of its first point
   when it is y-sorted.
 - **Batching:**
   - Consecutive sprites with the same texture and pipeline go into one
-    instanced draw. Since M14.5 the pipeline is the program and the
+    instanced draw. Since M13.5 the pipeline is the program and the
     sprite's blend mode, which the sort does not look at (ADR-0118).
   - Y-sorting interleaves textures, so **atlasing is what keeps draw
     counts low.** The cook tool packs each atlas group's sprites, a
@@ -462,24 +462,24 @@ pub struct TileLayerDraw { pub tiles: Handle<TileLayer>, pub layer: u8, pub dept
 - `WorldToScreen::new(camera, virtual_size, output_size)` maps world points
   onto an output as `world_to_screen` does, through the snapped view and
   the upscale, with no renderer: `point(world)`, and `scale()`, the output
-  pixels a world unit spans (M15.5, ADR-0125). The facade's debug drawing
+  pixels a world unit spans (M14.5, ADR-0125). The facade's debug drawing
   uses it, in a frame system, where the renderer is out of reach.
 - UI renders after the upscale, at native resolution. It has two choices:
   - a pixel-UI scale (an integer multiple of virtual pixels), or
   - a free scale from the settings UI-scale value (the facade's
     `UiSettings::scale`, which its settings file keeps: M9.3, ADR-0077).
 
-  As built in M7.8 (ADR-0055), each `UiView` has one, `UiScale::Pixel(n)`
+  As built in M7.3 (ADR-0055), each `UiView` has one, `UiScale::Pixel(n)`
   or `UiScale::Free(s)`: see "The UI pass".
 
 ## Reloading
 
-As built (M5.17, ADR-0042):
+As built (M5.16, ADR-0042):
 
 ```rust
 pub const SHADER_DIR: &str;                  // this crate's shaders/, where it was compiled
 #[non_exhaustive]
-pub enum Program { Sprite, TileChunk, Blit, Text, Strip }   // Text: M7.1, Strip: M15.4
+pub enum Program { Sprite, TileChunk, Blit, Text, Strip }   // Text: M7.2, Strip: M14.4
 impl Program {
     pub const ALL: &'static [Program];
     pub fn name(self) -> &'static str;           // its folder, and its pipeline's label
@@ -491,7 +491,7 @@ impl Program {
 - **Who reads the files:** not the renderer, which has no feature and no
   file reading for it. The caller reads the sources and hands them to
   `Renderer::reload_program`; under `dev` the facade watches
-  `SHADER_DIR`'s files and does so (M5.8). `SHADER_DIR` is the path on the
+  `SHADER_DIR`'s files and does so (M5.17). `SHADER_DIR` is the path on the
   machine that compiled the crate. For a crate taken from crates.io it is
   in cargo's registry, which the package's files reach but which cargo
   does not rebuild when its files change: edit the shaders of a path
@@ -543,7 +543,7 @@ impl Program {
   of 0.4), so a refusal has no variant of its own; its message reads "the
   shaders do not fit their pipeline" for an `Interface` one.
 - **The sprite, text and strip programs** have a pipeline in each blend
-  mode (M14.5, ADR-0118; the strip's since M15.4), which a reload rebuilds
+  mode (M13.5, ADR-0118; the strip's since M14.4), which a reload rebuilds
   together: the multiply one
   from the sources with `#define NADIR_MULTIPLY` after their first line,
   so a driver's log of that pipeline numbers the lines after the first
@@ -560,7 +560,7 @@ impl Program {
   links.
 - **Textures:** each frame looks each texture handle's `TextureId` up in
   the asset server, so a texture reloaded behind its handle
-  (`AssetServer::reload`, M5.16) is drawn with its new texels from the
+  (`AssetServer::reload`, M5.15) is drawn with its new texels from the
   first frame after the finish that swaps it in, and with the old ones
   until then, with no renderer change. Its size may change: a sprite's uv
   is a fraction of the texture. A reload that fails keeps the texels it
@@ -568,8 +568,8 @@ impl Program {
 
 ## Text
 
-As built in M7.1 (ADR-0054), in the world pass. Screen-space text, at the
-window's resolution after the upscale, is the UI pass's (M7.8, ADR-0055):
+As built in M7.2 (ADR-0054), in the world pass. Screen-space text, at the
+window's resolution after the upscale, is the UI pass's (M7.3, ADR-0055):
 `UiList::text` takes the same `TextDraw`, laid out alike.
 
 ```rust
@@ -594,7 +594,7 @@ pub struct Escaped<'a>(pub &'a str);         // Display doubles each `{`
 pub struct TextDraw { pub font: Handle<Font>, pub position: Vec2, pub pivot: Vec2 /* (0, 0) */,
                       pub layout: TextLayout, pub color: Color, pub glyphs: GlyphMode /* Mask */,
                       pub layer: u8, pub sort: SortMode,
-                      pub blend: SpriteBlend /* Alpha; M14.5 */ }
+                      pub blend: SpriteBlend /* Alpha; M13.5 */ }
 pub enum GlyphMode { Mask, Rgba }
 impl TextList { push(draw, &str), write(draw, fmt::Arguments), iter() -> (&TextDraw, &str),
                 len(), is_empty(), clear() }
@@ -658,9 +658,9 @@ impl TextList { push(draw, &str), write(draw, fmt::Arguments), iter() -> (&TextD
 
 ## The UI pass
 
-As built in M7.8 (ADR-0055): sprites and texts drawn on the output after
+As built in M7.3 (ADR-0055): sprites and texts drawn on the output after
 the blit, at the output's resolution, in `RenderFrame::ui`; and strips,
-since M15.4 ("Strips and vector shapes").
+since M14.4 ("Strips and vector shapes").
 
 ```rust
 pub struct UiList { /* private */ }          // RenderFrame::ui; cleared with the frame
@@ -670,9 +670,9 @@ impl UiList {
     pub fn sprite(&mut self, sprite: SpriteDraw);
     pub fn text(&mut self, draw: TextDraw, text: &str);
     pub fn write(&mut self, draw: TextDraw, args: fmt::Arguments<'_>);
-    pub fn strip(&mut self, draw: StripDraw, points: &[StripPoint]);   // M15.4
-    pub fn shape(&mut self, draw: StripDraw, shape: StripShape<'_>);   // M15.4
-    pub fn view_image(&mut self, image: ViewImage);                    // M16.5, "Views inside the UI"
+    pub fn strip(&mut self, draw: StripDraw, points: &[StripPoint]);   // M14.4
+    pub fn shape(&mut self, draw: StripDraw, shape: StripShape<'_>);   // M14.4
+    pub fn view_image(&mut self, image: ViewImage);                    // M15.5, "Views inside the UI"
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (UiDraw<'_>, UiView)>;
     pub fn len(&self) -> usize; is_empty(); clear();
 }
@@ -737,19 +737,19 @@ impl UiSpace { new(scale, virtual_resolution, output_size), to_ui(screen), to_sc
   `text(pos, str)`.
 - Compiled in every build, but only the facade's `dev` systems fill it. In
   release it stays empty and costs one branch.
-- Not built: M7.6's overlays are the facade's (ADR-0064). Since M15.5
+- Not built: M7.12's overlays are the facade's (ADR-0064). Since M14.5
   (ADR-0125) they draw their lines as strips of the debug UI's white
   texel in the frame's UI, a pixel of the output wide at any zoom, in a
   view at a free scale of 1 cut to the virtual image, mapped there by
   `WorldToScreen`; and their texts as texts. A list of render's own would
   draw outside `dev` too.
 - Games draw debug marks of their own through the facade's `DebugDraw`
-  (M14.7; `debug-tools.md`, "Debug drawing for games"), drawn as M7.6's
+  (M13.7; `debug-tools.md`, "Debug drawing for games"), drawn as M7.12's
   overlays are.
 
 ## Blend modes
 
-Built in M14.5 (ADR-0118: a multiply texel mixes toward white by its
+Built in M13.5 (ADR-0118: a multiply texel mixes toward white by its
 alpha), from `docs/space-fleet-games.md`, G8 (ADR-0104). Before it, every
 sprite, glyph and UI quad was drawn with nadir-gfx's `Alpha`.
 
@@ -775,13 +775,13 @@ pub enum SpriteBlend { #[default] Alpha, Additive, Multiply }
   sprites, texts and strips, each carry their own mode. A text's glyphs take its mode, in the
   sprite program (RGBA glyphs, and a failed page's placeholder) or the
   text program (masks). Tile layers are drawn with `Alpha`.
-- **The pipelines:** the sprite and text programs, and since M15.4 the
+- **The pipelines:** the sprite and text programs, and since M14.4 the
   strip program, have three pipelines each, one per mode, from one pair
   of files. The multiply ones are made from the files with
   `#define NADIR_MULTIPLY` added after the first line, the `#version`
   line, which turns on the fragment shaders' `#ifdef NADIR_MULTIPLY`
   branch, the mix toward white. That makes 12 pipelines in all, with
-  `tile_chunk`, `blit`, and since M16.5 the sprite program once more, for
+  `tile_chunk`, `blit`, and since M15.5 the sprite program once more, for
   the world views' images, whose colors are already times their alpha
   (premultiplied).
 - **Batches:** a batch is one texture, program and mode. The sort order
@@ -791,7 +791,7 @@ pub enum SpriteBlend { #[default] Alpha, Additive, Multiply }
 
 ## Culling
 
-Built in M14.6 (ADR-0119: extraction culls sprites, and the renderer the
+Built in M13.6 (ADR-0119: extraction culls sprites, and the renderer the
 world's glyphs, by the view grown by half a pixel), from
 `docs/space-fleet-games.md`, G12. Culling skips what the camera's view
 misses before it is sorted, packed and drawn, so a scene of thousands of
@@ -834,17 +834,17 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
   by their views' clips, not by the world's view.
 - **Particles:** the facade's `nadir::extract_particles` packs a pool
   only when its box, `ParticlePool::bounds`, overlaps the cull rect, and
-  counts the particles of the rest for F1 (M15.3, below). The box holds
+  counts the particles of the rest for F1 (M14.3, below). The box holds
   each particle's quad however it is turned: its position, grown on every
   side by the farthest a corner of the clip's frames is from its pivot,
   times its scale.
 - **Strips:** the renderer draws every strip of `RenderFrame::strips`,
   and the GPU cuts what falls outside the view; the UI's are left out
-  when wholly outside their view's clip (M15.4). The facade leaves out a
+  when wholly outside their view's clip (M14.4). The facade leaves out a
   trail whose points' box, grown by half its width, misses the camera's
-  cull rect (M15.5). A spatial index for sprites that
+  cull rect (M14.5). A spatial index for sprites that
   never move waits for the backlog's ECS change detection.
-- **World views (M16.5):** a frame with views shows more of the world than
+- **World views (M15.5):** a frame with views shows more of the world than
   its camera does. `RenderFrame::culling(virtual_size)` gives a
   `WorldCulling`, whose `shows(layer, bounds)` is true when the box
   overlaps the camera's cull rect, or that of a view that draws the layer.
@@ -855,7 +855,7 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
 
 ## Particles
 
-Built in M15.2 and M15.3 as described here, from
+Built in M14.2 and M14.3 as described here, from
 `docs/space-fleet-games.md`, G9 (ADR-0104, the space fleet milestones).
 ADR-0122 set the cap, at most 20,000 particles alive at once, with a
 budget of their own; ADR-0123 how the facade shares the cap among its
@@ -920,7 +920,7 @@ impl ParticleList {
   `MAX_PARTICLES`. It allocates its arrays when it is made and never
   again. A full pool refuses new particles and counts them in
   `refused`; the facade keeps the total over every pool to the cap
-  (M15.3).
+  (M14.3).
 - **Updating.** `update` first ages every particle by `dt`, drops those
   whose life is over, and moves the rest, keeping their order, oldest
   first. With a place, it then emits for `dt`; with `None`, its emitting
@@ -964,7 +964,7 @@ impl ParticleList {
   bursts fire again, and its next update that emits starts where it is
   given, with no trail. Its particles stay. It allocates nothing, so the
   facade plays a burst again in an empty pool.
-- **Drawing (M15.3).** `RenderFrame::particles`, a `ParticleList`, holds
+- **Drawing (M14.3).** `RenderFrame::particles`, a `ParticleList`, holds
   the frame's packed particles and their runs; the frame clears it, and
   its buffers are kept.
   - Each run is drawn at its sort key ("Sort keys" above): after the
@@ -976,14 +976,14 @@ impl ParticleList {
   - A run whose texture is still loading is not drawn, and its particles
     are counted in `skipped`. One whose texture failed shows all of its
     placeholder on each particle, as a sprite does.
-- **In the facade (M15.3).** As built in `crates/engine/src/particles.rs`
+- **In the facade (M14.3).** As built in `crates/engine/src/particles.rs`
   (ADR-0123):
   - An `Emitter` is the asset of an emitter file, `data/particles/*.kbj`.
   - A `ParticleEmitter` component emits on its entity, from an offset
     turned with it, toward its rotation plus an angle, while `emitting`.
     It sorts by `SortMode`, y-sorted by default. It is added in code
     only, not reflected (the user's choice; a backlog row waits on
-    M15.7).
+    M14.7).
   - `Particles::burst(emitter, position, direction)` queues one play of
     an emitter's bursts at a place: from a tick, it shows in that frame.
   - The resource `Particles` keeps a pool for each emitter on an entity
@@ -1005,9 +1005,9 @@ impl ParticleList {
 
 ## Strips and vector shapes
 
-Built in M15.4 as described here (ADR-0124: a strip snaps as a whole by
+Built in M14.4 as described here (ADR-0124: a strip snaps as a whole by
 its first point), from `docs/space-fleet-games.md`, G10 (ADR-0104). The
-facade's trails and debug drawing use them since M15.5 (ADR-0125).
+facade's trails and debug drawing use them since M14.5 (ADR-0125).
 
 A strip is a run of points, each with a width, a color and a `u`
 coordinate along a texture, drawn as a band of triangles, two vertices a
@@ -1114,7 +1114,7 @@ pub const STRIP_MITER_LIMIT: f32 = 4.0;
   renderer's plan, runs and packed vertices are reused. The facade's
   steady-frame test draws strips in the world and the UI, and counts no
   allocation.
-- In the facade, built in M15.5 (ADR-0125): a `Trail` component keeps its
+- In the facade, built in M14.5 (ADR-0125): a `Trail` component keeps its
   entity's last places, one a tick, in a ring of its length in ticks and
   one more, and draws them each frame as one strip of its `StripDraw`:
   from where the entity is drawn, between its last two ticks, back to the
@@ -1125,7 +1125,7 @@ pub const STRIP_MITER_LIMIT: f32 = 4.0;
 
 ## Views inside the UI
 
-Built in M16.5 (ADR-0132: views in four named slots, each with a mask of
+Built in M15.5 (ADR-0132: views in four named slots, each with a mask of
 layers, drawn only while the UI shows them), from
 `docs/space-fleet-games.md`, G15. A world view is a second look at the
 frame's world, by a camera of its own, drawn into an image that the UI
@@ -1244,7 +1244,7 @@ Measured on min-spec; see `docs/00-overview.md`.
 
 ## GPU timings
 
-As built (M7.11, ADR-0060), for the profiler (M7.12):
+As built (M7.8, ADR-0060), for the profiler (M7.9):
 
 - With `set_gpu_timing(true)`, on a device with `Caps::timer_queries`,
   each `render` times its passes with the device's timers: the world
@@ -1263,12 +1263,12 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   started and before the result came. llvmpipe (Mesa 26.1) times a
   context's first drawing at hours.
 - `FrameStats` is unchanged: it says what this frame drew.
-- Each world view drawn has a timer of its own since M16.5, in
+- Each world view drawn has a timer of its own since M15.5, in
   `GpuTimes::views` by its slot, `None` for a view not drawn. A slot of
   the ring makes a view's timer the first time it times that view.
 - The facade turns the timing on in `App::run`'s loop under `dev`, and
   gives the profiler each time read back, for the frame of the render
-  `renders_ago` back (M7.12, ADR-0061). On a headless context the
+  `renders_ago` back (M7.9, ADR-0061). On a headless context the
   results of this session's drivers came in pairs, two and three renders
   back.
 
@@ -1280,16 +1280,16 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   - batching boundaries
   - chunk revisions (a chunk repacked only when its revision differs from
     the one it packed)
-  - text layout (wrapping, alignment, kerning; M7.1: also markup, the
+  - text layout (wrapping, alignment, kerning; M7.2: also markup, the
     fallback, and a property test that layout and measure agree)
   - `screen_to_world` round-trip
-  - the UI (M7.8): each scale's space (bars, cropping, no output, the
+  - the UI (M7.3): each scale's space (bars, cropping, no output, the
     free scale's bounds), the pointer's mapping, clips inside clips and
     their edges, the list's order and views, the order of layers, depths
     and pushes, a text's glyphs by page, batches by view, culling, not
     ready, and both corners snapping (abutting edges, the pivot's
     rounding, flips, rotation, a glyph's width)
-  - strips (M15.4): a straight strip's vertices, a right angle mitered, a
+  - strips (M14.4): a straight strip's vertices, a right angle mitered, a
     turn just inside the miter limit mitered and one just past it beveled,
     a point in the place of the last left out, narrowing and fading, each
     thing that draws nothing (no width, too few points, a number that is
@@ -1299,7 +1299,7 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
     placement, packing, placeholder and skipped strips, and no growth once
     warm; in the UI, strips among sprites in runs, on the unit and pixel
     grids, clipped and skipped
-- **Headless (M15.4):** a line 1 pixel wide covering one row; a texture
+- **Headless (M14.4):** a line 1 pixel wide covering one row; a texture
   stretched, repeated, and its region's neighbor never showing; a strip
   loading skipped and a failed one's placeholder; each blend mode in
   linear light; a run of strips one draw, split by a mode, a texture or a
@@ -1308,34 +1308,34 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
 - **Golden:**
   - y-sort scene (character walking behind and in front of a tree)
   - tilemap with animated tiles at fixed `time` values
-  - text alignment (`text_alignment`, M7.1: aligned lines over a panel, a
+  - text alignment (`text_alignment`, M7.2: aligned lines over a panel, a
     wrapped and kerned paragraph, a color run, the fallback, both glyph
     modes, a text placed by its middle)
-  - the UI pass (`ui_pass`, M7.8: pixel UI over a letterboxed image with
+  - the UI pass (`ui_pass`, M7.3: pixel UI over a letterboxed image with
     odd bars, a clip through a glyph, a sprite cut at the image's corner,
     a later view at a free scale over it and the bars)
   - pixel-perfect upscale at 3 window sizes
-  - blend modes (`blend_modes`, M14.5: each mode's sprites, texts and UI
+  - blend modes (`blend_modes`, M13.5: each mode's sprites, texts and UI
     quads over a dark and a light background, their texels clear, half
     clear and opaque)
-  - a burst of particles (`particle_burst`, M15.3: four additive
+  - a burst of particles (`particle_burst`, M14.3: four additive
     particles of a two-frame clip, y-sorted in front of one sprite and
     behind a post that hides one; above, in layer 1, a particle at a
     fixed depth in front of a sprite at the same depth)
-  - strips (M15.4): joins (`strip_joins`: a right angle and a zigzag
+  - strips (M14.4): joins (`strip_joins`: a right angle and a zigzag
     mitered, a sharp V beveled, a line narrowing, a texture repeated),
     lines 1 pixel wide at zoom 1 (`strip_thin_lines`: across, down, at
     45° and 1 in 3, off the grid, a rectangle's outline, a right angle,
     and 3 wide), and curves and fills (`strip_arcs`: circles 1 and 3 wide,
     an arc with a texture stretched along it, a ring, a sector, a
     hexagon, a rectangle's outline, and a disc in the UI)
-  - world views (M16.5): the facade's `world_views`, a panel of the UI
+  - world views (M15.5): the facade's `world_views`, a panel of the UI
     toolkit with two of them (`docs/04-quality.md`)
   - debug draw primitives, once render's own debug draw is built (it is
     not yet)
 - **Benchmarks:** sort+batch for 10k sprites; chunk rebuild
   (`tile_chunk_rebuild`, M4.5).
-- As built (M5.17), the interface check has unit tests:
+- As built (M5.16), the interface check has unit tests:
   - the included sources pass and declare all of their interface, and
     the files under `SHADER_DIR` are those included;
   - the reader finds declarations through comments, directives, joined
@@ -1355,9 +1355,9 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
     a block, uniforms with values, and an attribute or sampler left out
     are taken.
 - A GPU unit test checks that a reload destroys the program it replaces,
-  and no other, and that a refused one destroys nothing; since M14.5,
+  and no other, and that a refused one destroys nothing; since M13.5,
   every pipeline of the sprite and text programs, and a reload whose
-  multiply pipeline alone fails keeps all three; since M15.4, the strip
+  multiply pipeline alone fails keeps all three; since M14.4, the strip
   program's too. These tests also check, with `Device::live_pipelines`,
   that the device holds the renderer's 12 pipelines and no more after
   each reload and each refusal. A unit
@@ -1376,7 +1376,7 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   layers among sprites. The headless tests draw placement, a change, a
   replaced layer or store, empty, unknown and removed layers, texture
   states, culling, order and batch splits, animation and flips.
-- As built (M7.11), the timing ring's unit tests, over a stand-in GPU:
+- As built (M7.8), the timing ring's unit tests, over a stand-in GPU:
   each render read back two renders later, a render not read before its
   results are there nor timed while its slot waits, several read
   together oldest first, a time past the wall clock dropped, a render that
@@ -1384,14 +1384,14 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   on llvmpipe, each render read back two later with both passes longer
   than 0, and a render that fails in its world pass, after which the
   next renders run their timers.
-- As built (M7.8), the UI's headless tests draw pixel UI where its space
+- As built (M7.3), the UI's headless tests draw pixel UI where its space
   says and cut at the image, a free scale from the output's corner over
   the bars, the UI unmoved by the camera, clips (one inside another, one
   scrolled out), a later view over an earlier one with texts in their
   place, texts with both programs after the world, a texture loading and
   a failed one, each texel on its pixels, and the world's and the UI's
   instances sharing a buffer that grows.
-- As built (M14.5, ADR-0118), the blend modes' unit tests: a new sprite
+- As built (M13.5, ADR-0118), the blend modes' unit tests: a new sprite
   or text paints over with `Alpha`; a batch breaks at each change of mode
   and holds while it does not, the mode changing no order and a
   placeholder keeping it; a text's glyphs take its mode in either
@@ -1400,7 +1400,7 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   opaque, each pixel as the modes' formulas give it in linear light;
   count the batches of modes that alternate, run in groups, or are all
   one; and draw texts and the UI in their own modes.
-- As built (M14.6, ADR-0119), culling's unit tests: the cull rect of a
+- As built (M13.6, ADR-0119), culling's unit tests: the cull rect of a
   shaken view at zoom 2, and of zooms that round; an unturned sprite's
   box from its pivot and flips; a turned one's; a property test that the
   box is the smallest round the corners the shader draws, for 5,000
@@ -1421,7 +1421,7 @@ As built (M7.11, ADR-0060), for the profiler (M7.12):
   `VirtualResolution`; and show the counts in F1. The sandbox's test
   draws only what the field's 480 × 270 view overlaps, and nadir-bench's
   `facade_cull_50k` times a frame of 50,000 sprites, about 1% in view.
-- As built (M16.5, ADR-0132), the world views' unit tests: the layer
+- As built (M15.5, ADR-0132), the world views' unit tests: the layer
   mask, the slots, the culling by camera and views, the target pool
   (reuse by size in any slot, freeing before making, errors), images
   among the UI's draws, their packing and clips, and each view's timer. On

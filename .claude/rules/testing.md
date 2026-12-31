@@ -38,7 +38,7 @@ branches".
   many the tests catch.
 - **Performance budgets:** the "Performance budgets" table in `docs/00-overview.md` (60 fps at
   1920 × 1080, 10,000 sprites in 30 draw calls or fewer, 5,000 entities with collision in 4 ms a
-  tick or less, and the rest), on a min-spec machine not named yet (roadmap M11.5 records one).
+  tick or less, and the rest), on a min-spec machine not named yet (roadmap M11.6 records one).
   `cargo xtask bench` runs `bench/` and compares the medians with `bench/baseline.json`, flagging
   a slowdown above 10% without failing, and fails if a median is over its benchmark's limit, which
   only the storm of loads has (4 ms, ADR-0133); `cargo xtask soak --audio` fails on an underrun; and the

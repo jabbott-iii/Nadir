@@ -13,24 +13,24 @@
 // limitations under the License.
 
 //! The debug UI in the game, in development builds (feature `dev`;
-//! roadmap M7.10, ADR-0058): the windows a game adds, each shown and hidden
+//! roadmap M7.6, ADR-0058): the windows a game adds, each shown and hidden
 //! by its own key; nadir-debug's UI fed from the window's events, drawn
 //! after the game's UI in the engine's font, and holding the game's input
 //! off while it has the pointer or the keyboard; and its windows' places,
 //! kept in `debug_ui.jsonc`. The engine's own windows are the stats
 //! overlay on F1 and the profiler on F3, which writes its traces to the
-//! logs folder (roadmap M7.3, ADR-0059), and shows the GPU's time over each
-//! frame drawn, from the renderer's timers (roadmap M7.12, ADR-0061); and
+//! logs folder (roadmap M7.7, ADR-0059), and shows the GPU's time over each
+//! frame drawn, from the renderer's timers (roadmap M7.9, ADR-0061); and
 //! the inspector on F2, which outlines the entity it shows in the world and
-//! writes its prefabs to the logs folder's `prefabs` (roadmap M7.4,
+//! writes its prefabs to the logs folder's `prefabs` (roadmap M7.10,
 //! ADR-0062); the console on the backtick, over the engine's log, with the
-//! engine's commands and the game's (roadmap M7.5, ADR-0063); and the debug
+//! engine's commands and the game's (roadmap M7.11, ADR-0063); and the debug
 //! drawing on F4, whose window ticks the overlays drawn into the world, and
 //! the time controls, F5 to F7, which pause, step and scale the game's time,
-//! a label in the corner saying so (roadmap M7.6, ADR-0064); F4's window
-//! ticks the game's overlays too, whose marks it draws (roadmap M14.7).
+//! a label in the corner saying so (roadmap M7.12, ADR-0064); F4's window
+//! ticks the game's overlays too, whose marks it draws (roadmap M13.7).
 //! Both draw their lines as render's strips, a pixel of the output wide,
-//! in the UI over the world (roadmap M15.5, ADR-0125).
+//! in the UI over the world (roadmap M14.5, ADR-0125).
 
 mod draw;
 mod font;
@@ -134,7 +134,7 @@ const INSPECTED: &str = "the inspector";
 /// name.
 const TYPED: &str = "the console";
 
-/// The time scales `timescale` takes: F7's range (roadmap M7.6).
+/// The time scales `timescale` takes: F7's range (roadmap M7.12).
 const TIME_SCALES: RangeInclusive<f32> = 0.25..=4.0;
 
 /// The engine's own commands in the console.

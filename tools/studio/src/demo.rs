@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The demo of the open project (roadmap M12.5; ADR-0070, ADR-0114): a
+//! The demo of the open project (roadmap M12.9; ADR-0070, ADR-0114): a
 //! release build of the game with the facade's `diagnostics` feature,
 //! which the studio builds with Cargo, or finds beside itself, and runs as
 //! a process of its own, on the project's cooked files (`NADIR_ASSETS`).

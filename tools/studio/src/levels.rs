@@ -13,10 +13,10 @@
 // limitations under the License.
 
 //! The Levels page: the levels of the project's LDtk projects, and the
-//! level editor (roadmap M12.3; ADR-0111).
+//! level editor (roadmap M12.6; ADR-0111).
 //!
 //! The editor keeps the level as nadir-codec's LDtk reader reads it, and
-//! writes it back through M12.10's [`Writer`], which replaces in the files
+//! writes it back through M12.5's [`Writer`], which replaces in the files
 //! only the text of what was edited, so that LDtk still opens them. Each
 //! edit is written once, without saving, before it is kept: one the writer
 //! refuses (a layer of LDtk's rules, a value its field does not take) is

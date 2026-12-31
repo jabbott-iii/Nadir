@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Debug drawing for games, in development builds (feature `dev`; roadmap
-//! M14.7, from `docs/space-fleet-games.md`, G21, ADR-0104): the
+//! M13.7, from `docs/space-fleet-games.md`, G21, ADR-0104): the
 //! [`DebugDraw`] resource, whose overlays a game adds with
 //! [`App::add_debug_overlay`](crate::App::add_debug_overlay), each a
 //! checkbox in the debug drawing's window (F4), and whose marks the debug
@@ -69,7 +69,7 @@ pub enum DebugLifetime {
 /// - A system takes a pen for an overlay with [`DebugDraw::pen`], which
 ///   gives none while the overlay is not drawn, and draws with it: a
 ///   [`DebugPen`] in the world, for one frame, until told otherwise.
-/// - A mark is drawn as F4's overlays are (roadmap M15.5, ADR-0125): its
+/// - A mark is drawn as F4's overlays are (roadmap M14.5, ADR-0125): its
 ///   lines as render's strips of the debug UI's white texel, a pixel of
 ///   the window wide at any zoom, in the frame's UI over the game's image,
 ///   after the game's UI and behind the debug UI's windows; its texts in

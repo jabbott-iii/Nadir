@@ -34,20 +34,20 @@
 //! settings folder. It opens a project through a folder browser of its
 //! own, runs the project's cook as a process of its own and reads its
 //! report, lists the project's assets by kind, imports files into them,
-//! and lists broken references (M12.9). It previews the asset clicked in
-//! the list (M12.2): an image, its clips playing; a font's glyphs; a
+//! and lists broken references (M12.3). It previews the asset clicked in
+//! the list (M12.4): an image, its clips playing; a font's glyphs; a
 //! sound or music, played through the mixer; a prefab's fields through
 //! reflection; a data file's values; an LDtk project's levels. It reads
 //! the project's cooked files through an asset server of its own
 //! (ADR-0110). It edits an LDtk project's levels on its Levels page
-//! (M12.3; ADR-0111): tiles, IntGrid cells, entities and their fields, and
+//! (M12.6; ADR-0111): tiles, IntGrid cells, entities and their fields, and
 //! a level's size, with undo and redo, saved through nadir-codec's LDtk
-//! writer. Its Demo page (M12.5; ADR-0114) builds the project's demo, the
+//! writer. Its Demo page (M12.9; ADR-0114) builds the project's demo, the
 //! package its manifest marks, with Cargo, runs it on the project's cooked
 //! files, and reads its log, findings and metrics live: the Log tab
 //! filters them, the page graphs the metrics and sends the demo settings,
 //! and each run is saved as a session that reopens. The Tickets page
-//! comes from M12.6.
+//! comes from M12.11.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};

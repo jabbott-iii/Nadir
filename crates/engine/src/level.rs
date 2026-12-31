@@ -386,7 +386,7 @@ pub(crate) fn failed_texture(world: &World) -> Option<LevelError> {
 
 /// Makes the level `world` holds again, from its files as they are now,
 /// in place of what it made, and returns whether there was one: the hot
-/// reload's, under `dev` (M5.8). Unlike [`load_level`], it keeps the
+/// reload's, under `dev` (M5.17). Unlike [`load_level`], it keeps the
 /// handles a game may hold of the level:
 ///
 /// - it unloads no scope, so its assets keep their handles, and a file
@@ -756,7 +756,7 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
 /// spawn, and each base it extends as the library has it, whose file the
 /// asset server no longer holds, as when the last load of a level unloaded
 /// it: so that the level reads it from its file again, and the hot reload
-/// watches that file again (M5.8). A prefab the game inserted from
+/// watches that file again (M5.17). A prefab the game inserted from
 /// another source is kept.
 #[cfg(feature = "dev")]
 fn forget_unloaded_prefabs(world: &World, file: &LevelFile) {
@@ -1191,7 +1191,7 @@ pub(crate) mod tests {
         assert_eq!(unnamed.world().entity_count(), 0);
     }
 
-    /// A level made again by the hot reload, under `dev` (M5.8).
+    /// A level made again by the hot reload, under `dev` (M5.17).
     #[cfg(feature = "dev")]
     mod reloaded {
         use std::path::Path;

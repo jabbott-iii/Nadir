@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Saves in the game (roadmap M9.8, ADR-0078): the [`Saves`] resource,
+//! Saves in the game (roadmap M9.7, ADR-0078): the [`Saves`] resource,
 //! whose slots are save files in the game's data folder, taken from the
 //! world and put back into it between ticks, written and read with
 //! nadir-scene's [`write_file`] and [`read_file`]; the files' writes, which

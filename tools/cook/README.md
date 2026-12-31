@@ -21,11 +21,11 @@ writes.
 The cook reads PNG images with their sidecars, Aseprite exports, BMFont
 fonts, WAV sounds with theirs, LDtk 1.5.3 projects, JSONC data, and CSV or
 JSONC tables with their schemas (roadmap M17.2), and keeps a cache so that the next cook does only what changed. It reads back
-each font file it writes with nadir-codec's reader (roadmap M7.7), which
-nadir-render's `Font` asset reads them with (M7.1). It can check which
+each font file it writes with nadir-codec's reader (roadmap M7.1), which
+nadir-render's `Font` asset reads them with (M7.2). It can check which
 jobs a cook would cook without writing anything, cook again whenever a
 file changes, and write what it did as a report for another program
-(M12.8), which Nadir's studio reads (M12.9).
+(M12.2), which Nadir's studio reads (M12.3).
 
 ## Install
 

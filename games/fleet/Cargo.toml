@@ -3,8 +3,9 @@ name = "fleet"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# The second game, a space fleet game that pulls in M14 to M19's engine
-# work (ADR-0104): neither the release files nor crates.io carry it.
+# The second game, a space fleet game that pulls in the engine work of M13
+# to M15 and M17 to M19 (ADR-0104): neither the release files nor crates.io
+# carry it.
 publish = false
 
 [dependencies]

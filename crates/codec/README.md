@@ -28,7 +28,7 @@ Formats made for the game, which reads them at run time:
 - **The cook's font file**, a bitmap font's metrics, its glyphs by
   character as frames of a sprite of the atlas, and its kerning: the cook
   reads back each one it writes, and nadir-render's `Font` asset reads it
-  (roadmap M7.1).
+  (roadmap M7.2).
 - **The level file and the prefab file**, which nadir-scene loads as
   assets (`Level`, and prefabs through `PrefabLibrary::load`), and the
   engine's `load_level` loads into the world.
@@ -71,7 +71,7 @@ Formats only the cook reads:
   starts on. The cook checks them by their schemas and writes them as KBJ.
 - **LDtk 1.5.3** projects and level files, which the cook reads. Their
   levels are written back with edits too (`ldtk::Writer`), for the
-  studio's level editor (roadmap M12.3): only the text of what was
+  studio's level editor (roadmap M12.6): only the text of what was
   edited changes, so LDtk's layout and every other member stay as read.
 - **WAV** sounds (PCM of 16 and 24 bits, float of 32, mono or stereo),
   which the cook cooks to the sound file or QOA.
@@ -81,15 +81,15 @@ Between Nadir's own tools:
 - **The cook's report**, the lines that `nadir-cook --report` writes, one
   JSON object a line: each run's jobs, with their state and the source
   files they read, the files not cooked, the warnings and a failure. The
-  cook writes it, and the studio reads it (roadmap M12.9), so the reader
+  cook writes it, and the studio reads it (roadmap M12.3), so the reader
   checks each line, its paths included, as untrusted input.
 - **The diagnostics channel** (`diagnostics`), one JSON object a line both
   ways: a game run as a demo writes its log, the faults its checks find,
   and its metrics each second, and the studio writes back which checks
   to run and which records to send. Each side reads the other's lines as
   untrusted input. The engine's `diagnostics` feature writes the game's
-  side (roadmap M12.4), and Nadir's studio reads it and writes its own
-  (M12.5, not yet run by hand on Windows and macOS).
+  side (roadmap M12.8), and Nadir's studio reads it and writes its own
+  (M12.9, not yet run by hand on Windows and macOS).
 
 **JSON** (RFC 8259) with the JSONC extensions, comments and trailing
 commas, is read and written: the cook reads its data files and sidecars

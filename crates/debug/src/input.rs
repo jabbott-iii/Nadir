@@ -110,7 +110,7 @@ pub(crate) struct Taken {
 }
 
 /// The debug UI's input: the window's events, fed in their order, by the
-/// engine from its window (roadmap M7.10) or by a test.
+/// engine from its window (roadmap M7.6) or by a test.
 ///
 /// [`DebugUi::frame`](crate::DebugUi::frame) takes the events of one frame:
 /// at most one press and one release of the left button, so that a click is

@@ -100,9 +100,9 @@ also turns the studio's fonts, `tools/studio/assets/`, into
 `target/cooked-studio/`, which the studio reads (M12.1). The studio runs
 the cook on a project as a process of its own, reads the report it writes
 on its standard output, lists the project's assets from it, and checks
-the cooked files for broken references (M12.9). It previews each asset
+the cooked files for broken references (M12.3). It previews each asset
 from the project's cooked files, and an LDtk project from its source
-file (M12.2).
+file (M12.4).
 
 ```mermaid
 flowchart LR
@@ -173,7 +173,7 @@ flowchart LR
 
 The crates of the game executable by layer, with an arrow for each entry
 in a crate's `[dependencies]` table. The facade's arrows to debug and to
-codec are behind its `dev` feature (M7.10, ADR-0058): the sandbox reaches
+codec are behind its `dev` feature (M7.6, ADR-0058): the sandbox reaches
 the debug UI through the facade's `nadir::debug`. The edge the matrix
 allows out of debug but it does not take, to input, is not drawn.
 
@@ -273,7 +273,7 @@ flowchart TB
   allocation counter the same way, and `nadir-stats`'s tests use
   `nadir-core`'s random numbers; the diagram leaves dev-dependencies
   out, so nadir-stats has no arrow of its own. nadir-ui uses nadir-input
-  for the keys and text that its text fields read (M16.2, ADR-0129).
+  for the keys and text that its text fields read (M15.2, ADR-0129).
 - Features along these edges: the sandbox's `dev` turns on `nadir/dev`,
   which turns on `nadir-platform/dev` (the allocation counter),
   `nadir-core/profile` (the profiler's scopes), and the facade's two
@@ -402,8 +402,8 @@ that no other crate allows it.
 | `nadir-render` | `crates/render` | 3, composed subsystems | deny | assets, codec, core, gfx |
 | `nadir-scene` | `crates/scene` | 3, composed subsystems | deny | assets, codec, core, ecs |
 | `nadir-audio` | `crates/audio` | 3, composed subsystems | deny | assets, codec, core |
-| `nadir-debug` | `crates/debug` | 4, tooling inside the engine | deny | codec, core, ecs, render, scene (the debug UI, M7.2, shown in the game by M7.10; the stats overlay and the profiler, M7.3, whose trace codec's JSON writes, ADR-0059; the inspector, M7.4, which reads the world through ecs and edits it through scene's reflection; the console, M7.5) |
-| `nadir-ui` | `crates/ui` | 4, tooling inside the engine | deny | core, input, render (the game UI toolkit, M16.1, ADR-0127: its layout, anchors and focus, which the facade's menu kit uses; its widgets, M16.2, ADR-0129) |
+| `nadir-debug` | `crates/debug` | 4, tooling inside the engine | deny | codec, core, ecs, render, scene (the debug UI, M7.4, shown in the game by M7.6; the stats overlay and the profiler, M7.7, whose trace codec's JSON writes, ADR-0059; the inspector, M7.10, which reads the world through ecs and edits it through scene's reflection; the console, M7.11) |
+| `nadir-ui` | `crates/ui` | 4, tooling inside the engine | deny | core, input, render (the game UI toolkit, M15.1, ADR-0127: its layout, anchors and focus, which the facade's menu kit uses; its widgets, M15.2, ADR-0129) |
 | `nadir_engine` (`nadir` in code) | `crates/engine` | 5, facade | deny | assets, audio, collision, core, ecs, gfx, input, platform, render, scene, stats, ui; with `dev`, codec and debug (ADR-0058) |
 | `nadir-cook` | `tools/cook` | 6, applications | deny | assets, codec with `png`, core |
 | `xtask` | `xtask` | 6, applications | deny | codec with `png`, core |

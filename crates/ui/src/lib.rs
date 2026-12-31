@@ -14,7 +14,7 @@
 
 //! The game UI toolkit of the Nadir engine: an immediate-mode layout of
 //! containers and widgets, done in one pass each tick or frame, with ids,
-//! anchors and focus that moves by direction (roadmap M16, ADR-0127), and
+//! anchors and focus that moves by direction (roadmap M15, ADR-0127), and
 //! the widgets laid out on it, from buttons to scroll areas and text
 //! fields (ADR-0129), with drag and drop, tooltips, modal windows and
 //! context menus (ADR-0130).

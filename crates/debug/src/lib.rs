@@ -16,7 +16,7 @@
 //! stats overlay ([`Stats`]), a profiler with Chrome trace export
 //! ([`Profiler`]), an inspector of the world's entities ([`Inspector`]) and
 //! a console of commands ([`Console`]). The debug drawing and the time
-//! controls are the engine's, in nadir_engine's `dev` (roadmap M7.6).
+//! controls are the engine's, in nadir_engine's `dev` (roadmap M7.12).
 //! In a game they are for development builds only: a game depends on this
 //! crate behind its `dev` feature, and `cargo xtask release-no-dev` checks
 //! that a release does not. A tool may draw the UI in a release build of

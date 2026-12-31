@@ -16,7 +16,7 @@
 //! (`docs/subsystems/scene.md`, "Levels"; ADR-0038). Its entities spawn
 //! through their prefabs with [`PrefabLibrary::spawn_level`]; its tile
 //! layers, grid and tall tiles are the facade's to draw and collide with,
-//! as its `load_level` does (M5.6).
+//! as its `load_level` does (M5.10).
 //!
 //! The file's types are [`nadir_codec::level`]'s, re-exported here.
 //!

@@ -26,7 +26,7 @@
 //!
 //! # What it cooks
 //!
-//! So far (roadmap M5.4, M5.5, M5.12, M5.14, M6.8, M17.2,
+//! So far (roadmap M5.4, M5.6, M5.9, M5.12, M6.6, M17.2,
 //! M17.3, M17.4), [`cook`] reads a
 //! source folder and writes, into an output folder:
 //!

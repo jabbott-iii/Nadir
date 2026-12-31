@@ -47,7 +47,7 @@ pub struct Device { backend: Backend /* GL now; an enum Gl | Metal from M10 */ }
 impl Device {
     pub fn new(surface: GpuSurface<'_>) -> Result<Self, GfxError>;   // keeps the context's id, not a borrow
     pub fn new_headless() -> Result<Self, GfxError>;     // owns an offscreen context: tests and tools (M3.2)
-    pub fn caps(&self) -> &Caps;                          // backend, vendor, renderer, version, max texture size, timer_queries (M7.11)
+    pub fn caps(&self) -> &Caps;                          // backend, vendor, renderer, version, max texture size, timer_queries (M7.8)
 
     pub fn create_texture(&mut self, desc: &TextureDesc, data: Option<&[u8]>) -> Result<TextureId, GfxError>;
     pub fn update_texture(&mut self, id: TextureId, region: IRect, data: &[u8]) -> Result<(), GfxError>;
@@ -66,7 +66,7 @@ impl Device {
 
     pub fn read_pixels(&mut self, target: RenderTargetId) -> Result<Vec<u8>, GfxError>; // RGBA8, top-left origin (tests)
 
-    // GPU timers (M7.11, ADR-0060): in a frame, outside a pass, one running at a time.
+    // GPU timers (M7.8, ADR-0060): in a frame, outside a pass, one running at a time.
     pub fn create_timer(&mut self) -> Result<TimerId, GfxError>;     // Unsupported without Caps::timer_queries
     pub fn begin_timer(&mut self, timer: TimerId) -> Result<(), GfxError>;
     pub fn end_timer(&mut self) -> Result<(), GfxError>;
@@ -234,7 +234,7 @@ pub struct ShaderSource<'a> {
     wherever it is seen, loses the device: every later call is
     `ContextLost`.
 - **Readback:** `glReadPixels`, then flip vertically.
-- **Timers** (M7.11, ADR-0060): each a query of `GL_TIME_ELAPSED`, core in
+- **Timers** (M7.8, ADR-0060): each a query of `GL_TIME_ELAPSED`, core in
   3.3. `Caps::timer_queries` says whether its counter has bits
   (`glGetQueryiv` with `GL_QUERY_COUNTER_BITS`), as GL lets it have none.
   The device keeps GL's rules: one timer runs at a time, between passes,
@@ -282,21 +282,21 @@ pub struct ShaderSource<'a> {
   `<name>.vert.glsl`, `<name>.frag.glsl`, `<name>.metal`.
 - They are included with `include_str!`. In dev builds they hot-reload from
   disk: the facade reads them, and nadir-render rebuilds a program from
-  the sources it is given (M5.17, M5.8; ADR-0042).
+  the sources it is given (M5.16, M5.17; ADR-0042).
 - Every shader has a Rust "interface" constant: attributes with locations,
   uniform blocks with sizes, texture slots. Both sources must agree with it.
   A parity check reads the GLSL's declarations (the vertex inputs, the
   uniform blocks, the other uniforms and the fragment output) and, from
   M10.3, the MSL `[[attribute(N)]]` annotations, and checks them against
   the constant.
-  As built (M5.17), the GLSL half is in nadir-render itself: the tests run
+  As built (M5.16), the GLSL half is in nadir-render itself: the tests run
   it on the included sources, and `Renderer::reload_program` on sources
   given while the game runs, before the device builds them.
 - As built (M3.3), `sprite` and `blit` exist, in `crates/render`; since
   M4.5 `tile_chunk` (ADR-0023), whose `TileLayer` uniform block has a
-  `uvec4` that Rust fills as `u32`s; and since M7.1 `text`. Render's
+  `uvec4` that Rust fills as `u32`s; and since M7.2 `text`. Render's
   parity test runs the
-  check on their GLSL (since M5.17; it read each `layout(location = N)
+  check on their GLSL (since M5.16; it read each `layout(location = N)
   in` line before), and checks that they declare each attribute, uniform
   block and sampler of the constant. MSL comes with M10.3.
 - Expected programs:
@@ -330,7 +330,7 @@ pub struct ShaderSource<'a> {
   and not destroyed, not one that failed to compile, link or match its
   description, and counts on after the device is lost. Render's reload
   tests use it to check that a reload destroys every pipeline it
-  replaces, and those it made before a later one failed (M14.5).
+  replaces, and those it made before a later one failed (M13.5).
 - **GL tests (M2.3):** behind the `headless-test` feature, on an offscreen
   context: the draw checks, readback, orientation, samplers, sRGB,
   blending, instancing, uniforms, the state cache and shader errors. The
@@ -345,7 +345,7 @@ pub struct ShaderSource<'a> {
   - Where this system has no offscreen context yet, it fails with
     `GfxError::NoOffscreenContext`, which tests skip on. Other failures
     carry the platform's error in `GfxError::OffscreenContext`.
-- **Timers (M7.11):** a timed pass of 64 blended layers on llvmpipe,
+- **Timers (M7.8):** a timed pass of 64 blended layers on llvmpipe,
   longer than 0 and no longer than the time that passed; one timer at a
   time, inside a frame; a frame that ends with one running; a destroyed
   timer; and, inside the crate, that a result is read from GL once, and

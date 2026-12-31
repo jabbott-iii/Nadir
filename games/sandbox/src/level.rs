@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The field as a level to finish (roadmap M9.7, ADR-0078): gems to find,
+//! The field as a level to finish (roadmap M9.8, ADR-0078): gems to find,
 //! a gate they open, save points, and the enemies' catches.
 //!
 //! - Eight gems ([`Gem`]) lie about the field. One the person walks over

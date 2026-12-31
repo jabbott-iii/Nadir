@@ -88,7 +88,7 @@
 //! no OS code of its own.
 //!
 //! Built so far: keyboard and mouse bindings, latching, text mode, rebinding
-//! conflicts and replays (roadmap M3.1); a UI's events and capture (M7.9);
+//! conflicts and replays (roadmap M3.1); a UI's events and capture (M7.5);
 //! gamepad bindings, deadzones and the active device (M8.4). The facade
 //! keeps each pad's family and reads the button prompts' table (M8.5).
 //! Rebinding listens for the next press, which becomes a binding

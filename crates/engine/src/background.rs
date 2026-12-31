@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Background jobs (roadmap M22.3, ADR-0128): the [`Jobs`] resource, which
+//! Background jobs (roadmap M16.3, ADR-0128): the [`Jobs`] resource, which
 //! runs work that takes longer than a tick on the job pool's workers, and
 //! the engine's system that lands each job's result on its own tick.
 

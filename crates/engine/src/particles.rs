@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Particle effects in the facade (roadmap M15.3, ADR-0122, ADR-0123): the
+//! Particle effects in the facade (roadmap M14.3, ADR-0122, ADR-0123): the
 //! [`Emitter`] asset, an emitter file the cook checked; the
 //! [`ParticleEmitter`] component, which plays one on its entity; the
 //! [`Particles`] resource, which keeps every pool of particles under

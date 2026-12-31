@@ -376,7 +376,7 @@ impl Clips {
 
     /// Finds the clips of an atlas added before again, by name, in `atlas`
     /// as a reload made it, with `pages` its pages' textures: the hot
-    /// reload's, under `dev` (M5.8). The atlas added before is the one of
+    /// reload's, under `dev` (M5.17). The atlas added before is the one of
     /// `pages`, or else the one with a page among them, as when the
     /// atlas gains a page or loses one; `None` if there is none, as for an
     /// atlas whose clips were never added, and nothing changes.
@@ -1236,7 +1236,7 @@ mod tests {
         assert!(ClipFrame::from_atlas(texture(8), person, 2, MS).is_none());
     }
 
-    /// An atlas reloaded under `dev` (M5.8).
+    /// An atlas reloaded under `dev` (M5.17).
     #[cfg(feature = "dev")]
     mod reloaded {
         use super::*;

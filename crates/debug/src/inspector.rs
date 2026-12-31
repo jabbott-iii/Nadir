@@ -15,7 +15,7 @@
 //! The inspector: the world's entities, filtered, and the components of the
 //! one selected, each field edited through `Reflect`; a component added or
 //! removed by its name, the entity despawned, or saved as a prefab
-//! (`debug-tools.md`, "Tools"; roadmap M7.4, ADR-0062).
+//! (`debug-tools.md`, "Tools"; roadmap M7.10, ADR-0062).
 
 use std::fmt::{self, Write as _};
 

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The game UI toolkit's benchmark (M16.2): a screen of 500 widgets laid
+//! The game UI toolkit's benchmark (M15.2): a screen of 500 widgets laid
 //! out and drawn.
 
 use std::num::NonZeroU32;

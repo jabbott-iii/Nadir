@@ -14,8 +14,8 @@
 
 //! The facade's glue for the game UI toolkit ([`nadir_ui`], `nadir::ui`):
 //! the window's UI events since the last tick, a tick's [`UiInput`] read
-//! from the world (roadmap M16.2), and a press of the game's own action
-//! for one (M16.3).
+//! from the world (roadmap M15.2), and a press of the game's own action
+//! for one (M15.3).
 
 use nadir_ecs::World;
 use nadir_input::{ActionSet, ActionState, Input, UiEvent, UiEvents};

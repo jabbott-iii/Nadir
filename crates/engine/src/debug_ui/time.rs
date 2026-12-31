@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The time controls (roadmap M7.6, ADR-0064): F5 pauses the game's time
+//! The time controls (roadmap M7.12, ADR-0064): F5 pauses the game's time
 //! and lets it run again, F6 steps it a tick, F7 and Shift+F7 step its
 //! scale; the console's `timescale` sets the scale too. They change the time
 //! the game's clock is given, so ticks, animated tiles and clips pause,

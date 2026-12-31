@@ -14,7 +14,7 @@
 
 //! What the readers of levels, atlases, LDtk projects, Aseprite exports and
 //! saves share, so that a hostile file cannot make them reserve or quote
-//! more than they check (M11.10): how much room a list of a file's items
+//! more than they check (M11.8): how much room a list of a file's items
 //! reserves before they are checked, and how much of a name an error
 //! quotes.
 

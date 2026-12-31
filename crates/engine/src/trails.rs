@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Trails in the facade (roadmap M15.5, ADR-0125): the [`Trail`]
+//! Trails in the facade (roadmap M14.5, ADR-0125): the [`Trail`]
 //! component, which keeps its entity's last places, one a tick, and the
 //! engine's two systems: `nadir::trails`, which records them, and
 //! `nadir::extract_trails`, which draws each trail as a strip of render's

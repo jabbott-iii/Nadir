@@ -208,7 +208,7 @@
 //! `~/.local/share/<game>/saves`). [`Saves::save`] and [`Saves::load`] ask,
 //! from any system, and the engine makes the save or load after the tick,
 //! or the frame stages, that asked, before the transition they queued
-//! (roadmap M9.8, ADR-0078):
+//! (roadmap M9.7, ADR-0078):
 //!
 //! - A save writes each entity with a [`SaveId`], with its components of
 //!   the types registered as saved ([`App::register_saved_component`]),
@@ -309,7 +309,7 @@
 //! [`arrive`](collision::arrive) and [`pursue`](collision::pursue), and the
 //! engine, before it moves anything, turns that aside from the entity's
 //! neighbors and from the danger zones of the [`Dangers`] resource, and
-//! writes it into its [`Velocity`] (roadmap M15.6, ADR-0126).
+//! writes it into its [`Velocity`] (roadmap M14.6, ADR-0126).
 //!
 //! # Animation
 //!
@@ -337,7 +337,7 @@
 //! A [`Trail`] keeps its entity's last places, one a tick, up to
 //! [`MAX_TRAIL_TICKS`], and draws them each frame as one of render's strips,
 //! from where the entity is drawn back to the oldest, narrowing and fading
-//! to nothing (roadmap M15.5, ADR-0125). Like the particles, trails are
+//! to nothing (roadmap M14.5, ADR-0125). Like the particles, trails are
 //! added in code and never saved or hashed.
 //!
 //! # Sound
@@ -401,7 +401,7 @@
 //! menus, on the game states, are a whole example
 //! (`games/sandbox/src/menus.rs`).
 //!
-//! [`ui`] is the game UI toolkit the menu kit grows into (roadmap M16,
+//! [`ui`] is the game UI toolkit the menu kit grows into (roadmap M15,
 //! ADR-0127): a [`Layout`](ui::Layout) of rows, columns, grids and
 //! overlays, done in one pass, with anchors to the screen's edges or to
 //! world points, and a focus that moves to the nearest widget in the

@@ -206,7 +206,7 @@
 //! tick of its clock look like one. A source that cannot tell when a file
 //! changed, such as a [`PackSource`], shows no change. The engine's
 //! facade starts the watcher under its `dev` feature, and reloads what
-//! changed each frame (roadmap M5.8).
+//! changed each frame (roadmap M5.17).
 //!
 //! ```
 //! # use std::collections::HashMap;

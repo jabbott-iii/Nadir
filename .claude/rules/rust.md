@@ -76,12 +76,12 @@ so they can fill them in.
   the threads that write the log, through bounded queues (ADR-0140), and the main thread hands
   the saves and the settings file to the thread that writes them (ADR-0141). The simulation is
   single-threaded by default (ADR-0006). `nadir_core::jobs::JobPool` splits a heavy loop across
-  worker threads (M22.1), as many as `Config::threads` asks for, and the engine's steering and
-  triggers use it (M22.2). Its workers also run background jobs, whose results the facade's
-  `Jobs` lands on a fixed tick (M22.3). Components and resources are `Send + Sync`, so that
-  threads can share the world (M22.4). A game may choose the parallel schedule,
-  `Config::schedule`, which runs systems on the workers within the types they declare (M22.5,
-  M22.6, ADR-0128); the sandbox and the fleet do with `--schedule parallel` (M22.7).
+  worker threads (M16.1), as many as `Config::threads` asks for, and the engine's steering and
+  triggers use it (M16.2). Its workers also run background jobs, whose results the facade's
+  `Jobs` lands on a fixed tick (M16.3). Components and resources are `Send + Sync`, so that
+  threads can share the world (M16.6). A game may choose the parallel schedule,
+  `Config::schedule`, which runs systems on the workers within the types they declare (M16.7,
+  M16.8, ADR-0128); the sandbox and the fleet do with `--schedule parallel` (M16.9).
 - **Public API:** the **Published crates**, above all `nadir_engine`, the facade games use. No
   tool catches a break (`cargo semver-checks` is third party), so review catches it, and a
   decision record records it (`AGENTS.md`, rule 6).

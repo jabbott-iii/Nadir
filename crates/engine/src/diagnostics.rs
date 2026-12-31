@@ -14,7 +14,7 @@
 
 //! The `diagnostics` feature: the checks the engine runs on a demo build of
 //! the game, the metrics it samples each second, and the channel that sends
-//! them, with the log's records, to the studio that runs it (roadmap M12.4,
+//! them, with the log's records, to the studio that runs it (roadmap M12.8,
 //! ADR-0113; `docs/01-architecture.md`, "Demo builds: the `diagnostics`
 //! feature").
 //!

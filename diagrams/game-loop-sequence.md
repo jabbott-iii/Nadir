@@ -633,7 +633,7 @@ sequenceDiagram
 
 With the `dev` feature, `App::new` starts the asset server's watcher, and
 `App::run_loop`, where there is a device, starts the hot reload and its
-shader watcher (M5.8, ADR-0043). After each drawn frame, `HotReload::frame`
+shader watcher (M5.17, ADR-0043). After each drawn frame, `HotReload::frame`
 finds again what the frame's finish swapped in, makes the level again once
 no reload is pending, rebuilds the programs whose files changed, and asks
 for the reads of what the watcher saw change, which later frames' finishes
@@ -690,7 +690,7 @@ through `Audio`. The audio thread, which `App::run` started (section 2),
 takes them at the start of each period, mixes, and writes to the device.
 What the mixer is done with comes back to the main thread, which drops it
 in `Audio::update`. Neither waits for the other: the audio thread only
-tries the queue's lock, and the queue never grows (M6.2, M6.3, M6.6).
+tries the queue's lock, and the queue never grows (M6.2, M6.3, M6.8).
 
 ```mermaid
 sequenceDiagram
@@ -748,18 +748,18 @@ Built, but left out to keep the diagrams readable:
   report written from the panic hook on whichever thread panics (M9.6,
   ADR-0071).
 - The debug tools' insides. With `dev`, the debug UI
-  (M7.2) is in the game (M7.10, ADR-0058): `App::update` holds the game's
+  (M7.4) is in the game (M7.6, ADR-0058): `App::update` holds the game's
   input back for it as it feeds the events, and fills its open windows
   after the frame stages, into the frame's `UiList`. As it starts, it
   collects the profile scopes since the last frame started and gives them
-  to the profiler (M7.3, ADR-0059). It gives the clock
+  to the profiler (M7.7, ADR-0059). It gives the clock
   `DebugTools::game_time(elapsed)` rather than `elapsed`: nothing while
   the time controls pause the game but a tick's length for each step, the
-  scaled length otherwise (M7.6, ADR-0064). Each tick, before its stages,
+  scaled length otherwise (M7.12, ADR-0064). Each tick, before its stages,
   counts itself off the game's debug marks of ticks, and the debug tools
   draw the game's marks with F4's overlays, then drop those of the frame
-  (`DebugDraw`, M14.7).
-  Text in the world, and the UI (M7.8), are the renderer's, from the
+  (`DebugDraw`, M13.7).
+  Text in the world, and the UI (M7.3), are the renderer's, from the
   frame's `TextList` and `UiList`, within its draw: the UI planned in the
   order pushed, its instances written after the world's.
 
