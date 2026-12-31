@@ -778,9 +778,13 @@ understood.
   The pages load jabbott.dev's own stylesheet and script as that site
   serves them, and their backdrop repeats that site's: a change to that
   site's markup or classes may need `site/layout.html` and the bodies to
-  follow. Their header and footer are Nadir's own. They follow that
-  site's two color themes: dark by default, and light once a reader
-  presses the header's theme button. That site's script runs the button
+  follow. Their header and footer are Nadir's own, and so is the mark in
+  them and in the home page's hexagon: the N of the logo in
+  `docs/images/` (`logo-on-dark.svg` and `logo-on-light.svg`), which the
+  README's `banner.svg` and `site/favicon.svg` draw too. Change the logo
+  in all of these at once. The pages follow jabbott.dev's two color
+  themes: dark by default, and light once a reader presses the header's
+  theme button. That site's script runs the button
   and keeps the choice in the browser's local storage, under the key that
   site uses: the two sites share an origin, so one choice covers both.
   `nadir.css` and `diagrams.css` color Nadir's own parts with that site's

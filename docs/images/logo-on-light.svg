@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="810" height="274" viewBox="0 0 405 137" role="img" aria-labelledby="title desc">
+  <title id="title">Nadir: 2D game engine</title>
+  <desc id="desc">The name Nadir over the words 2D game engine. The N is a track that falls from a peak into a round trough, where an amber ball rests.</desc>
+  <!--
+    Nadir's logo for light backgrounds; logo-on-dark.svg is the one for dark ones.
+
+    The N is also the mark, which site/favicon.svg shows alone. Its ball rests
+    at the lowest point of the track, the nadir. It is drawn on a grid of
+    18 x 18 squares, each 5 wide, from (5, 5) to (95, 95): the stems are 3
+    squares wide, the trough's outer and inner radii are 6 and 3, the ball's
+    radius is 2, and the gap around it is 1. The ball's center is on the grid's
+    diagonal from the peak. The other letters stand on y = 90 and reach y = 10;
+    the peak, the point of the A, and the trough go one square past those lines.
+
+    Every letter is an outline, so the logo needs no font.
+  -->
+  <path fill="#0a6e6f" d="M5 90V5L52.69 73.56A15 15 0 0 0 80 65V10H95V65A30 30 0 0 1 39.65 81.05L20 50V90Z"/>
+  <circle fill="#f2c200" cx="65" cy="65" r="10"/>
+  <path fill="#0b0c0d" d="M110 90L150 5L190 90L173.42 90L166.36 75L133.64 75L126.58 90ZM150 40.23L139.52 62.5L160.48 62.5ZM204 10H237A40 40 0 0 1 237 90H204ZM219 25V75H237A25 25 0 0 0 237 25ZM297 10h15v80h-15ZM338 10H368A25 25 0 0 1 377.76 58.02L400 90H381.73L360.86 60H353V90H338ZM353 24V46H368A11 11 0 0 0 368 24Z"/>
+  <path fill="#0a6e6f" d="M5.06 117.82A5.61 5.61 0 1 1 15.16 121.87L13.15 120.43A3.14 3.14 0 1 0 7.5 118.17ZM15.19 121.83L8.02 132L5 132L13.17 120.41ZM6.98 129.53h9.42v2.47h-9.42ZM32.98 113H39.82A9.5 9.5 0 0 1 39.82 132H32.98ZM35.45 115.47V129.53H39.82A7.03 7.03 0 0 0 39.82 115.47ZM106.54 122.5A9.5 9.5 0 1 1 103.99 116.02L102.18 117.71A7.03 7.03 0 1 0 104.07 122.5ZM97.8 122.5h7.03v2.47h-7.03ZM121.92 132L128.4 113L131.02 113L137.5 132L134.89 132L133.2 127.05L126.22 127.05L124.53 132ZM129.71 116.81L126.99 124.78L132.43 124.78ZM153.54 132L153.54 113L156.51 113L162.95 124.34L169.39 113L172.35 113L172.35 132L169.88 132L169.88 117.13L162.95 129.34L156.01 117.13L156.01 132ZM190.26 113h2.47v19h-2.47ZM192.73 113h7.6v2.47h-7.6ZM192.73 121.08h6.65v2.47h-6.65ZM192.73 129.53h7.6v2.47h-7.6ZM239.48 113h2.47v19h-2.47ZM241.95 113h7.6v2.47h-7.6ZM241.95 121.08h6.65v2.47h-6.65ZM241.95 129.53h7.6v2.47h-7.6ZM266.26 132L266.26 113L269.18 113L279.94 128.33L279.94 113L282.41 113L282.41 132L279.5 132L268.73 116.67L268.73 132ZM318.25 122.5A9.5 9.5 0 1 1 315.7 116.02L313.9 117.71A7.03 7.03 0 1 0 315.78 122.5ZM309.51 122.5h7.03v2.47h-7.03ZM335.5 113h2.47v19h-2.47ZM355.87 132L355.87 113L358.79 113L369.55 128.33L369.55 113L372.02 113L372.02 132L369.11 132L358.34 116.67L358.34 132ZM389.93 113h2.47v19h-2.47ZM392.4 113h7.6v2.47h-7.6ZM392.4 121.08h6.65v2.47h-6.65ZM392.4 129.53h7.6v2.47h-7.6Z"/>
+</svg>

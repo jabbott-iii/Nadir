@@ -1,172 +1,57 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="title desc">
-  <title id="title">Nadir</title>
-  <desc id="desc">Nadir's banner: its hexagon mark and name, the line "A 2D top-down game engine, written in Rust from the ground up", and the tags zero third-party crates, OpenGL 3.3, and Windows, macOS, Linux. On the right, a tilemap with walls, a flow field of arrows, and a path from a player to a yellow goal.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">Nadir: 2D game engine</title>
+  <desc id="desc">Nadir's logo. Its N is a track that falls from a peak into a round trough, where an amber ball rests, and under the name are the words 2D game engine. On the right is a pit seen from straight above, cut in steps along a grid of tiles, with the same ball at its lowest point.</desc>
   <style>
-    .mono { font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", Menlo, monospace; }
-    .sans { font-family: Saira, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-    .kicker { font-size: 14px; letter-spacing: 3px; text-transform: uppercase; }
+    .shade { fill: none; stroke: #000; stroke-opacity: 0.42; stroke-width: 2.5; }
+    .light { fill: none; stroke: #a9ecec; stroke-width: 1.25; }
   </style>
   <defs>
-    <clipPath id="card"><rect width="1280" height="400" rx="18"/></clipPath>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b0c0d"/><stop offset="1" stop-color="#0f1517"/></linearGradient>
-    <radialGradient id="glow" cx="202" cy="205" r="300" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5ccbcb" stop-opacity="0.2"/><stop offset="1" stop-color="#5ccbcb" stop-opacity="0"/></radialGradient>
-    <radialGradient id="hexfill" cx="202" cy="170" r="130" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1d2a2e"/><stop offset="1" stop-color="#0f1214"/></radialGradient>
-    <radialGradient id="goal" cx="1180" cy="260" r="56" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f2c200" stop-opacity="0.55"/><stop offset="1" stop-color="#f2c200" stop-opacity="0"/></radialGradient>
-    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfdcdf"/></linearGradient>
-    <linearGradient id="rule" x1="0" x2="1"><stop offset="0" stop-color="#5ccbcb"/><stop offset="0.55" stop-color="#5ccbcb" stop-opacity="0.15"/><stop offset="1" stop-color="#f2c200"/></linearGradient>
-    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#5ccbcb" stroke-opacity="0.11"/></pattern>
-    <linearGradient id="fadeGrid" x1="560" x2="1060" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>
-    <linearGradient id="fadeArt" x1="880" x2="1040" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>
-    <mask id="maskGrid"><rect width="1280" height="400" fill="url(#fadeGrid)"/></mask>
-    <mask id="maskArt"><rect width="1280" height="400" fill="url(#fadeArt)"/></mask>
-    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
-    <path id="arrow" d="M0 -7V5M-4 1 0 5 4 1" fill="none" stroke="#5ccbcb" stroke-width="1.5"/>
+    <clipPath id="card"><rect width="1200" height="400" rx="20"/></clipPath>
+    <linearGradient id="fade" x1="590" x2="860" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <mask id="ground"><rect width="1200" height="400" fill="url(#fade)"/></mask>
   </defs>
+  <!--
+    The logo is logo-on-dark.svg's, and the tiles are 25 px square. The light
+    comes from the upper left, as on a relief map: each step down is dark on
+    that side and light on the other.
+  -->
   <g clip-path="url(#card)">
-    <rect width="1280" height="400" fill="url(#bg)"/>
-    <rect width="1280" height="400" fill="url(#glow)"/>
-    <rect width="1280" height="400" fill="url(#grid)" mask="url(#maskGrid)"/>
-    <!-- Stars, as on the site. -->
-    <g fill="#eef2f3">
-      <circle cx="828.4" cy="40.9" r="1.1" opacity="0.36"/>
-      <circle cx="88.4" cy="202.8" r="0.6" opacity="0.4"/>
-      <circle cx="103.2" cy="47.7" r="1.0" opacity="0.57"/>
-      <circle cx="799.0" cy="366.5" r="1.1" opacity="0.38"/>
-      <circle cx="196.0" cy="57.8" r="0.9" opacity="0.57"/>
-      <circle cx="699.6" cy="37.4" r="0.7" opacity="0.29"/>
-      <circle cx="320.6" cy="227.7" r="1.1" opacity="0.59"/>
-      <circle cx="926.3" cy="121.1" r="1.5" opacity="0.25"/>
-      <circle cx="64.9" cy="262.6" r="1.3" opacity="0.46"/>
-      <circle cx="91.7" cy="275.0" r="1.2" opacity="0.65"/>
-      <circle cx="44.2" cy="185.8" r="0.8" opacity="0.25"/>
-      <circle cx="89.6" cy="299.8" r="0.7" opacity="0.31"/>
-      <circle cx="701.7" cy="342.6" r="1.3" opacity="0.59"/>
-      <circle cx="463.7" cy="342.9" r="1.5" opacity="0.27"/>
-      <circle cx="21.1" cy="169.8" r="0.9" opacity="0.45"/>
-      <circle cx="859.9" cy="34.1" r="1.4" opacity="0.55"/>
-      <circle cx="93.7" cy="39.1" r="0.8" opacity="0.27"/>
-      <circle cx="440.4" cy="33.6" r="0.6" opacity="0.27"/>
-      <circle cx="47.8" cy="339.3" r="1.2" opacity="0.27"/>
-      <circle cx="470.5" cy="59.7" r="1.4" opacity="0.65"/>
-      <circle cx="123.2" cy="52.0" r="0.9" opacity="0.32"/>
-      <circle cx="44.8" cy="367.8" r="1.1" opacity="0.27"/>
-      <circle cx="693.9" cy="24.1" r="1.1" opacity="0.64"/>
-      <circle cx="459.7" cy="24.8" r="0.6" opacity="0.33"/>
-      <circle cx="794.8" cy="348.9" r="1.4" opacity="0.42"/>
-      <circle cx="516.9" cy="366.2" r="1.3" opacity="0.28"/>
-      <circle cx="174.5" cy="70.2" r="1.4" opacity="0.56"/>
-      <circle cx="198.4" cy="321.5" r="1.5" opacity="0.5"/>
-      <circle cx="179.5" cy="19.3" r="1.5" opacity="0.49"/>
-      <circle cx="673.2" cy="361.3" r="1.0" opacity="0.59"/>
-      <circle cx="316.2" cy="232.2" r="0.8" opacity="0.39"/>
-      <circle cx="179.6" cy="352.5" r="0.9" opacity="0.41"/>
-      <circle cx="744.0" cy="350.4" r="1.0" opacity="0.61"/>
-      <circle cx="669.3" cy="21.0" r="1.0" opacity="0.28"/>
+    <rect width="1200" height="400" fill="#0b0c0d"/>
+    <g mask="url(#ground)">
+      <path fill="#0e1617" d="M325 325h25v-100h25v-75h25v-50h25v-25h25v-50h25v-25h725v400h-875z"/>
+      <path class="shade" d="M325 400v-75h25v-100h25v-75h25v-50h25v-25h25v-50h25v-25"/>
+      <path fill="#112324" d="M500 100h25v-25h175v-25h25v-50h475v350h-50v50h-650v-25h25v-25h25v-100h-25v-50h-25z"/>
+      <path class="shade" d="M500 400v-25h25v-25h25v-100M525 250v-50M500 200v-100h25v-25h175v-25h25v-50"/>
+      <path class="light" stroke-opacity="0.10" d="M1200 350h-50v50M550 250h-25M525 200h-25"/>
+      <path fill="#153133" d="M600 175h25v-25h25v-25h50v-25h50v-50h25v-50h425v300h-50v25h-25v25h-25v50h-500z"/>
+      <path class="shade" d="M600 400v-225h25v-25h25v-25h50v-25h50v-50h25v-50"/>
+      <path class="light" stroke-opacity="0.14" d="M1200 300h-50v25h-25v25h-25v50"/>
+      <path fill="#194143" d="M650 200h25v-25h25v-25h25v-25h25v-25h25v-25h25v-50h25v-25h375v250h-50v25h-25v25h-25v25h-25v50h-25v25h-375v-25h-25z"/>
+      <path class="shade" d="M675 400v-25M650 375v-175h25v-25h25v-25h25v-25h25v-25h25v-25h25v-50h25v-25"/>
+      <path class="light" stroke-opacity="0.17" d="M1200 250h-50v25h-25v25h-25v25h-25v50h-25v25M675 375h-25"/>
+      <path fill="#1d5153" d="M675 250h25v-50h25v-50h25v-25h25v-25h25v-25h25v-25h25v-50h250v25h25v25h25v25h25v150h-25v25h-25v25h-25v25h-25v25h-25v25h-25v50h-200v-25h-25v-25h-75v-25h-25v-50h-25z"/>
+      <path class="shade" d="M1100 25h25M1125 50h25M1150 75h25M825 400v-25M800 375v-25M725 350v-25M700 325v-50M675 275v-25h25v-50h25v-50h25v-25h25v-25h25v-25h25v-25h25v-50"/>
+      <path class="light" stroke-opacity="0.20" d="M1100 0v25M1125 25v25M1150 50v25M1175 75v150h-25v25h-25v25h-25v25h-25v25h-25v25h-25v50M825 375h-25M800 350h-75M725 325h-25M700 275h-25"/>
+      <path fill="#216164" d="M725 200h25v-25h25v-25h25v-25h25v-50h25v-25h25v-25h50v-25h75v25h25v25h25v25h50v25h25v25h25v75h-25v50h-25v25h-25v25h-25v25h-25v25h-25v25h-50v25h-75v-25h-25v-25h-25v-25h-50v-25h-25v-25h-25z"/>
+      <path class="shade" d="M1000 25h25M1025 50h25M1050 75h50M1100 100h25M1125 125h25M875 400v-25M850 375v-25M825 350v-25M775 325v-25M750 300v-25M725 275v-75h25v-25h25v-25h25v-25h25v-50h25v-25h25v-25h50v-25"/>
+      <path class="light" stroke-opacity="0.24" d="M1000 0v25M1025 25v25M1050 50v25M1100 75v25M1125 100v25M1150 125v75h-25v50h-25v25h-25v25h-25v25h-25v25h-25v25h-50v25M875 375h-25M850 350h-25M825 325h-50M775 300h-25M750 275h-25"/>
+      <path fill="#267376" d="M775 175h25v-25h25v-25h25v-25h25v-25h25v-25h100v25h50v25h25v25h25v25h25v25h-25v50h-25v25h-25v25h-25v25h-25v25h-25v25h-100v-25h-50v-25h-25v-25h-25z"/>
+      <path class="shade" d="M1000 75h50M1050 100h25M1075 125h25M1100 150h25M875 350v-25M825 325v-25M800 300v-25M775 275v-100h25v-25h25v-25h25v-25h25v-25h25v-25h100"/>
+      <path class="light" stroke-opacity="0.27" d="M1000 50v25M1050 75v25M1075 100v25M1100 125v25M1125 150v25h-25v50h-25v25h-25v25h-25v25h-25v25h-25v25h-100M875 325h-50M825 300h-25M800 275h-25"/>
+      <path fill="#2a8588" d="M800 200h25v-25h25v-25h25v-25h25v-25h125v25h50v100h-25v25h-25v25h-25v25h-50v25h-50v-25h-50v-25h-25v-25h-25z"/>
+      <path class="shade" d="M1025 125h50M900 325v-25M850 300v-25M825 275v-25M800 250v-50h25v-25h25v-25h25v-25h25v-25h125"/>
+      <path class="light" stroke-opacity="0.31" d="M1025 100v25M1075 125v100h-25v25h-25v25h-25v25h-50v25h-50M900 300h-50M850 275h-25M825 250h-25"/>
+      <path fill="#2f979b" d="M850 200h25v-25h25v-25h25v-25h75v25h25v75h-25v25h-25v25h-100v-25h-25z"/>
+      <path class="shade" d="M1000 150h25M875 275v-25M850 250v-50h25v-25h25v-25h25v-25h75"/>
+      <path class="light" stroke-opacity="0.34" d="M1000 125v25M1025 150v75h-25v25h-25v25h-100M875 250h-25"/>
     </g>
-    <!-- A tilemap: walls, a flow field toward the goal, and the path to it. -->
-    <g mask="url(#maskArt)">
-      <g fill="#13201f" fill-opacity="0.9" stroke="#5ccbcb" stroke-opacity="0.4">
-        <rect x="960.5" y="0.5" width="79" height="39"/>
-        <rect x="960.5" y="40.5" width="39" height="39"/>
-        <rect x="1080.5" y="120.5" width="39" height="279"/>
-        <rect x="1160.5" y="160.5" width="119" height="39"/>
-        <rect x="1200.5" y="240.5" width="39" height="119"/>
-      </g>
-      <g opacity="0.3">
-        <use href="#arrow" transform="translate(980 100) rotate(225)"/>
-        <use href="#arrow" transform="translate(980 140) rotate(180)"/>
-        <use href="#arrow" transform="translate(980 180) rotate(180)"/>
-        <use href="#arrow" transform="translate(980 220) rotate(180)"/>
-        <use href="#arrow" transform="translate(980 260) rotate(180)"/>
-        <use href="#arrow" transform="translate(980 300) rotate(180)"/>
-        <use href="#arrow" transform="translate(980 340) rotate(180)"/>
-        <use href="#arrow" transform="translate(980 380) rotate(180)"/>
-        <use href="#arrow" transform="translate(1020 60) rotate(315)"/>
-        <use href="#arrow" transform="translate(1020 380) rotate(180)"/>
-        <use href="#arrow" transform="translate(1060 20) rotate(315)"/>
-        <use href="#arrow" transform="translate(1060 60) rotate(315)"/>
-        <use href="#arrow" transform="translate(1060 140) rotate(180)"/>
-        <use href="#arrow" transform="translate(1060 180) rotate(180)"/>
-        <use href="#arrow" transform="translate(1060 220) rotate(180)"/>
-        <use href="#arrow" transform="translate(1060 260) rotate(180)"/>
-        <use href="#arrow" transform="translate(1060 300) rotate(180)"/>
-        <use href="#arrow" transform="translate(1060 340) rotate(180)"/>
-        <use href="#arrow" transform="translate(1060 380) rotate(180)"/>
-        <use href="#arrow" transform="translate(1100 20) rotate(315)"/>
-        <use href="#arrow" transform="translate(1100 60) rotate(315)"/>
-        <use href="#arrow" transform="translate(1140 20)"/>
-        <use href="#arrow" transform="translate(1140 60)"/>
-        <use href="#arrow" transform="translate(1140 260) rotate(270)"/>
-        <use href="#arrow" transform="translate(1140 300) rotate(225)"/>
-        <use href="#arrow" transform="translate(1140 340) rotate(180)"/>
-        <use href="#arrow" transform="translate(1140 380) rotate(180)"/>
-        <use href="#arrow" transform="translate(1180 20) rotate(90)"/>
-        <use href="#arrow" transform="translate(1180 60) rotate(90)"/>
-        <use href="#arrow" transform="translate(1180 100) rotate(90)"/>
-        <use href="#arrow" transform="translate(1180 140) rotate(45)"/>
-        <use href="#arrow" transform="translate(1180 220)"/>
-        <use href="#arrow" transform="translate(1180 300) rotate(180)"/>
-        <use href="#arrow" transform="translate(1180 340) rotate(180)"/>
-        <use href="#arrow" transform="translate(1180 380) rotate(180)"/>
-        <use href="#arrow" transform="translate(1220 20) rotate(90)"/>
-        <use href="#arrow" transform="translate(1220 60) rotate(90)"/>
-        <use href="#arrow" transform="translate(1220 100) rotate(90)"/>
-        <use href="#arrow" transform="translate(1220 140) rotate(45)"/>
-        <use href="#arrow" transform="translate(1220 220) rotate(45)"/>
-        <use href="#arrow" transform="translate(1220 380) rotate(135)"/>
-        <use href="#arrow" transform="translate(1260 20) rotate(90)"/>
-        <use href="#arrow" transform="translate(1260 60) rotate(90)"/>
-        <use href="#arrow" transform="translate(1260 100) rotate(90)"/>
-        <use href="#arrow" transform="translate(1260 140) rotate(45)"/>
-        <use href="#arrow" transform="translate(1260 220) rotate(90)"/>
-        <use href="#arrow" transform="translate(1260 260) rotate(180)"/>
-        <use href="#arrow" transform="translate(1260 300) rotate(180)"/>
-        <use href="#arrow" transform="translate(1260 340) rotate(180)"/>
-        <use href="#arrow" transform="translate(1260 380) rotate(135)"/>
-      </g>
-      <polyline points="1020 340 1020 140 1060 100 1140 100 1140 220 1180 260" fill="none" stroke="#5ccbcb" stroke-opacity="0.25" stroke-width="10" stroke-linejoin="round"/>
-      <polyline points="1020 340 1020 140 1060 100 1140 100 1140 220 1180 260" fill="none" stroke="#5ccbcb" stroke-width="3" stroke-dasharray="8 8"/>
-      <g fill="#5ccbcb">
-        <circle cx="1020" cy="140" r="4"/>
-        <circle cx="1060" cy="100" r="4"/>
-        <circle cx="1140" cy="100" r="4"/>
-        <circle cx="1140" cy="220" r="4"/>
-      </g>
-      <ellipse cx="1020" cy="349" rx="10" ry="4" fill="#000" opacity="0.5"/>
-      <circle cx="1020" cy="340" r="14" fill="none" stroke="#5ccbcb" stroke-opacity="0.45" stroke-width="2"/>
-      <circle cx="1020" cy="340" r="8" fill="#eef2f3"/>
-      <circle cx="1180" cy="260" r="56" fill="url(#goal)" opacity="0.6"/>
-      <path d="M1169 254H1191L1180 269Z" fill="#f2c200"/>
+    <circle fill="#f2c200" cx="950" cy="200" r="25"/>
+    <g transform="translate(68 104.1) scale(1.4)">
+      <path fill="#5ccbcb" d="M5 90V5L52.69 73.56A15 15 0 0 0 80 65V10H95V65A30 30 0 0 1 39.65 81.05L20 50V90Z"/>
+      <circle fill="#f2c200" cx="65" cy="65" r="10"/>
+      <path fill="#eef2f3" d="M110 90L150 5L190 90L173.42 90L166.36 75L133.64 75L126.58 90ZM150 40.23L139.52 62.5L160.48 62.5ZM204 10H237A40 40 0 0 1 237 90H204ZM219 25V75H237A25 25 0 0 0 237 25ZM297 10h15v80h-15ZM338 10H368A25 25 0 0 1 377.76 58.02L400 90H381.73L360.86 60H353V90H338ZM353 24V46H368A11 11 0 0 0 368 24Z"/>
+      <path fill="#5ccbcb" d="M5.06 117.82A5.61 5.61 0 1 1 15.16 121.87L13.15 120.43A3.14 3.14 0 1 0 7.5 118.17ZM15.19 121.83L8.02 132L5 132L13.17 120.41ZM6.98 129.53h9.42v2.47h-9.42ZM32.98 113H39.82A9.5 9.5 0 0 1 39.82 132H32.98ZM35.45 115.47V129.53H39.82A7.03 7.03 0 0 0 39.82 115.47ZM106.54 122.5A9.5 9.5 0 1 1 103.99 116.02L102.18 117.71A7.03 7.03 0 1 0 104.07 122.5ZM97.8 122.5h7.03v2.47h-7.03ZM121.92 132L128.4 113L131.02 113L137.5 132L134.89 132L133.2 127.05L126.22 127.05L124.53 132ZM129.71 116.81L126.99 124.78L132.43 124.78ZM153.54 132L153.54 113L156.51 113L162.95 124.34L169.39 113L172.35 113L172.35 132L169.88 132L169.88 117.13L162.95 129.34L156.01 117.13L156.01 132ZM190.26 113h2.47v19h-2.47ZM192.73 113h7.6v2.47h-7.6ZM192.73 121.08h6.65v2.47h-6.65ZM192.73 129.53h7.6v2.47h-7.6ZM239.48 113h2.47v19h-2.47ZM241.95 113h7.6v2.47h-7.6ZM241.95 121.08h6.65v2.47h-6.65ZM241.95 129.53h7.6v2.47h-7.6ZM266.26 132L266.26 113L269.18 113L279.94 128.33L279.94 113L282.41 113L282.41 132L279.5 132L268.73 116.67L268.73 132ZM318.25 122.5A9.5 9.5 0 1 1 315.7 116.02L313.9 117.71A7.03 7.03 0 1 0 315.78 122.5ZM309.51 122.5h7.03v2.47h-7.03ZM335.5 113h2.47v19h-2.47ZM355.87 132L355.87 113L358.79 113L369.55 128.33L369.55 113L372.02 113L372.02 132L369.11 132L358.34 116.67L358.34 132ZM389.93 113h2.47v19h-2.47ZM392.4 113h7.6v2.47h-7.6ZM392.4 121.08h6.65v2.47h-6.65ZM392.4 129.53h7.6v2.47h-7.6Z"/>
     </g>
-    <!-- The mark, from site/layout.html, with a glow and an outer ring. -->
-    <g transform="translate(92 95) scale(3.4375)">
-      <path d="M32 -3.2 62.4 14.4V49.6L32 67.2 1.6 49.6V14.4Z" fill="none" stroke="#5ccbcb" stroke-opacity="0.18" stroke-width="0.6"/>
-      <path d="M32 4 56 18v28L32 60 8 46V18Z" fill="url(#hexfill)"/>
-      <path d="M32 4 56 18v28L32 60 8 46V18Z" fill="none" stroke="#5ccbcb" stroke-width="2.5" filter="url(#blur)" opacity="0.6"/>
-      <path d="M32 4 56 18v28L32 60 8 46V18Z" fill="none" stroke="#5ccbcb" stroke-width="2.5"/>
-      <path d="M32 12 50 22.5v19L32 52 14 41.5v-19Z" fill="#5ccbcb" opacity=".08"/>
-      <path d="M32 42 45 17h-7.2L32 28.4 26.2 17H19Z" fill="#eef2f3"/>
-      <path d="M28.6 46h6.8L32 52Z" fill="#f2c200"/>
-    </g>
-    <!-- The kicker, the wordmark, the tagline, and the tags. -->
-    <text class="mono kicker" x="360" y="92" fill="#5ccbcb">jabbott.dev <tspan fill="#56656a">//</tspan> Game engine</text>
-    <g transform="translate(360 114) scale(0.88)" fill="url(#ink)">
-      <path transform="translate(0 0)" d="M0 0H20L68 72V0H84V100H64L16 28V100H0Z" fill-rule="evenodd"/>
-      <path transform="translate(98 0)" d="M0 100 34 0H50L84 100H67L42 26.5 17 100Z" fill-rule="evenodd"/>
-      <path transform="translate(98 0)" d="M33.5 68H50.5L42 83Z" fill="#f2c200"/>
-      <path transform="translate(196 0)" d="M0 0H60L84 24V76L60 100H0ZM16 16V84H53.4L68 69.4V30.6L53.4 16Z" fill-rule="evenodd"/>
-      <path transform="translate(302 0)" d="M0 0H16V100H0Z" fill-rule="evenodd"/>
-      <path transform="translate(340 0)" d="M0 0H62L80 18V42L66 56 84 100H66L50 60H16V100H0ZM16 16V44H55.4L64 35.4V24.6L55.4 16Z" fill-rule="evenodd"/>
-    </g>
-    <text class="sans" x="360" y="248" font-size="20" fill="#aab6ba">A 2D top-down game engine,</text>
-    <text class="sans" x="360" y="276" font-size="20" fill="#aab6ba">written in Rust from the ground up.</text>
-    <rect x="360.5" y="298.5" width="214" height="29" rx="4" fill="#5ccbcb" fill-opacity="0.08" stroke="#5ccbcb" stroke-opacity="0.6"/>
-    <text class="mono" x="467.5" y="317.5" font-size="13" text-anchor="middle" fill="#a9ecec">Zero third-party crates</text>
-    <rect x="585.5" y="298.5" width="107" height="29" rx="4" fill="#11171a" stroke="#2b373b"/>
-    <text class="mono" x="639.0" y="317.5" font-size="13" text-anchor="middle" fill="#c4ced1">OpenGL 3.3</text>
-    <rect x="703.5" y="298.5" width="214" height="29" rx="4" fill="#11171a" stroke="#2b373b"/>
-    <text class="mono" x="810.5" y="317.5" font-size="13" text-anchor="middle" fill="#c4ced1">Windows · macOS · Linux</text>
-    <rect y="396" width="1280" height="4" fill="url(#rule)"/>
   </g>
-  <rect x="0.5" y="0.5" width="1279" height="399" rx="17.5" fill="none" stroke="#5ccbcb" stroke-opacity="0.2"/>
+  <rect x="0.5" y="0.5" width="1199" height="399" rx="19.5" fill="none" stroke="#5ccbcb" stroke-opacity="0.2"/>
 </svg>

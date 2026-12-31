@@ -835,6 +835,8 @@ mod tests {
     use crate::site::page::tests::with_site;
 
     const LAYOUT: &str = include_str!("../../../site/layout.html");
+    /// Nadir's logo, whose first path is the track of the mark.
+    const LOGO: &str = include_str!("../../../docs/images/logo-on-dark.svg");
 
     /// The examples' placeholders, each filled with the same code.
     fn examples() -> BTreeMap<&'static str, String> {
@@ -919,6 +921,11 @@ mod tests {
 
     #[test]
     fn every_page_fills_with_its_own_head_and_no_placeholder_left() {
+        let (track, _) = LOGO
+            .split_once("<path ")
+            .and_then(|(_, path)| path.split_once(" d=\""))
+            .and_then(|(_, data)| data.split_once('"'))
+            .expect("the logo's first path");
         with_full_site(|site| {
             for (key, html) in pages(site) {
                 let spec = spec(key).expect("a page");
@@ -948,14 +955,18 @@ mod tests {
                     "<svg class=\"space__art space__art--synapses\"".to_string(),
                     // jabbott.dev's theme button, the head's script that
                     // applies a saved light theme before the first paint,
-                    // and the mark's letter, which follows the theme.
+                    // and the mark, the logo's N, whose track follows the
+                    // theme.
                     "<button class=\"theme-toggle\" type=\"button\" aria-pressed=\"false\" \
                      data-theme-toggle>"
                         .to_string(),
                     "if (localStorage.getItem('jabbott:theme') === 'light') \
                      root.dataset.theme = 'light';"
                         .to_string(),
-                    "fill=\"#eef2f3\" class=\"mark__glyph\"/>".to_string(),
+                    format!(
+                        "<path d=\"{track}\" fill=\"currentColor\"/>\
+                         <circle cx=\"65\" cy=\"65\" r=\"10\" fill=\"#f2c200\"/></svg>"
+                    ),
                 ] {
                     assert!(html.contains(&expected), "{key}: missing {expected:?}");
                 }
