@@ -679,6 +679,9 @@ fn restored(world: &mut World, slot: String, path: &Path, save: Found) -> SaveEv
     let Found { data, from_backup } = save;
     match restore_now(world, path, data) {
         Ok(count) => {
+            // What was on its way in the game it replaces is over.
+            crate::held_sound::end_held(world);
+            world.resource_mut::<crate::FastForward>().stop();
             info!("loaded the slot `{slot}`: {count} entities");
             SaveEvent::Loaded { slot, from_backup }
         }

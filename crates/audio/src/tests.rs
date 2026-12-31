@@ -15,8 +15,8 @@
 //! The mixer's tests that need its insides: the queues, the slots, the
 //! arithmetic. The offline tests through the public API are in `tests/`.
 
+use std::sync::Arc;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -139,12 +139,12 @@ fn render_never_waits_for_the_main_thread() {
     let sound = Sound::new(SoundData::new(1, 48_000, vec![0.1; 10]).unwrap());
     audio.play_sound(&sound, PlayParams::default());
     // The main thread holds the queue: the command waits.
-    let queue = lock(&audio.shared.commands);
+    let queue = lock(&audio.shared.queue);
     let mixer = render_elsewhere(mixer);
-    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.commands.len(), 1);
     drop(queue);
     let mixer = render_elsewhere(mixer);
-    assert_eq!(lock(&audio.shared.commands).len(), 0);
+    assert_eq!(lock(&audio.shared.queue).commands.len(), 0);
     assert_eq!(Arc::strong_count(sound.data()), 2, "the voice ended");
     // The main thread holds the return queue, which has the sound: played
     // again, it ends again, and waits with the mixer.
@@ -162,14 +162,14 @@ fn render_never_waits_for_the_main_thread() {
     // A queue a panic poisoned is taken as it is, on both sides.
     let shared = Arc::clone(&audio.shared);
     let _ = thread::spawn(move || {
-        let _queue = lock(&shared.commands);
+        let _queue = lock(&shared.queue);
         panic!("poisons the queue");
     })
     .join();
-    assert!(audio.shared.commands.is_poisoned());
+    assert!(audio.shared.queue.is_poisoned());
     audio.play_sound(&sound, PlayParams::default());
     let _mixer = render_elsewhere(mixer);
-    assert_eq!(lock(&audio.shared.commands).len(), 0);
+    assert_eq!(lock(&audio.shared.queue).commands.len(), 0);
 }
 
 #[test]
@@ -180,8 +180,8 @@ fn the_queues_never_grow() {
         ..AudioConfig::default()
     };
     let (audio, mut mixer) = crate::new(config).unwrap();
-    let capacity = |mutex: &Mutex<std::collections::VecDeque<_>>| lock(mutex).capacity();
-    let queue = capacity(&audio.shared.commands);
+    let capacity = || lock(&audio.shared.queue).commands.capacity();
+    let queue = capacity();
     let returns = lock(&audio.shared.returns).capacity();
     // Not a handle: the queues are the point, and a made sound fills them as a loaded one.
     let sound = Sound::new(SoundData::new(1, 48_000, vec![0.1; 4]).unwrap());
@@ -194,7 +194,7 @@ fn the_queues_never_grow() {
         if round % 7 == 0 {
             audio.update();
         }
-        assert_eq!(capacity(&audio.shared.commands), queue);
+        assert_eq!(capacity(), queue);
         assert_eq!(lock(&audio.shared.returns).capacity(), returns);
         assert_eq!(mixer.retired_capacity(), returns);
     }

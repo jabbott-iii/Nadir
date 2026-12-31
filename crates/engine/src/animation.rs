@@ -624,10 +624,11 @@ fn atlas_clips(atlas: &Atlas, pages: &[Handle<Texture>]) -> Vec<(String, Result<
 ///
 /// An animator that starts (new, played or restarted) is advanced on its
 /// first frame by that frame's whole step, so it is first drawn up to one
-/// frame into its clip: after a hitch, or at a high
+/// frame into its clip: after a hitch, at a high
 /// [`SimSpeed`](crate::SimSpeed) (a frame runs at most 32 ticks, 533 ms of
-/// the game's time), early frames can be skipped, and a clip that plays once
-/// and is no longer than the step ends on its first frame.
+/// the game's time), or in a [`FastForward`](crate::FastForward), whose
+/// frames may run more, early frames can be skipped, and a clip that plays
+/// once and is no longer than the step ends on its first frame.
 ///
 /// A clip replaced under its handle, as the hot reload replaces an
 /// atlas's under `dev`, plays on from the animator's time: a looping one

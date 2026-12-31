@@ -48,6 +48,7 @@ use nadir_scene::{
 
 use crate::animation::AnimationClock;
 use crate::disk::{Disk, DiskThread, LOCK_FILE};
+use crate::held_sound::{self, HeldSound};
 use crate::limiter::FrameLimiter;
 use crate::player_commands::{CommandHooks, PlayerCommand, PlayerCommands};
 use crate::replay::{PlayReplay, ReplayInput};
@@ -55,9 +56,10 @@ use crate::settings::{Kept, KeptBindings, SettingsFile, UiSettings};
 use crate::sound::{AudioState, MixerOutput, Tracked};
 use crate::{
     AnimationFinished, Animator, AudioEmitter, AudioListener, Clips, Collider, CollisionLayers,
-    Collisions, CurrentLevel, Error, Facing, Gamepads, LevelError, MusicArea, Parent, Player,
-    PrevTransform, Replay, SaveId, ScheduleMode, SimLag, SimSpeed, Sprite, TickStats, TimeScale,
-    Transform, TriggerEnter, TriggerExit, Velocity, crash, log_file, speed,
+    Collisions, CurrentLevel, Error, Facing, FastForward, Gamepads, LevelError, MusicArea, Parent,
+    PausedBuses, Player, PrevTransform, Replay, SaveId, ScheduleMode, SimLag, SimSpeed, Sprite,
+    TickStats, TimeScale, Transform, TriggerEnter, TriggerExit, Velocity, crash, fast_forward,
+    log_file, speed,
 };
 
 /// How many ticks the simulation runs to a second of the game's time, which
@@ -71,7 +73,9 @@ pub(crate) const MAX_FRAME: Duration = Duration::from_millis(250);
 
 /// How many profile scope records each frame's buffer holds before it
 /// must grow: a frame of [`MAX_TICKS_PER_FRAME`](crate::MAX_TICKS_PER_FRAME)
-/// ticks, 32, of 60 systems each.
+/// ticks, 32, of 60 systems each. A frame of a fast-forward may run more, so
+/// the first such frames grow it, to 65,536 at most
+/// ([`profile::MAX_RECORDS_PER_THREAD`]).
 const PROFILE_RECORDS: usize = 2_048;
 
 /// How long a bus takes to reach a volume the [`Volumes`] resource changed
@@ -665,8 +669,9 @@ impl EngineCore {
 /// While the game is paused ([`StateMachine`]), `nadir::jobs`,
 /// `nadir::trails`, `nadir::timers`, `nadir::stat_expiry`,
 /// `nadir::steering`, `nadir::movement`, `nadir::parent_offsets`, `nadir::triggers` and
-/// `nadir::navigation` do not run, and the timers' clock and the background
-/// jobs' ticks stand still; while it loads, `nadir::extract_sprites`,
+/// `nadir::navigation` do not run, the timers' clock and the background
+/// jobs' ticks stand still, and the sound of the [`PausedBuses`] is held;
+/// while it loads, `nadir::extract_sprites`,
 /// `nadir::extract_level`, `nadir::extract_particles` and
 /// `nadir::extract_trails` do not, and no tick does ([`App::update`],
 /// ADR-0067).
@@ -692,6 +697,8 @@ impl EngineCore {
 /// - [`TickStats`], how long this frame's ticks took
 /// - [`SimSpeed`], how fast the game runs, which the game sets, and
 ///   [`SimLag`], what this frame left out because it could not keep up
+/// - [`FastForward`], which runs many ticks as fast as the machine can, once
+///   the game or [`App::fast_forward`] starts one, and says how far it is
 /// - [`Collisions`], the colliders
 /// - [`Clips`], the clips that animators play
 /// - [`TypeRegistry`], the reflected component types
@@ -704,8 +711,9 @@ impl EngineCore {
 /// - [`StateMachine`], the game's state, [`GameState::Boot`](nadir_scene::GameState::Boot)
 ///   until the game replaces it or queues a transition
 /// - [`Audio`](nadir_audio::Audio), the game's handle on the mixer, whose
-///   buses start at [`Config::volumes`], and [`AudioState`], what
-///   `nadir::sound` plays
+///   buses start at [`Config::volumes`], [`AudioState`], what
+///   `nadir::sound` plays, and [`PausedBuses`], the buses held while the
+///   world stands still, which the game may set
 /// - with [`App::play_replay`], [`Replay`], how far the replay got
 /// - [`WindowSize`](crate::WindowSize), the size of the window the frame is
 ///   drawn at, [`ScaleFactor`](crate::ScaleFactor), its density, and
@@ -769,6 +777,11 @@ pub struct App {
     world: World,
     schedule: Schedule,
     actions: Actions,
+    /// What the ticks of a fast-forward latch in place of the live input:
+    /// nothing is down in it.
+    no_input: Input,
+    /// Latches the live input meanwhile, for no one to read.
+    unheard: LatchFn,
     /// The game's player commands, once it adds their type.
     commands: Option<CommandHooks>,
     clock: FixedClock,
@@ -877,6 +890,7 @@ impl App {
         world.insert_resource(TickStats::default());
         world.insert_resource(SimSpeed::default());
         world.insert_resource(SimLag::default());
+        world.insert_resource(FastForward::default());
         let pool = JobPool::new(config.threads.count());
         let mut schedule = crate::schedule::engine_systems();
         match config.schedule {
@@ -907,6 +921,8 @@ impl App {
         }
         world.insert_resource(audio);
         world.insert_resource(AudioState::new(&sound));
+        world.insert_resource(PausedBuses::default());
+        world.insert_resource(HeldSound::new());
         #[cfg(feature = "dev")]
         world.insert_resource(crate::FrameAllocs::default());
         #[cfg(feature = "dev")]
@@ -976,6 +992,8 @@ impl App {
             world,
             schedule,
             actions: Actions::none(),
+            no_input: Input::new(),
+            unheard: latch_into_nothing(),
             commands: None,
             clock: FixedClock::new(TICK_HZ, MAX_FRAME),
             profile: Vec::new(),
@@ -1649,6 +1667,31 @@ impl App {
         &self.schedule
     }
 
+    /// Asks for a fast-forward of `ticks` ticks, which spends
+    /// `budget_per_frame` of each frame's time on them, from the next
+    /// [`App::update`]: what [`FastForward::start`] does, which a system of
+    /// the game calls. [`FastForward`] says how one runs, and when it ends.
+    ///
+    /// With no end to the budget, one call of [`App::update`] runs them all,
+    /// as a test or a tool may want:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use nadir::prelude::*;
+    ///
+    /// let mut app = App::new(Config::default());
+    /// app.fast_forward(3_600, Duration::MAX);
+    /// app.update(Duration::ZERO, &[]);
+    /// // A minute of the game's time.
+    /// assert_eq!(app.world().resource::<FastForward>().ticks_run(), 3_600);
+    /// ```
+    pub fn fast_forward(&mut self, ticks: u64, budget_per_frame: Duration) {
+        self.world
+            .resource_mut::<FastForward>()
+            .start(ticks, budget_per_frame);
+    }
+
     /// Runs one frame that comes `elapsed` after the last, with the events
     /// that came before it, without drawing it:
     ///
@@ -1668,7 +1711,9 @@ impl App {
     ///    at most, or with the `dev` feature as the time controls leave the
     ///    game's time (none while paused but a tick for each F6, whatever
     ///    the speed; `elapsed` times the scale of F7 or the console's
-    ///    `timescale`, and times the speed): for each,
+    ///    `timescale`, and times the speed). While a [`FastForward`] runs,
+    ///    its ticks come in their place, for as long as its budget of time.
+    ///    For each tick, it
     ///    latches the actions, or takes them from the replay that
     ///    [`App::play_replay`] plays, with the `dev` feature counts the
     ///    tick off the debug drawing's marks of ticks
@@ -1710,8 +1755,8 @@ impl App {
     /// state, and [`App::run`] ends with [`Error::Level`] after showing it
     /// to the player. In [`GameState::Paused`](nadir_scene::GameState::Paused) the
     /// ticks come, but the engine's systems that move the world do not run,
-    /// and the frames' time stands still, and so do animators and animated
-    /// tiles.
+    /// and the frames' time stands still, and so do animators, animated
+    /// tiles and the sound of the [`PausedBuses`].
     ///
     /// The engine's scopes are `nadir::tick` (each tick),
     /// `nadir::frame_stages` and `nadir::debug_ui`, beside each system's
@@ -1735,8 +1780,10 @@ impl App {
     /// empties once it has run, for a UI that runs in ticks. A scale factor
     /// among them sets [`ScaleFactor`](crate::ScaleFactor).
     ///
-    /// After the frame stages, each bus whose volume the [`Volumes`]
-    /// resource changed moves to it over 50 ms.
+    /// Before the ticks, the [`PausedBuses`] fall silent over 50 ms if the
+    /// world stands still, and rise again if it goes on. After the frame
+    /// stages, each bus whose volume the [`Volumes`] resource changed moves
+    /// to it over 50 ms.
     ///
     /// It plays no sound. Its first call drops the mixer, unless
     /// [`App::take_mixer`] took it, and [`Audio`](nadir_audio::Audio) then
@@ -1799,13 +1846,22 @@ impl App {
         #[cfg(feature = "dev")]
         let elapsed = self.debug.game_time(elapsed);
         let speed_now = |world: &World| if stepping { 1.0 } else { speed::of(world) };
-        if stepping {
+        // A fast-forward runs its ticks in place of those that are due,
+        // within this budget of the frame's time.
+        let forward = fast_forward::start_frame(&self.world);
+        if forward.is_some() {
+            self.drop_input();
+        }
+        held_sound::follow(&self.world, stepping);
+        if stepping || forward.is_some() {
             // Nor do ticks run that the frame which began a loading left.
             self.clock.cap_ticks(0);
         }
         // While loading, no tick runs and the clock is not told the time, so
-        // the first tick after it comes as if the loading took no time.
-        let (frame, lag) = if crate::states::ticks_run(&self.world) {
+        // the first tick after it comes as if the loading took no time. Nor
+        // is it told while a fast-forward runs, but of F6's steps.
+        let told = crate::states::ticks_run(&self.world) && (stepping || forward.is_none());
+        let (frame, lag) = if told {
             speed::begin_frame(&mut self.clock, elapsed, speed_now(&self.world))
         } else {
             let frame = Frame {
@@ -1815,11 +1871,26 @@ impl App {
             (frame, SimLag::default())
         };
         let mut stats = TickStats::default();
-        while crate::states::ticks_run(&self.world)
-            && let Some(tick) = self.clock.consume_tick()
-        {
+        let ticking = Instant::now();
+        while crate::states::ticks_run(&self.world) {
+            let tick = match forward {
+                // One at least, so that it goes on whatever its budget is.
+                Some(budget) if !stepping => {
+                    if stats.ticks > 0 && ticking.elapsed() >= budget {
+                        break;
+                    }
+                    self.clock.step()
+                }
+                _ => match self.clock.consume_tick() {
+                    Some(tick) => tick,
+                    None => break,
+                },
+            };
             profile_scope!("nadir::tick");
             let start = Instant::now();
+            if forward.is_some() {
+                fast_forward::count_tick(&self.world);
+            }
             let replayed = {
                 let mut input = self.world.resource_mut::<Input>();
                 match &mut self.actions.replay {
@@ -1829,7 +1900,11 @@ impl App {
                         true
                     }
                     None => {
-                        (self.actions.latch)(&mut input, &self.world);
+                        let input = match forward {
+                            Some(_) => &mut self.no_input,
+                            None => &mut *input,
+                        };
+                        (self.actions.latch)(input, &self.world);
                         false
                     }
                 }
@@ -1854,12 +1929,15 @@ impl App {
                 self.end_replay_tick();
             }
             // Between ticks: a save or load this tick asked for, on the
-            // world it left, then a transition it queued.
+            // world it left, then a transition it queued. The tick counts in
+            // the frames' time as played or as paused by the state it ran in.
             crate::saves::make_requested(&mut self.world);
+            let time = simulated_time(&self.clock);
+            self.states.frame_time(&self.world, time);
             self.states.apply(&mut self.world);
-            // A tick that stopped the game is its last, though the frame
-            // held more.
-            if speed_now(&self.world) == 0.0 {
+            // A tick that stopped the game, or asked for a fast-forward, is
+            // the last, though the frame held more.
+            if speed_now(&self.world) == 0.0 || fast_forward::is_due(&self.world) {
                 self.clock.cap_ticks(0);
             }
             let took = start.elapsed();
@@ -1868,6 +1946,9 @@ impl App {
             stats.longest = stats.longest.max(took);
             #[cfg(feature = "diagnostics")]
             self.diagnostics.after_tick(&self.world, took);
+            if forward.is_some() && !fast_forward::goes_on(&self.world) {
+                break;
+            }
         }
         *self.world.resource_mut::<TickStats>() = stats;
         *self.world.resource_mut::<SimLag>() = lag;
@@ -2347,6 +2428,18 @@ impl Offscreen {
 }
 
 impl App {
+    /// Drops what the player did since the last tick, so that no tick of a
+    /// fast-forward reads it, nor the first tick after one.
+    fn drop_input(&mut self) {
+        let mut input = self.world.resource_mut::<Input>();
+        // The first takes in the wheel's turns, which a tick would read
+        // (`Input::wheel`), and the second none.
+        for _ in 0..2 {
+            (self.unheard)(&mut input, &self.world);
+        }
+        self.world.resource_mut::<crate::TickUiEvents>().clear();
+    }
+
     /// Moves each bus whose volume the [`Volumes`] resource changed, since
     /// the buses were last set to it, to it over `fade_ms`.
     fn follow_volumes(&mut self, fade_ms: u32) {
@@ -4297,6 +4390,36 @@ mod tests {
             let allocated = nadir_platform::thread_alloc_counts().since(start);
             assert_eq!(app.world().resource::<TickStats>().ticks, 32);
             assert_eq!(allocated, nadir_platform::AllocCounts::default());
+        }
+    }
+
+    /// Nor does a fast-forward's frame (M18.2): from the first on for one of
+    /// 32 ticks, and for a longer one, once the profiler's records have
+    /// grown to it.
+    #[cfg(feature = "dev")]
+    #[test]
+    fn a_fast_forward_s_frames_allocate_nothing() {
+        let mut app = app();
+        app.world_mut()
+            .spawn()
+            .with(Transform::at(Vec2::ZERO))
+            .with(Velocity(Vec2::ONE))
+            .with(Sprite::new(texture(), Vec2::ONE));
+        for _ in 0..5 {
+            app.update(TICK, &[]);
+        }
+        for (ticks, warm_up) in [(32, 0), (1_000, 2)] {
+            for frame in 0..warm_up + 3 {
+                let start = nadir_platform::thread_alloc_counts();
+                app.fast_forward(ticks, Duration::MAX);
+                app.update(TICK, &[]);
+                let allocated = nadir_platform::thread_alloc_counts().since(start);
+                assert_eq!(app.world().resource::<TickStats>().ticks, ticks as u32);
+                if frame >= warm_up {
+                    let none = nadir_platform::AllocCounts::default();
+                    assert_eq!(allocated, none, "frame {frame} of {ticks} ticks");
+                }
+            }
         }
     }
 

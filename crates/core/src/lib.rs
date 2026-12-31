@@ -56,8 +56,10 @@
 //!   [`Tick`]s of one fixed length, and tells each [`Frame`] how far it lies
 //!   between the last two ticks ([`Frame::alpha`]).
 //!   [`FixedClock::begin_frame_at`] runs a frame's ticks faster or slower
-//!   than real time, and [`FixedClock::cap_ticks`] drops those over a count.
-//!   [`Stopwatch`] measures the real time that the frames take.
+//!   than real time, [`FixedClock::cap_ticks`] drops those over a count, and
+//!   [`FixedClock::step`] gives the next tick at once, due or not, for a game
+//!   that runs ahead. [`Stopwatch`] measures the real time that the frames
+//!   take.
 //! - **Logging**, in [`log`]: the macros [`log::error!`], [`log::warn!`],
 //!   [`log::info!`], [`log::debug!`] and [`log::trace!`]; a filter with a
 //!   default level ([`log::set_level`]) and overrides per module

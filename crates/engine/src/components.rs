@@ -526,6 +526,10 @@ pub struct AudioListener;
 /// `volume` or `pitch` reaches the voice as it plays. Its `pan` is not
 /// used: where it is pans it.
 ///
+/// While its bus is held ([`PausedBuses`](crate::PausedBuses)), as in a
+/// pause, its sound keeps its place. One that starts meanwhile waits for the
+/// bus if it loops, and is left out, as if it had played, if it does not.
+///
 /// A voice taken for another when the voices run short stays silent until
 /// the emitter starts again. [`PlayParams::priority`] protects it only
 /// from plays of a lower priority: [`AudioEmitter::looped`]'s 192 from

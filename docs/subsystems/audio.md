@@ -24,7 +24,9 @@ Audio (handle) ──► CommandQueue ──try_lock──► Mixer::render(out,
     `AudioConfig::commands` (1,024), a command is dropped there and
     counted in `AudioStats::dropped`; changes to a voice and the
     listener's moves are dropped once it is half full, as the next frame
-    sends them again. With the mixer gone, nothing is queued.
+    sends them again. A sound that does not loop, for a paused bus, is left
+    out and not counted ("Pausing with the game"). With the mixer gone,
+    nothing is queued.
   - If profiling shows contention, replace it with a lock-free SPSC ring.
     That would be the only `unsafe` candidate here, so it would move into a
     tiny module in `platform`.
@@ -68,7 +70,10 @@ impl Audio {
     pub fn play_sound_at(&self, sound: &Sound, pos: Vec2, params: PlayParams) -> VoiceId;
     pub fn stop(&self, v: VoiceId, fade_ms: u32);
     pub fn set_voice(&self, v: VoiceId, change: VoiceChange);     // volume, pitch, pan, position
+    pub fn stop_unlooped(&self, bus: Bus, fade_ms: u32);          // every voice of the bus that does not loop
     pub fn set_bus_volume(&self, bus: Bus, volume: f32, fade_ms: u32);
+    pub fn pause_bus(&self, bus: Bus, fade_ms: u32);              // what plays on it keeps its place
+    pub fn resume_bus(&self, bus: Bus, fade_ms: u32);
     pub fn set_listener(&self, pos: Vec2);
     pub fn play_music(&self, assets: &AssetServer, track: Handle<Music>, crossfade_ms: u32);
     pub fn play_track(&self, track: &Music, crossfade_ms: u32);
@@ -153,13 +158,13 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
     (`docs/01-architecture.md`, "Demo builds"); a voice fading out already
     is not counted.
 - **Fades:** per-sample linear ramps on volume changes, so there are no
-  clicks. Every start and stop, and every change of a bus's volume, has at
-  least a 2 ms ramp; a stop of a voice already fading out keeps the
-  sooner end. A sound that ends on its own plays to its last sample, with
-  no ramp: one would silence sounds shorter than two ramps, so a sound's
-  data should end at 0. The cook does not change it, as a fade would break
-  a loop's seam, but warns of a sound that does not loop and ends above
-  −48 dBFS (M6.6).
+  clicks. Every start and stop, and every change of a bus's volume, pause
+  and resume, has at least a 2 ms ramp; a stop of a voice already fading
+  out keeps the sooner end. A sound that ends on its own plays to its last
+  sample, with no ramp: one would silence sounds shorter than two ramps, so
+  a sound's data should end at 0. The cook does not change it, as a fade
+  would break a loop's seam, but warns of a sound that does not loop and ends
+  above −48 dBFS (M6.6).
 - **Master limiter:** a cheap soft clip (`x / (1 + |x|)`-shaped curve above
   −1 dBFS). It's never hit in normal mixes; it's there to protect speakers
   on stacking. Its output stays below 1 for any input, and NaN gives 0.
@@ -221,15 +226,76 @@ pub enum VoiceChange { Volume(f32), Pitch(f32), Pan(f32), Position(Vec2) }
 
 ## Pausing with the game
 
-Not built: M18.2 will build it (ADR-0104; `docs/space-fleet-games.md`,
-G3). The mixer has no pause today, so sound plays on while a game's speed
-of 0 (`SimSpeed`, M18.1) or the development keys (F5–F7) stop the ticks.
+Built in M18.2. ADR-0142 records what the user chose: while the world
+stands still, the effects and the ambience are held, and the music and the
+interface's sounds play on. The mixer can hold any bus, and the facade says
+which and when.
 
-- The mixer will pause and resume buses: a paused bus's voices hold their
-  place and make no sound, and its streams read nothing, until it resumes.
-- The facade will pause the buses a game chooses when the game's speed is
-  0: the effect buses by default, with music and the UI bus
-  playing on. M18.2 decides that default.
+A held bus is not one turned down to a volume of 0, on which sounds would
+run on unheard: a long explosion would be over by the end of the pause.
+
+**The mixer:**
+
+- `pause_bus(bus, fade_ms)` silences a bus over the fade, and
+  `resume_bus(bus, fade_ms)` brings it back. This gain is apart from the
+  bus's volume and multiplies it, so a volume changed meanwhile is heard
+  once the bus resumes.
+- From the frame at which the fade ends, what plays on the bus is neither
+  mixed nor decoded, and it goes on from the same sample afterward. The
+  mixer ends a part of the callback at that frame, so this holds wherever
+  in a callback the fade ends.
+- A resume that comes before the fade has ended goes on from the gain it
+  reached, and so does a pause that comes before the bus is back. A second
+  pause keeps the sooner end of the two, and a second resume changes
+  nothing.
+- While a bus is paused:
+  - A sound that does not loop is left out, so that none bursts out
+    afterward. Its `VoiceId` names a voice that never starts, and nothing
+    counts it. `Audio` leaves it out, not the mixer: a fast-forward plays
+    thousands, which would fill the queue. The queue keeps which buses its
+    commands leave paused, so each sound goes by the pauses sent before it,
+    and not by one that a full queue dropped.
+  - A sound that loops, and a track, wait at their start.
+  - What is stopped, stolen or crossfaded away ends at once, with nothing
+    left to fade out. That holds for a stop and a resume that reach the
+    mixer in one callback too, so what was stopped is not heard as its bus
+    comes back.
+  - The voices that wait count in `AudioStats::active_voices`, and may be
+    stolen as any others.
+- `stop_unlooped(bus, fade_ms)` stops the voices of a bus that do not loop,
+  for a world that is left.
+
+**The facade** (`crates/engine/src/held_sound.rs`):
+
+- The resource `PausedBuses` says which buses are held: `sfx` and `ambience`
+  until the game sets others. A bus it does not have is the game's to pause,
+  as a dialog may quiet the music.
+- They are held whenever the world stands still: at a `SimSpeed` of 0; in
+  `GameState::Paused`; and, with `dev`, while F5 has the game's time paused, in
+  a menu too, so F6's ticks are silent. They are held while a `FastForward`
+  runs too, whose ticks would play hundreds of sounds at once. They fall silent
+  over 50 ms, and rise again over as long. A loop that starts while they fall
+  is heard for the rest of that time.
+- The engine looks at the start of each frame, before the ticks, and before
+  the systems of a transition to `Boot`, `InGame` or `Paused` run. So what
+  the enter systems of `InGame` play as a pause ends is heard. It looks again
+  after them, as they may have stopped the world anew.
+- A world that is left takes its sound with it. Once the game is in
+  `MainMenu`, a `Loading` has replaced the level, or a save is restored, what
+  was held and does not loop ends. Until then a loading leaves the sound as
+  it was, and F5 does not hold it.
+- Before a bus resumes, the loops of the entities that went while it was held
+  are stopped, and of those that lost their `AudioEmitter` or `Transform`.
+  Where the systems of the transition take one away, its loop is stopped right
+  after them, before the bus has risen. So no loop of the old level is heard
+  again.
+- What a full queue dropped is sent again in the next frame. A bus whose held
+  sounds have still to end resumes only after that is sent.
+- An `AudioEmitter` whose sound does not loop, and that starts while its bus
+  is held, is never heard: it does not start again. One that loops waits.
+- A volume slider of a held bus has nothing to be judged by, as the Effects
+  and Ambience sliders of the sandbox's pause menu. A menu can play a sample
+  on `Bus::Ui`.
 
 ## The game's sound: the facade
 
@@ -311,7 +377,8 @@ and plays them, and re-exports the crate as `nadir::audio`.
   `audio.set_bus_volume(bus, volumes.gain(bus), fade)` for a fade of its
   own, which the file does not keep. There is no master volume.
 - **A sound played once**, as something happens, a footstep say, plays
-  only if it has loaded: load it first with `load_now` (M6.7).
+  only if it has loaded: load it first with `load_now` (M6.7). It is left
+  out while its bus is held ("Pausing with the game").
 - **Not built yet:** a level's own `music` and `ambience`, which
   `load_level` does not play, as the cook writes neither (the roadmap's
   backlog, ADR-0051); the components in prefabs and levels; an emitter
@@ -336,6 +403,15 @@ and plays them, and re-exports the crate as `nadir::audio`.
   - music: the samples QOA decodes, across frames and the loop, mono and
     stereo; resampled from 44.1 kHz, against the interpolation computed in
     the test; a crossfade back to a track still fading out
+  - a paused bus (M18.2): what plays on it goes on from the sample it
+    stopped at, a sound played once, a loop between two of its samples and
+    music resampled, with fades of 2 and 50 ms and callbacks of 100 to 4,096
+    frames; the other buses' sound is as it would be, bit for bit; a sound
+    played once is left out, uncounted, by the pauses sent before it; a loop
+    and a track wait at their start; what is stopped, stolen or crossfaded
+    away ends at once, and is not heard as the bus resumes, while a fade out
+    still heard is not cut short; a pause and a resume take each other up;
+    a volume changed meanwhile; a pause and a resume that a full queue drops
   - each played from a handle, of a sound or track written as the cook
     writes it and loaded through an `AssetServer` in memory (M6.7)
 - **Assets** (`crates/audio/tests/assets.rs`, M6.7): `.kpcm` and `.qoa`
@@ -352,8 +428,9 @@ and plays them, and re-exports the crate as `nadir::audio`.
   back; a reloaded sound plays its new samples from its next play.
 - **No allocation, no free:** `crates/audio/tests/allocations.rs` counts
   every `render` from a new mixer's first, through steals, refusals,
-  music frames, loops and crossfades, a change of rate and a main thread
-  that does not call `update` for a while.
+  music frames, loops and crossfades, a change of rate, a main thread
+  that does not call `update` for a while, and what is stopped, stolen or
+  crossfaded away on a paused bus.
 - **Property:** random sequences of every call, with NaN, infinities,
   `f32::MAX` and `u32::MAX` among their values: the output stays finite and
   below 1, and every sound comes back once all is stopped
@@ -389,6 +466,22 @@ and plays them, and re-exports the crate as `nadir::audio`.
   emitter's parameters. With `dev`, a steady frame of
   40 emitters moving in and out of range, a listener and two areas
   allocates nothing (`docs/04-quality.md`).
+- **The facade's held sound** (`crates/engine/src/held_sound/tests.rs`,
+  M18.2), with the mixer rendered a frame of sound after each frame, and a
+  sound of its own level on each bus, so that what is heard tells which of
+  them play. A speed of 0, `Paused` and a fast-forward each hold the effects
+  and the ambience alone, from the sample on, and leave out what starts
+  meanwhile unless it loops; 2,048 sounds of one frame's ticks fill no queue;
+  a transition's systems are heard as the state it leads to has it; a level
+  restarted from a pause sounds as one that starts, sample for sample; what
+  was held is not heard in the main menu, though the queue is full, nor after
+  a save is restored, and stays where a load fails; a loop whose entity went,
+  or lost a component of the two it needs, is not heard as the pause ends,
+  whether before the transition's systems or by them, and fades out if the bus
+  was held for a frame alone; a pause that ends in a world that stands still
+  lets nothing through; other buses, changed while held; a bus the game
+  pauses itself; a pause and a resume that a full queue dropped; and F5 and
+  F6, in play, in a menu, and across the way to one.
 - **The sandbox** (M6.8): its four sounds load from the loose files and
   from the pack; the player's footsteps, one at the first tick it moves
   and then every 12 ticks, panned to its side of a listener beside its

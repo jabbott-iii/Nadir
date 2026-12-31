@@ -103,7 +103,7 @@ pub(crate) struct Voice {
     pub(crate) priority: u8,
     /// Its place in the order voices started in: the lowest is the oldest.
     pub(crate) order: u64,
-    looped: bool,
+    pub(crate) looped: bool,
     volume: f32,
     pitch: f32,
     pan: f32,

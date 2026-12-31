@@ -10365,7 +10365,7 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     matches.
   - Verify: `cargo test -p nadir_engine`
 
-- [ ] **M18.2 — facade and audio: fast-forward, and sound that pauses**
+- [x] **M18.2 — facade and audio: fast-forward, and sound that pauses**
   - Note (2026-12-11): the study's G3, second part (ADR-0104).
   - Note (from M18.1, ADR-0139): three things stop the world: a `SimSpeed` of
     0, the `Paused` state, whose menu ticks in real time, and F5 in
@@ -10373,6 +10373,44 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     the first alone, so decide whether the other two hold the sound too. The
     cap of 32 ticks a frame is on the clock's ticks (`speed::begin_frame`),
     so a fast-forward needs only its own budget of time.
+  - Note (2026-12-31, ADR-0142): the user's choices. A pause holds the `Sfx`
+    and `Ambience` buses, and music and the interface play on, unless the
+    game chooses others. The hold applies whenever the world stands still (a
+    `SimSpeed` of 0, the `Paused` state, F5 in development builds) and during
+    a fast-forward. A fast-forward ends where the game stops or leaves the
+    state it began in.
+  - Note (2026-12-31): built. nadir-core's `FixedClock::step` gives a tick
+    before its time. nadir-audio's `Audio` has `pause_bus`, `resume_bus` and
+    `stop_unlooped`. The facade's `FastForward` is in
+    `crates/engine/src/fast_forward.rs`, and `PausedBuses` in
+    `held_sound.rs`. `App::run` takes the app, so a running game starts a
+    fast-forward through the resource, with `FastForward::start`, and
+    `App::fast_forward` is for tests and tools. Each of its frames still runs
+    the frame stages once, after its ticks, for the loading screen to draw.
+  - Note (2026-12-31, measured): the fleet's battle, with nobody at the helm,
+    in a real window at 60 frames a second, for 2.5 s at each budget (a release
+    build on an i7-11800H with Intel graphics, Linux). With 8 ms of each frame,
+    30,800 ticks a second ran, 513 times real time; with 12 ms, 43,800, 730
+    times; and with 14 ms, 51,500, 859 times. The window drew at least 59.7
+    frames a second at each of them.
+  - Note (2026-12-31): an independent review of the change found six faults
+    in the facade, where the game goes from one state to another. All are
+    fixed, each with a test that fails without the fix. A tick that paused
+    the game in a fast-forward took that frame's ticks out of
+    `RenderFrame::time`, which clips and particles follow. A save loaded in a
+    fast-forward did not end it. One whose state was left went on if the game
+    was back there before the next check. One asked for in a pause menu let
+    the held sounds through for four frames. A loop whose entity went as a
+    pause ended was heard for about 0.1 s. And with the mixer's queue full, a
+    held effect was heard over the main menu. The review also found that the
+    docs said too much about what a fast-forward's ticks can't read, which is
+    corrected (ADR-0142).
+  - Note (2026-12-31): checked by 78 new tests, which with the older ones
+    catch all 93 bugs planted by hand. Seven of those got past the tests
+    until some were made stricter and others added.
+  - Note (2026-12-31): the user ran `cargo run -p sandbox` on Linux, paused
+    it four times and loaded a save in between, and answered that it "sounds
+    right".
   - Depends: M18.1, M6.8
   - Decide first: which buses a pause holds (recommended: the effect
     buses, with music and the UI playing on, as the game chooses).
@@ -10387,6 +10425,10 @@ graph, a camera that zooms out, and rules for encounters and dialog.
 
 - [ ] **M18.3 — scene and facade: game-defined modes**
   - Note (2026-12-11): the study's G4, first part (ADR-0104).
+  - Note (from M18.2, ADR-0142): a fast-forward ends where the game leaves
+    the `GameState` it began in. A mode changes inside `InGame`, so a
+    fast-forward would go on across a change of mode, such as from the
+    campaign map to a battle. Decide whether it should end there.
   - Depends: M9.1
   - Do: a second state machine with the game's own enum, inside
     `InGame`, under `GameState`'s rules: a change queued and made between
@@ -10519,6 +10561,13 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     pick with, so stop it in its first tick.
     A screen in the `Paused` state, as the refit screen is, ticks in real
     time at any speed.
+  - Note (from M18.2, ADR-0142): start the new game's fast-forward with
+    `FastForward::start`, in a system that runs as the game enters `InGame`,
+    or before the level loads, as it waits until the game plays. The world is
+    drawn as it rushes by, so draw the loading screen over it. An encounter
+    that sets the speed to 0, or that pauses the game, ends the fast-forward:
+    start another for the ticks left. While the map stands still, its effects
+    are held, so a dialog's sounds belong on `Bus::Ui`.
   - Depends: M17.6, M18.2, M18.4, M18.5, M18.7, M18.8
   - Do: a campaign map of star systems in a mode of its own, which zooms
     out and in; speed buttons; routes on a graph; encounters that open a

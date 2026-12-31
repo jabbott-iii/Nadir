@@ -22,8 +22,10 @@ Built:
 - a fixed 60 Hz simulation, which drawing interpolates between ticks, at a
   speed the game sets (`SimSpeed`): faster, slower, or stopped, with menus
   and frames in real time, and the `SimLag` resource saying when the
-  machine can't keep up; and a time of its own for any one entity
-  (`TimeScale`), which its movement and animation follow;
+  machine can't keep up; a time of its own for any one entity
+  (`TimeScale`), which its movement and animation follow; and a
+  fast-forward (`FastForward`), which runs many ticks as fast as the
+  machine can, behind a loading screen that says how far it is;
 - an ECS of entities, components, resources and events, with systems in
   stages;
 - entities that turn: a rotation beside each position, drawn turning
@@ -62,7 +64,9 @@ Built:
 - sound on Linux, through ALSA: a mixer of voices on four buses, sounds
   that play at entities and pan and fade by where they are from the
   listener, and music that crossfades as the listener goes from one area
-  to another;
+  to another; while the world stands still, as in a pause, the effects and
+  the ambience keep their place in silence and the music plays on, or
+  whichever buses the game chooses (`PausedBuses`);
 - prefabs, which extend one another, spawned through the
   `PrefabLibrary`, with the engine's sprites, colliders and animators
   reflected for them;
@@ -570,7 +574,8 @@ fn is_behind(world: &World) -> bool {
 - The speed scales the ticks of play alone, in the states `Boot` and
   `InGame`. The main menu and a pause menu tick in real time, and
   `Frame::dt` is always real time, so menus work and a camera scrolls while
-  the game stands still. Sound plays on.
+  the game stands still. Sound keeps its own pace too, but a speed of 0
+  holds the effects and the ambience ("Sound", below).
 - At 0 no tick runs, so only a frame system can set the speed again. It
   reads the keys from the resource `nadir::input::UiEvents`, not from the
   actions, which are read once a tick. A save made then tells how it went
@@ -580,6 +585,55 @@ fn is_behind(world: &World) -> bool {
 - `TimeScale` is reflected, so a prefab can give it, and saved. The engine
   applies it to movement and animation; a game's own systems multiply
   `tick.dt` by it where they should follow it.
+
+A new campaign that starts a year in has to live through that year first.
+The resource `FastForward` runs many ticks as fast as the machine can. Each
+frame spends a budget of its time on them and still draws, so a loading
+screen can say how far it is, and let the player skip the rest:
+
+```rust
+use std::time::Duration;
+
+use nadir::TICK_HZ;
+use nadir::input::{UiEvent, UiEvents};
+use nadir::prelude::*;
+
+/// Ten minutes of the game's time, on 12 ms of each frame.
+fn live_through_the_past(world: &World) {
+    let ticks = 10 * 60 * u64::from(TICK_HZ);
+    let budget = Duration::from_millis(12);
+    world.resource_mut::<FastForward>().start(ticks, budget);
+}
+
+/// The width of the loading screen's bar, a frame system: Escape ends the
+/// fast-forward where it is.
+fn bar(world: &World, _: &Frame) {
+    let mut forward = world.resource_mut::<FastForward>();
+    if !forward.is_running() {
+        return;
+    }
+    let _width = forward.progress() * 200.0;
+    let escape = |event: &UiEvent| {
+        matches!(event, UiEvent::Key { key: Key::Escape, pressed: true, .. })
+    };
+    if world.resource::<UiEvents>().events().iter().any(escape) {
+        forward.stop();
+    }
+}
+# let _ = (live_through_the_past, bar);
+```
+
+- Its ticks are as any others, but the actions they read hold nothing that
+  the player does meanwhile. So the world after 36,000 of them is the same as
+  after ten minutes in which nothing was pressed, whatever the budget and the
+  machine.
+- It runs in the state the game plays in when it begins, `InGame` or
+  `Boot`, and waits for one while a menu or a loading screen is up. It ends
+  with its last tick, or when the game leaves that state, stops at a speed
+  of 0, or loads a save; `ticks_run` says how many ran, for a game that goes
+  on with the rest later.
+- A test runs one with no frames between: `App::fast_forward(ticks,
+  Duration::MAX)`, then one `App::update`.
 
 ### Systems at the same time
 
@@ -955,6 +1009,26 @@ load it before with `AssetServer::load_now`. `App::update` and
 `App::offscreen` play nothing, so tests and recordings are silent;
 `App::take_mixer` hands a test the mixer to render itself.
 
+While the world stands still, at a speed of 0 or in the state `Paused`, and
+while a `FastForward` runs, the engine holds the buses of the effects and
+the ambience. They fall silent, and what played on them goes on from there
+once the world does. The music and the interface's sounds play on. The
+resource `PausedBuses` says which buses are held:
+
+```rust
+use nadir::prelude::*;
+
+/// The music stops with the world too.
+fn hold_the_music(world: &World) {
+    world.resource_mut::<PausedBuses>().music = true;
+}
+# let _ = hold_the_music;
+```
+
+A sound played once on a held bus is left out, so that nothing bursts out
+as the world goes on: play a pause menu's sounds on `Bus::Ui`. One that
+loops waits with the rest.
+
 ### Assets
 
 The resource `AssetServer` loads files from `Config::assets`. A relative
@@ -1007,7 +1081,8 @@ the state it started in.
   ends `App::run` with `nadir::Error::Level`, after a dialog.
 - In `Paused` the ticks come, so that a pause menu's tick systems see the
   input, but the engine moves nothing, fires no trigger, finds no path,
-  and holds the frames' time, which animators and animated tiles follow.
+  and holds the frames' time, which animators and animated tiles follow,
+  and the sound of the effects and the ambience.
 
 ### Saves
 

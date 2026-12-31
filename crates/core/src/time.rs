@@ -164,12 +164,39 @@ impl FixedClock {
             return None;
         }
         self.accumulator -= UNITS_PER_TICK;
+        Some(self.step())
+    }
+
+    /// Returns the next tick at once, whether or not one is due.
+    ///
+    /// For running the simulation ahead of time, as fast as the machine
+    /// can: a loop that calls this decides itself when to stop. The time
+    /// that frames have added stays as it is, so a tick that was due still
+    /// is, and [`FixedClock::alpha`] does not change.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use nadir_core::time::FixedClock;
+    ///
+    /// let mut clock = FixedClock::new(60, Duration::from_millis(250));
+    /// // An hour of the game's time, at once.
+    /// for _ in 0..60 * 60 * 60 {
+    ///     let _tick = clock.step();
+    /// }
+    /// assert_eq!(clock.ticks(), 216_000);
+    /// // The frames go on from there, in real time: 20 ms hold one tick.
+    /// clock.begin_frame(Duration::from_millis(20));
+    /// assert_eq!(clock.consume_tick().map(|tick| tick.index), Some(216_000));
+    /// assert_eq!(clock.consume_tick(), None);
+    /// ```
+    pub fn step(&mut self) -> Tick {
         let tick = Tick {
             index: self.next_index,
             dt: self.tick_dt(),
         };
         self.next_index += 1;
-        Some(tick)
+        tick
     }
 
     /// Where the current frame lies between the last two ticks, from 0 to
@@ -609,6 +636,37 @@ mod tests {
         assert_eq!(clock.cap_ticks(32), u64::MAX / UNITS_PER_TICK - 32);
         while clock.consume_tick().is_some() {}
         assert_eq!(clock.ticks(), 32);
+    }
+
+    #[test]
+    fn a_step_is_the_next_tick_though_none_is_due() {
+        let mut clock = clock();
+        let tick = |index| Tick {
+            index,
+            dt: 1.0 / 60.0,
+        };
+        assert_eq!([clock.step(), clock.step()], [tick(0), tick(1)]);
+        assert_eq!(clock.ticks(), 2);
+        assert_eq!(clock.consume_tick(), None);
+        // The ticks of the next frame come after them.
+        let (_, ticks) = frame(&mut clock, Duration::from_millis(20));
+        assert_eq!(ticks, [tick(2)]);
+    }
+
+    #[test]
+    fn steps_leave_the_ticks_that_are_due_and_alpha_as_they_were() {
+        let mut clock = clock();
+        // Two ticks are due, and 0.4 of one is left.
+        let alpha = clock.begin_frame(Duration::from_millis(40)).alpha;
+        for index in 0..100_000 {
+            assert_eq!(clock.step().index, index);
+            assert_eq!(clock.alpha(), alpha);
+        }
+        let due: Vec<u64> = std::iter::from_fn(|| clock.consume_tick())
+            .map(|tick| tick.index)
+            .collect();
+        assert_eq!(due, [100_000, 100_001]);
+        assert_eq!(clock.alpha(), alpha);
     }
 
     #[test]

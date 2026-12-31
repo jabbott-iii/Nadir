@@ -327,10 +327,14 @@ Every design here keeps Nadir's rules:
 - **Design.**
 
   ```rust
-  // Proposed. M18.1 built the first two; `fast_forward` is not built (M18.2).
+  // As built: the first two in M18.1, and the rest in M18.2.
   pub struct SimSpeed(pub f32);   // resource: 0 pauses the clock, 1 is real time
   pub struct TimeScale(pub f32);  // component: this entity's time, as a factor
   impl App { pub fn fast_forward(&mut self, ticks: u64, budget_per_frame: Duration); }
+  impl FastForward {              // resource: the same for a running game, and how far it is
+      pub fn start(&mut self, ticks: u64, budget_per_frame: Duration);
+      pub fn progress(&self) -> f32;
+  }
   ```
 
   - `SimSpeed` scales the frame length before `FixedClock::begin_frame`, at the hook the
@@ -346,15 +350,22 @@ Every design here keeps Nadir's rules:
   - `App::fast_forward` runs ticks with no frame stages and no drawing, spread over frames
     within a budget, during a state of the game's choosing, so a loading screen can show
     progress. A fast-forward of N ticks must give the same world hash as N ticks played live.
+    As built in M18.2, a running game starts one through the resource `FastForward`, as only
+    tests and tools can call `App`. Its ticks run in the state the game plays in as it begins,
+    and it ends where the game stops. Each of its frames runs the frame stages once, after its
+    ticks, and is drawn, so the loading screen is a frame system (ADR-0142).
   - A pause can pause sound: the mixer pauses the effect buses and lets music and the UI bus
-    play on, as the game chooses.
+    play on, as the game chooses. As built in M18.2, the resource `PausedBuses` holds that
+    choice, and the engine pauses its buses whenever the world stands still, and during a
+    fast-forward (ADR-0142).
 - **Tests.** A speed of 2 runs twice the ticks for the same frames, and 0 runs none. The cap
   holds and `SimLag` reports it. A `TimeScale` of 0.5 halves the distance moved. A fast-forward
   matches a live run's hash. A replay across speed changes matches. A pause holds the effect
   buses.
 - **Decide first.** Whether the development keys sit on `SimSpeed`, and the cap on ticks per
   frame: decided on 2026-12-27, they do, as a layer that never changes it, and 32 (ADR-0139).
-  Which buses a pause holds.
+  Which buses a pause holds: decided on 2026-12-31, those of the effects and the ambience,
+  unless the game chooses others (ADR-0142).
 - **Size.** M, in the facade and `nadir-audio`.
 
 #### G4. Game-defined modes and sleeping entity groups

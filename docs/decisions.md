@@ -14607,3 +14607,143 @@ maps the others, which commits from before that day use.
   shows as a spike (then it is taken over several ticks); players report that a
   game they closed still runs; or a game needs more than 16 slots written at a
   time.
+
+## ADR-0142 — While the world stands still, the effect and ambience buses keep their place in silence, and music and the interface play on; a fast-forward runs ticks of play within a budget of time each frame, with no input, and ends where the game stops
+
+- **Status:** Accepted: the user chose the first three points of the decision
+  on 2026-12-31; the rest is how M18.2 built them.
+- **Date:** 2026-12-31
+- **Context:**
+  - Roadmap task M18.2 builds the second part of the study's time control
+    (`docs/space-fleet-games.md`, G3, which ADR-0104 planned). ADR-0139, the
+    record of a game's speed, left it two things: sound that stops with the
+    game, and a way to run many ticks at once.
+  - Three things stop the world: a `SimSpeed` of 0; the `Paused` state, whose
+    menu ticks in real time; and F5 in development builds. Sound played on
+    through all three.
+  - The mixer knew only a bus's volume. A bus at 0 plays on, unheard: its
+    loops move on, its one-off sounds end, and its music is decoded.
+  - At any speed, a frame runs at most 32 ticks. At 60 frames a second, an
+    hour of the game's time then takes 1 minute 53 seconds at best.
+  - `App::run` takes the app, so nothing in a running game can call a method
+    of it.
+- **Decision** (the user chose the first three on 2026-12-31):
+  - A pause holds the `Sfx` and `Ambience` buses by default, and `Music` and
+    `Ui` play on. The game can change which.
+  - The engine holds them whenever the world stands still, for any of the
+    three reasons, and during a fast-forward. A one-off sound (one that does
+    not loop) played on a held bus is skipped, so that none bursts out
+    afterward.
+  - A fast-forward ends where the game stops: at a `SimSpeed` of 0, or when
+    the game leaves the state it began in. The game sees how many ticks ran,
+    and can start another for the rest.
+  - The resource `PausedBuses` says which buses the engine holds. It pauses
+    and resumes them over 50 ms, at the start of a frame and before the
+    systems of a transition, and holds them again after those systems if they
+    stopped the world. Any other bus is the game's to pause.
+  - The mixer holds a bus itself (`Audio::pause_bus` and `resume_bus`), apart
+    from its volume. Once the fade has silenced it, what plays there is
+    neither mixed nor decoded, and goes on from the same sample when the bus
+    resumes. What is stopped there meanwhile ends at once, and a loop or a
+    track that starts there waits.
+  - A one-off sound for a paused bus is left out before it reaches the
+    mixer's queue. So it takes no place there, and doesn't count as dropped.
+  - A world that is left takes its held one-off sounds with it. They end once
+    the game is in the main menu, a loading has replaced the level, or a save
+    is restored. A loop ends with its entity, or when the game stops it, as
+    ever, and before its bus resumes.
+  - A game asks for a fast-forward through a resource, `FastForward`, and
+    `App::fast_forward` does the same for a test or a tool.
+  - Its ticks run in the state the game plays in when it begins, `InGame` or
+    `Boot`: that is how the game chooses the state. In a menu, during a
+    loading and at a speed of 0, it waits to begin.
+  - A save that is loaded ends it too, so that the saved game goes on from
+    where it was. That holds for one that waits, such as one that a level's
+    start began before the save was restored over it.
+  - Each of its frames runs ticks until the budget is spent, which is checked
+    after each tick, and one at least. Then the frame stages run once, as
+    ever. The clock isn't told the time meanwhile, so no ticks are owed at
+    the end.
+  - The actions its ticks read hold nothing that the player does. One that was
+    held reads as let go. A replay that plays feeds them as it feeds any tick.
+    What reaches a tick by another way still does: a player command that a
+    frame system sends, and the live input that a system reads for itself,
+    such as the pointer's place, which no tick that is to replay may go by.
+  - `SimSpeed` and F7 don't change its pace. F5 holds it, and F6 runs one of
+    its ticks.
+  - How far it is belongs to no save, replay or hash, as it depends on the
+    machine. A recording holds what each tick read, so it plays the same in
+    real time.
+- **Consequences:**
+  - Good:
+    - What a pause cuts off is heard to its end afterward, as a long
+      explosion or a spoken line, and nothing is heard twice.
+    - What waits on a held bus costs the audio thread almost nothing, as it is
+      neither mixed nor decoded.
+    - A loading screen keeps moving during a fast-forward, says how far it is,
+      and can let the player skip the rest.
+    - It is quick. The fleet's battle, given 12 ms of each frame, ran 43,800
+      ticks a second, 730 times real time, while its window still drew 60
+      frames a second (a release build on Linux, on an i7-11800H with Intel
+      graphics, over 2.5 s). An hour of its time takes 5 s, not 1 minute 53
+      seconds.
+    - The world after a fast-forward has the same hash as after as many ticks
+      played live with nothing pressed, whatever the budget, with no worker
+      threads and with four.
+  - Bad:
+    - In a pause menu, the volume sliders of the held buses change nothing
+      that can be heard, as the sandbox's Effects and Ambience sliders do.
+    - A sound that a pause menu plays on `Sfx` is skipped. A menu has to play
+      its sounds on `Ui`. So is the sound of an `AudioEmitter` that doesn't
+      loop and starts while its bus is held, and the emitter doesn't start it
+      again.
+    - A loop that starts while its bus falls silent is heard for the rest of
+      those 50 ms, such as the ambience of a level that a fast-forward begins
+      in.
+    - The engine resumes a bus of `PausedBuses` as the world goes on, even one
+      that the game had paused itself.
+    - It is only as quick as the game's ticks. A tick of 5,000 colliding
+      entities takes about 2.4 ms on the same machine, so 12 ms of a frame hold
+      5 or 6 of them: about 5 times real time, by that count.
+    - The world is drawn as it rushes by. A game that wants it hidden has to
+      draw over it.
+    - A frame system finds the events of all its frame's ticks at once, which
+      may be hundreds. What those ticks play once on a bus that isn't held,
+      such as `Ui`, starts all at once too.
+    - A budget of seconds holds the window still for as long. The next frame
+      then counts as a late one: it runs up to 15 ticks, and `SimLag` has the
+      rest.
+    - A player who skips the rest is at a tick that depends on the machine, as
+      at any moment of live play. Only a recording can bring that game back.
+    - A recording doesn't hold that the player skipped the rest. If a tick
+      started the fast-forward, it starts again as the recording plays, and
+      runs to its last tick. The ticks and their hashes are the same, but the
+      ones that were played live after the skip rush by.
+  - Follow-up: M18.9's new campaign lives through its first days in a
+    fast-forward, and is the first game to use one.
+- **Alternatives considered:**
+  - Turning a held bus down to a volume of 0: nothing new in the mixer, but
+    sounds would run on unheard, and a bus's volume is the player's setting.
+  - Leaving out one-off sounds in the mixer: the queue holds 1,024 commands,
+    so a fast-forward's ticks would fill it, and what came after would be
+    dropped.
+  - Stopping all that is held when its world is left: an emitter whose entity
+    lives on, as in a main menu that keeps the level behind it, would never
+    start its loop again.
+  - A fast-forward that waits while the game is stopped, then goes on (offered
+    to the user): the game would leap ahead long after it was asked to.
+  - One that runs at a speed of 0: the map could stand still all along, but a
+    tick that stops the game couldn't end it.
+  - Running all its ticks in one call: the window would stand still, with no
+    loading screen, until the system says that the game doesn't respond. A
+    budget with no end does this for a test.
+  - A number of ticks a frame in place of a budget of time: the same frames on
+    each machine, but too few ticks on a fast one, and frames that take too
+    long on a slow one.
+  - Letting the clock count the time meanwhile: it would owe the ticks of all
+    that time at the end, and 32 of them, the most that a frame runs, would
+    follow the last one at once.
+- **Revisit when:** a game wants other buses held in a fast-forward than in a
+  pause; a sound that was skipped in a pause is missed in play; M18.9's first
+  days take longer than 10 s to load on the min-spec machine; or a game wants a
+  fast-forward to go on through its menus.

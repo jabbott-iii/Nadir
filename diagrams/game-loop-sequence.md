@@ -253,6 +253,13 @@ is left out is lost, and `SimLag` says how much it was (M18.1, ADR-0139).
 While the game is `Loading`, the clock is not told the time and no tick runs
 (ADR-0067).
 
+A fast-forward, which the resource `FastForward` starts, runs its ticks in
+place of those that are due (M18.2, ADR-0142). A frame then takes a tick at
+once from `FixedClock::step`, again and again until the fast-forward's budget
+of the frame's time is spent, and one at least. Before the ticks, the buses of
+the resource `PausedBuses` are paused if the world stands still or a
+fast-forward runs, and resumed if not.
+
 ```mermaid
 sequenceDiagram
     box Main thread
@@ -269,23 +276,31 @@ sequenceDiagram
     Upd->>Inp: handle each Event
     Upd->>St: start_frame(world)
     St->>Wld: the transition queued, then a loading step: load_level, or InGame once loaded
-    alt not Loading
+    Upd->>Wld: FastForward: begin the one that waits, if the game plays
+    opt a fast-forward runs
+        Upd->>Inp: drop what the player did
+        Upd->>Clk: cap_ticks(0)
+    end
+    Upd->>Wld: Audio: pause or resume the PausedBuses
+    alt not Loading, and no fast-forward
         Upd->>Wld: read the StateMachine and SimSpeed: the speed
         Upd->>Clk: begin_frame_at(elapsed, speed)
         Clk->>Clk: cut to 250 ms, times the speed, add to the accumulator
         Clk-->>Upd: Frame: the real dt, alpha
         Upd->>Clk: cap_ticks(32), or 0 at a speed of 0
         Clk-->>Upd: the ticks dropped, for SimLag
-    else Loading
+    else Loading, or a fast-forward
         Upd->>Upd: Frame: the real dt, the clock's alpha
     end
-    loop while not Loading and consume_tick gives a Tick
+    loop while not Loading, for each Tick of consume_tick, or in a fast-forward of step
         alt a replay plays
             Upd->>Rp: latch(input, world)
             Rp->>Inp: latch into a set of its own
             Rp->>Wld: swap in the replay's ActionState
             Rp->>Rp: next_tick: read one tick ahead
             Upd->>Wld: Replay Playing
+        else a fast-forward
+            Upd->>Lt: latch(an Input with nothing down, world)
         else live input
             Upd->>Lt: latch(input, world)
             Lt->>Inp: latch(ActionMap, ActionState)
@@ -295,10 +310,13 @@ sequenceDiagram
             Upd->>Upd: end_replay_tick
         end
         Upd->>St: apply(world): the transition the tick queued
-        opt the speed is now 0
+        opt the speed is now 0, or a fast-forward was asked for
             Upd->>Clk: cap_ticks(0): no tick follows
         end
         Upd->>Upd: count it in TickStats
+        break the fast-forward has ended, or its budget is spent
+            Upd->>Upd: leave the loop
+        end
     end
     Upd->>Wld: set TickStats and SimLag
     Upd->>Wld: RenderFrame clear, set its time, held while Paused
@@ -314,7 +332,11 @@ counts. Before `add_actions`, and while a replay plays, the live input is
 latched into a set of its own that nothing reads. `end_replay_tick` sets
 `Replay` to `Ended` or `Failed` when no tick follows, and the input is live
 from then on. The `RenderFrame`'s time is the ticks so far plus `alpha`,
-less the time spent paused.
+less the time spent paused, where each tick counts by the state it ran in.
+
+A fast-forward ends with its last tick, or where the game stops: at a speed
+of 0, or as it leaves the state the fast-forward began in. A save that is
+loaded ends it too. The live ticks go on in the next frame.
 
 ## 5. One tick: Schedule::run_fixed
 
@@ -768,7 +790,7 @@ Built, but left out to keep the diagrams readable:
 - `crates/engine/src/app.rs`, `glue.rs`, `level.rs`, `pack.rs`,
   `limiter.rs`, `replay.rs`, `tick_stats.rs`, `frame_allocs.rs`,
   `collisions.rs`, `animation.rs`, `log_file.rs`, `hot_reload.rs`,
-  `sound.rs`, `crash.rs`
+  `sound.rs`, `crash.rs`, `speed.rs`, `fast_forward.rs`, `held_sound.rs`
 - `crates/audio/src/audio.rs`, `mixer.rs`, `shared.rs`
 - `crates/core/src/time.rs`
 - `crates/ecs/src/schedule.rs`, `world.rs`, `events.rs`

@@ -33,8 +33,9 @@ hold (`cargo run -p fleet`).
   - a fixed 60 Hz simulation, which rendering interpolates between ticks,
     at a speed the game sets: slower, stopped, or faster, up to 32 times
     real time at 60 frames a second, with its menus and frames in real
-    time; and a time of its own for any one entity, so that a ship can be
-    slowed and not the battle;
+    time; a time of its own for any one entity, so that a ship can be
+    slowed and not the battle; and a fast-forward, which runs many ticks as
+    fast as the machine can behind a loading screen;
   - an OpenGL 3.3 renderer, with:
     - y-sorted, instanced sprite batches;
     - blend modes for sprites, texts and the UI: alpha, additive and
@@ -130,6 +131,8 @@ hold (`cargo run -p fleet`).
   voices on four buses, with QOA music streamed as it plays; sounds that
   play at entities, panned and faded by where they are from the listener;
   and music that crossfades as the listener goes from one area to another.
+  While the game is paused, its effects and ambience wait where they are,
+  and the music and the interface's sounds play on.
   The cook turns WAVs into the game's sound files and QOA, resampled to
   48 kHz, which the asset server loads. On Windows the same sound plays
   through WASAPI (roadmap M6.4); macOS has no audio output yet (M6.5), so

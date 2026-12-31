@@ -26,10 +26,10 @@ use nadir_ecs::{Component, Entity, World};
 use nadir_platform::AudioRender;
 use nadir_render::RenderFrame;
 
-use crate::{AudioEmitter, AudioListener, MusicArea, PrevTransform, Transform};
+use crate::{AudioEmitter, AudioListener, MusicArea, PausedBuses, PrevTransform, Transform};
 
 /// How long an emitter's voice fades out as it stops, in milliseconds.
-const STOP_MS: u32 = 100;
+pub(crate) const STOP_MS: u32 = 100;
 
 /// How far past the distance it starts within an emitter goes before it
 /// stops, in pixels: so that one at the edge does not stop and start again
@@ -112,6 +112,36 @@ impl AudioState {
     /// next is.
     pub fn music_area(&self) -> Option<Entity> {
         self.area.map(|(entity, _)| entity)
+    }
+
+    /// Stops, over `fade_ms`, what it started on `buses` for entities that
+    /// are gone or have lost their `AudioEmitter` or `Transform`: for buses
+    /// that resume. `nadir::sound` stops it too, but only later in the frame.
+    pub(crate) fn stop_gone(
+        &mut self,
+        world: &World,
+        audio: &Audio,
+        buses: PausedBuses,
+        fade_ms: u32,
+    ) {
+        let emitters = world.read::<AudioEmitter>();
+        let transforms = world.read::<Transform>();
+        let mut tracked = world.write::<Tracked>();
+        self.emitters.retain(|entry| {
+            let entity = entry.entity;
+            let whole = emitters.contains(entity) && transforms.contains(entity);
+            if whole || !buses.get(entry.emitter.params.bus) {
+                return true;
+            }
+            let Some(voice) = entry.voice else {
+                return true;
+            };
+            let stopped = sent(audio, |audio| audio.stop(voice, fade_ms)).is_some();
+            if stopped {
+                tracked.remove(entity);
+            }
+            !stopped
+        });
     }
 
     /// Moves, changes and stops the emitters it started, then starts those
@@ -344,7 +374,7 @@ pub(crate) fn sound(world: &World, frame: &Frame) {
 
 /// Sends what `send` sends, and gives back what it returns if the queue
 /// took it: if the count of dropped commands did not rise.
-fn sent<T>(audio: &Audio, send: impl FnOnce(&Audio) -> T) -> Option<T> {
+pub(crate) fn sent<T>(audio: &Audio, send: impl FnOnce(&Audio) -> T) -> Option<T> {
     let dropped = audio.stats().dropped;
     let value = send(audio);
     (audio.stats().dropped == dropped).then_some(value)
@@ -384,7 +414,7 @@ fn same_area(a: &MusicArea, b: &MusicArea) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::f32::consts::{FRAC_PI_4, TAU};
     use std::num::NonZeroU32;
@@ -400,21 +430,21 @@ mod tests {
     use crate::{App, Config, Volumes};
 
     /// One tick's length, as a frame: it runs one tick.
-    const TICK: Duration = Duration::from_nanos(16_666_667);
+    pub(crate) const TICK: Duration = Duration::from_nanos(16_666_667);
     /// The rate the tests render at: the output's.
-    const RATE: u32 = 48_000;
+    pub(crate) const RATE: u32 = 48_000;
     /// The frames of sound a frame of one tick renders: a 60th of a second.
-    const FRAME: usize = 800;
+    pub(crate) const FRAME: usize = 800;
     /// The frames an emitter takes to fade out as it stops, and a frame
     /// more: 100 ms.
     const STOPPED: usize = 7;
 
     /// Files in memory, which a test can add to after the server is made.
     #[derive(Clone, Default)]
-    struct Files(Arc<Mutex<HashMap<String, Vec<u8>>>>);
+    pub(crate) struct Files(Arc<Mutex<HashMap<String, Vec<u8>>>>);
 
     impl Files {
-        fn insert(&self, path: &str, bytes: Vec<u8>) {
+        pub(crate) fn insert(&self, path: &str, bytes: Vec<u8>) {
             self.0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -482,10 +512,10 @@ mod tests {
 
     /// A game whose mixer the test renders, a frame of sound after each
     /// frame, offline, and whose assets are files in memory.
-    struct Game {
-        app: App,
-        mixer: Mixer,
-        files: Files,
+    pub(crate) struct Game {
+        pub(crate) app: App,
+        pub(crate) mixer: Mixer,
+        pub(crate) files: Files,
     }
 
     impl Game {
@@ -497,7 +527,7 @@ mod tests {
             Self::of(App::new(config))
         }
 
-        fn of(mut app: App) -> Self {
+        pub(crate) fn of(mut app: App) -> Self {
             let mixer = app.take_mixer().expect("no frame has run");
             let files = Files::default();
             // No placeholders, with `dev` or without, as a release build.
@@ -506,12 +536,12 @@ mod tests {
             Self { app, mixer, files }
         }
 
-        fn assets(&self) -> nadir_ecs::ResMut<'_, AssetServer> {
+        pub(crate) fn assets(&self) -> nadir_ecs::ResMut<'_, AssetServer> {
             self.app.world().resource_mut::<AssetServer>()
         }
 
         /// A sound of `level` at `path`, made now: see [`constant_file`].
-        fn constant(&mut self, path: &str, level: f32) -> Handle<Sound> {
+        pub(crate) fn constant(&mut self, path: &str, level: f32) -> Handle<Sound> {
             self.files.insert(path, constant_file(level));
             self.assets()
                 .load_now(path, &mut FinalizeCtx::new())
@@ -520,7 +550,7 @@ mod tests {
 
         /// A track of `samples` at `path`, mono at the output's rate, made
         /// now.
-        fn track(&mut self, path: &str, samples: &[i16]) -> Handle<Music> {
+        pub(crate) fn track(&mut self, path: &str, samples: &[i16]) -> Handle<Music> {
             self.files.insert(path, track_file(samples));
             self.assets()
                 .load_now(path, &mut FinalizeCtx::new())
@@ -528,7 +558,7 @@ mod tests {
         }
 
         /// An entity at `position`, with `component`.
-        fn spawn<T: Component>(&mut self, position: Vec2, component: T) -> Entity {
+        pub(crate) fn spawn<T: Component>(&mut self, position: Vec2, component: T) -> Entity {
             self.app
                 .world_mut()
                 .spawn()
@@ -562,14 +592,14 @@ mod tests {
         }
 
         /// Runs a frame of a tick, and gives back its sound.
-        fn frame(&mut self) -> Vec<f32> {
+        pub(crate) fn frame(&mut self) -> Vec<f32> {
             let mut out = vec![0.0; FRAME * 2];
             self.frame_into(TICK, &mut out);
             out
         }
 
         /// Runs `frames` frames of a tick, and gives back the last's sound.
-        fn frames(&mut self, frames: usize) -> Vec<f32> {
+        pub(crate) fn frames(&mut self, frames: usize) -> Vec<f32> {
             let mut out = vec![0.0; FRAME * 2];
             for _ in 0..frames {
                 self.frame_into(TICK, &mut out);
@@ -577,7 +607,7 @@ mod tests {
             out
         }
 
-        fn stats(&self) -> AudioStats {
+        pub(crate) fn stats(&self) -> AudioStats {
             self.app.world().resource::<Audio>().stats()
         }
 
@@ -587,7 +617,7 @@ mod tests {
 
         /// Fills the mixer's queue to the brim, so that whatever comes
         /// next is dropped until the mixer renders.
-        fn fill_queue(&self) {
+        pub(crate) fn fill_queue(&self) {
             let audio = self.app.world().resource::<Audio>();
             let dropped = audio.stats().dropped;
             while audio.stats().dropped == dropped {

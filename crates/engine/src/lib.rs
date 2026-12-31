@@ -77,6 +77,13 @@
 //!   screen: at 2 twice as many ticks run, and at 0 none. The menus' ticks
 //!   and the frames keep real time. The component [`TimeScale`] is how fast
 //!   the time of one entity runs (roadmap M18.1, ADR-0139).
+//! - The resource [`FastForward`] runs many ticks as fast as the machine can,
+//!   for a new campaign that starts a year in: each frame spends a budget of
+//!   its time on them, and still draws, so that a loading screen can show how
+//!   far it is and offer to end it. The world after N of them is the same as
+//!   after N ticks played with nothing pressed. A system starts one with
+//!   [`FastForward::start`], and a test or a tool with [`App::fast_forward`]
+//!   (M18.2, ADR-0142).
 //! - [`App::update`] runs steps 1 to 3 without a window: tests, benchmarks
 //!   and headless runs call it themselves.
 //! - [`App::offscreen`] draws frames with no window: [`Offscreen::frame`]
@@ -252,8 +259,9 @@
 //!   [`Error::Level`], after a dialog.
 //! - `Paused` holds the world still: the ticks come, so that a pause menu's
 //!   tick systems see the input, but the engine's steering, movement,
-//!   parent offsets, triggers and navigation do not run, and the frames' time,
-//!   which animators and animated tiles follow, stands still.
+//!   parent offsets, triggers and navigation do not run, the frames' time,
+//!   which animators and animated tiles follow, stands still, and the
+//!   effects and the ambience are held ([`PausedBuses`]).
 //!
 //! ```
 //! use std::time::Duration;
@@ -360,6 +368,12 @@
 //! played once as something happens, a footstep say, is lost if it has
 //! not loaded, so load it first with
 //! [`AssetServer::load_now`](assets::AssetServer::load_now).
+//!
+//! While the world stands still, at a [`SimSpeed`] of 0 or in a pause, the
+//! engine holds the effects and the ambience: they fall silent, and go on
+//! from there once the world does. The music and the interface's sounds play
+//! on. It holds them during a [`FastForward`] too. The resource
+//! [`PausedBuses`] chooses other buses (M18.2, ADR-0142).
 //!
 //! # Input, drawing and assets
 //!
@@ -470,7 +484,8 @@
 //! and those a game adds with `App::add_console_command`. F5 pauses the
 //! game's time and runs it again, F6 steps it a tick, and F7 and Shift+F7
 //! scale it, a label at the top-right saying so. They act on top of the
-//! game's own [`SimSpeed`], and never change it. A game adds overlays of
+//! game's own [`SimSpeed`], and never change it, and F5 holds the sound of
+//! the [`PausedBuses`] too. A game adds overlays of
 //! its own to F4's window with `App::add_debug_overlay`, and its systems
 //! draw lines, arrows, circles, arcs, rectangles and texts in them, in the
 //! world or on the screen, for a frame or a number of ticks, through the
@@ -752,10 +767,12 @@ mod disk;
 mod display;
 mod entity_stats;
 mod error;
+mod fast_forward;
 #[cfg(feature = "dev")]
 mod frame_allocs;
 mod gamepads;
 mod glue;
+mod held_sound;
 #[cfg(feature = "dev")]
 mod hot_reload;
 mod level;
@@ -816,9 +833,11 @@ pub use debug_ui::{ConsoleCommand, DebugWindow};
 pub use display::{DisplaySettings, Quit};
 pub use entity_stats::Stats;
 pub use error::Error;
+pub use fast_forward::FastForward;
 #[cfg(feature = "dev")]
 pub use frame_allocs::FrameAllocs;
 pub use gamepads::{ButtonPrompts, Gamepads};
+pub use held_sound::PausedBuses;
 pub use level::{CurrentLevel, LevelError, load_level, unload_level};
 pub use nadir_scene::{SaveId, SaveIds};
 pub use navigation::Navigation;
@@ -864,9 +883,10 @@ pub mod prelude {
     pub use crate::{
         AnimationFinished, Animator, App, AudioEmitter, AudioListener, AudioState, ButtonPrompts,
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter, Facing,
-        GamepadFamily, Gamepads, Hull, JobId, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
-        Particles, Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves,
-        ScheduleMode, SimLag, SimSpeed, Sprite, Stats, Steering, TickStats, TimeScale, TimerFired,
-        TimerKey, Timers, Trail, Transform, TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
+        FastForward, GamepadFamily, Gamepads, Hull, JobId, Jobs, MusicArea, Navigation, Parent,
+        ParticleEmitter, Particles, PausedBuses, Placement, Playback, Player, PrevTransform,
+        SaveEvent, SaveId, SaveIds, Saves, ScheduleMode, SimLag, SimSpeed, Sprite, Stats, Steering,
+        TickStats, TimeScale, TimerFired, TimerKey, Timers, Trail, Transform, TriggerEnter,
+        TriggerExit, Velocity, Volumes, Workers,
     };
 }

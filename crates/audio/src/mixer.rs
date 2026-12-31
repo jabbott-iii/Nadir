@@ -61,6 +61,14 @@ fn stop_fade(fade: &mut Ramp, samples: u32) {
     }
 }
 
+/// Ends a fade out at once, if `fade` is one: for what a pause has silenced
+/// already.
+fn end_fade_out(fade: &mut Ramp) {
+    if fade.target() == 0.0 {
+        *fade = Ramp::at(0.0);
+    }
+}
+
 /// What a voice slot holds.
 #[derive(Debug)]
 enum Slot {
@@ -109,6 +117,40 @@ impl MusicSlot {
     }
 }
 
+/// A bus's gain: its volume, and the pause it is in.
+#[derive(Clone, Copy, Debug)]
+struct BusGain {
+    volume: Ramp,
+    /// 1 while the bus plays and 0 once a pause has silenced it, moving
+    /// from one to the other as it pauses and resumes.
+    playing: Ramp,
+}
+
+impl BusGain {
+    /// At volume 1, playing.
+    const FULL: Self = Self {
+        volume: Ramp::at(1.0),
+        playing: Ramp::at(1.0),
+    };
+
+    /// Whether a pause has silenced it: what plays on it keeps its place.
+    fn holds(&self) -> bool {
+        self.playing.target() == 0.0 && self.playing.value() == 0.0
+    }
+
+    /// The frames before a pause has silenced it, or `None` where it plays,
+    /// or is silent already.
+    fn until_held(&self) -> Option<usize> {
+        let pausing = self.playing.target() == 0.0 && !self.holds();
+        pausing.then(|| self.playing.remaining() as usize)
+    }
+
+    /// Takes a sample: the gain it moves to.
+    fn next(&mut self) -> f32 {
+        self.volume.next() * self.playing.next()
+    }
+}
+
 /// The audio thread's side of the mixer. The platform's audio thread
 /// calls [`Mixer::render`] for each buffer the device wants; it never
 /// blocks, allocates, frees or logs.
@@ -121,7 +163,7 @@ pub struct Mixer {
     music: [MusicSlot; 2],
     /// The music slot whose track is playing, not fading out.
     active_music: Option<usize>,
-    buses: [Ramp; 4],
+    buses: [BusGain; 4],
     space: Space,
     /// What the mixer is done with, for the main thread to drop. Its
     /// capacity is fixed: the sounds and tracks held and those retired
@@ -139,7 +181,7 @@ impl Mixer {
     pub(crate) fn new(shared: Arc<Shared>, config: &AudioConfig, returns: usize) -> Self {
         // A first lock may allocate where a mutex is made lazily: do it
         // here, not on the audio thread.
-        drop(lock(&shared.commands));
+        drop(lock(&shared.queue));
         drop(lock(&shared.returns));
         let music = || MusicSlot {
             state: MusicState::Free,
@@ -150,7 +192,7 @@ impl Mixer {
             slots: (0..config.voices).map(|_| Slot::Free).collect(),
             music: [music(), music()],
             active_music: None,
-            buses: [Ramp::at(1.0); 4],
+            buses: [BusGain::FULL; 4],
             space: Space {
                 listener: Vec2::ZERO,
                 pan_width: config.pan_width,
@@ -183,7 +225,7 @@ impl Mixer {
         let frames = out.len() / channels;
         let mut done = 0;
         while done < frames {
-            let len = CHUNK.min(frames - done);
+            let len = self.part(frames - done);
             self.mix(len);
             let master = &self.scratch[CHUNK * 8..][..len * 2];
             let out = &mut out[done * channels..(done + len) * channels];
@@ -204,6 +246,17 @@ impl Mixer {
         out[frames * channels..].fill(0.0);
         self.flush();
         self.record(started);
+    }
+
+    /// How many of the `left` frames of a callback to mix next: at most
+    /// [`CHUNK`], and none past the frame at which a pause silences a bus,
+    /// so that what plays there stops at that frame, wherever it falls in
+    /// the callback.
+    fn part(&self, left: usize) -> usize {
+        self.buses
+            .iter()
+            .filter_map(BusGain::until_held)
+            .fold(left.min(CHUNK), usize::min)
     }
 
     /// The room it has for what it is done with, which never changes.
@@ -282,12 +335,13 @@ impl Mixer {
         let room = self.retired.capacity();
         for _ in 0..self.shared.capacity {
             let command = {
-                let Some(mut queue) = try_lock(&self.shared.commands) else {
+                let Some(mut queue) = try_lock(&self.shared.queue) else {
                     return;
                 };
-                match queue.front() {
+                let commands = &mut queue.commands;
+                match commands.front() {
                     Some(command) if command.brings_data() && total >= room => None,
-                    Some(_) => queue.pop_front(),
+                    Some(_) => commands.pop_front(),
                     None => None,
                 }
             };
@@ -307,25 +361,9 @@ impl Mixer {
                 params,
                 position,
             } => self.play(id, sound, &params, position),
-            Command::Stop { id, fade_ms } => {
-                let fade = self.fade(fade_ms);
-                for slot in self.slots.iter_mut() {
-                    match slot {
-                        Slot::Free => {}
-                        Slot::Live(voice) => {
-                            if voice.id == id {
-                                stop_fade(&mut voice.fade, fade);
-                            }
-                        }
-                        Slot::Handoff { old, new } => {
-                            for voice in [old, new] {
-                                if voice.id == id {
-                                    stop_fade(&mut voice.fade, fade);
-                                }
-                            }
-                        }
-                    }
-                }
+            Command::Stop { id, fade_ms } => self.stop(fade_ms, |voice| voice.id == id),
+            Command::StopUnlooped { bus, fade_ms } => {
+                self.stop(fade_ms, |voice| voice.bus == bus && !voice.looped);
             }
             Command::Set { id, change } => {
                 for slot in self.slots.iter_mut() {
@@ -343,7 +381,21 @@ impl Mixer {
                 fade_ms,
             } => {
                 let fade = self.fade(fade_ms);
-                self.buses[bus.index()].to(voice::volume(volume), fade);
+                self.buses[bus.index()]
+                    .volume
+                    .to(voice::volume(volume), fade);
+            }
+            Command::BusPause {
+                bus,
+                paused,
+                fade_ms,
+            } => {
+                let fade = self.fade(fade_ms);
+                if paused {
+                    stop_fade(&mut self.buses[bus.index()].playing, fade);
+                } else {
+                    self.resume_bus(bus, fade);
+                }
             }
             Command::Listener(position) => {
                 if position.x.is_finite() && position.y.is_finite() {
@@ -365,6 +417,55 @@ impl Mixer {
                     if let MusicState::Live(track) = &mut slot.state {
                         stop_fade(&mut track.fade, fade);
                     }
+                }
+            }
+        }
+    }
+
+    /// The voices in the slots: both, of a slot that is handed off.
+    fn voices_mut(&mut self) -> impl Iterator<Item = &mut Voice> {
+        self.slots.iter_mut().flat_map(|slot| {
+            let voices = match slot {
+                Slot::Free => [None, None],
+                Slot::Live(voice) => [Some(voice), None],
+                Slot::Handoff { old, new } => [Some(old), Some(new)],
+            };
+            voices.into_iter().flatten()
+        })
+    }
+
+    /// Fades out over `fade_ms` each voice that `stops` picks, to end it.
+    fn stop(&mut self, fade_ms: u32, stops: impl Fn(&Voice) -> bool) {
+        let fade = self.fade(fade_ms);
+        for voice in self.voices_mut().filter(|voice| stops(voice)) {
+            stop_fade(&mut voice.fade, fade);
+        }
+    }
+
+    /// Takes a pause off a bus over `fade` samples, if it is paused.
+    ///
+    /// What was stopped or replaced there once the pause had silenced it, in
+    /// this callback too, has nothing left to sound: without this, it would
+    /// be heard fading out as the bus comes back.
+    fn resume_bus(&mut self, bus: Bus, fade: u32) {
+        let gain = &mut self.buses[bus.index()];
+        if gain.playing.target() == 1.0 {
+            return;
+        }
+        let was_silent = gain.holds();
+        gain.playing.to(1.0, fade);
+        if !was_silent {
+            return;
+        }
+        for voice in self.voices_mut().filter(|voice| voice.bus == bus) {
+            end_fade_out(&mut voice.fade);
+        }
+        if bus == Bus::Music {
+            for slot in &mut self.music {
+                if let MusicState::Live(track) | MusicState::Handoff { old: track, .. } =
+                    &mut slot.state
+                {
+                    end_fade_out(&mut track.fade);
                 }
             }
         }
@@ -560,10 +661,15 @@ impl Mixer {
     }
 
     /// Mixes `len` frames, at most [`CHUNK`], into the master's buffer.
+    ///
+    /// What plays on a bus that a pause holds keeps its place: it is not
+    /// rendered, and music there decodes nothing. What was fading out there
+    /// has nothing left to sound, and ends.
     fn mix(&mut self, len: usize) {
         let rate = self.rate;
         let space = self.space;
         let smooth = self.samples(SMOOTH_MS);
+        let held = self.buses.map(|bus| bus.holds());
         let (buses, rest) = self.scratch.split_at_mut(CHUNK * 8);
         let master = &mut rest[..len * 2];
         for bus in buses.as_chunks_mut::<{ CHUNK * 2 }>().0 {
@@ -574,9 +680,14 @@ impl Mixer {
             debug_assert!(retired.len() < retired.capacity());
             retired.push(item);
         };
+        // Renders a voice, and says whether it ended.
         let mut render = |voice: &mut Voice| {
-            let bus = &mut buses[voice.bus.index() * CHUNK * 2..][..len * 2];
-            voice.render(bus, rate, &space, smooth) != Rendered::Playing
+            let bus = voice.bus.index();
+            if held[bus] {
+                return voice.fade.target() == 0.0;
+            }
+            let out = &mut buses[bus * CHUNK * 2..][..len * 2];
+            voice.render(out, rate, &space, smooth) != Rendered::Playing
         };
         for slot in self.slots.iter_mut() {
             *slot = match std::mem::replace(slot, Slot::Free) {
@@ -608,6 +719,15 @@ impl Mixer {
             };
         }
         let music_bus = &mut buses[Bus::Music.index() * CHUNK * 2..][..len * 2];
+        let render = |track: &mut Track, out: &mut [f32], buffer: &mut [i16]| {
+            if !held[Bus::Music.index()] {
+                track.render(out, rate, buffer)
+            } else if track.fade.target() == 0.0 {
+                Rendered::Ended(0)
+            } else {
+                Rendered::Playing
+            }
+        };
         let errors = &self.shared.music_errors;
         let active = &mut self.active_music;
         for (index, slot) in self.music.iter_mut().enumerate() {
@@ -623,7 +743,7 @@ impl Mixer {
             };
             *state = match std::mem::replace(state, MusicState::Free) {
                 MusicState::Free => MusicState::Free,
-                MusicState::Live(mut track) => match track.render(music_bus, rate, buffer) {
+                MusicState::Live(mut track) => match render(&mut track, music_bus, buffer) {
                     Rendered::Playing => MusicState::Live(track),
                     Rendered::Ended(_) => {
                         end(retired, track.music, track.failed);
@@ -634,7 +754,7 @@ impl Mixer {
                     mut old,
                     next,
                     fade_in,
-                } => match old.render(music_bus, rate, buffer) {
+                } => match render(&mut old, music_bus, buffer) {
                     Rendered::Playing => MusicState::Handoff { old, next, fade_in },
                     Rendered::Ended(frames) => {
                         // The track that was waiting starts where the old
@@ -650,7 +770,7 @@ impl Mixer {
                             }
                             Ok(mut track) => {
                                 let rest = &mut music_bus[frames * 2..];
-                                match track.render(rest, rate, buffer) {
+                                match render(&mut track, rest, buffer) {
                                     Rendered::Playing => MusicState::Live(track),
                                     Rendered::Ended(_) => {
                                         end(retired, track.music, track.failed);
@@ -682,7 +802,7 @@ impl Mixer {
         }
     }
 
-    /// Publishes the voices sounding, the rate and the time the callback
+    /// Publishes the voices in the slots, the rate and the time the callback
     /// took.
     fn record(&self, started: Instant) {
         let shared = &self.shared;

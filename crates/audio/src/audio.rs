@@ -66,9 +66,10 @@ impl Audio {
     /// ([`AudioStats::unplayed`]), and names a voice that never started:
     /// changing or stopping it does nothing. A sound played once, as it
     /// starts, is lost if it has not loaded: load it before
-    /// (`AssetServer::load_now`), or play it when its state is loaded. A
-    /// handle names an asset of the server it came from: another server's
-    /// may name another sound.
+    /// (`AssetServer::load_now`), or play it when its state is loaded. So is
+    /// one that does not loop, played on a bus that is paused
+    /// ([`Audio::pause_bus`]). A handle names an asset of the server it came
+    /// from: another server's may name another sound.
     pub fn play(&self, assets: &AssetServer, sound: Handle<Sound>, params: PlayParams) -> VoiceId {
         match assets.get(sound) {
             Some(sound) => self.play_sound(sound, params),
@@ -135,6 +136,13 @@ impl Audio {
         self.send(Command::Stop { id: voice, fade_ms });
     }
 
+    /// Fades out over `fade_ms` milliseconds, at least 2, every voice on
+    /// `bus` that does not loop, and ends it, as when the place it sounded
+    /// in is left. The voices that loop play on.
+    pub fn stop_unlooped(&self, bus: Bus, fade_ms: u32) {
+        self.send(Command::StopUnlooped { bus, fade_ms });
+    }
+
     /// Changes a voice that is playing.
     pub fn set_voice(&self, voice: VoiceId, change: VoiceChange) {
         self.send(Command::Set { id: voice, change });
@@ -147,6 +155,74 @@ impl Audio {
         self.send(Command::BusVolume {
             bus,
             volume,
+            fade_ms,
+        });
+    }
+
+    /// Pauses `bus`: it falls silent over `fade_ms` milliseconds, at least
+    /// 2, and then what plays on it keeps its place until
+    /// [`Audio::resume_bus`]. It is not mixed meanwhile, and a track is
+    /// decoded no further.
+    ///
+    /// Until the bus resumes:
+    ///
+    /// - A sound that does not loop, played on it from this call on, is left
+    ///   out, so that such sounds do not pile up and burst out together. Its
+    ///   [`VoiceId`] names a voice that never starts.
+    /// - A sound that loops, and a track, still start, and wait with the
+    ///   rest.
+    /// - What is stopped ends at once, and so does what was fading out as
+    ///   the bus fell silent.
+    /// - Its volume ([`Audio::set_bus_volume`]) still changes, which is heard
+    ///   once it resumes.
+    ///
+    /// Its voices count among [`AudioConfig::voices`](crate::AudioConfig::voices)
+    /// as they wait, and may be stolen as any others. A bus that is paused
+    /// already stays so; one still falling silent is silent at the sooner of
+    /// the two.
+    ///
+    /// ```
+    /// use nadir_audio::{AudioConfig, Bus, PlayParams, Sound, SoundData};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let (audio, mut mixer) = nadir_audio::new(AudioConfig::default())?;
+    /// let hum = Sound::new(SoundData::new(1, 48_000, vec![0.25; 4_800])?);
+    /// let looped = PlayParams { looped: true, ..PlayParams::default() };
+    /// audio.play_sound(&hum, looped);
+    /// audio.play_sound(&hum, PlayParams { bus: Bus::Ui, ..looped });
+    /// // The game pauses: the hum on the effects' bus falls silent, and the
+    /// // one on the interface's plays on.
+    /// audio.pause_bus(Bus::Sfx, 50);
+    ///
+    /// // On the audio thread: 100 ms of one channel at 48 kHz.
+    /// let mut out = vec![0.0; 4_800];
+    /// mixer.render(&mut out, 1, 48_000);
+    /// let (both, one) = (out[96], out[4_799]);
+    /// assert!(both > 1.8 * one && one > 0.1);
+    ///
+    /// // It goes on from where it was.
+    /// audio.resume_bus(Bus::Sfx, 50);
+    /// mixer.render(&mut out, 1, 48_000);
+    /// assert!(out[4_799] > 1.9 * one);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn pause_bus(&self, bus: Bus, fade_ms: u32) {
+        self.send(Command::BusPause {
+            bus,
+            paused: true,
+            fade_ms,
+        });
+    }
+
+    /// Resumes `bus`, if it is paused ([`Audio::pause_bus`]): what plays on
+    /// it goes on from where it was, and rises to its volume over `fade_ms`
+    /// milliseconds, at least 2. A bus that is not paused, or is rising
+    /// already, stays as it is.
+    pub fn resume_bus(&self, bus: Bus, fade_ms: u32) {
+        self.send(Command::BusPause {
+            bus,
+            paused: false,
             fade_ms,
         });
     }
@@ -194,7 +270,7 @@ impl Audio {
     pub fn update(&self) {
         if Arc::strong_count(&self.shared) == 1 {
             // The mixer is gone: what it never took is dropped here.
-            drop(std::mem::take(&mut *lock(&self.shared.commands)));
+            drop(std::mem::take(&mut lock(&self.shared.queue).commands));
         }
         let mut spare = lock(&self.spare);
         std::mem::swap(&mut *spare, &mut *lock(&self.shared.returns));
@@ -241,7 +317,10 @@ impl Audio {
     /// Queues `command`, unless the queue is full: then it is dropped, here,
     /// and counted. A change to a voice or to the listener is dropped once
     /// the queue is half full, as the next frame sends it again, so that
-    /// the rest keep their room. With the mixer gone, nothing is queued.
+    /// the rest keep their room. A sound that does not loop, for a bus that
+    /// is paused, is left out, and not counted: here and not in the mixer,
+    /// so that a fast-forward, which plays thousands, does not fill the
+    /// queue. With the mixer gone, nothing is queued.
     fn send(&self, command: Command) {
         let shared = &*self.shared;
         if Arc::strong_count(&self.shared) == 1 {
@@ -252,12 +331,21 @@ impl Audio {
         } else {
             shared.capacity
         };
-        let mut queue = lock(&shared.commands);
-        if queue.len() < limit {
-            queue.push_back(command);
-        } else {
+        let mut queue = lock(&shared.queue);
+        if let Command::Play { params, .. } = &command
+            && !params.looped
+            && queue.paused[params.bus.index()]
+        {
+            return;
+        }
+        if queue.commands.len() >= limit {
             drop(queue);
             shared.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
         }
+        if let Command::BusPause { bus, paused, .. } = command {
+            queue.paused[bus.index()] = paused;
+        }
+        queue.commands.push_back(command);
     }
 }

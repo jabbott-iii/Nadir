@@ -1529,3 +1529,625 @@ fn a_fade_is_never_shorter_than_it_says() {
         assert!(close(l, expected, 1e-6), "{k}: {l} not {expected}");
     }
 }
+
+/// How long the tests below hold a bus, from its pause to its resume, in
+/// frames.
+const PAUSED: usize = 5000;
+
+/// The gain of a bus `k` samples into a fade of `fade`, from 0 to 1.
+fn risen(k: usize, fade: usize) -> f32 {
+    (k as f32 / fade as f32).min(1.0)
+}
+
+/// Asserts that `out` is `whole` at each frame it was played at, times the
+/// gain there: `at` gives both for a frame of `out`. The two are the same,
+/// to the bit, wherever the gain is 0 or 1.
+fn assert_is_part_of(out: &[f32], whole: &[f32], at: impl Fn(usize) -> (usize, f32)) {
+    let (out, whole) = (out.as_chunks::<2>().0, whole.as_chunks::<2>().0);
+    for (n, frame) in out.iter().enumerate() {
+        let (from, gain) = at(n);
+        let epsilon = if gain == 0.0 || gain == 1.0 {
+            0.0
+        } else {
+            1e-6
+        };
+        for side in 0..2 {
+            let expected = whole[from][side] * gain;
+            assert!(
+                close(frame[side], expected, epsilon),
+                "frame {n}, side {side}: {} not {expected}",
+                frame[side]
+            );
+        }
+    }
+}
+
+/// Plays what `play` asks for, pauses `bus` after 1,000 frames, over
+/// `fade_ms`, and resumes it over as long [`PAUSED`] frames later, in
+/// callbacks of `callback` frames; and asserts that it goes on from the
+/// very sample at which the pause silenced it.
+fn assert_waits(play: impl Fn(&Audio), bus: Bus, fade_ms: u32, callback: usize) {
+    const AFTER: usize = 9000;
+    let fade = (fade_ms as usize * 48).max(FADE_IN);
+    let (audio, mut mixer) = fresh();
+    play(&audio);
+    let whole = render_at(&mut mixer, 1000 + fade + AFTER, RATE, callback);
+    assert!(whole.iter().any(|&x| x.abs() > 0.1), "nothing plays");
+    let (audio, mut mixer) = fresh();
+    play(&audio);
+    let mut out = render_at(&mut mixer, 1000, RATE, callback);
+    audio.pause_bus(bus, fade_ms);
+    out.extend(render_at(&mut mixer, PAUSED, RATE, callback));
+    audio.resume_bus(bus, fade_ms);
+    out.extend(render_at(&mut mixer, AFTER, RATE, callback));
+    assert_is_part_of(&out, &whole, |n| match n {
+        0..1000 => (n, 1.0),
+        1000..6000 => (n, 1.0 - risen(n - 999, fade)),
+        _ => (n - PAUSED + fade, risen(n - 5999, fade)),
+    });
+}
+
+#[test]
+fn a_paused_bus_goes_on_from_the_sample_it_stopped_at_whatever_the_callback() {
+    let mut lib = Library::new();
+    let wave = lib.sound_f32(1, RATE, &cosine(37, 20_000, 0.5));
+    let (song, _) = track(&mut lib, 2, 44_100, 2 * qoa::FRAME_LEN as u32 + 777);
+    let server = &lib.server;
+    for fade_ms in [0, 50] {
+        for callback in [100, 256, 512, 700, 4096] {
+            // A sound played once, on two of the buses.
+            for bus in [Bus::Sfx, Bus::Ui] {
+                let once = PlayParams {
+                    bus,
+                    pan: 0.3,
+                    ..PlayParams::default()
+                };
+                let play = |audio: &Audio| {
+                    audio.play(server, wave, once);
+                };
+                assert_waits(play, bus, fade_ms, callback);
+            }
+            // A looped one, read between its samples, from a place in the
+            // world.
+            let looped = PlayParams {
+                bus: Bus::Ambience,
+                pitch: 1.37,
+                ..looped()
+            };
+            let play = |audio: &Audio| {
+                audio.play_at(server, wave, Vec2::new(200.0, 90.0), looped);
+            };
+            assert_waits(play, Bus::Ambience, fade_ms, callback);
+            // Music, resampled, into its second frame.
+            let play = |audio: &Audio| audio.play_music(server, song, 0);
+            assert_waits(play, Bus::Music, fade_ms, callback);
+        }
+    }
+}
+
+#[test]
+fn a_pause_of_the_effects_and_the_ambience_leaves_music_and_the_interface_as_they_are() {
+    let mut lib = Library::new();
+    let wave = lib.sound_f32(1, RATE, &cosine(111, 20_000, 0.2));
+    let (song, _) = track(&mut lib, 2, RATE, 20_000);
+    let play = |buses: &[Bus]| {
+        let (audio, mixer) = fresh();
+        audio.play_music(&lib.server, song, 0);
+        for &bus in buses {
+            audio.play(&lib.server, wave, PlayParams { bus, ..looped() });
+        }
+        (audio, mixer)
+    };
+    let (_audio, mut mixer) = play(&[Bus::Ui]);
+    let two = render(&mut mixer, 10_000);
+    let (audio, mut mixer) = play(&[Bus::Sfx, Bus::Ui, Bus::Ambience]);
+    let mut out = render(&mut mixer, 1000);
+    audio.pause_bus(Bus::Sfx, 50);
+    audio.pause_bus(Bus::Ambience, 50);
+    out.extend(render(&mut mixer, 9000));
+    // Silent from the fade's last sample on: only the other two, bit for
+    // bit.
+    let silent = (1000 + 2400 - 1) * 2;
+    assert_eq!(out[silent..], two[silent..]);
+    let differ = out[..silent].iter().zip(&two).filter(|(a, b)| a != b);
+    assert!(differ.count() > silent * 9 / 10, "nothing was paused");
+}
+
+#[test]
+fn a_sound_played_once_on_a_paused_bus_is_left_out_and_one_that_loops_waits() {
+    let marked = Marked::new(5);
+    let play = |audio: &Audio, i: usize, bus: Bus, looped: bool| {
+        let params = PlayParams {
+            bus,
+            looped,
+            pan: -1.0,
+            ..PlayParams::default()
+        };
+        audio.play(&marked.lib.server, marked.sounds[i], params)
+    };
+    let (audio, mut mixer) = fresh();
+    audio.pause_bus(Bus::Sfx, 0);
+    assert_eq!(Marked::playing(&render(&mut mixer, 200)), 0);
+    let left_out = play(&audio, 0, Bus::Sfx, false);
+    play(&audio, 1, Bus::Sfx, true);
+    play(&audio, 2, Bus::Ui, false);
+    assert_eq!(Marked::playing(&render(&mut mixer, 400)), 0b100);
+    // It is no loss to report: nothing was full, and nothing was missing.
+    let stats = audio.stats();
+    assert_eq!((stats.dropped, stats.unplayed), (0, 0));
+    assert_eq!(stats.active_voices, 2, "the one that loops waits in a slot");
+    // Its name stops nothing else.
+    audio.stop(left_out, 0);
+    audio.resume_bus(Bus::Sfx, 0);
+    play(&audio, 3, Bus::Sfx, false);
+    assert_eq!(Marked::playing(&render(&mut mixer, 400)), 0b1110);
+    // Each sound goes by the pauses asked for before it, and the mixer has
+    // yet to hear of any of these.
+    let (audio, mut mixer) = fresh();
+    play(&audio, 0, Bus::Sfx, false);
+    audio.pause_bus(Bus::Sfx, 0);
+    play(&audio, 1, Bus::Sfx, false);
+    play(&audio, 2, Bus::Ambience, false);
+    audio.resume_bus(Bus::Sfx, 0);
+    play(&audio, 3, Bus::Sfx, false);
+    assert_eq!(Marked::playing(&render(&mut mixer, 400)), 0b1101);
+}
+
+#[test]
+fn a_sound_or_a_track_that_starts_on_a_paused_bus_waits_at_its_start() {
+    let mut lib = Library::new();
+    let wave = lib.sound_f32(1, RATE, &cosine(37, 20_000, 0.5));
+    let (song, _) = track(&mut lib, 1, RATE, 20_000);
+    let sound = |audio: &Audio| {
+        audio.play(&lib.server, wave, looped());
+    };
+    let music = |audio: &Audio| audio.play_music(&lib.server, song, 20);
+    for (bus, play) in [(Bus::Sfx, &sound as &dyn Fn(&Audio)), (Bus::Music, &music)] {
+        let (audio, mut mixer) = fresh();
+        play(&audio);
+        let whole = render(&mut mixer, 3000);
+        let (audio, mut mixer) = fresh();
+        audio.pause_bus(bus, 0);
+        render(&mut mixer, 300);
+        play(&audio);
+        assert!(render(&mut mixer, 1000).iter().all(|&x| x == 0.0));
+        audio.resume_bus(bus, 0);
+        // Its own fade-in, and the bus's.
+        let out = render(&mut mixer, 3000);
+        assert_is_part_of(&out, &whole, |n| (n, risen(n + 1, FADE_IN)));
+    }
+}
+
+#[test]
+fn what_is_stopped_on_a_paused_bus_ends_at_once() {
+    let mut lib = Library::new();
+    let sounds = [0.1, 0.2, 0.3].map(|level| constant_in(&mut lib, Scope::Transient, level, 1000));
+    let held = sounds.map(|sound| Arc::downgrade(lib.get(sound).data()));
+    let (audio, mut mixer) = fresh();
+    let voices = sounds.map(|sound| audio.play(&lib.server, sound, looped()));
+    lib.unload(Scope::Transient);
+    render(&mut mixer, 500);
+    let left = |audio: &Audio, mixer: &mut Mixer| {
+        render_at(mixer, 64, RATE, 64);
+        audio.update();
+        let left = held.each_ref().map(|sound| sound.strong_count());
+        assert_eq!(audio.stats().active_voices as usize, left.iter().sum());
+        left
+    };
+    // One was fading out, over 10 s, as the bus fell silent; the next is
+    // stopped once it is.
+    audio.stop(voices[0], 10_000);
+    audio.pause_bus(Bus::Sfx, 50);
+    render_at(&mut mixer, 2400 - 64, RATE, 64);
+    assert_eq!(left(&audio, &mut mixer), [1, 1, 1], "still falling silent");
+    assert_eq!(left(&audio, &mut mixer), [0, 1, 1]);
+    audio.stop(voices[1], 10_000);
+    assert_eq!(left(&audio, &mut mixer), [0, 0, 1]);
+    render(&mut mixer, 100_000);
+    assert_eq!(left(&audio, &mut mixer), [0, 0, 1], "the third waits");
+}
+
+#[test]
+fn a_track_stopped_or_crossfaded_away_on_a_paused_bus_ends_at_once() {
+    let mut lib = Library::new();
+    let songs = [0.1, 0.2, 0.3, 0.4].map(|x| level_in(&mut lib, Scope::Transient, x, 20_000));
+    let held = songs.map(|song| Arc::downgrade(lib.get_track(song).data()));
+    let whole = {
+        let (audio, mut mixer) = fresh();
+        audio.play_music(&lib.server, songs[3], 500);
+        render(&mut mixer, 2000)
+    };
+    let (audio, mut mixer) = fresh();
+    audio.play_music(&lib.server, songs[0], 0);
+    render(&mut mixer, 500);
+    audio.pause_bus(Bus::Music, 0);
+    render(&mut mixer, 500);
+    let left = |mixer: &mut Mixer| {
+        assert!(render_at(mixer, 64, RATE, 64).iter().all(|&x| x == 0.0));
+        audio.update();
+        held.each_ref().map(|song| song.strong_count() - 1)
+    };
+    assert_eq!(left(&mut mixer), [1, 0, 0, 0]);
+    // A second takes the place of the first; then two more, one of which
+    // must wait for the place of the second.
+    audio.play_music(&lib.server, songs[1], 500);
+    assert_eq!(left(&mut mixer), [0, 1, 0, 0]);
+    audio.play_music(&lib.server, songs[2], 500);
+    audio.play_music(&lib.server, songs[3], 500);
+    assert_eq!(left(&mut mixer), [0, 0, 0, 1]);
+    // It waits at its start, to fade in over its 500 ms.
+    audio.resume_bus(Bus::Music, 0);
+    let out = render(&mut mixer, 2000);
+    assert_is_part_of(&out, &whole, |n| (n, risen(n + 1, FADE_IN)));
+    audio.pause_bus(Bus::Music, 0);
+    render(&mut mixer, 500);
+    audio.stop_music(10_000);
+    assert_eq!(left(&mut mixer), [0; 4]);
+}
+
+#[test]
+fn what_is_stopped_as_its_bus_resumes_is_not_heard_again() {
+    let mut lib = Library::new();
+    let hum = constant_in(&mut lib, Scope::Global, 0.2, 1000);
+    let shout = constant_in(&mut lib, Scope::Global, 0.3, 100_000);
+    let song = level_in(&mut lib, Scope::Global, 0.4, 20_000);
+    let buses = [Bus::Sfx, Bus::Music];
+    let (audio, mut mixer) = fresh();
+    let voice = audio.play(&lib.server, hum, looped());
+    audio.play(&lib.server, shout, PlayParams::default());
+    audio.play_music(&lib.server, song, 0);
+    render(&mut mixer, 500);
+    for bus in buses {
+        audio.pause_bus(bus, 0);
+    }
+    render(&mut mixer, 500);
+    // They reach the mixer in one callback, and each stop would take twice
+    // as long as the buses take to come back.
+    audio.stop(voice, 100);
+    audio.stop_unlooped(Bus::Sfx, 100);
+    audio.stop_music(100);
+    for bus in buses {
+        audio.resume_bus(bus, 50);
+    }
+    let out = render(&mut mixer, 10_000);
+    assert_eq!(out.iter().position(|&x| x != 0.0), None);
+    assert_eq!(audio.stats().active_voices, 0);
+}
+
+#[test]
+fn what_makes_way_as_its_bus_resumes_is_not_heard_again() {
+    let mut lib = Library::new();
+    let hums = [0.2, 0.3].map(|level| constant_in(&mut lib, Scope::Global, level, 1000));
+    let songs = [0.1, 0.4].map(|level| level_in(&mut lib, Scope::Global, level, 20_000));
+    let buses = [Bus::Sfx, Bus::Music];
+    // What the second hum, in the one voice there is, and the second song
+    // sound like as the buses resume, with the first ones there before them
+    // or not.
+    let heard = |first: bool| {
+        let (audio, mut mixer) = mixer_with(AudioConfig {
+            voices: 1,
+            ..AudioConfig::default()
+        });
+        if first {
+            audio.play(&lib.server, hums[0], looped());
+            audio.play_music(&lib.server, songs[0], 0);
+        }
+        render(&mut mixer, 500);
+        for bus in buses {
+            audio.pause_bus(bus, 0);
+        }
+        render(&mut mixer, 500);
+        audio.play(&lib.server, hums[1], looped());
+        audio.play_music(&lib.server, songs[1], 100);
+        for bus in buses {
+            audio.resume_bus(bus, 0);
+        }
+        let out = render(&mut mixer, 10_000);
+        assert_eq!(audio.stats().stolen, u64::from(first));
+        out
+    };
+    let alone = heard(false);
+    assert!(alone[19_999] > 0.5, "both sound: {}", alone[19_999]);
+    let differs = heard(true).iter().zip(&alone).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
+}
+
+#[test]
+fn a_track_that_waits_for_another_s_slot_starts_as_its_bus_resumes() {
+    let mut lib = Library::new();
+    let songs = [0.1, 0.2, 0.4].map(|value| level(&mut lib, value, 20_000));
+    // The last song, as the bus resumes: alone, or after one that played
+    // as the pause came and one that has just taken its place, which hold
+    // both slots there are.
+    let heard = |alone: bool| {
+        let (audio, mut mixer) = fresh();
+        if !alone {
+            audio.play_music(&lib.server, songs[0], 0);
+        }
+        render(&mut mixer, 500);
+        audio.pause_bus(Bus::Music, 0);
+        render(&mut mixer, 500);
+        if !alone {
+            audio.play_music(&lib.server, songs[1], 100);
+        }
+        audio.play_music(&lib.server, songs[2], 100);
+        audio.resume_bus(Bus::Music, 0);
+        left(&render(&mut mixer, 5000))
+    };
+    let (alone, after) = (heard(true), heard(false));
+    assert!(alone[4999] > 0.35, "it sounds: {}", alone[4999]);
+    // One frame later, in which the song before it ends in silence: the
+    // same samples, once the bus is back after 2 ms.
+    assert_eq!(after[0], 0.0);
+    assert!(after[101..] == alone[100..4999], "sample for sample");
+}
+
+#[test]
+fn a_resume_cuts_short_no_fade_that_is_still_heard() {
+    let mut lib = Library::new();
+    let hum = lib.constant(0.5, 1000);
+    let song = level(&mut lib, 0.5, 20_000);
+    // The last sample heard of a voice on `bus`, or of a track on the
+    // music's, stopped over 100 ms, where the effects' bus, paused `before`
+    // frames sooner, resumes half a pause of 50 ms later.
+    let last_heard = |bus: Bus, paused: Option<usize>| {
+        let (audio, mut mixer) = fresh();
+        let voice = (bus != Bus::Music)
+            .then(|| audio.play(&lib.server, hum, PlayParams { bus, ..looped() }));
+        if voice.is_none() {
+            audio.play_music(&lib.server, song, 0);
+        }
+        let mut out = render(&mut mixer, 5000 - paused.unwrap_or(0));
+        if let Some(before) = paused {
+            audio.pause_bus(Bus::Sfx, 50);
+            out.extend(render(&mut mixer, before));
+        }
+        match voice {
+            Some(voice) => audio.stop(voice, 100),
+            None => audio.stop_music(100),
+        }
+        out.extend(render(&mut mixer, 1200));
+        if paused.is_some() {
+            audio.resume_bus(Bus::Sfx, 50);
+        }
+        out.extend(render(&mut mixer, 10_000));
+        out.iter().rposition(|&x| x != 0.0)
+    };
+    // On the bus itself, which has not fallen silent yet, and on the others
+    // while it has.
+    for (bus, before) in [(Bus::Sfx, 0), (Bus::Ui, 4000), (Bus::Music, 4000)] {
+        let whole = last_heard(bus, None);
+        assert!(whole > Some((5000 + 4700) * 2), "{bus:?}: {whole:?}");
+        assert_eq!(last_heard(bus, Some(before)), whole, "{bus:?}");
+    }
+}
+
+#[test]
+fn a_voice_that_waits_may_be_stolen() {
+    let (audio, mut mixer) = mixer_with(AudioConfig {
+        voices: 1,
+        ..AudioConfig::default()
+    });
+    let marked = Marked::new(3);
+    marked.play(&audio, 0, 1);
+    render(&mut mixer, 300);
+    audio.pause_bus(Bus::Sfx, 0);
+    render(&mut mixer, 300);
+    marked.play(&audio, 1, 0);
+    render_at(&mut mixer, 64, RATE, 64);
+    assert_eq!(audio.stats().stolen, 0, "of a higher priority, it stays");
+    marked.play(&audio, 2, 1);
+    render_at(&mut mixer, 64, RATE, 64);
+    // It had nothing left to fade out: the new one has the slot at once.
+    let stats = audio.stats();
+    assert_eq!((stats.stolen, stats.active_voices), (1, 1));
+    audio.resume_bus(Bus::Sfx, 0);
+    assert_eq!(Marked::playing(&render(&mut mixer, 300)), 0b100);
+}
+
+#[test]
+fn a_pause_and_a_resume_take_each_other_up_where_the_fade_is() {
+    let mut lib = Library::new();
+    let wave = lib.sound_f32(1, RATE, &cosine(37, 20_000, 0.5));
+    let play = || {
+        let (audio, mixer) = fresh();
+        audio.play(&lib.server, wave, looped());
+        (audio, mixer)
+    };
+    let (_audio, mut mixer) = play();
+    let whole = render(&mut mixer, 20_000);
+    let (audio, mut mixer) = play();
+    // Half of a fade-out of 100 ms, then a quarter of a fade-in of as
+    // long, then out over 50 ms, all the way.
+    audio.pause_bus(Bus::Sfx, 100);
+    let mut out = render(&mut mixer, 2400);
+    audio.resume_bus(Bus::Sfx, 100);
+    out.extend(render(&mut mixer, 1200));
+    audio.pause_bus(Bus::Sfx, 50);
+    out.extend(render(&mut mixer, 4000));
+    audio.resume_bus(Bus::Sfx, 0);
+    out.extend(render(&mut mixer, 4000));
+    // It was never silent before the last pause's end, at 6,000 frames, so
+    // it went on until then.
+    assert_is_part_of(&out, &whole, |n| match n {
+        0..2400 => (n, 1.0 - risen(n + 1, 4800)),
+        2400..3600 => (n, 0.5 + 0.5 * risen(n - 2399, 4800)),
+        3600..7600 => (n, 0.625 * (1.0 - risen(n - 3599, 2400))),
+        _ => (n - 7600 + 6000, risen(n - 7599, FADE_IN)),
+    });
+}
+
+#[test]
+fn a_bus_paused_or_resumed_twice_keeps_the_sooner_end() {
+    let mut lib = Library::new();
+    let wave = lib.sound_f32(1, RATE, &cosine(37, 20_000, 0.5));
+    let play = || {
+        let (audio, mixer) = fresh();
+        audio.play(&lib.server, wave, looped());
+        (audio, mixer)
+    };
+    let (_audio, mut mixer) = play();
+    let whole = render(&mut mixer, 20_000);
+    let (audio, mut mixer) = play();
+    // A resume with nothing paused.
+    audio.resume_bus(Bus::Sfx, 1000);
+    let mut out = render(&mut mixer, 1000);
+    // Halfway through a pause over 50 ms, one over 10 s; then one of a bus
+    // that is silent.
+    audio.pause_bus(Bus::Sfx, 50);
+    out.extend(render(&mut mixer, 1200));
+    audio.pause_bus(Bus::Sfx, 10_000);
+    out.extend(render(&mut mixer, 1800));
+    audio.pause_bus(Bus::Sfx, 50);
+    out.extend(render(&mut mixer, 1000));
+    // Halfway through a resume over 50 ms, one over 10 s.
+    audio.resume_bus(Bus::Sfx, 50);
+    out.extend(render(&mut mixer, 1200));
+    audio.resume_bus(Bus::Sfx, 10_000);
+    out.extend(render(&mut mixer, 3000));
+    assert_is_part_of(&out, &whole, |n| match n {
+        0..1000 => (n, 1.0),
+        1000..5000 => (n, 1.0 - risen(n - 999, 2400)),
+        _ => (n - 5000 + 3400, risen(n - 4999, 2400)),
+    });
+    // A second pause that ends sooner does.
+    let (audio, mut mixer) = play();
+    audio.pause_bus(Bus::Sfx, 10_000);
+    render(&mut mixer, 1000);
+    audio.pause_bus(Bus::Sfx, 0);
+    let out = render(&mut mixer, 1000);
+    assert!(out[(FADE_IN - 1) * 2..].iter().all(|&x| x == 0.0));
+    assert!(out[..FADE_IN].iter().any(|&x| x != 0.0));
+}
+
+#[test]
+fn a_bus_s_volume_and_a_voice_s_change_while_the_bus_is_paused() {
+    let mut lib = Library::new();
+    let sound = lib.constant(0.5, 1000);
+    let (audio, mut mixer) = fresh();
+    let voice = audio.play(
+        &lib.server,
+        sound,
+        PlayParams {
+            pan: -1.0,
+            ..looped()
+        },
+    );
+    render(&mut mixer, 300);
+    audio.pause_bus(Bus::Sfx, 0);
+    render(&mut mixer, 300);
+    audio.set_bus_volume(Bus::Sfx, 0.5, 50);
+    audio.set_voice(voice, VoiceChange::Volume(0.25));
+    assert!(render(&mut mixer, 3000).iter().all(|&x| x == 0.0));
+    audio.resume_bus(Bus::Sfx, 0);
+    let out = left(&render(&mut mixer, 2000));
+    // The bus's change is over; the voice's takes its 16 ms, 768 samples,
+    // from here.
+    for (k, &l) in out.iter().enumerate() {
+        let voice = 1.0 - 0.75 * risen(k + 1, 768);
+        let expected = loaded(0.5) * 0.5 * voice * risen(k + 1, FADE_IN);
+        assert!(close(l, expected, 1e-6), "{k}: {l} not {expected}");
+    }
+}
+
+#[test]
+fn a_pause_the_full_queue_turns_away_is_counted_and_pauses_nothing() {
+    let (audio, mut mixer) = mixer_with(AudioConfig {
+        commands: 2,
+        ..AudioConfig::default()
+    });
+    let marked = Marked::new(3);
+    for i in 0..2 {
+        marked.play(&audio, i, 0);
+    }
+    audio.pause_bus(Bus::Sfx, 0);
+    assert_eq!(audio.stats().dropped, 1);
+    assert_eq!(Marked::playing(&render(&mut mixer, 300)), 0b11);
+    // The next sound played once is not left out, as the bus plays.
+    audio.play(
+        &marked.lib.server,
+        marked.sounds[2],
+        PlayParams {
+            pan: -1.0,
+            ..PlayParams::default()
+        },
+    );
+    assert_eq!(Marked::playing(&render(&mut mixer, 300)), 0b111);
+    // Nor is a resume that is turned away one: the bus stays paused, and
+    // leaves such a sound out without counting it.
+    audio.pause_bus(Bus::Sfx, 0);
+    render(&mut mixer, 300);
+    audio.set_bus_volume(Bus::Ui, 1.0, 0);
+    audio.set_bus_volume(Bus::Ui, 1.0, 0);
+    audio.resume_bus(Bus::Sfx, 0);
+    assert_eq!(audio.stats().dropped, 2);
+    audio.play(&marked.lib.server, marked.sounds[2], PlayParams::default());
+    assert_eq!(audio.stats().dropped, 2);
+    assert_eq!(Marked::playing(&render(&mut mixer, 300)), 0);
+}
+
+#[test]
+fn what_does_not_loop_on_a_bus_is_stopped_alone_as_a_stop_of_each_would() {
+    let marked = Marked::new(5);
+    let play = |audio: &Audio, i: usize, bus: Bus, looped: bool| {
+        let params = PlayParams {
+            bus,
+            looped,
+            pan: -1.0,
+            ..PlayParams::default()
+        };
+        audio.play(&marked.lib.server, marked.sounds[i], params)
+    };
+    let start = || {
+        let (audio, mut mixer) = fresh();
+        let once = [
+            play(&audio, 0, Bus::Sfx, false),
+            play(&audio, 1, Bus::Sfx, false),
+        ];
+        play(&audio, 2, Bus::Sfx, true);
+        play(&audio, 3, Bus::Ui, false);
+        play(&audio, 4, Bus::Ambience, true);
+        assert_eq!(Marked::playing(&render(&mut mixer, 300)), 0b11111);
+        (audio, mixer, once)
+    };
+    let (audio, mut mixer, _) = start();
+    audio.stop_unlooped(Bus::Sfx, 5);
+    let out = render(&mut mixer, 500);
+    assert_eq!(Marked::playing(&out), 0b11100);
+    assert_eq!(audio.stats().active_voices, 3);
+    let (audio, mut mixer, once) = start();
+    for voice in once {
+        audio.stop(voice, 5);
+    }
+    assert!(out == render(&mut mixer, 500), "another fade than a stop's");
+
+    // On a paused bus they end at once, and the one that loops waits.
+    let (audio, mut mixer, _) = start();
+    audio.pause_bus(Bus::Sfx, 0);
+    render(&mut mixer, 300);
+    assert_eq!(audio.stats().active_voices, 5);
+    audio.stop_unlooped(Bus::Sfx, 10_000);
+    render(&mut mixer, 64);
+    assert_eq!(audio.stats().active_voices, 3);
+    audio.resume_bus(Bus::Sfx, 0);
+    assert_eq!(Marked::playing(&render(&mut mixer, 200)), 0b11100);
+}
+
+#[test]
+fn a_sound_that_waits_for_a_stolen_voice_s_place_is_stopped_with_its_bus_s() {
+    let marked = Marked::new(2);
+    let (audio, mut mixer) = mixer_with(AudioConfig {
+        voices: 1,
+        ..AudioConfig::default()
+    });
+    marked.play(&audio, 0, 0);
+    render(&mut mixer, 300);
+    let once = PlayParams {
+        pan: -1.0,
+        ..PlayParams::default()
+    };
+    audio.play(&marked.lib.server, marked.sounds[1], once);
+    audio.stop_unlooped(Bus::Sfx, 0);
+    assert_eq!(Marked::playing(&render(&mut mixer, 300)), 0);
+    assert_eq!(audio.stats().active_voices, 0);
+}

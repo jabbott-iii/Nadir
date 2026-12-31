@@ -28,7 +28,8 @@ use crate::TICK_HZ;
 use crate::app::MAX_FRAME;
 
 /// The most ticks that one frame runs, whatever the [`SimSpeed`]. The ticks
-/// due beyond them never run.
+/// due beyond them never run. A [`FastForward`](crate::FastForward) has a
+/// budget of time in place of this, so its frames may run more.
 ///
 /// Without a cap, a machine that is slow to run its ticks would take longer
 /// over each frame than over the last, and owe more ticks in the next. With
@@ -53,18 +54,23 @@ pub const MAX_TICKS_PER_FRAME: u32 = 32;
 ///   up to, `RenderFrame::time`: clips, animated tiles and particles.
 /// - **What does not:** the frames, whose
 ///   [`Frame::dt`](nadir_core::time::Frame::dt) stays real time, so that a
-///   camera or a UI that moves by it keeps its pace; sound; and the ticks
-///   of [`GameState::MainMenu`](nadir_scene::GameState::MainMenu) and
+///   camera or a UI that moves by it keeps its pace; sound, at any speed
+///   above 0; and the ticks of
+///   [`GameState::MainMenu`](nadir_scene::GameState::MainMenu) and
 ///   [`GameState::Paused`](nadir_scene::GameState::Paused), which run the
 ///   menus, and come in real time whatever the speed is.
 /// - **Limits:** a frame runs at most [`MAX_TICKS_PER_FRAME`], and
 ///   [`SimLag`] tells of the time left out. A speed below 0, or one that is
 ///   not a number, counts as 0. An infinite one runs the most ticks in every
-///   frame.
+///   frame. To run many ticks behind a loading screen, start a
+///   [`FastForward`](crate::FastForward), whose pace the speed does not
+///   change.
 /// - **At 0,** no tick runs to set the speed again or to open a pause menu,
 ///   so a frame system has to, from the frame's
-///   [`UiEvents`](nadir_input::UiEvents), as below. All that a tick does
-///   waits for the next one:
+///   [`UiEvents`](nadir_input::UiEvents), as below. The sound of the
+///   [`PausedBuses`](crate::PausedBuses) is held: the effects and the
+///   ambience, unless the game chooses others. All that a tick does waits
+///   for the next one:
 ///   - What the player presses reaches the actions then, and how far the
 ///     wheel turns adds up until then.
 ///   - The [`PlayerCommands`](crate::PlayerCommands) sent are carried out
@@ -140,6 +146,8 @@ impl Default for SimSpeed {
 ///   frame rate;
 /// - those of a frame longer than 250 ms, which counts for 250 ms.
 ///
+/// The frames of a [`FastForward`](crate::FastForward) leave out none.
+///
 /// A machine that runs the ticks more slowly than they come due at that speed
 /// reaches one of the two in time: each frame takes longer than the last, and
 /// so owes more ticks. But a single stall is one frame's lag too, so tell the
@@ -177,7 +185,12 @@ pub struct SimLag(pub Duration);
 /// [`SimSpeed`] while it plays, and real time in the menus, whose ticks move
 /// no one.
 pub(crate) fn of(world: &World) -> f32 {
-    match world.resource::<StateMachine>().state().kind() {
+    in_state(world, world.resource::<StateMachine>().state().kind())
+}
+
+/// The speed they run at in a state of `kind`: see [`of`].
+pub(crate) fn in_state(world: &World, kind: StateKind) -> f32 {
+    match kind {
         // `max` gives 0 for a speed that is not a number too.
         StateKind::Boot | StateKind::InGame => world.resource::<SimSpeed>().0.max(0.0),
         // No tick runs while loading.

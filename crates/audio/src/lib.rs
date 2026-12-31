@@ -46,7 +46,10 @@
 //!   from one track to another; [`Audio::play_track`] plays a [`Music`] as
 //!   it is.
 //! - **Buses**: music, sound effects, the interface and ambience, each with
-//!   a volume ([`Audio::set_bus_volume`]), all feeding the master.
+//!   a volume ([`Audio::set_bus_volume`]), all feeding the master. For a game
+//!   that pauses, [`Audio::pause_bus`] silences one and holds what plays on
+//!   it in its place until [`Audio::resume_bus`], and
+//!   [`Audio::stop_unlooped`] ends its sounds that do not loop.
 //!
 //! A handle with nothing under it, a sound still loading, failed with no
 //! placeholder, or unloaded, plays nothing ([`AudioStats::unplayed`]
@@ -65,8 +68,14 @@
 //!   linearly from [`AudioConfig::min_dist`] to silence at
 //!   [`AudioConfig::max_dist`]. Changes of volume, pan or position reach
 //!   the voice over 16 ms, so that nothing clicks or zips.
-//! - Every start, stop and change of a bus's volume ramps over 2 ms at
-//!   least. A sound that ends on its own plays to its last sample.
+//! - Every start and stop, and every change of a bus's volume, pause and
+//!   resume, ramps over 2 ms at least. A sound that ends on its own plays to
+//!   its last sample.
+//! - From the frame at which a pause has silenced a bus, what plays there is
+//!   neither mixed nor decoded, and it goes on from the same sample once the
+//!   bus resumes. A sound that does not loop, played while its bus is paused,
+//!   is left out, so that nothing bursts out afterward; one that loops, and a
+//!   track, wait.
 //! - [`AudioConfig::voices`] voices play at once, and [`PlayParams`]'s
 //!   `max_instances` of the same sound. When the voices are full, a new
 //!   voice takes the place of one fading out already, or else of the one of

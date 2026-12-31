@@ -26,7 +26,7 @@ use nadir_scene::{GameState, LevelId, StateKind, StateMachine, StateSystems};
 
 use crate::level::failed_texture;
 use crate::quote::quoted;
-use crate::{Error, LevelError, load_level};
+use crate::{Error, LevelError, fast_forward, held_sound, load_level};
 
 /// Where the loading of [`GameState::Loading`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,14 +90,21 @@ impl States {
     /// Makes the transition queued, if one is due: between ticks only.
     /// After its exit and enter systems, a load that waits for its level is
     /// restored, if this was the level's loading ending in
-    /// [`GameState::InGame`] (`saves.rs`).
+    /// [`GameState::InGame`] (`saves.rs`). The sound is held, or goes on, as
+    /// the new state has it (`held_sound.rs`), and a fast-forward ends if
+    /// this left its state.
     pub(crate) fn apply(&mut self, world: &mut World) {
+        let resumed = held_sound::before_transition(world);
         if let Some(transition) = self.systems.apply(world) {
+            // One whose state this left ends now: by the next tick, the game
+            // may be back there.
+            fast_forward::goes_on(world);
             self.loading = matches!(transition.to, GameState::Loading(_)).then(|| Step::Entered {
                 shown: false,
                 since: Instant::now(),
             });
             crate::saves::transitioned(world, &transition);
+            held_sound::after_transition(world, resumed);
         }
     }
 
@@ -120,6 +127,7 @@ impl States {
                 if let Err(error) = load_level(world, level.as_str()) {
                     return self.fail(&level, error);
                 }
+                held_sound::leave(world);
                 self.loading = Some(Step::Waiting { since });
                 since
             }
@@ -154,7 +162,9 @@ impl States {
 
     /// The `RenderFrame::time` of a frame whose simulation has run
     /// `simulated`: the same, less the time spent in
-    /// [`GameState::Paused`], which holds it.
+    /// [`GameState::Paused`], which holds it. It is asked for after each
+    /// tick too, in the state that the tick ran in, so that a frame of many
+    /// ticks counts each as it was.
     pub(crate) fn frame_time(&mut self, world: &World, simulated: Duration) -> Duration {
         self.time.frame(simulated, paused(world))
     }
@@ -403,6 +413,34 @@ mod tests {
             step >= Duration::from_micros(16_666) && step <= Duration::from_micros(16_667),
             "{step:?}"
         );
+    }
+
+    #[test]
+    fn the_frames_time_counts_the_ticks_played_wherever_in_a_frame_the_game_pauses() {
+        // Eight ticks, of which 2 to 5 are paused: in one frame, in two, and
+        // in one for each.
+        for frames in [&[8][..], &[3, 5], &[5, 3], &[1; 8]] {
+            let mut app = App::new(Config::default())
+                .insert_resource(StateMachine::new(GameState::InGame))
+                .add_fixed_system(FixedStage::Gameplay, "menu", |world, tick| {
+                    let next = match tick.index {
+                        1 => GameState::Paused,
+                        5 => GameState::InGame,
+                        _ => return,
+                    };
+                    world.resource_mut::<StateMachine>().set(next);
+                });
+            for &ticks in frames {
+                app.update(TICK * ticks, &[]);
+                assert_eq!(app.world().resource::<TickStats>().ticks, ticks);
+            }
+            let time = app.world().resource::<RenderFrame>().time;
+            let four = Duration::from_nanos(66_666_667);
+            assert!(
+                time.abs_diff(four) < Duration::from_micros(1),
+                "{frames:?}: {time:?}"
+            );
+        }
     }
 
     #[test]

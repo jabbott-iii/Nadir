@@ -36,6 +36,11 @@ pub(crate) enum Command {
         id: VoiceId,
         fade_ms: u32,
     },
+    /// Stops the voices on the bus that do not loop.
+    StopUnlooped {
+        bus: Bus,
+        fade_ms: u32,
+    },
     Set {
         id: VoiceId,
         change: VoiceChange,
@@ -43,6 +48,12 @@ pub(crate) enum Command {
     BusVolume {
         bus: Bus,
         volume: f32,
+        fade_ms: u32,
+    },
+    /// Pauses the bus, or resumes it.
+    BusPause {
+        bus: Bus,
+        paused: bool,
         fade_ms: u32,
     },
     Listener(Vec2),
@@ -68,6 +79,17 @@ impl Command {
     }
 }
 
+/// The commands on their way to the mixer.
+#[derive(Debug)]
+pub(crate) struct Queue {
+    /// The commands, oldest first.
+    pub(crate) commands: VecDeque<Command>,
+    /// Whether each bus, by its index, is paused once the mixer has carried
+    /// out all of them. Kept with them, so that a sound is judged by the
+    /// pauses queued before it, whichever threads queue the two.
+    pub(crate) paused: [bool; 4],
+}
+
 /// What the mixer is done with, for the main thread to drop: the audio
 /// thread frees nothing.
 #[derive(Debug)]
@@ -83,10 +105,9 @@ pub(crate) enum Retired {
 /// The state both threads hold.
 #[derive(Debug)]
 pub(crate) struct Shared {
-    /// The commands, oldest first. The main thread locks it to push; the
-    /// audio thread only tries to, and leaves the commands for its next
-    /// callback if it cannot.
-    pub(crate) commands: Mutex<VecDeque<Command>>,
+    /// The main thread locks it to push; the audio thread only tries to,
+    /// and leaves the commands for its next callback if it cannot.
+    pub(crate) queue: Mutex<Queue>,
     /// The most commands the queue holds: it never grows.
     pub(crate) capacity: usize,
     /// What the mixer is done with. The audio thread pushes only while it
@@ -113,7 +134,10 @@ pub(crate) struct Shared {
 impl Shared {
     pub(crate) fn new(commands: usize, returns: usize) -> Self {
         Self {
-            commands: Mutex::new(VecDeque::with_capacity(commands)),
+            queue: Mutex::new(Queue {
+                commands: VecDeque::with_capacity(commands),
+                paused: [false; 4],
+            }),
             capacity: commands,
             returns: Mutex::new(Vec::with_capacity(returns)),
             active_voices: AtomicU32::new(0),

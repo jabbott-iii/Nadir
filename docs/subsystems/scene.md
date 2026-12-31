@@ -535,6 +535,10 @@ nadir-scene's functions are unchanged:
   holds").
 - **Background jobs** (`Jobs`, M16.3) are not saved, and a load leaves those
   under way as they are (`docs/subsystems/ecs.md`, "Background jobs").
+- **A fast-forward** (`FastForward`, M18.2, ADR-0142) is not saved either, and
+  a load ends the one under way or waiting, as it was for the game that is
+  replaced. The load also ends the sounds that a pause held, but for those that
+  loop (`audio.md`, "Pausing with the game").
 - **The outcome** is a `SaveEvent` (`Saved`, `Loaded` with `from_backup`,
   `SaveFailed`, `LoadFailed` with `missing`), which the engine's
   `nadir::saves` sends to a tick's readers and the frame's. A load's comes in
@@ -636,6 +640,9 @@ As built in M9.1 (ADR-0067):
     not run (nor, since M9.5, `nadir::navigation`), and `RenderFrame::time` leaves out the time spent paused, so
     animators and animated tiles stand still and go on without a jump.
     `nadir::snapshot` runs, so that nothing is drawn between two places.
+    The sound of the effects and the ambience is held, or of the buses the
+    game chooses, so a menu plays its sounds on `Bus::Ui` (M18.2, ADR-0142;
+    `audio.md`, "Pausing with the game").
   - The others are the game's to give a meaning to. A system added
     without a state runs in every state.
 - **Determinism:** a transition queued in a tick is made after it, at a

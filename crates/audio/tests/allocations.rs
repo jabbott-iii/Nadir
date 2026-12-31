@@ -19,7 +19,8 @@
 //! what the mixer is done with; and through each place the mixer gives a
 //! sound or a track back: a voice ending beside the one it took the place
 //! of, a music handoff finished, canceled by a stop or by the track coming
-//! back, and the same track played twice.
+//! back, the same track played twice, and what is stopped, stolen or
+//! crossfaded away on a paused bus.
 //!
 //! Each test loads its sounds and tracks in an asset server of its own,
 //! plays them from their handles, and unloads each as soon as it is
@@ -32,7 +33,7 @@ mod common;
 use std::sync::{Arc, Weak};
 
 use nadir_assets::{Handle, Scope};
-use nadir_audio::{AudioConfig, Mixer, Music, MusicData, PlayParams, Sound, SoundData};
+use nadir_audio::{AudioConfig, Bus, Mixer, Music, MusicData, PlayParams, Sound, SoundData};
 use nadir_codec::pcm;
 use nadir_core::Vec2;
 use nadir_platform::thread_alloc_counts;
@@ -434,4 +435,81 @@ fn render_frees_nothing_when_the_mixer_holds_the_last_reference() {
     assert_eq!(counted.deallocations, 0, "render freed");
     assert!(loads.sounds.iter().all(|sound| sound.strong_count() == 0));
     assert!(loads.tracks.iter().all(|track| track.strong_count() == 0));
+}
+
+/// A bus that is paused, and what the mixer lets go of there: each has
+/// nothing left to fade out, and is given back at the next callback.
+#[test]
+fn render_frees_nothing_on_a_paused_bus() {
+    let config = AudioConfig {
+        voices: 2,
+        ..AudioConfig::default()
+    };
+    let (audio, mixer) = nadir_audio::new(config).expect("the config is valid");
+    let mut counted = Counted {
+        mixer,
+        out: vec![0.0; 256 * 2],
+        renders: 0,
+        allocations: 0,
+        deallocations: 0,
+    };
+    let mut loads = Loads::new();
+    let looped = PlayParams {
+        looped: true,
+        ..PlayParams::default()
+    };
+    // Queues a sound that only the mixer holds from here on.
+    let play = |loads: &mut Loads| {
+        let (sound, weak) = loads.sound(Scope::Transient, 0.01, 1, 5_000);
+        let voice = audio.play(&loads.lib.server, sound, looped);
+        assert_eq!(loads.unload(Scope::Transient, &[weak]), [1]);
+        voice
+    };
+    let music = |loads: &mut Loads, crossfade_ms| {
+        let (track, weak) = loads.track(Scope::Transient, 1000, 20_000, 44_100);
+        audio.play_music(&loads.lib.server, track, crossfade_ms);
+        assert_eq!(loads.unload(Scope::Transient, &[weak]), [1]);
+    };
+    // A round each: the buses fall silent in the middle of a callback; then
+    // a stop, a steal, a crossfade, a third track in its place, and a stop
+    // of the music; and what is left goes on.
+    for _ in 0..3 {
+        let stopped = play(&mut loads);
+        play(&mut loads);
+        music(&mut loads, 0);
+        counted.stereo(1000);
+        audio.pause_bus(Bus::Sfx, 7);
+        audio.pause_bus(Bus::Music, 3);
+        counted.stereo(1000);
+        audio.stop(stopped, 5_000);
+        counted.stereo(256);
+        play(&mut loads);
+        play(&mut loads);
+        counted.stereo(256);
+        music(&mut loads, 5_000);
+        counted.stereo(256);
+        music(&mut loads, 5_000);
+        music(&mut loads, 5_000);
+        counted.stereo(256);
+        audio.stop_music(5_000);
+        counted.stereo(256);
+        music(&mut loads, 0);
+        audio.resume_bus(Bus::Sfx, 3);
+        audio.resume_bus(Bus::Music, 7);
+        counted.stereo(1000);
+    }
+    assert_eq!(
+        (counted.allocations, counted.deallocations),
+        (0, 0),
+        "render allocated or freed"
+    );
+    // Two voices and a track play on, and all the rest came back.
+    audio.update();
+    let alive = |sounds: usize, tracks: usize| {
+        let sounds_alive = loads.sounds.iter().map(Weak::strong_count).sum::<usize>();
+        let tracks_alive = loads.tracks.iter().map(Weak::strong_count).sum::<usize>();
+        assert_eq!((sounds_alive, tracks_alive), (sounds, tracks));
+    };
+    assert_eq!((loads.sounds.len(), loads.tracks.len()), (12, 15));
+    alive(2, 1);
 }

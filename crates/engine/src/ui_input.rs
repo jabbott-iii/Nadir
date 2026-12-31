@@ -38,7 +38,8 @@ use crate::menu::{self, MenuActions, MenuInput};
 ///
 /// While ticks do not run, as while a state loads, the events wait for the
 /// next; at 4096, the oldest half is dropped, as [`UiEvents`] drops them.
-/// Replays do not hold them.
+/// The ticks of a [`FastForward`](crate::FastForward) see none, and those
+/// that come while it runs are dropped. Replays do not hold them.
 #[derive(Clone, Debug)]
 pub struct TickUiEvents {
     events: UiEvents,

@@ -170,11 +170,13 @@ pub fn run(mut app: App) -> Result<(), Error> {
         // App::update(elapsed, events): everything a frame does but draw.
         for event in &events { input.handle(event); }        // the Input resource: edges accumulate here
         states.start_frame(&mut app.world);                  // a transition queued; the loading's step (ADR-0067)
+        let forward = fast_forward::start_frame(&app.world); // the time this frame gives a fast-forward, if one runs (ADR-0142)
+        held_sound::follow(&app.world);                      // the effects and the ambience held, while the world stands still (ADR-0142)
         let speed = speed::of(&app.world);                   // the game's SimSpeed in play, 1 in its menus (ADR-0139)
-        let (frame, lag) = speed::begin_frame(&mut app.clock, // clamps hitches, scales by the speed, 32 ticks at most;
-                                              stopwatch.lap(), speed); // while Loading, the clock is not told the time
-        while !loading && let Some(tick) = app.clock.consume_tick() {
-            latch(&mut input, &app.world);                   // edges -> this tick's actions; or a replay's (ADR-0025)
+        let (frame, lag) = speed::begin_frame(&mut app.clock, // clamps hitches, scales by the speed, 32 ticks at most; the clock
+                                              stopwatch.lap(), speed); // is not told the time while Loading or in a fast-forward
+        while !loading && let Some(tick) = app.clock.consume_tick() { // in a fast-forward: clock.step(), until `forward` is spent
+            latch(&mut input, &app.world);                   // edges -> this tick's actions; or a replay's (ADR-0025), or none in a fast-forward
             app.schedule.run_fixed(&mut app.world, &tick);   // snapshot first; then its commands (ecs.md)
             states.apply(&mut app.world);                    // the transition the tick queued: between ticks
             if speed::of(&app.world) == 0.0 { app.clock.cap_ticks(0); } // a tick that stops the game is the last
@@ -224,7 +226,11 @@ window and the device are open. Each frame, the engine's `nadir::sound`,
 in `Extract`, sends the listener, the emitters and the music areas to the
 mixer and calls `Audio::update`. Only `App::run` opens the output:
 `App::update`'s first call drops a mixer the app still holds, so tests,
-headless runs and `App::offscreen` are silent.
+headless runs and `App::offscreen` are silent. Before a frame's ticks, the
+engine holds the buses that the resource `PausedBuses` names, the effects'
+and the ambience's unless the game says otherwise, if the world stands still
+or a fast-forward runs (M18.2, ADR-0142; `docs/subsystems/audio.md`,
+"Pausing with the game").
 
 Demo builds (M12.8): with the facade's `diagnostics` feature, `App::update`
 also runs the engine's checks after each tick and each frame, and
@@ -300,11 +306,38 @@ Rules:
     and `nadir::animate`, for effects that slow one ship. Saves keep it, and
     prefabs can give it. Steering, timers, stats that expire, particles and
     trails go on in the game's time, and sound in real time.
-  - Not built: M18.2 will add `App::fast_forward(ticks, budget_per_frame)`
-    and sound that pauses with the game. Fast-forward will run ticks with no
-    frame stages and no drawing, spread over frames within a budget, so that a
-    loading screen can show progress; N ticks fast-forwarded will give the
-    same world hash as N ticks played live.
+- **Fast-forward** (M18.2, ADR-0142; `docs/space-fleet-games.md`, G3): the
+  resource `FastForward` runs many ticks as fast as the machine can, for a
+  campaign that lives through its first months before the player takes over.
+  A game starts one with `FastForward::start(ticks, budget_per_frame)`, and a
+  test or a tool with `App::fast_forward`.
+  - Each frame takes ticks from `FixedClock::step`, in place of those that are
+    due, until its budget of real time is spent. That is checked after each
+    tick, and one runs at least. Then the frame stages run once and the frame
+    is drawn, so a loading screen can say how far it is (`progress`) and let
+    the player skip the rest (`stop`).
+  - The clock is not told the time meanwhile, so no tick is owed at the end.
+  - It runs in the state the game plays in as it begins, `InGame` or `Boot`.
+    In a menu, during a loading and at a speed of 0, it waits to begin. It
+    ends with its last tick, or before it where the game leaves that state,
+    stops at a speed of 0, or loads a save, and `ticks_run` says how many ran.
+  - The actions its ticks read hold nothing that the player does: they latch
+    an `Input` in which nothing is down, and what came meanwhile is dropped,
+    so that the first live tick does not read it either. A replay feeds them
+    as it feeds any. So N ticks fast-forwarded leave the world as N played
+    live with nothing pressed, whatever the budget, and the test of
+    determinism compares the hashes.
+  - What reaches any tick by another way reaches these. A player command that
+    a frame system sends (`PlayerCommands`) is the next tick's, so a loading
+    screen sends none. And the live input itself can still be read: the
+    pointer's place and the device used last, from the resource `Input`, and
+    the frame's events, from `UiEvents`. No replay holds those, so no tick may
+    go by them, in a fast-forward or out of one.
+  - How many ticks a frame runs depends on the time they take, and so on the
+    machine. A tick must decide nothing by how far it is, which is in no save,
+    replay or hash.
+  - F5 holds it, and F6 runs one of its ticks. `SimSpeed` and F7 do not change
+    its pace.
 
 ## Stages
 

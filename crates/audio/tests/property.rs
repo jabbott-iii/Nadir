@@ -45,6 +45,10 @@ enum Action {
         voice: usize,
         fade_ms: u32,
     },
+    StopUnlooped {
+        bus: Bus,
+        fade_ms: u32,
+    },
     Set {
         voice: usize,
         change: VoiceChange,
@@ -52,6 +56,14 @@ enum Action {
     BusVolume {
         bus: Bus,
         volume: f32,
+        fade_ms: u32,
+    },
+    Pause {
+        bus: Bus,
+        fade_ms: u32,
+    },
+    Resume {
+        bus: Bus,
         fade_ms: u32,
     },
     Listener(Vec2),
@@ -130,7 +142,7 @@ fn generate(rng: &mut Pcg32) -> Case {
     let commands = [2, 16, 1024][rng.range(0..3u32) as usize];
     let len = rng.range(1..80u32);
     let actions = (0..len)
-        .map(|_| match rng.range(0..20u32) {
+        .map(|_| match rng.range(0..24u32) {
             0..=5 => Action::Play {
                 sound: rng.range(0..SOUNDS as u32) as usize,
                 params: PlayParams {
@@ -169,6 +181,18 @@ fn generate(rng: &mut Pcg32) -> Case {
             },
             12 => Action::StopMusic(fade(rng)),
             13 => Action::Update,
+            14 | 15 => Action::Pause {
+                bus: bus(rng),
+                fade_ms: fade(rng),
+            },
+            16 => Action::Resume {
+                bus: bus(rng),
+                fade_ms: fade(rng),
+            },
+            17 => Action::StopUnlooped {
+                bus: bus(rng),
+                fade_ms: fade(rng),
+            },
             _ => Action::Render {
                 frames: if rng.range(0..8u32) == 0 {
                     rng.range(0..5000u32) as usize
@@ -309,6 +333,9 @@ fn run(fixture: &Fixture, case: &Case) -> Result<(), String> {
                 volume,
                 fade_ms,
             } => audio.set_bus_volume(bus, volume, fade_ms),
+            Action::StopUnlooped { bus, fade_ms } => audio.stop_unlooped(bus, fade_ms),
+            Action::Pause { bus, fade_ms } => audio.pause_bus(bus, fade_ms),
+            Action::Resume { bus, fade_ms } => audio.resume_bus(bus, fade_ms),
             Action::Listener(at) => audio.set_listener(at),
             Action::Music {
                 track,

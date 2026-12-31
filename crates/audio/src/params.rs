@@ -181,8 +181,8 @@ impl AudioConfig {
 /// What the mixer has been doing, from [`Audio::stats`](crate::Audio::stats).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AudioStats {
-    /// The voices sounding at the end of the last callback, those fading
-    /// out included, and music not.
+    /// The voices at the end of the last callback, those fading out and
+    /// those that wait on a paused bus included, and music not.
     pub active_voices: u32,
     /// The underruns the device has reported.
     pub underruns: u64,
@@ -203,9 +203,9 @@ pub struct AudioStats {
     /// a sound or a track still loading, failed with no placeholder, or
     /// unloaded ([`Audio::play`](crate::Audio::play)).
     pub unplayed: u64,
-    /// The voices still sounding that the mixer stopped, fading them out
-    /// over 5 ms, for a new one: when every voice was taken, or the new
-    /// one's sound was at its `max_instances`. A voice fading out already
-    /// is not counted.
+    /// The voices still sounding, or waiting on a paused bus, that the mixer
+    /// stopped, fading them out over 5 ms, for a new one: when every voice
+    /// was taken, or the new one's sound was at its `max_instances`. A voice
+    /// fading out already is not counted.
     pub stolen: u64,
 }

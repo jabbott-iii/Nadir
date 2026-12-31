@@ -41,6 +41,10 @@
 //! tick runs, never what it does. A run played live across changes of speed
 //! records a replay that plays the same in real time.
 //!
+//! So does a fast-forward ([`FastForward`](nadir::FastForward), roadmap
+//! M18.2): its ticks leave the world as the same ones played live, whatever
+//! its budget of time, with the replay's input or with none.
+//!
 //! The game's own systems use `+`, `-`, `*`, `/` and casts to integers; the
 //! engine's tick systems add `sqrt`, `floor`, `ceil`, `abs`, `min`, `max`
 //! and `clamp`, and nadir-core's `sin_cos`, built from them, to turn the
@@ -110,6 +114,10 @@ const SEVEN: [Duration; 1] = [Duration::from_nanos(116_666_669)];
 /// The game's speeds, frame by frame, round and round: slow, stopped, fast,
 /// and past what a frame may run.
 const SPEEDS: [f32; 7] = [0.5, 0.0, 4.0, 100.0, 1.0, 0.3, 16.0];
+
+/// The time each frame of a fast-forward gets: none, which is a tick a
+/// frame; about enough for a few ticks; and no end of it.
+const BUDGETS: [Duration; 3] = [Duration::ZERO, Duration::from_millis(1), Duration::MAX];
 
 /// Another pacing for a replay, unlike the live run's.
 const ODD: [Duration; 6] = [
@@ -793,6 +801,14 @@ fn live(reversed: bool) -> Run {
 /// frame, and with the script's input in `squeeze` times fewer frames, as a
 /// faster game reaches its ticks in fewer.
 fn live_at(reversed: bool, speeds: &[f32], squeeze: u32) -> Run {
+    live_by(reversed, squeeze, |app, frame| {
+        set_speed(app, speeds, frame);
+    })
+}
+
+/// The game, live, as [`live_at`] plays it, with `before` run before each
+/// frame, of the frame's number.
+fn live_by(reversed: bool, squeeze: u32, before: impl Fn(&mut App, usize)) -> Run {
     let mut app = game(reversed, None);
     let mut ticks = 0;
     let mut ticks_a_frame = (u32::MAX, 0);
@@ -812,7 +828,7 @@ fn live_at(reversed: bool, speeds: &[f32], squeeze: u32) -> Run {
                     repeat: false,
                 }),
         );
-        set_speed(&app, speeds, frame as usize);
+        before(&mut app, frame as usize);
         app.update(LIVE[frame as usize % LIVE.len()], &events);
         ticks += u64::from(app.world().resource::<TickStats>().ticks);
         ticks_a_frame = with_last_frame(&app, ticks_a_frame);
@@ -835,16 +851,36 @@ fn replayed(replay: &[u8], pacing: &[Duration], workers: Option<usize>) -> Run {
 /// The game, playing `replay` as [`replayed`] does, at the next of `speeds`
 /// in each frame.
 fn replayed_at(replay: &[u8], pacing: &[Duration], speeds: &[f32], workers: Option<usize>) -> Run {
+    play_out(replaying(replay, workers), replay, |app, frame| {
+        set_speed(app, speeds, frame);
+        app.update(pacing[frame % pacing.len()], &[]);
+    })
+}
+
+/// The game, playing `replay`, whose `ticks` ticks it fast-forwards on
+/// `budget` a frame.
+fn fast_forwarded(replay: &[u8], ticks: u64, budget: Duration, workers: Option<usize>) -> Run {
+    let mut app = replaying(replay, workers);
+    app.fast_forward(ticks, budget);
+    play_out(app, replay, |app, _| app.update(TICK, &[]))
+}
+
+/// The game, about to play `replay`. `workers` as [`game`] has them.
+fn replaying(replay: &[u8], workers: Option<usize>) -> App {
     let bytes: &'static [u8] = Box::leak(replay.to_vec().into_boxed_slice());
     let player = InputPlayer::<Act>::new(bytes).expect("a replay of the test's actions");
-    let mut app = game(false, workers).play_replay(player);
+    game(false, workers).play_replay(player)
+}
+
+/// Runs `app`, which plays `replay`, a frame at a time as `run` does, until
+/// the replay ends.
+fn play_out(mut app: App, replay: &[u8], run: impl Fn(&mut App, usize)) -> Run {
     let mut ticks_a_frame = (u32::MAX, 0);
     for frame in 0..100_000 {
         if !matches!(*app.world().resource::<Replay>(), Replay::Playing { .. }) {
             break;
         }
-        set_speed(&app, speeds, frame);
-        app.update(pacing[frame % pacing.len()], &[]);
+        run(&mut app, frame);
         ticks_a_frame = with_last_frame(&app, ticks_a_frame);
     }
     let Replay::Ended { ticks } = *app.world().resource::<Replay>() else {
@@ -863,6 +899,23 @@ fn replayed_at(replay: &[u8], pacing: &[Duration], speeds: &[f32], workers: Opti
         replay,
         "the replay played as recorded"
     );
+    run
+}
+
+/// The game with nothing pressed, for [`TICKS`] ticks: live, one a frame, or
+/// fast-forwarded on `budget` a frame.
+fn left_alone(budget: Option<Duration>, workers: Option<usize>) -> Run {
+    let mut app = game(false, workers);
+    if let Some(budget) = budget {
+        app.fast_forward(TICKS, budget);
+    }
+    let mut ticks_a_frame = (u32::MAX, 0);
+    while (app.world().resource::<Hashes>().lines.len() as u64) < TICKS {
+        app.update(TICK, &[]);
+        ticks_a_frame = with_last_frame(&app, ticks_a_frame);
+    }
+    let run = finish(&app, TICKS as usize, ticks_a_frame);
+    assert!(!run.straddled, "no live tick ran after the fast-forward's");
     run
 }
 
@@ -1114,6 +1167,75 @@ fn a_run_across_changes_of_speed_records_a_replay_that_plays_the_same_in_real_ti
     ] {
         let played = replayed_at(&run.replay, pacing, speeds, None);
         assert_same_hashes(&played.lines, &run.lines, &format!("the replay at {name}"));
+    }
+}
+
+#[test]
+fn ticks_fast_forwarded_leave_the_world_as_the_same_ticks_played_live() {
+    let live = left_alone(None, None);
+    assert_eq!(live.ticks_a_frame, (1, 1));
+    let hashes = live.lines.iter().map(|line| line[0]);
+    let mut distinct: Vec<u64> = hashes.collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(
+        distinct.len(),
+        live.lines.len(),
+        "each tick moves the world"
+    );
+    assert!(live.tally.walker_entries >= 10, "{:?}", live.tally);
+    for workers in [None, Some(4)] {
+        for budget in BUDGETS {
+            let ahead = left_alone(Some(budget), workers);
+            let what = format!("{TICKS} ticks on {budget:?} a frame, with {workers:?} workers");
+            assert_same_hashes(&ahead.lines, &live.lines, &what);
+            assert_eq!(ahead.tally, live.tally, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_replay_fast_forwarded_reaches_the_stored_hash_after_every_tick() {
+    if blessing() {
+        return;
+    }
+    let (replay, lines) = stored();
+    let ticks = lines.len() as u64 - 1;
+    for (budget, workers) in [
+        (BUDGETS[0], None),
+        (BUDGETS[1], Some(4)),
+        (BUDGETS[2], None),
+    ] {
+        let played = fast_forwarded(&replay, ticks, budget, workers);
+        let what = format!("the replay on {budget:?} a frame");
+        assert_same_hashes(&played.lines, &lines, &what);
+        assert_covered(&played);
+        let (fewest, most) = played.ticks_a_frame;
+        assert!(fewest >= 1, "{what}: a frame ran none");
+        if budget == Duration::ZERO {
+            assert_eq!(most, 1);
+        } else if budget == Duration::MAX {
+            assert_eq!(u64::from(most), ticks, "all in the first frame");
+        }
+    }
+}
+
+#[test]
+fn a_run_with_a_fast_forward_in_it_records_a_replay_that_plays_the_same_in_real_time() {
+    // A tick a frame for a hundred frames, in which the script goes on: its
+    // keys do nothing meanwhile, and those still down count after it.
+    let run = live_by(false, 1, |app, frame| {
+        if frame == 200 {
+            app.fast_forward(100, Duration::ZERO);
+        }
+    });
+    assert_covered(&run);
+    let live = live(false);
+    assert_ne!(run.replay, live.replay, "the script's keys did nothing");
+    for (pacing, name) in [(&[TICK][..], "one tick"), (&ODD, "mixed")] {
+        let played = replayed(&run.replay, pacing, None);
+        let what = format!("the replay of a fast-forward in frames of {name}");
+        assert_same_hashes(&played.lines, &run.lines, &what);
     }
 }
 

@@ -247,6 +247,8 @@ classDiagram
 rate it is made with: 60 Hz in the facade (`TICK_HZ`). It does not read the
 time itself: the caller passes each frame's length, and may pass a speed
 beside it and cap the ticks due, as the facade does for `SimSpeed` (M18.1).
+`step` gives the next tick at once, before its time, as the facade's
+fast-forward asks (M18.2).
 `CoreError` shows
 the pattern every crate follows: one error enum that implements `Display`
 and `std::error::Error`.
@@ -264,6 +266,7 @@ classDiagram
         +begin_frame_at(elapsed, speed) Frame
         +cap_ticks(most) u64
         +consume_tick() Option~Tick~
+        +step() Tick
         +alpha() f32
         +tick_dt() f32
         +ticks() u64
@@ -297,7 +300,7 @@ classDiagram
         <<trait>>
     }
     FixedClock ..> Frame : begin_frame
-    FixedClock ..> Tick : consume_tick
+    FixedClock ..> Tick : consume_tick, step
     Display <|.. CoreError
     StdError <|.. CoreError
 ```
@@ -2339,6 +2342,11 @@ assets, hold `SoundData` and `MusicData` in `Arc`s: `play`, `play_at` and
 it (M6.7, ADR-0050). The facade's `nadir::sound` drives `Audio` from its
 components (M6.8, "engine: sound" below).
 
+A bus's gain is its `volume` times `playing`, which a pause takes to 0
+(M18.2, ADR-0142). At 0, the mixer leaves what plays on the bus where it is.
+The `paused` beside the queued commands tells `Audio` which sounds to leave
+out: those that do not loop, for a bus that is paused.
+
 ```mermaid
 classDiagram
     direction TB
@@ -2350,8 +2358,11 @@ classDiagram
         +play_sound(sound, params) VoiceId
         +play_sound_at(sound, position, params) VoiceId
         +stop(voice, fade_ms)
+        +stop_unlooped(bus, fade_ms)
         +set_voice(voice, change)
         +set_bus_volume(bus, volume, fade_ms)
+        +pause_bus(bus, fade_ms)
+        +resume_bus(bus, fade_ms)
         +set_listener(position)
         +play_music(assets, track, crossfade_ms)
         +play_track(track, crossfade_ms)
@@ -2362,15 +2373,23 @@ classDiagram
     class Mixer {
         -slots Box~Slot[]~
         -music MusicSlot[2]
-        -buses Ramp[4]
+        -buses BusGain[4]
         -retired Vec~Retired~
         +render(out, channels, rate)
         +count_underrun()
     }
     class Shared {
-        -commands Mutex~VecDeque~Command~~
+        -queue Mutex~Queue~
         -returns Mutex~Vec~Retired~~
         -counters atomics
+    }
+    class Queue {
+        -commands VecDeque~Command~
+        -paused bool[4]
+    }
+    class BusGain {
+        -volume Ramp
+        -playing Ramp
     }
     class Slot {
         <<enumeration>>
@@ -2431,6 +2450,8 @@ classDiagram
     }
     Audio o-- Shared
     Mixer o-- Shared
+    Shared *-- Queue
+    Mixer "1" *-- "4" BusGain : one per bus
     Mixer "1" *-- "voices" Slot
     Slot *-- Voice
     Mixer "1" *-- "2" MusicSlot
@@ -2529,6 +2550,7 @@ classDiagram
         -world World
         -schedule Schedule
         -actions Actions
+        -no_input Input
         -clock FixedClock
         -profile Vec~ScopeRecord~
         -shader_dir PathBuf, dev
@@ -2559,6 +2581,7 @@ classDiagram
         +world_mut() World
         +schedule() Schedule
         +take_mixer() Option~Mixer~
+        +fast_forward(ticks, budget_per_frame)
         +update(elapsed, events)
         +world_hash() u64
         +run() Result
@@ -2700,6 +2723,26 @@ classDiagram
     class SimLag {
         +0 Duration
     }
+    class FastForward {
+        -ticks u64
+        -ticks_run u64
+        -budget Duration
+        -stage Stage
+        +start(ticks, budget_per_frame)
+        +stop()
+        +is_running() bool
+        +ticks() u64
+        +ticks_run() u64
+        +progress() f32
+    }
+    class PausedBuses {
+        +music bool
+        +sfx bool
+        +ui bool
+        +ambience bool
+        +get(bus) bool
+        +set(bus, paused)
+    }
     class Collisions
     class Navigation
     class Clips
@@ -2735,6 +2778,8 @@ classDiagram
     World o-- TickStats
     World o-- SimSpeed
     World o-- SimLag
+    World o-- FastForward
+    World o-- PausedBuses
     World o-- Collisions
     World o-- Navigation
     World o-- Clips
@@ -2767,6 +2812,8 @@ classDiagram
     note for Quit "Asked for, App::run ends after the frame."
     note for SimSpeed "How fast the ticks of play come, as a factor of real time, which the game sets (M18.1, ADR-0139)."
     note for SimLag "The game's time that the last frame left out."
+    note for FastForward "Many ticks run as fast as the machine can, within a budget of each frame's time (M18.2, ADR-0142)."
+    note for PausedBuses "The buses held while the world stands still or a fast-forward runs, the effects' and the ambience's unless the game sets others (M18.2, ADR-0142)."
 ```
 
 ## engine: collision and level resources

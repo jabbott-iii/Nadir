@@ -29,8 +29,8 @@ What is built:
 - `Color` (8-bit sRGB) and `LinearColor`, with exact sRGB conversion and hex
   parsing;
 - `FixedClock`, which turns frames into fixed ticks plus an interpolation
-  factor, at real time or at any speed, and can cap the ticks a frame runs;
-  and `Stopwatch`;
+  factor, at real time or at any speed, can cap the ticks a frame runs, and
+  gives ticks that are not due to a game that runs ahead; and `Stopwatch`;
 - logging macros with a level filter per module, and three sinks: stderr, a
   file that rotates by size, and a ring buffer of the last 1000 lines; and
   `log::Writer`, threads that write the first two, so that no log call waits

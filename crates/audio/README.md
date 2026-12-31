@@ -36,9 +36,15 @@ Built:
   and attenuated from the listener. `play_music` crossfades from one track
   to another, looped. `play_sound`, `play_sound_at` and `play_track` play a
   `Sound` or `Music` as it is, such as a sound made in code.
+- `Audio::pause_bus` silences a bus over a fade and holds what plays on it,
+  sounds and music, in its place, for a game that pauses; `resume_bus` goes
+  on from there. A sound that does not loop, played while its bus is
+  paused, is left out, so that nothing bursts out afterward; one that loops
+  waits. `stop_unlooped` ends the sounds of a bus that do not loop, as when
+  their level is left.
 - 48 voices by default (`AudioConfig::voices`), voices stolen by priority, a
-  ramp of 2 ms at least at every start, stop and change of a bus's volume,
-  and a soft limiter above −1 dBFS. 32 voices and a track take about
+  ramp of 2 ms at least at every start, stop, pause and change of a bus's
+  volume, and a soft limiter above −1 dBFS. 32 voices and a track take about
   88 µs of a 10.7 ms callback.
 
 ## Usage

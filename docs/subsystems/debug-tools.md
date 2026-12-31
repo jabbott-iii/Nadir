@@ -768,18 +768,21 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
   come before the clock cuts a frame to 250 ms:
   - **F5** pauses the game's time, whatever the game's speed, and runs it
     again, dropping steps not taken; a repeat does nothing. While it is
-    paused, no tick runs that the frame which began a loading left due.
+    paused, no tick runs that the frame which began a loading left due, a
+    fast-forward waits, and the effects and the ambience are held, in a menu
+    too, so F6's ticks are silent (M18.2, ADR-0142).
   - **F6** steps a tick: a frame's worth of a tick's length rounded up to
     a nanosecond, which runs one tick and keeps the frame's place between
     two (another tick after 50 million steps, as `App::update` says of
     such frames). It pauses first if the time runs; held, its repeats step
     on; the steps asked for in a frame run in its clock, at most 15 a
     frame (the clock takes 250 ms of a frame at most). A step is one tick at
-    any speed of the game's, 0 included.
+    any speed of the game's, 0 included. While a fast-forward runs, it is one
+    of its ticks.
   - **F7** steps the scale up through 0.25, 0.5, 1, 2 and 4, and with
     Shift down, wrapping at either end; from a scale between two (the
     console's `timescale 0.3`), the next one past it. Paused, a step is a
-    tick whatever the scale.
+    tick whatever the scale. It does not change the pace of a fast-forward.
 - **The label:** while the time is paused or not at 1, a panel at the
   screen's top-right, 8 units in, in the debug font: `paused`, `paused,
   x0.5` or `time x2`, pushed before the windows, which cover it where they
@@ -789,9 +792,8 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
   `timescale` does. A step is logged at `debug!`, which the console shows
   once the log's level lets it through (`log level nadir debug`). The
   debug UI is made for the label if no window has made it.
-- **Not built:** sound pausing with the game (music and voices play on),
-  render's `DebugDrawList`, camera limits. M18.2 plans sound that pauses
-  with the game, and M18.6 camera limits (ADR-0104).
+- **Not built:** render's `DebugDrawList`, and camera limits, which M18.6
+  plans (ADR-0104).
 
 ### Debug drawing for games
 

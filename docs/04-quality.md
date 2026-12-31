@@ -258,10 +258,16 @@ pub fn check_sized<T: std::fmt::Debug>(
     frame may (M18.1);
   - for that replay under the parallel schedule, with 1 worker and with 4
     (M16.8). The game's systems declare the types they use, but for the one
-    that hashes the world, which runs alone.
+    that hashes the world, which runs alone;
+  - for that replay fast-forwarded, a tick a frame, for 1 ms of each frame,
+    and all in one (M18.2).
 - A run played live while its `SimSpeed` changes every frame records a
   replay that reaches that run's hashes in real time, and at other speeds
-  (M18.1).
+  (M18.1). So does a run with a fast-forward in it, in real time (M18.2).
+- The game left alone, with nothing pressed, reaches the same hash after
+  every tick whether its ticks are played live or fast-forwarded, on each of
+  the three budgets above, with no workers and with 4 (M18.2). These two
+  tests compare runs of one build, so nothing is stored for them.
 - Both games' replay tests run under both schedules too (M16.9): a replay
   recorded under either gives the same world hashes under the other, with 4
   workers. The tests record what they play, so no hash is compared between
@@ -448,8 +454,9 @@ pub fn check_sized<T: std::fmt::Debug>(
   one runs or lands, and 3 to start one, or up to 5 on macOS.
 - `crates/audio/tests/allocations.rs` counts every `Mixer::render` of a
   new mixer, from its first, through steals, refusals, music frames,
-  loops and crossfades, a change of rate and a main thread that does not
-  call `update` for a while: 0 allocations and 0 deallocations, the audio
+  loops and crossfades, a change of rate, a main thread that does not
+  call `update` for a while, and what is stopped, stolen or crossfaded away
+  on a paused bus (M18.2): 0 allocations and 0 deallocations, the audio
   thread's rule. The test lets go of each sound once it is queued, so that
   one freed in `render` would be counted (M6.2): since M6.7 it plays each
   from a handle, loaded in a scope of its own that it unloads once the
