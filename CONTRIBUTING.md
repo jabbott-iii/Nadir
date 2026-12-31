@@ -184,7 +184,7 @@ Windows and macOS, and the same commands CI runs:
 | `cargo xtask headers` | Fails if a source file does not start with the license header, in its place |
 | `cargo xtask workflows` | Fails if a workflow in `.github/workflows` uses an action it may not, pins one by anything but a commit SHA with its tag in a comment, or gives its token more than it may |
 | `cargo xtask release-no-dev` | Fails if `nadir-debug` is in the sandbox's or the fleet's dependency tree without the `dev` feature, or either tree turns on the facade's `dev` or `diagnostics` or nadir-platform's `dev` (ADR-0113, ADR-0120) |
-| `cargo xtask features` | Fails if `docs/features.jsonc` does not match the roadmap's ticks |
+| `cargo xtask features` | Fails if `docs/features.jsonc` does not match the roadmap's ticks, or the roadmap's tasks are not listed in the order of their numbers |
 | `cargo xtask golden [--bless]` | Draws the golden scenes offscreen and compares them with `tests/golden/` |
 | `cargo xtask fuzz-smoke [--secs N] [--target T]` | Runs the mutation fuzzer over every parser, or one |
 | `cargo xtask bench [filter]` | Runs the benchmarks in release, against the recorded baseline and the limit that one of them has |

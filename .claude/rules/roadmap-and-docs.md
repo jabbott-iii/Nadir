@@ -41,7 +41,14 @@ so they can fill them in.
   `crates/engine`, `cook`, `xtask`, `sandbox`, `fleet`, `content`, and `dev tools`, with the OS in
   parentheses for platform work, as in `M1.5 — sys + platform (Windows)`. The user had them
   renumbered once, on 2026-12-30, in the order they are listed; "Old task numbers" in
-  `docs/roadmap.md` maps the old IDs, which commits from before that day use.
+  `docs/roadmap.md` maps the old IDs, which commits from before that day use. To keep them in
+  order, which `cargo xtask features` checks, the user chose on 2026-12-31 to list each new task
+  last in its milestone. This overrides "Changing the roadmap" below and the skills, which list a
+  new task where it is to be done. The task takes the next ID that its milestone hasn't used
+  since the renumbering; the old IDs, which the table and the roadmap's history still show, don't
+  count. An unticked task that must wait for the new one lists it in its `Depends` line. Within a
+  milestone, a task may therefore depend on one listed after it: the check in step 6 of
+  `/build-roadmap-and-docs` reports that, but it isn't a mistake.
 - **Environments:** Linux, then Windows, then macOS, within every milestone; then real hardware
   (gamepads, audio devices) and a person, for the checks by hand. Claude Code sessions here
   usually run Linux (x86_64) only.
@@ -54,10 +61,11 @@ so they can fill them in.
   `AGENTS.md`; the "Status" section of `README.md` and of each crate's `README.md` (such as "Not
   built yet" in `crates/engine/README.md`); and `docs/features.jsonc`, which the demo page shows.
 - **Checked documents:** the dependency matrix in `docs/01-architecture.md`
-  (`cargo xtask layers`); the roadmap's ticks against `docs/features.jsonc`
-  (`cargo xtask features`); `xtask/deps-allowlist.txt`, the approved packages from the register
-  in `docs/02-dependency-policy.md` (`cargo xtask deps`); the workflows in `.github/workflows/`
-  (`cargo xtask workflows`); and each README's Rust blocks, which `cargo test --doc` compiles.
+  (`cargo xtask layers`); the roadmap's ticks against `docs/features.jsonc`, and the order of its
+  tasks (`cargo xtask features`); `xtask/deps-allowlist.txt`, the approved packages from the
+  register in `docs/02-dependency-policy.md` (`cargo xtask deps`); the workflows in
+  `.github/workflows/` (`cargo xtask workflows`); and each README's Rust blocks, which
+  `cargo test --doc` compiles.
 - **Agent guide:** "Read before working" and the workspace map in `AGENTS.md`, and the rule and
   skill tables in `CLAUDE.md`.
 - **Update map:** "Documentation" in `CONTRIBUTING.md`.

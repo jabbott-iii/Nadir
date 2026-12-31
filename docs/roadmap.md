@@ -2,8 +2,8 @@
 
 How to use this file:
 
-- Work top to bottom. A task is **unblocked** when everything in its
-  `Depends` line is checked.
+- Work top to bottom, skipping a task that is blocked. A task is
+  **unblocked** when everything in its `Depends` line is checked.
 - Tick a box only after its acceptance criteria are met **and** its
   verification commands were run and passed (see "Definition of done" in
   `AGENTS.md`).
@@ -12,6 +12,10 @@ How to use this file:
   `  - ⏳ needs macOS: run example events checklist`.
 - Exit criteria for a milestone are checked by a human.
 - OS order within every milestone: **Linux → Windows → macOS**.
+- A new task is listed last in its milestone, under the next number, so
+  the numbers stay in order (`cargo xtask features` checks). An unchecked
+  task above that must wait for the new one lists it in its `Depends`
+  line.
 - Commits and releases from before 2026-12-30 use older task numbers.
   "Old task numbers", at the end of this file, gives today's.
 

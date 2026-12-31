@@ -22,6 +22,10 @@
 //! task belongs to no feature, or when a feature's `ticked` is not what
 //! the roadmap ticks: so the task that ships something also describes it,
 //! in a new feature or by rewriting its feature's summary.
+//!
+//! The check also fails when the roadmap's tasks are not in the order of
+//! their numbers. A new task goes last in its milestone, under the next
+//! number, and the tasks that wait for it name it in their `Depends` lines.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -80,6 +84,9 @@ impl Status {
 pub(crate) struct Task {
     /// Its ID, such as `M3.3`.
     pub(crate) id: String,
+    /// The numbers in its ID: its milestone's, then its own. The roadmap
+    /// lists its tasks in the order of these.
+    pub(crate) number: (u32, u32),
     /// Its title, after the ID.
     pub(crate) title: String,
     /// Whether its box is ticked.
@@ -178,13 +185,23 @@ fn check(roadmap: &str, features: &str) -> Report {
         }
     }
     let mut seen = BTreeSet::new();
+    let mut before: Option<&Task> = None;
     for task in tasks {
         if !seen.insert(task.id.as_str()) {
             report.violations.push(format!(
                 "{ROADMAP}: {} is the ID of two tasks: give the new one its own",
                 task.id
             ));
+        } else if let Some(before) = before
+            && task.number <= before.number
+        {
+            report.violations.push(format!(
+                "{ROADMAP}: {} is listed after {}: list tasks in the order of their numbers, \
+                 a new one last in its milestone",
+                task.id, before.id
+            ));
         }
+        before = Some(task);
         if task.done && !covered.contains(task.id.as_str()) {
             report.violations.push(format!(
                 "{ROADMAP}: {} ({}) is ticked, but no feature in {FEATURES} needs it",
@@ -290,18 +307,22 @@ pub(crate) fn task(line: &str) -> Option<Task> {
     let rest = rest.strip_prefix("] **")?;
     let (id, title) = rest.split_once(" — ")?;
     let title = title.split_once("**")?.0;
-    let well_formed = id.strip_prefix('M').is_some_and(|number| {
-        number.split_once('.').is_some_and(|(milestone, task)| {
-            [milestone, task]
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-        })
-    });
-    well_formed.then(|| Task {
+    let (milestone, own) = id.strip_prefix('M')?.split_once('.')?;
+    Some(Task {
         id: id.to_string(),
+        number: (number(milestone)?, number(own)?),
         title: title.to_string(),
         done,
     })
+}
+
+/// The number `digits` spells, if it is all digits and fits a `u32`.
+fn number(digits: &str) -> Option<u32> {
+    // `parse` alone would also read `+5`.
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// How far `feature` has come, by the ticks of the roadmap's `tasks`.
@@ -454,6 +475,16 @@ mod tests {
             "// The features.\n{{\n  \"features\": [\n    {}\n  ]\n}}\n",
             features.join(",\n    ")
         )
+    }
+
+    /// What the check says of a roadmap that lists these tasks, none of them
+    /// ticked.
+    fn listed(ids: &[&str]) -> Vec<String> {
+        let roadmap: String = ids
+            .iter()
+            .map(|id| format!("- [ ] **{id} — a task**\n"))
+            .collect();
+        check(&roadmap, &file(&[])).violations
     }
 
     #[test]
@@ -710,6 +741,65 @@ mod tests {
             report.violations,
             ["docs/roadmap.md: M0.3 is the ID of two tasks: give the new one its own"]
         );
+    }
+
+    #[test]
+    fn an_id_used_twice_and_out_of_order_is_reported_once() {
+        assert_eq!(
+            listed(&["M0.1", "M0.2", "M0.1", "M0.3"]),
+            ["docs/roadmap.md: M0.1 is the ID of two tasks: give the new one its own"]
+        );
+    }
+
+    #[test]
+    fn tasks_out_of_the_order_of_their_numbers_fail() {
+        let after = |task: &str, before: &str| {
+            format!(
+                "docs/roadmap.md: {task} is listed after {before}: list tasks in the order of \
+                 their numbers, a new one last in its milestone"
+            )
+        };
+        // A new task put where it is to be done, not last in its milestone.
+        assert_eq!(
+            listed(&["M0.9", "M1.1", "M1.10", "M1.2", "M1.3", "M2.1"]),
+            [after("M1.2", "M1.10")]
+        );
+        // A task after one of a later milestone.
+        assert_eq!(listed(&["M1.1", "M2.1", "M1.2"]), [after("M1.2", "M2.1")]);
+        // Each place where the order breaks, not only the first.
+        assert_eq!(
+            listed(&["M1.2", "M1.1", "M1.4", "M1.3"]),
+            [after("M1.1", "M1.2"), after("M1.3", "M1.4")]
+        );
+        // One number written two ways, which are two IDs as text.
+        assert_eq!(listed(&["M1.3", "M1.03"]), [after("M1.03", "M1.3")]);
+    }
+
+    #[test]
+    fn tasks_in_the_order_of_their_numbers_pass() {
+        // As text, M1.10 comes before M1.9, and M10.1 before M9.1.
+        assert_eq!(
+            listed(&["M1.8", "M1.9", "M1.10", "M9.1", "M10.1"]),
+            Vec::<String>::new()
+        );
+        // A skipped number: a task that left the roadmap keeps its own.
+        assert_eq!(listed(&["M0.1", "M0.3", "M2.1"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_task_whose_number_cannot_be_read_is_a_malformed_line() {
+        // A `u32` holds the first number and not the next two, and Rust reads
+        // `+5` as 5.
+        let largest = "- [ ] **M0.4294967295 — the largest number**";
+        let bad = [
+            "- [ ] **M0.4294967296 — one more**",
+            "- [ ] **M4294967296.1 — one more, as a milestone**",
+            "- [ ] **M0.+5 — a sign**",
+            "- [ ] **M0. — no number**",
+        ];
+        let text = format!("{largest}\n{}\n", bad.join("\n"));
+        assert_eq!(tasks(&text).len(), 1);
+        assert_eq!(malformed(&text), bad);
     }
 
     #[test]

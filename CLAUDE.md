@@ -30,7 +30,7 @@ you can start them:
 | `/set-up-github [pieces]` | Write GitHub's files (CodeQL, Dependabot, `SECURITY.md`, templates); Nadir has most already |
 | `/build-language-packs [languages] [path]` | Translate user-facing text into nine languages; needs a localization system Nadir lacks |
 | `/build-course [description]` | Build a course; needs `teaching-materials.md`, which Nadir doesn't have |
-| `/add-roadmap-tasks [work \| backlog: <item> \| #<issue>]` | Plan new work as roadmap tasks or backlog items, with the specs, ADRs, and feature entries it changes; empty finds promised work that no task covers |
+| `/add-roadmap-tasks [work \| backlog: <item> \| #<issue>]` | Plan new work as roadmap tasks or backlog items, with the specs, ADRs, and feature entries it changes; empty finds promised work that no task covers; the skill lists a new task where it is to be done, but Nadir lists it last in its milestone (**Task IDs** in `roadmap-and-docs.md`) |
 | `/build-roadmap-and-docs [description \| piece]` | Build missing planning documents (overview, core documents, roadmap, ADRs, specs, feature list); Nadir has them all, so it reports that and stops |
 | `/apply-apache-license [pieces] [check]` | Check or update `LICENSE`, `NOTICE`, and the source headers; when it asks for the header's form, pick the full notice without an SPDX line, the only form `cargo xtask headers` accepts |
 

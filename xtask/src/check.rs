@@ -108,7 +108,7 @@ pub(crate) const CHECKS: &[Check] = &[
     },
     Check {
         name: "features",
-        about: "Every ticked roadmap task belongs to a feature in docs/features.jsonc",
+        about: "Every ticked roadmap task belongs to a feature in docs/features.jsonc, and tasks are listed in the order of their numbers",
         run: features::run,
     },
 ];
