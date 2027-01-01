@@ -312,6 +312,66 @@ fn loading_is_one_kind_whatever_the_level_and_the_systems_see_which() {
 }
 
 #[test]
+fn what_a_transition_must_do_first_runs_once_it_is_sure_and_before_its_systems() {
+    fn before(world: &mut World, transition: &Transition) {
+        let from = transition.from.as_ref().map(GameState::to_string);
+        note(world, &format!("before {from:?} to {}", transition.to));
+        world.spawn().with(Mark);
+    }
+    let mut world = world(GameState::MainMenu);
+    let mut systems = StateSystems::new();
+    systems
+        .on_enter(StateKind::MainMenu, "show_menu", hook!("show_menu"))
+        .on_exit(StateKind::MainMenu, "hide_menu", hook!("hide_menu"))
+        .on_enter(StateKind::InGame, "spawn_player", hook!("spawn_player"));
+
+    let start = systems.apply_with(&mut world, before);
+    assert_eq!(start.expect("the start").to, GameState::MainMenu);
+    assert_eq!(
+        log(&world),
+        [
+            "before None to MainMenu: MainMenu",
+            "show_menu (1 marks): MainMenu"
+        ]
+    );
+    // With no transition, or one to the state it is in, there is nothing to
+    // do first.
+    assert_eq!(systems.apply_with(&mut world, before), None);
+    set(&world, GameState::MainMenu);
+    assert_eq!(systems.apply_with(&mut world, before), None);
+    assert_eq!(world.read::<Mark>().len(), 1);
+
+    world.resource_mut::<Log>().0.clear();
+    set(&world, GameState::InGame);
+    let made = systems.apply_with(&mut world, |world, transition| {
+        before(world, transition);
+        // Another one waits, as one that an exit system queues does.
+        set(world, GameState::Paused);
+    });
+    assert_eq!(made.expect("a transition").to, GameState::InGame);
+    assert_eq!(
+        log(&world),
+        [
+            "before Some(\"MainMenu\") to InGame: MainMenu",
+            "hide_menu (2 marks): MainMenu",
+            "spawn_player (2 marks): InGame",
+        ]
+    );
+    let machine = world.resource::<StateMachine>();
+    assert!(machine.is(StateKind::InGame));
+    assert_eq!(machine.queued(), Some(&GameState::Paused));
+}
+
+#[test]
+fn a_play_is_on_in_the_game_and_in_its_pause() {
+    let in_play: Vec<StateKind> = StateKind::ALL
+        .into_iter()
+        .filter(|kind| kind.in_play())
+        .collect();
+    assert_eq!(in_play, [StateKind::InGame, StateKind::Paused]);
+}
+
+#[test]
 fn a_transition_system_that_borrows_wrongly_is_named_in_the_panic() {
     let mut world = world(GameState::Boot);
     let mut systems = StateSystems::new();

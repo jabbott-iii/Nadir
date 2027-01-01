@@ -25,8 +25,8 @@ use nadir_core::{Color, IVec2, Pcg32, Rect, Vec2};
 use nadir_ecs::{Component, World};
 
 use crate::{
-    FieldInfo, FromValue, Reflect, ReflectContext, ReflectError, ReflectErrorKind, ReflectKind,
-    TypeRegistry,
+    FieldInfo, FromValue, Reflect, ReflectContext, ReflectEnum, ReflectError, ReflectErrorKind,
+    ReflectKind, TypeRegistry,
 };
 
 crate::reflect_struct! {
@@ -186,6 +186,10 @@ fn enums_newtypes_and_tags_read_and_write_as_their_shapes_say() {
     // Its variants, in order, for an inspector to pick from; a newtype's
     // are what it wraps', and other kinds have none.
     assert_eq!(Facing::Up.variants(), ["Down", "Up", "Left", "Right"]);
+    assert_eq!(
+        <Facing as ReflectEnum>::ALL,
+        [Facing::Down, Facing::Up, Facing::Left, Facing::Right]
+    );
     assert!(SaveId(1).variants().is_empty() && Inner::default().variants().is_empty());
     assert!(3_u8.variants().is_empty() && Enemy.variants().is_empty());
 

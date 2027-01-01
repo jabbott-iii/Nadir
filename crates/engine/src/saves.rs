@@ -31,12 +31,14 @@ use nadir_core::log::{info, warn};
 use nadir_core::time::Tick;
 use nadir_ecs::{Entity, Events, World};
 use nadir_scene::{
-    GameState, LevelId, PrefabLibrary, SaveData, SaveId, StateKind, StateMachine, Transition,
-    TypeRegistry, backup_path, capture, read_file, restore, write_file,
+    GameState, LevelId, PrefabLibrary, ReflectContext, SaveData, SaveError, SaveId, StateKind,
+    StateMachine, Transition, TypeRegistry, backup_path, capture, check_restore, read_file,
+    restore, write_file,
 };
 
 use crate::disk::{Disk, Outcome, Write};
 use crate::level::level_path;
+use crate::modes::GameModes;
 use crate::quote::quoted_value;
 use crate::{CurrentLevel, Parent, loading_context, reflect_context};
 
@@ -82,7 +84,26 @@ const MOST_UNWRITTEN: usize = 16;
 ///   it, then its saved components. A save of no level is restored at once,
 ///   between ticks.
 ///
+/// One that the enter or exit systems of a state or a mode ask for is made
+/// once the game is in the new one, before the next tick. So an autosave that
+/// the enter system of a battle asks for has the ships that the system spawned,
+/// and none of the battle's ticks. But a save that is asked for as the game
+/// leaves for a level fails, as the level is loading by then: to save the level
+/// that the game leaves, ask in the tick that asks for the next one.
+///
 /// The outcome of each comes as a [`SaveEvent`].
+///
+/// A save keeps the mode that the game is in, if it has modes of its own
+/// ([`App::add_mode`](crate::App::add_mode)), and the change of mode queued.
+/// One asked for in the same tick as a level is of the level that the game
+/// leaves, so the mode asked for with that level is not in it.
+///
+/// A load ends the play that it replaces, with the exit systems of its mode:
+/// as the game leaves for the save's level, or, for a save of no level, once
+/// the save is sure to fit. Once it is restored, the enter systems of the
+/// saved mode run, told that the world is the save's
+/// ([`ModeChange::restored`](nadir_scene::ModeChange::restored)), and then
+/// the change that was queued is made.
 ///
 /// A load gives the saved entities new [`Entity`]s: a game that holds an
 /// entity across one holds its [`SaveId`] instead, or finds it again by a
@@ -301,9 +322,10 @@ impl Saves {
     }
 
     /// Asks for the world to be saved in the slot `slot` at the end of this
-    /// tick, or of the frame stages, in place of any save or load asked for
-    /// before it there. A [`SaveEvent`] says how it went, once the file is
-    /// written.
+    /// tick, or of the frame stages, or, from an enter or exit system, once
+    /// the change that it runs in is made. It takes the place of any save or
+    /// load asked for before it there. A [`SaveEvent`] says how it went, once
+    /// the file is written.
     ///
     /// It fails while the saves of 16 other slots wait for the disk, as each
     /// is kept in memory until then.
@@ -312,9 +334,10 @@ impl Saves {
     }
 
     /// Asks for the slot `slot` to be loaded at the end of this tick, or of
-    /// the frame stages, in place of any save or load asked for before it
-    /// there: its level loads, then the save is restored over it
-    /// ([`Saves`]). A [`SaveEvent`] says how it went.
+    /// the frame stages, or, from an enter or exit system, once the change that
+    /// it runs in is made. It takes the place of any save or load asked for
+    /// before it there. The save's level loads, then the save is restored over
+    /// it ([`Saves`]). A [`SaveEvent`] says how it went.
     pub fn load(&mut self, slot: &str) {
         self.request = Some(Request::Load(slot.to_string()));
     }
@@ -325,6 +348,12 @@ impl Saves {
     /// save brings back.
     pub fn loading(&self) -> Option<&str> {
         self.waiting.as_ref().map(|waiting| waiting.slot.as_str())
+    }
+
+    /// Whether `state` is the loading of the level that a load waits for.
+    pub(crate) fn waits_for(&self, state: &GameState) -> bool {
+        let waiting = self.waiting.as_ref();
+        waiting.is_some_and(|waiting| is_loading_of(state, &waiting.level))
     }
 
     /// The save of the file `path` that is still to be written, if any.
@@ -489,25 +518,39 @@ pub(crate) fn send_events(world: &World, _tick: &Tick) {
     }
 }
 
-/// Makes the save or load asked for, if any: between ticks, after a tick
-/// or the frame stages, before the transition they queued.
-pub(crate) fn make_requested(world: &mut World) {
+/// Runs `changes`, those made before a frame's ticks, with the save or load
+/// that was asked for since the last frame's stages set aside: that one waits
+/// for the first tick, or else for the stages, and only one that the systems
+/// of `changes` ask for is made among them. If one of theirs waits in the end,
+/// as at the limit of changes, it takes the place of the one set aside.
+pub(crate) fn with_request_held(world: &mut World, changes: impl FnOnce(&mut World)) {
+    let held = world.resource_mut::<Saves>().request.take();
+    changes(world);
+    let mut saves = world.resource_mut::<Saves>();
+    saves.request = saves.request.take().or(held);
+}
+
+/// Makes the save or load asked for, if any, and returns whether there was
+/// one: between ticks, before the transition that is queued. `modes` are the
+/// game's.
+pub(crate) fn make_requested(world: &mut World, modes: &GameModes) -> bool {
     let Some(request) = world.resource_mut::<Saves>().request.take() else {
-        return;
+        return false;
     };
     let outcome = match request {
-        Request::Save(slot) => match take(world, &slot) {
+        Request::Save(slot) => match modes.saving(world, |world| take(world, &slot)) {
             Ok((path, data)) => world.resource_mut::<Saves>().write(slot, path, data),
             Err(reason) => {
                 warn!("the slot `{slot}` was not saved: {reason}");
                 Some(SaveEvent::SaveFailed { slot, reason })
             }
         },
-        Request::Load(slot) => load(world, slot),
+        Request::Load(slot) => load(world, modes, slot),
     };
     if let Some(outcome) = outcome {
         world.resource_mut::<Saves>().tell(outcome);
     }
+    true
 }
 
 /// Takes what a save of the slot `slot` keeps of `world`, and returns it
@@ -557,7 +600,7 @@ fn check_parents(world: &World) -> Result<(), String> {
 /// Reads the slot `slot`, then goes to the loading of its level, or, for a
 /// save of no level, restores it at once: the outcome then, or `None` if
 /// the load waits for its level.
-fn load(world: &mut World, slot: String) -> Option<SaveEvent> {
+fn load(world: &mut World, modes: &GameModes, slot: String) -> Option<SaveEvent> {
     let failed = |slot: String, reason: String, missing: bool| {
         warn!("the slot `{slot}` was not loaded: {reason}");
         Some(SaveEvent::LoadFailed {
@@ -608,7 +651,7 @@ fn load(world: &mut World, slot: String) -> Option<SaveEvent> {
             });
             None
         }
-        None => Some(restored(world, slot, &path, save)),
+        None => Some(restored(world, modes, slot, &path, save)),
     }
 }
 
@@ -634,10 +677,15 @@ fn saved_level(data: &SaveData) -> Result<Option<String>, String> {
     }
 }
 
+/// Whether `state` is the loading of the level `level`.
+fn is_loading_of(state: &GameState, level: &str) -> bool {
+    matches!(state, GameState::Loading(id) if id.as_str() == level)
+}
+
 /// After a transition: restores the load that waits for its level, if the
 /// game entered [`GameState::InGame`] from that level's loading, after its
 /// enter systems; or lets go of it, as failed, if the game went elsewhere.
-pub(crate) fn transitioned(world: &mut World, transition: &Transition) {
+pub(crate) fn transitioned(world: &mut World, transition: &Transition, modes: &GameModes) {
     let Some(level) = world
         .resource::<Saves>()
         .waiting
@@ -646,17 +694,15 @@ pub(crate) fn transitioned(world: &mut World, transition: &Transition) {
     else {
         return;
     };
-    let of_level =
-        |state: &GameState| matches!(state, GameState::Loading(id) if id.as_str() == level);
-    if of_level(&transition.to) {
+    if is_loading_of(&transition.to, &level) {
         return;
     }
     let Some(waiting) = world.resource_mut::<Saves>().waiting.take() else {
         return;
     };
     let outcome = match (&transition.from, &transition.to) {
-        (Some(from), GameState::InGame) if of_level(from) => {
-            restored(world, waiting.slot, &waiting.path, waiting.save)
+        (Some(from), GameState::InGame) if is_loading_of(from, &level) => {
+            restored(world, modes, waiting.slot, &waiting.path, waiting.save)
         }
         _ => {
             let reason = format!(
@@ -675,9 +721,15 @@ pub(crate) fn transitioned(world: &mut World, transition: &Transition) {
 }
 
 /// Restores `save`, of the slot `slot` whose file is `path`: the outcome.
-fn restored(world: &mut World, slot: String, path: &Path, save: Found) -> SaveEvent {
+fn restored(
+    world: &mut World,
+    modes: &GameModes,
+    slot: String,
+    path: &Path,
+    save: Found,
+) -> SaveEvent {
     let Found { data, from_backup } = save;
-    match restore_now(world, path, data) {
+    match restore_now(world, modes, path, data) {
         Ok(count) => {
             // What was on its way in the game it replaces is over.
             crate::held_sound::end_held(world);
@@ -698,8 +750,14 @@ fn restored(world: &mut World, slot: String, path: &Path, save: Found) -> SaveEv
 
 /// Puts the save `data`, of the file `path`, into `world`, with the
 /// level's overrides of its entities under their saved values; returns how
-/// many entities it spawned.
-fn restore_now(world: &mut World, path: &Path, mut data: SaveData) -> Result<usize, String> {
+/// many entities it spawned. If a play of `modes` is on, it ends first, once
+/// the save is sure to fit: one that does not changes nothing.
+fn restore_now(
+    world: &mut World,
+    modes: &GameModes,
+    path: &Path,
+    mut data: SaveData,
+) -> Result<usize, String> {
     let source = path.display().to_string();
     let scope = {
         let current = world.resource::<CurrentLevel>();
@@ -725,15 +783,15 @@ fn restore_now(world: &mut World, path: &Path, mut data: SaveData) -> Result<usi
             .load_save(&mut server, &registry, &data, scope)
             .map_err(|error| error.to_string())?;
     }
-    let spawned = {
-        let library = world.resource::<PrefabLibrary>();
-        let registry = world.resource::<TypeRegistry>();
-        loading_context(world, &source, scope, |mut cx| {
-            restore(&data, world, &registry, &library, &mut cx)
-        })
-        .map_err(|error| error.to_string())?
-    };
+    if modes.in_play(world) {
+        // In its own world, with nothing of the save in it yet: the exit
+        // systems may despawn whatever they find.
+        with_library(check_restore, &data, world, &source, scope)?;
+        modes.end(world);
+    }
+    let spawned = with_library(restore, &data, world, &source, scope)?;
     world.apply_commands();
+    modes.mark_restored(world, &data);
     let restored: Vec<(u64, Entity)> = data
         .entities
         .iter()
@@ -742,6 +800,32 @@ fn restore_now(world: &mut World, path: &Path, mut data: SaveData) -> Result<usi
         .collect();
     crate::level::adopt_restored(world, &restored);
     Ok(spawned.len())
+}
+
+/// [`restore`], or [`check_restore`].
+type Restore<T> = fn(
+    &SaveData,
+    &World,
+    &TypeRegistry,
+    &PrefabLibrary,
+    &mut ReflectContext<'_>,
+) -> Result<T, SaveError>;
+
+/// Calls `restore` for the save `data`, of the file `source`, with the types
+/// and the prefabs of `world`, loading the save's assets in `scope`.
+fn with_library<T>(
+    restore: Restore<T>,
+    data: &SaveData,
+    world: &World,
+    source: &str,
+    scope: Scope,
+) -> Result<T, String> {
+    let library = world.resource::<PrefabLibrary>();
+    let registry = world.resource::<TypeRegistry>();
+    loading_context(world, source, scope, |mut cx| {
+        restore(data, world, &registry, &library, &mut cx)
+    })
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

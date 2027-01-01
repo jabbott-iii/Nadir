@@ -13,7 +13,7 @@ below is our own code (dependency policy items 26–28).
 | Property tests | `nadir-core::testing::check` | `cargo test` | Edge cases: collision never leaves overlap, codecs round-trip, sort keys monotonic |
 | Integration tests | `crates/*/tests/` | `cargo test` | Cross-module behavior (asset load → GPU upload with the headless device) |
 | Golden-image tests | `xtask golden`; scenes in the GL test binaries and the facade's, the studio's and the sandbox's unit tests, references in `tests/golden/` | Linux CI (llvmpipe); Windows and macOS locally before release | Rendering regressions, backend divergence |
-| Determinism tests | `crates/engine/tests/determinism.rs`, `threads.rs` for the same hashes with any number of worker threads, and `drags.rs` for a UI's drags replayed as player commands | `cargo test` | Replays producing different world state |
+| Determinism tests | `crates/engine/tests/determinism.rs`, `threads.rs` for the same hashes with any number of worker threads, `modes.rs` for a campaign that goes from one of its own modes to another, and `drags.rs` for a UI's drags replayed as player commands | `cargo test` | Replays producing different world state |
 | Fuzz smoke | `xtask fuzz-smoke` | CI (30 s a target); the nightly workflow (30 minutes a target, ADR-0099) | Panics, hangs, huge allocations in parsers |
 | Soak tests | `xtask soak --audio` (M6.9; manual or nightly) | Real hardware | Audio underruns and late callbacks, the mix's time, memory growth, sounds the mixer never hands back |
 | Benchmarks | `nadir-bench` | Manual; not yet in the nightly workflow, which only fuzzes (ADR-0099) | Performance regressions versus the stored baseline, and a median over its benchmark's limit (ADR-0133) |
@@ -268,6 +268,14 @@ pub fn check_sized<T: std::fmt::Debug>(
   every tick whether its ticks are played live or fast-forwarded, on each of
   the three budgets above, with no workers and with 4 (M18.2). These two
   tests compare runs of one build, so nothing is stored for them.
+- `crates/engine/tests/modes.rs` records a campaign of 1,200 ticks that
+  changes its mode often, pauses, loads a level and loads four saves (M18.3).
+  Its enter systems ask for much of that, such as the pause that each battle
+  opens with. At each tick, its replay must meet the same state, the same mode
+  and the same hash of the world: at three pacings of the frames, each under
+  the serial schedule and under the parallel one with 1 worker and with 4, and
+  in fast-forwards on three budgets. It compares runs of one build, so nothing
+  is stored for it.
 - Both games' replay tests run under both schedules too (M16.9): a replay
   recorded under either gives the same world hashes under the other, with 4
   workers. The tests record what they play, so no hash is compared between
@@ -302,7 +310,11 @@ pub fn check_sized<T: std::fmt::Debug>(
   `nadir::animate` writes, `TickStats`, `SimLag`, or a `SimSpeed` that a
   frame system changes). The engine's `nadir::sound` keeps
   to it: the marker it puts on the emitters it plays is not reflected
-  (ADR-0051).
+  (ADR-0051). Such a game also asks for its states, modes, saves and loads in
+  tick systems, or in the enter and exit systems of a state or a mode, whose
+  requests the engine makes before the next tick (ADR-0143). Where a frame
+  system asks for one, the tick at which the engine makes it depends on the
+  frames.
 - Each new reflected type, or change to the simulation's results, changes
   the stored hashes: bless them again, and say why.
 

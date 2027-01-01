@@ -279,16 +279,18 @@ run on unheard: a long explosion would be over by the end of the pause.
 - The engine looks at the start of each frame, before the ticks, and before
   the systems of a transition to `Boot`, `InGame` or `Paused` run. So what
   the enter systems of `InGame` play as a pause ends is heard. It looks again
-  after them, as they may have stopped the world anew.
+  after them, as they may have stopped the world anew. A change of the game's
+  own mode, which ends a fast-forward, is looked at in the same way (M18.3), so
+  that what the enter systems of a battle play is heard.
 - A world that is left takes its sound with it. Once the game is in
   `MainMenu`, a `Loading` has replaced the level, or a save is restored, what
   was held and does not loop ends. Until then a loading leaves the sound as
   it was, and F5 does not hold it.
 - Before a bus resumes, the loops of the entities that went while it was held
   are stopped, and of those that lost their `AudioEmitter` or `Transform`.
-  Where the systems of the transition take one away, its loop is stopped right
-  after them, before the bus has risen. So no loop of the old level is heard
-  again.
+  Where the systems of the transition take one away, or a save that they load
+  does, its loop is stopped right after, before the bus has risen. So no loop of
+  the old level is heard again.
 - What a full queue dropped is sent again in the next frame. A bus whose held
   sounds have still to end resumes only after that is sent.
 - An `AudioEmitter` whose sound does not loop, and that starts while its bus

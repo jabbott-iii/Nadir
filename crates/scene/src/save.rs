@@ -430,6 +430,8 @@ pub fn capture(
 /// asset server and the scope to load handles in, and the resources the
 /// types need, which must not be among those the save replaces.
 ///
+/// [`check_restore`] says beforehand whether a save fits.
+///
 /// # Errors
 ///
 /// [`SaveError::DuplicateId`] if two entities of `data` have one id (a
@@ -458,36 +460,8 @@ pub fn restore(
     library: &PrefabLibrary,
     cx: &mut ReflectContext<'_>,
 ) -> Result<Vec<Entity>, SaveError> {
+    let (spawned, (globals, entities)) = spawn_and_make(data, world, world, registry, library, cx)?;
     let mut commands = world.commands();
-    let mut ids = SaveIdMap::new();
-    let mut spawned = Vec::with_capacity(data.entities.len());
-    let mut duplicate = None;
-    for saved in &data.entities {
-        let entity = commands.spawn().id();
-        spawned.push(entity);
-        if let Some(other) = ids.insert(entity, saved.id) {
-            duplicate.get_or_insert(SaveError::DuplicateId {
-                id: saved.id,
-                entities: [other, entity],
-            });
-        }
-    }
-    let outer = cx.replace_save_ids(Some(ids));
-    let made = match duplicate {
-        Some(error) => Err(error),
-        None => make(data, world, registry, library, cx),
-    };
-    cx.replace_save_ids(outer);
-    let (globals, entities) = match made {
-        Ok(made) => made,
-        Err(error) => {
-            for entity in spawned {
-                commands.despawn(entity);
-            }
-            return Err(error);
-        }
-    };
-
     if world.is_registered::<SaveId>() {
         for &entity in world.read::<SaveId>().entities() {
             commands.despawn(entity);
@@ -511,11 +485,83 @@ pub fn restore(
     Ok(spawned)
 }
 
+/// Checks that [`restore`] would put the save `data` into `world`, and
+/// changes nothing: it makes every value, as `restore` does, and drops them.
+///
+/// It is for a caller that must do something before the save replaces what
+/// is in the world, but not for a save that does not fit. The facade is one:
+/// it ends the play that the save replaces
+/// ([`ModeSystems::end`](crate::ModeSystems::end)). `restore` can then only
+/// fail if that changed what the values are made with, such as `registry`.
+///
+/// The two together take about twice the time of `restore` alone, and log a
+/// field that its type has not got twice. The assets that the values name
+/// are loaded here already, if `cx` loads them, and `restore` gets the same
+/// handles.
+///
+/// # Errors
+///
+/// As [`restore`]. The entities of a [`SaveError::DuplicateId`] are in no
+/// world.
+pub fn check_restore(
+    data: &SaveData,
+    world: &World,
+    registry: &TypeRegistry,
+    library: &PrefabLibrary,
+    cx: &mut ReflectContext<'_>,
+) -> Result<(), SaveError> {
+    // The entities that the values name come from a world of their own, so
+    // that this one never has them.
+    spawn_and_make(data, &World::new(), world, registry, library, cx).map(|_| ())
+}
+
 /// A save's resources and entities' components, made.
 type MadeSave<'r> = (
     Vec<(&'r crate::ResourceRegistration, Box<dyn std::any::Any>)>,
     Vec<Vec<Made<'r>>>,
 );
+
+/// Spawns an entity in `spawner` for each of `data`, and makes every value of
+/// the save for `world`, in which an entity of the save is the one spawned for
+/// it. On an error, the entities are despawned with the commands of `spawner`.
+fn spawn_and_make<'r>(
+    data: &SaveData,
+    spawner: &World,
+    world: &World,
+    registry: &'r TypeRegistry,
+    library: &PrefabLibrary,
+    cx: &mut ReflectContext<'_>,
+) -> Result<(Vec<Entity>, MadeSave<'r>), SaveError> {
+    let mut commands = spawner.commands();
+    let mut ids = SaveIdMap::new();
+    let mut spawned = Vec::with_capacity(data.entities.len());
+    let mut duplicate = None;
+    for saved in &data.entities {
+        let entity = commands.spawn().id();
+        spawned.push(entity);
+        if let Some(other) = ids.insert(entity, saved.id) {
+            duplicate.get_or_insert(SaveError::DuplicateId {
+                id: saved.id,
+                entities: [other, entity],
+            });
+        }
+    }
+    let outer = cx.replace_save_ids(Some(ids));
+    let made = match duplicate {
+        Some(error) => Err(error),
+        None => make(data, world, registry, library, cx),
+    };
+    cx.replace_save_ids(outer);
+    match made {
+        Ok(made) => Ok((spawned, made)),
+        Err(error) => {
+            for entity in spawned {
+                commands.despawn(entity);
+            }
+            Err(error)
+        }
+    }
+}
 
 /// Every value of `data`, made with `cx`, which has the save's ids.
 fn make<'r>(

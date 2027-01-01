@@ -6103,6 +6103,11 @@ by the batched sprite renderer.
     not open fails every load with the error that opening it gave, which
     `App::new` logs before `App::run` opens the log file: the loading
     state's dialog for a failed load should say it.
+  - Note (2027-01-01, from M18.3, ADR-0143, the user's choice): `App::update`
+    makes a transition that an enter or exit system queues before the next tick.
+    Until now it waited for the end of the frame or of the next tick, whichever
+    came first, so a replay could meet it a tick sooner or later. A state that
+    its own enter system leaves no longer gets a tick or a frame.
   - Depends: M5.10
   - Do: the `GameState` machine with on-enter/on-exit and run conditions;
     a loading screen; level transitions that unload the previous level's
@@ -6544,6 +6549,10 @@ by the batched sprite renderer.
     without this change. The runs of a game take turns to write, so that a game
     started again at once can't lose a save to the run before it. `Saved` waits
     until the save's folder is flushed too, except on Windows.
+  - Note (2027-01-01, from M18.3, ADR-0143, the user's choice): a save or a load
+    that an enter or exit system asks for is made before the next tick, once the
+    change that the system runs in is made. Until now it waited as a transition
+    did (M9.1).
   - Note (from M9.4, ADR-0068): nadir-scene saves, but the facade does not
     yet. For the save point:
     - give every `App` a `SaveIds`, and save and load a slot in the user
@@ -10423,12 +10432,64 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     play; a loading screen shows progress.
   - Verify: `cargo test -p nadir_engine -p nadir-audio`
 
-- [ ] **M18.3 — scene and facade: game-defined modes**
+- [x] **M18.3 — scene and facade: game-defined modes**
   - Note (2026-12-11): the study's G4, first part (ADR-0104).
   - Note (from M18.2, ADR-0142): a fast-forward ends where the game leaves
     the `GameState` it began in. A mode changes inside `InGame`, so a
     fast-forward would go on across a change of mode, such as from the
     campaign map to a battle. Decide whether it should end there.
+  - Note (2026-12-31, the user's choices, ADR-0143): a fast-forward ends at a
+    change of mode. A pause stops a mode's tick systems, and not its frame
+    systems, so a battle stays drawn behind the pause menu. Each play starts
+    in the mode given to `App::add_mode`, unless the game asks for another
+    along with the level, or a save that is loaded brings its own.
+  - Note (2026-12-31): built. nadir-scene's `crates/scene/src/mode.rs` has the
+    trait `Mode`, the resource `Modes` and the enter and exit systems,
+    `ModeSystems`. The facade's `crates/engine/src/modes.rs` changes the mode
+    after each transition of the state. It makes every change that is due
+    before the next tick runs, up to 32 in a row: with one change a call, a tick
+    would run between two chained changes at some lengths of a frame and not at
+    others, and a replay would differ. Before a save with no level ends the play
+    that it replaces, nadir-scene's new `check_restore` makes all of its values
+    and drops them, so one that doesn't fit leaves the player in their battle.
+  - Note (2026-12-31): an independent review of the change found nine faults.
+    Seven were in the code, and are fixed, each with a test that fails without
+    the fix. A save made in the tick that asks for a level kept the mode asked
+    for with that level. A looping sound that a change of mode takes away was
+    heard for about 0.1 s if a pause or an earlier change had let the sound go
+    on just before. A mode asked for along with a level stayed for the next play
+    if the game left that level's loading. Where a mode's enter systems asked
+    for a level and its mode, the game came to the mode in the level that it
+    was leaving. A save with no level lost its entities to an exit system that
+    despawns what it doesn't know. A new game begun from the main menu was told
+    that it goes on from a save that was loaded there before. And a save from
+    before the game had modes could start in a mode chosen earlier, not in the
+    first. The eighth was a limit as old as M9.1: a state, a save or a load that
+    the enter or exit systems of a state or a mode ask for waited for the end of
+    the frame or of the next tick, whichever came first, so a replay might meet
+    it a tick sooner or later. The notes of 2027-01-01 say how it was lifted.
+    The ninth was a case that no test covered.
+  - Note (2026-12-31): checked by 73 new tests, which with the older ones
+    catch all 113 bugs planted by hand. Four of those got past the tests until
+    some were made stricter. In one test, a campaign of 1,200 ticks matches
+    itself in 12 replays, tick by tick, in its modes and its world's hash.
+    In the review, 600 random games also went the same at four pacings of their
+    frames, and 1,500 more, in which any system asks for anything, kept every
+    rule about when a play starts and ends.
+  - Note (2027-01-01, the user's choice, ADR-0143): a state, a save or a load
+    that the enter and exit systems of a state or a mode ask for now comes before
+    the next tick, as a change of mode already did. `States::settle`
+    (`crates/engine/src/states.rs`) makes the save or the load, the transition
+    and the change of mode one at a time, then whatever their systems ask for,
+    up to 32 in a row. In a state of play, each tick now has its mode. What a
+    frame system asks for still depends on the frames.
+  - Note (2027-01-01): checked by 18 new tests, and by the campaign, whose enter
+    systems now pause, save and load too. An older test of the fast-forward
+    expects something else now: a pause that closes at once closes before its
+    frame ends. On the code before, 15 of the new and changed tests failed. The
+    tests catch all 34 bugs planted by hand in the new code. And 4,000 random
+    games, whose enter and exit systems ask for modes, states, saves and loads,
+    went the same at four pacings of their frames.
   - Depends: M9.1
   - Do: a second state machine with the game's own enum, inside
     `InGame`, under `GameState`'s rules: a change queued and made between
@@ -10441,6 +10502,11 @@ graph, a camera that zooms out, and rules for encounters and dialog.
 
 - [ ] **M18.4 — facade: sleeping groups and additive levels**
   - Note (2026-12-11): the study's G4, second part (ADR-0104).
+  - Note (from M18.3, ADR-0143): a game can stop one mode's group and wake
+    another's in the systems that it adds with `App::on_exit_mode` and
+    `App::on_enter_mode`. They run between ticks. A load is restored after the
+    exit systems and before the enter systems, so these find a saved `Groups`.
+    A change of mode moves no entity and despawns none.
   - Depends: M18.3, M5.10, M9.7
   - Decide first: groups or a second world (recommended: groups); how
     many groups (recommended: a `u16`); what tile layers and the
@@ -10568,6 +10634,10 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     that sets the speed to 0, or that pauses the game, ends the fast-forward:
     start another for the ticks left. While the map stands still, its effects
     are held, so a dialog's sounds belong on `Bus::Ui`.
+  - Note (from M18.3, ADR-0143): the map and the battle are two modes of an
+    enum given to `App::add_mode`. A change to the battle ends the new game's
+    fast-forward too, so start another for the ticks left once the battle is
+    over. Ask for a change from a tick system, or the replay won't match.
   - Depends: M17.6, M18.2, M18.4, M18.5, M18.7, M18.8
   - Do: a campaign map of star systems in a mode of its own, which zooms
     out and in; speed buttons; routes on a graph; encounters that open a

@@ -13,20 +13,30 @@
 // limitations under the License.
 
 //! The game states in the main loop (ADR-0067): nadir-scene's
-//! [`StateMachine`] made between ticks, the loading screen of
-//! [`GameState::Loading`], and the world held still in
-//! [`GameState::Paused`].
+//! [`StateMachine`], the loading screen of [`GameState::Loading`], and the
+//! world held still in [`GameState::Paused`].
+//!
+//! What changes between ticks is made here: the states' transitions, with the
+//! saves and loads (`saves.rs`) and the changes of the game's own modes
+//! (`modes.rs`), and whatever their enter and exit systems ask for in turn,
+//! all before the next tick (ADR-0143).
 
 use std::time::{Duration, Instant};
 
 use nadir_assets::AssetServer;
-use nadir_core::log::{error, info};
+use nadir_core::log::{error, info, warn};
 use nadir_ecs::World;
-use nadir_scene::{GameState, LevelId, StateKind, StateMachine, StateSystems};
+use nadir_scene::{GameState, LevelId, MAX_MODES, StateKind, StateMachine, StateSystems};
 
 use crate::level::failed_texture;
+use crate::modes::GameModes;
 use crate::quote::quoted;
-use crate::{Error, LevelError, fast_forward, held_sound, load_level};
+use crate::{Error, LevelError, PausedBuses, fast_forward, held_sound, load_level, saves};
+
+/// The most changes made at a time, each asked for by the systems of the one
+/// before: enough to go through every mode a game may have. Only systems that
+/// ask for each other in a circle reach it.
+const MAX_CHANGES: usize = MAX_MODES;
 
 /// Where the loading of [`GameState::Loading`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,9 +51,11 @@ enum Step {
 }
 
 /// The game states' side of an [`App`](crate::App): the enter and exit
-/// systems, the loading, and the time held while paused.
+/// systems, the game's own modes, the loading, and the time held while
+/// paused.
 pub(crate) struct States {
     systems: StateSystems,
+    modes: GameModes,
     loading: Option<Step>,
     /// Whether the frames finish the asset server's loads: they are drawn,
     /// on a device. A headless run finishes none, so the loading does not
@@ -59,6 +71,7 @@ impl States {
     pub(crate) fn new() -> Self {
         Self {
             systems: StateSystems::new(),
+            modes: GameModes::none(),
             loading: None,
             finishes_loads: false,
             failure: None,
@@ -76,6 +89,16 @@ impl States {
         &mut self.systems
     }
 
+    /// The game's own modes, if it has any.
+    pub(crate) fn modes(&self) -> &GameModes {
+        &self.modes
+    }
+
+    /// The game's own modes, to add to.
+    pub(crate) fn modes_mut(&mut self) -> &mut GameModes {
+        &mut self.modes
+    }
+
     /// Says that the frames are drawn on a device, which finishes the
     /// asset server's loads, so that the loading waits for them.
     pub(crate) fn finish_loads(&mut self) {
@@ -87,34 +110,87 @@ impl States {
         self.failure.take()
     }
 
-    /// Makes the transition queued, if one is due: between ticks only.
-    /// After its exit and enter systems, a load that waits for its level is
-    /// restored, if this was the level's loading ending in
-    /// [`GameState::InGame`] (`saves.rs`). The sound is held, or goes on, as
-    /// the new state has it (`held_sound.rs`), and a fast-forward ends if
-    /// this left its state.
-    pub(crate) fn apply(&mut self, world: &mut World) {
-        let resumed = held_sound::before_transition(world);
-        if let Some(transition) = self.systems.apply(world) {
-            // One whose state this left ends now: by the next tick, the game
-            // may be back there.
-            fast_forward::goes_on(world);
-            self.loading = matches!(transition.to, GameState::Loading(_)).then(|| Step::Entered {
-                shown: false,
-                since: Instant::now(),
-            });
-            crate::saves::transitioned(world, &transition);
-            held_sound::after_transition(world, resumed);
+    /// Between ticks only: makes the changes that are due, and then those
+    /// that the systems of each ask for, until none is left. So no tick runs
+    /// in between, and a replay meets each state, each mode and the world of
+    /// each save at the same tick, however its frames fall.
+    pub(crate) fn settle(&mut self, world: &mut World) {
+        let mut resumed = PausedBuses::NONE;
+        for _ in 0..MAX_CHANGES {
+            if !self.change(world, &mut resumed) {
+                return;
+            }
         }
+        warn!(
+            "the enter and exit systems asked for another state, mode, save or load \
+             {MAX_CHANGES} times in a row: do two of them ask for each other? The next change \
+             waits"
+        );
     }
 
-    /// Before a frame's ticks: makes the transition due, then takes the
-    /// loading a step on. A loading state whose screen has shown loads its
-    /// level; one whose level has loaded goes on to [`GameState::InGame`]
-    /// once no asset load is pending, or at once where the frames finish
-    /// none.
+    /// Makes the first change that is due, and returns whether one was: the
+    /// save or load asked for, on the world as it is; or else the transition
+    /// queued; or else the change of mode. `resumed` are the buses that have
+    /// resumed since the last tick, to which it adds its own.
+    fn change(&mut self, world: &mut World, resumed: &mut PausedBuses) -> bool {
+        if saves::make_requested(world, &self.modes) {
+            // A load may have taken emitters out of the world.
+            held_sound::stop_gone(world, *resumed);
+        } else if !self.transition(world, resumed) {
+            return self.modes.step(world, resumed);
+        }
+        // A play that this began enters its mode before any other change, so
+        // that a save asked for meanwhile has what the mode's systems bring.
+        if !self.modes.in_play(world) {
+            self.modes.step(world, resumed);
+        }
+        true
+    }
+
+    /// Makes the transition queued, if one is due, and returns whether it did.
+    ///
+    /// The play's mode is left before the state is, if the transition ends
+    /// the play. After the transition's exit and enter systems, a load that
+    /// waits for its level is restored, if this was the level's loading
+    /// ending in [`GameState::InGame`] (`saves.rs`). The sound is held, or
+    /// goes on, as the new state has it (`held_sound.rs`), and a fast-forward
+    /// ends if this left its state.
+    fn transition(&mut self, world: &mut World, resumed: &mut PausedBuses) -> bool {
+        *resumed = held_sound::before_transition(world, *resumed);
+        let modes = &self.modes;
+        let made = self.systems.apply_with(world, |world, transition| {
+            modes.leave(world, transition);
+        });
+        let Some(transition) = made else {
+            return false;
+        };
+        // One whose state this left ends now: by the next tick, the game may
+        // be back there.
+        fast_forward::goes_on(world);
+        self.loading = matches!(transition.to, GameState::Loading(_)).then(|| Step::Entered {
+            shown: false,
+            since: Instant::now(),
+        });
+        saves::transitioned(world, &transition, modes);
+        *resumed = held_sound::after_transition(world, *resumed);
+        true
+    }
+
+    /// Before a frame's ticks: makes the changes due, and takes the loading a
+    /// step on. A save or load asked for since the last frame's stages waits
+    /// for a tick, or for the stages of this frame.
     pub(crate) fn start_frame(&mut self, world: &mut World) {
-        self.apply(world);
+        saves::with_request_held(world, |world| {
+            self.settle(world);
+            self.go_on_loading(world);
+        });
+    }
+
+    /// Takes the loading a step on, if the game is loading. A loading state
+    /// whose screen has shown loads its level; one whose level has loaded goes
+    /// on to [`GameState::InGame`] once no asset load is pending, or at once
+    /// where the frames finish none.
+    fn go_on_loading(&mut self, world: &mut World) {
         let Some(step) = self.loading else {
             return;
         };
@@ -148,16 +224,16 @@ impl States {
         let ms = since.elapsed().as_secs_f64() * 1000.0;
         info!("the level `{level}` is ready, {ms:.1} ms after the loading started");
         world.resource_mut::<StateMachine>().set(GameState::InGame);
-        self.apply(world);
+        self.settle(world);
     }
 
     /// After the frame stages: notes that they ran in the loading state,
-    /// so that its screen has shown, then makes the transition due.
+    /// so that its screen has shown, then makes the changes due.
     pub(crate) fn end_frame(&mut self, world: &mut World) {
         if let Some(Step::Entered { shown, .. }) = &mut self.loading {
             *shown = true;
         }
-        self.apply(world);
+        self.settle(world);
     }
 
     /// The `RenderFrame::time` of a frame whose simulation has run
@@ -267,6 +343,11 @@ mod tests {
         app.world().resource_mut::<StateMachine>().set(next);
     }
 
+    /// Asks for the state `next`, as a system does.
+    fn go(world: &World, next: GameState) {
+        world.resource_mut::<StateMachine>().set(next);
+    }
+
     fn state(app: &App) -> GameState {
         app.world().resource::<StateMachine>().state().clone()
     }
@@ -366,6 +447,110 @@ mod tests {
                 "tick 1: MainMenu"
             ]
         );
+    }
+
+    #[test]
+    fn a_state_that_enter_and_exit_systems_ask_for_comes_before_the_next_tick() {
+        // Six ticks in one frame, in two, in one for each, and with frames of
+        // none among them.
+        for frames in [&[6][..], &[2, 4], &[4, 2], &[1; 6], &[0, 0, 1, 0, 3, 2]] {
+            let mut app = App::new(Config::default())
+                .insert_resource(Log::default())
+                // The game goes on by itself from its start to its menu, and
+                // into a play that the menu pauses as it closes.
+                .on_enter(StateKind::Boot, "to_menu", |world, _| {
+                    go(world, GameState::MainMenu);
+                })
+                .on_enter(StateKind::MainMenu, "to_play", |world, _| {
+                    go(world, GameState::InGame);
+                })
+                .on_exit(StateKind::MainMenu, "pause", |world, _| {
+                    go(world, GameState::Paused);
+                })
+                // A tick of pause, and one of play, which goes back to the
+                // menu.
+                .add_fixed_system(FixedStage::Gameplay, "tick", |world, tick| {
+                    noted_tick(world, tick);
+                    let paused = world.resource::<StateMachine>().is(StateKind::Paused);
+                    go(
+                        world,
+                        if paused {
+                            GameState::InGame
+                        } else {
+                            GameState::MainMenu
+                        },
+                    );
+                });
+            for &ticks in frames {
+                app.update(TICK * ticks, &[]);
+                assert_eq!(app.world().resource::<TickStats>().ticks, ticks);
+            }
+            assert_eq!(
+                log(&app),
+                [
+                    "tick 0: Paused",
+                    "tick 1: InGame",
+                    "tick 2: Paused",
+                    "tick 3: InGame",
+                    "tick 4: Paused",
+                    "tick 5: InGame",
+                ],
+                "{frames:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_state_that_its_own_enter_system_leaves_gets_no_tick_and_no_frame() {
+        let mut app = level_app(true)
+            .insert_resource(Log::default())
+            .insert_resource(StateMachine::new(GameState::MainMenu))
+            // A new game goes on to its level at once.
+            .on_enter(StateKind::InGame, "to_level", |world, transition| {
+                note(world, "enter");
+                if transition.from == Some(GameState::MainMenu) {
+                    go(world, GameState::Loading("pond".into()));
+                }
+            })
+            .add_fixed_system(FixedStage::Gameplay, "tick", |world, tick| {
+                noted_tick(world, tick);
+                if tick.index == 0 {
+                    go(world, GameState::InGame);
+                }
+            })
+            .add_frame_system(FrameStage::Ui, "frame", |world, _| note(world, "frame"));
+        // Two frames of two ticks: the loading holds the second tick back.
+        for _ in 0..2 {
+            app.update(TICK * 2, &[]);
+        }
+        assert_eq!(
+            log(&app),
+            [
+                "tick 0: MainMenu",
+                "enter: InGame",
+                "frame: Loading(pond)",
+                "enter: InGame",
+                "tick 1: InGame",
+                "tick 2: InGame",
+                "tick 3: InGame",
+                "frame: InGame",
+            ]
+        );
+        assert_eq!(app.world().resource::<CurrentLevel>().name(), Some("pond"));
+    }
+
+    #[test]
+    fn a_state_asked_for_before_the_first_frame_comes_before_its_first_tick() {
+        let mut app = App::new(Config::default())
+            .insert_resource(Log::default())
+            .insert_resource(StateMachine::new(GameState::MainMenu))
+            .on_enter(StateKind::MainMenu, "show_menu", |world, _| {
+                note(world, "show_menu");
+            })
+            .add_fixed_system(FixedStage::Gameplay, "tick", noted_tick);
+        set(&app, GameState::InGame);
+        app.update(TICK, &[]);
+        assert_eq!(log(&app), ["show_menu: MainMenu", "tick 0: InGame"]);
     }
 
     #[test]
@@ -498,6 +683,23 @@ mod tests {
                 "play from Loading(pond): InGame",
                 "tick 1: InGame",
             ]
+        );
+    }
+
+    #[test]
+    fn a_loading_that_a_frame_asks_for_shows_its_screen_before_the_level_loads() {
+        let mut app = level_app(true)
+            .insert_resource(Log::default())
+            .add_frame_system(FrameStage::Ui, "frame", |world, _| note(world, "frame"))
+            .add_frame_system_in(StateKind::Boot, FrameStage::Ui, "play", |world, _| {
+                go(world, GameState::Loading("pond".into()));
+            });
+        for _ in 0..3 {
+            app.update(TICK, &[]);
+        }
+        assert_eq!(
+            log(&app),
+            ["frame: Boot", "frame: Loading(pond)", "frame: InGame"]
         );
     }
 

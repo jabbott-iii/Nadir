@@ -1,7 +1,7 @@
 # Subsystem: `nadir-scene`
 
-Reflection, prefabs, levels, data files, saves and game states. This is
-where our "serde + reflection" replacement lives (ADR-0007).
+Reflection, prefabs, levels, data files, saves, game states and a game's own
+modes. This is where our "serde + reflection" replacement lives (ADR-0007).
 
 ## Reflection via `macro_rules!`
 
@@ -431,6 +431,10 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
     them); the world's `SaveIds`, if any, goes on from the save's. A load
     gives the saved entities new `Entity`s, and entities without a
     `SaveId`, such as a level's scenery, stay.
+- **The check** (M18.3, ADR-0143): `check_restore`, which takes what `restore`
+  does, says beforehand whether the save fits. It makes every value, with the
+  save's entities in a world of their own, then drops them, so it changes
+  nothing. The facade asks it before it ends the play that a save replaces.
 - **The atomic write** is `write_file(path, data, game_version)`: it reads
   its bytes back, as `read_file` would, and refuses a `next_id` as
   `read_file` does, before it writes any, so that a save that would not
@@ -455,8 +459,7 @@ As built in M9.4 (ADR-0068; `crates/scene/src/save.rs`, the bytes in
   `crates/scene/tests/saves/v1.ksav`, is written by `make_fixture.py`
   beside it and never again.
 
-As built in M9.7 (ADR-0078), the facade saves a game with these, and
-nadir-scene's functions are unchanged:
+As built in M9.7 (ADR-0078), the facade saves a game with these:
 
 - **Ids:** every `App` has a `SaveIds`, which gives out ids from 1 up. A
   level's entities have the ids the cook made of their LDtk instance ids,
@@ -477,7 +480,9 @@ nadir-scene's functions are unchanged:
   Linux `~/.local/share/<game>/saves`) unless the game set one.
   `Saves::save(slot)` and `Saves::load(slot)` ask; the engine makes the
   last asked for after the tick, or the frame stages, that asked, before
-  the transition they queued, and neither while a level is loading.
+  the transition they queued, and neither while a level is loading. One that
+  an enter or exit system asks for is made once its change is, before the
+  next tick ("Game states", below).
 - **A save** checks that each saved entity's `Parent` has a `SaveId`,
   names the level the world holds in the saved resource `SavedLevel`,
   then `capture`s the world, and has it `write_file`d, with
@@ -533,6 +538,9 @@ nadir-scene's functions are unchanged:
   ADR-0137), the facade's `Stats` is a saved component, and the timers of
   its modifiers are saved with it (`docs/subsystems/stats.md`, "What a save
   holds").
+- **The mode** (M18.3, ADR-0143): once a game adds its modes (`App::add_mode`),
+  the mode and the change queued are a saved resource too, under the enum's
+  name ("Modes", below).
 - **Background jobs** (`Jobs`, M16.3) are not saved, and a load leaves those
   under way as they are (`docs/subsystems/ecs.md`, "Background jobs").
 - **A fast-forward** (`FastForward`, M18.2, ADR-0142) is not saved either, and
@@ -591,7 +599,8 @@ As built in M9.1 (ADR-0067):
   `Copy`, for its `LevelId`; `Boot` is its default, and it displays as its
   variant's name, `Loading(field)` with the level. `StateKind` is its
   variant without the level: run conditions and enter and exit systems are
-  by kind, so `Loading` of any level is one kind.
+  by kind, so `Loading` of any level is one kind. `StateKind::in_play()`
+  (M18.3) says whether it is `InGame` or `Paused`.
 - **`StateMachine`**: `new(first)` (default `Boot`), `state()`,
   `is(kind)`, `queued()` and `set(next)`, which queues: a later `set`
   replaces the queued one, at debug level. It never changes by itself.
@@ -611,9 +620,14 @@ As built in M9.1 (ADR-0067):
     machine is still in it, then their commands apply; the machine goes to
     the new state; its kind's enter systems run, then their commands
     apply; the transition is logged;
-  - a transition these systems queue waits for the next call;
+  - a transition these systems queue waits for the next call, which the
+    facade makes before the next tick;
   - each runs through `nadir_ecs::run_system`, named in borrow panics and
     timed for the profiler.
+
+  `StateSystems::apply_with(&mut World, before)` (M18.3) does the same, and
+  calls `before` with the transition once it is sure to be made, before its
+  exit systems run. The facade ends the play of the game's own mode there.
 - **In the facade** (`crates/engine/src/states.rs`): every `App` has a
   `StateMachine` in `Boot`, and `App::add_fixed_system_in`,
   `App::add_frame_system_in`, `App::on_enter` and `App::on_exit`.
@@ -645,28 +659,146 @@ As built in M9.1 (ADR-0067):
     `audio.md`, "Pausing with the game").
   - The others are the game's to give a meaning to. A system added
     without a state runs in every state.
-- **Determinism:** a transition queued in a tick is made after it, at a
-  tick the simulation decides, and the loading takes no tick, so a replay
-  meets the same states at the same ticks with or without a window. One
-  queued by a frame system is made at a frame boundary, which is not.
+- **What enter and exit systems ask for**, be it a state, a mode, a save or a
+  load, comes before the next tick (M18.3, the user's choice on January 1,
+  2027, ADR-0143). At each of the three places above, `States::settle` makes
+  one change at a time:
+  - the save or the load asked for, on the world as it is; or else the
+    transition queued; or else the change of the game's own mode ("Modes",
+    below);
+  - then the same again, for what the systems of that change asked for, until
+    nothing is left;
+  - 32 changes at most. Then it logs a warning and leaves the rest for the next
+    place, since two systems that ask for each other's state would never end.
+
+  So a state that its own enter system leaves, as the sandbox's `Boot` does
+  for the main menu, gets no tick. A save that an enter system asks for is of
+  the world as the change left it. One asked for as the game leaves for a level
+  is refused, as the level is loading by then.
+
+  A play enters its mode right after the transition or the load that begins it,
+  before any other change, so that a save asked for meanwhile has what the
+  mode's systems spawn. A save or a load asked for between two frames, by a
+  test or another program that calls `App::update` itself, waits for the next
+  frame's first tick, or for its stages if it has none.
+- **Determinism:** a transition queued in a tick is made right after it, and so
+  is one that the systems of a transition queue. The simulation decides that
+  tick, and the loading takes none, so a replay meets the same states at the
+  same ticks with or without a window. One queued by a frame system is made at a
+  frame boundary, which the simulation does not decide.
 
 ### Modes
 
-Not built: M18.3 will build them (ADR-0104), from
-`docs/space-fleet-games.md`, G4. `GameState` is a fixed enum that a game
-can't extend, and a game with a campaign map and battles, or a world map
-and interiors, needs states of its own.
+`GameState` is a fixed enum that a game can't extend, as each of its states
+means something to the engine. A game with a campaign map and battles, or a
+world map and interiors, needs states of its own. Its **modes** are a second
+state machine, over the game's own enum, which runs inside `InGame`. So the
+engine's states keep their meaning: the map and the battle are both `InGame` to
+it. Built in M18.3 (ADR-0143), from `docs/space-fleet-games.md`, G4:
 
-- A second state machine over the game's own enum, run inside `InGame`, so
-  the engine's states keep their meaning. It follows `GameState`'s rules: a
-  change is queued and made between ticks; systems run on entering, on
-  leaving, or only while in a mode; transitions are logged; run conditions
-  stay plain functions, `fn(&World) -> bool`.
-- `App::add_mode(first)` will add it, and a `Modes<M>` resource holds the
-  mode and a queued change. The mode will be saved, so a save made in a
-  battle loads into the battle.
-- Groups that sleep while another mode runs are the facade's (`ecs.md`,
-  "Groups", M18.4).
+```rust
+nadir::scene::reflect_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Scene { Map, Battle }
+}
+impl Mode for Scene {}
+
+App::new(config)
+    .add_mode(Scene::Map)               // the mode that each play starts in
+    .add_fixed_system_in_mode(Scene::Battle, FixedStage::Gameplay, "aim", aim)
+    .add_frame_system_in_mode(Scene::Map, FrameStage::Ui, "draw_map", draw_map)
+    .on_enter_mode(Scene::Battle, "spawn_ships", spawn_ships)
+    .on_exit_mode(Scene::Battle, "clear_wrecks", clear_wrecks)
+```
+
+- **The types** (`crates/scene/src/mode.rs`):
+  - `Mode` is the trait of the enum. It needs `ReflectEnum`, which
+    `reflect_enum!` implements and whose `ALL` has every variant, and `Copy`,
+    `Eq`, `Debug`, `Send` and `Sync`.
+  - `Modes<M>` is the resource that holds the mode and the change queued:
+    `new(first)`, `mode()`, `is(mode)`, `queued()`, `in_play()`,
+    `is_restored()`, `set(next)` and `mark_restored()`.
+  - `ModeSystems<M>` holds the enter and exit systems: `new(first)`,
+    `on_enter`, `on_exit`, `apply`, `apply_with`, `end` and `describe`. Each
+    system is a `fn(&World, &ModeChange<M>)`, with
+    `ModeChange { from, to, restored }`.
+- **A play** is the time that the game spends in `InGame` and `Paused`
+  (`StateKind::in_play`), from when it comes there until it leaves for a menu or
+  a loading. The game is in a mode only while a play is on.
+  - A pause is a part of the play: no mode is left or entered for it.
+  - A play starts in the first mode, the one that `App::add_mode` was given,
+    unless the game asks for another. While no play is on, `Modes::set` chooses
+    the next one's at once. In a tick that asks for a level, it chooses the mode
+    of that level's play.
+  - A mode asked for along with a level is for that level's play alone. It is
+    forgotten if the game leaves the loading, for another level or for its main
+    menu. So is a change that is still queued as the game goes to its main menu
+    or loads a save.
+  - Where an enter system of the state asks to leave it at once, no play starts,
+    and no tick runs there. A mode that the game had chosen for the play goes
+    with it to the level that it leaves for.
+- **A change**, `Modes::set` in a play, is queued, and a later one takes its
+  place. `ModeSystems::apply(&mut World)`, called between ticks after
+  `StateSystems::apply`, takes at most one step, and none while a transition is
+  queued that leaves the play, so that a level and its mode stay together
+  wherever a system asks for both:
+  - if no play is on and the state has one, a play starts: the enter systems of
+    its mode run, `from` being `None`, then their commands apply;
+  - else it makes the change queued, and drops one to the mode that the game is
+    in. The exit systems of the mode left run, in the order added, while the
+    game is still in it, then their commands apply. The game goes to the new
+    mode, whose enter systems run, then their commands apply. The change is
+    logged.
+  - `ModeSystems::end` ends a play: the exit systems of its mode run, `to` being
+    `None`. Its caller runs it before the exit systems of the state. It gives
+    back the mode that the game asked for and has not come to, in which the
+    facade has the next play start where the game leaves for a level.
+- **Run conditions** ask for the mode that the game is in, not the one queued.
+  `Modes::tick_condition(mode)` holds in `InGame` alone, so a pause stops the
+  mode's tick systems. `Modes::frame_condition(mode)` holds in `Paused` too, so
+  that what the mode draws stays behind a pause menu. A condition is a plain
+  function, `fn(&World) -> bool`, which can't hold a mode. So there is one for
+  each place in the enum, and an enum has at most `MAX_MODES`, 32.
+- **In the facade** (`crates/engine/src/modes.rs`), a game has one enum of
+  modes. `App::update` changes the mode wherever it makes a transition, after
+  it:
+  - As a play starts, the enter systems of the state run first, then a load that
+    waited for its level is restored, then the enter systems of the mode run. As
+    it ends, the mode's exit systems run first, then the state's.
+  - It makes every change that is due there, so that no tick runs between two:
+    also one that another mode's enter systems ask for, and the one that a save
+    kept.
+  - Before the systems of a change run, the fast-forward that runs ends, and the
+    sound that it held goes on. A fast-forward that waits to begin goes on
+    waiting, so a tick can ask for a mode and for a fast-forward that runs in it.
+  - `App::add_fixed_system_in_mode_with` and `App::add_frame_system_in_mode_with`
+    take a system's `Access`, and add what its condition reads.
+  - The entities of a mode are the game's to spawn and despawn. Groups of them
+    that sleep while another mode runs will be the facade's (`ecs.md`, "Groups",
+    M18.4).
+- **Saves** keep the mode and the change queued, as
+  `{"mode": "Battle", "queued": null}` under the enum's name in `globals`.
+  - A save asked for in the same tick as a level is of the level that the game
+    leaves. So it keeps neither the new level nor the mode asked for with it.
+    One asked for along with the main menu keeps the change queued.
+  - A load of a save with a level ends the play as the game leaves for that
+    level. If the save then doesn't fit, the level's play starts in the first
+    mode.
+  - A save with no level is restored where the game is. That ends the play only
+    once the save is sure to fit (`check_restore`), so a load that fails leaves
+    the player in the mode they were in. The exit systems of the mode then run
+    in the world that they know, before the save replaces it.
+  - The enter systems of the save's play are told that it goes on from a save
+    (`ModeChange::restored`), so that they don't spawn what the save has.
+  - A save from before the game had modes loads into the first, whatever mode
+    was chosen before. One whose mode is not in the enum any more, as after a
+    rename, doesn't load.
+- **Determinism:** a change queued in a tick is made right after that tick, and
+  so is whatever its enter and exit systems ask for. So a replay meets each mode,
+  each state and the world of each save at the same tick, whatever its frames
+  (`crates/engine/tests/modes.rs`). Two things escape this: what a frame system
+  asks for, which is made at the end of its frame, and what follows the 32nd
+  change in a row, which waits for the next place.
 
 ## Tests
 
@@ -701,5 +833,33 @@ and interiors, needs states of its own.
     ends only once every write is made. No test runs `App::run`, which opens a
     window, or cuts the power: on Linux, a game with a window and `strace` (a
     tool that lists a program's system calls) showed the wait, the turns and
-    the folder's flush
-- **States:** enter/exit ordering; no transition mid-tick.
+    the folder's flush;
+  - there too, a save and a load that enter and exit systems ask for, at five
+    pacings of the frames; as a level comes into play, new or from a save; as
+    the game leaves for a level; and one asked for between two frames
+- **States:** enter/exit ordering; no transition mid-tick. The facade's
+  (`crates/engine/src/states.rs`): transitions that enter and exit systems ask
+  for, at five pacings; a state left at once, which gets no tick and no frame;
+  and the loading, whose screen shows first.
+- **Modes** (`crates/scene/tests/modes.rs`, M18.3):
+  - exit and enter systems in the order they were added, their commands applied
+    between, and no change mid-tick;
+  - where a play starts and ends among the states, the mode that it starts in,
+    and what becomes of a mode asked for along with a level, or as a play ends;
+  - each of 32 modes has conditions of its own, and a 33rd is refused; a pause
+    stops a mode's ticks and not its frames;
+  - a save keeps the mode and the change queued, and one whose mode doesn't read
+    changes nothing;
+  - the facade's (`crates/engine/src/modes/tests.rs`): changes among the ticks
+    of a frame; the modes, states, saves and loads that the systems of a mode
+    ask for, at five pacings, and their order; systems that ask for each other,
+    in four kinds of circle; the first mode of each play, and the one asked for
+    with a level; saves made as the game leaves for a level or for its main
+    menu; loads through a level, in place, from the main menu, of a save that
+    doesn't fit, and of one from before the game had modes; exit systems that
+    change the world that a save replaces; and the panics. What a change does to
+    a fast-forward and to the sound is tested beside those;
+  - a replay of 1,200 ticks (`crates/engine/tests/modes.rs`): a campaign whose
+    enter systems ask for modes, pauses, saves and loads, with a level and four
+    loads, meets the same states, modes and world hashes at the same ticks, at
+    three pacings under both schedules, and in fast-forwards on three budgets

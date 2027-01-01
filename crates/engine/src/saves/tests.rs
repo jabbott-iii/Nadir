@@ -32,7 +32,9 @@ use crate::disk::tests::{BusyDisk, begun, caught_up, waits_its_turn};
 use crate::disk::{DiskThread, LOCK_FILE};
 use crate::level::tests::app as level_app;
 use crate::regular_file::tests::{make_fifo, within_a_while};
-use crate::{App, Collider, Config, Facing, Player, TimeScale, Transform, Velocity, unload_level};
+use crate::{
+    App, Collider, Config, Facing, Player, TickStats, TimeScale, Transform, Velocity, unload_level,
+};
 
 /// A frame of one tick.
 const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -485,6 +487,188 @@ fn a_load_whose_loading_the_game_leaves_fails_and_no_save_is_made_while_loading(
             .resource::<StateMachine>()
             .is(StateKind::MainMenu)
     );
+    let _ = fs::remove_dir_all(&folder);
+}
+
+/// Six ticks in one frame, in two, in one for each, and with frames of none
+/// among them.
+const PACINGS: [&[u32]; 5] = [&[6], &[2, 4], &[4, 2], &[1; 6], &[0, 0, 1, 0, 3, 2]];
+
+/// A game in play, of no level, each of whose ticks earns a coin: its slots
+/// are in a folder of the test `test`.
+fn earning(test: &str) -> (App, PathBuf) {
+    let folder = folder_for(test);
+    let app = App::new(Config::default())
+        .register_saved_resource::<Gold>()
+        .insert_resource(Gold(0))
+        .insert_resource(StateMachine::new(GameState::InGame))
+        .add_fixed_system(FixedStage::Gameplay, "earn", |world, _| {
+            world.resource_mut::<Gold>().0 += 1;
+        });
+    saves(&app).set_folder(&folder);
+    (app, folder)
+}
+
+fn go(world: &World, next: GameState) {
+    world.resource_mut::<StateMachine>().set(next);
+}
+
+/// The gold in the save of the slot `slot`.
+#[track_caller]
+fn gold_in(app: &App, slot: &str) -> Value {
+    let path = saves(app).path(slot).expect("a slot's file");
+    let save = read_file(&path, Limits::default()).expect("the save");
+    let gold = save
+        .data
+        .globals
+        .into_iter()
+        .find(|(name, _)| name == "Gold");
+    gold.expect("its gold").1
+}
+
+#[test]
+fn a_save_that_enter_and_exit_systems_ask_for_is_made_before_the_next_tick() {
+    for frames in PACINGS {
+        let (app, folder) = earning("as_it_pauses");
+        let mut app = app
+            .on_enter(StateKind::Paused, "save", |world, _| {
+                world.resource_mut::<Saves>().save("as_it_pauses");
+            })
+            .on_exit(StateKind::Paused, "save", |world, _| {
+                world.resource_mut::<Saves>().save("as_it_goes_on");
+            })
+            .add_fixed_system(FixedStage::Input, "pause", |world, tick| match tick.index {
+                1 => go(world, GameState::Paused),
+                3 => go(world, GameState::InGame),
+                _ => {}
+            });
+        for &ticks in frames {
+            app.update(TICK * ticks, &[]);
+            assert_eq!(app.world().resource::<TickStats>().ticks, ticks);
+        }
+        // After the ticks 0 and 1, and after the ticks 2 and 3 too.
+        assert_eq!(gold_in(&app, "as_it_pauses"), Value::Int(2), "{frames:?}");
+        assert_eq!(gold_in(&app, "as_it_goes_on"), Value::Int(4), "{frames:?}");
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_load_that_an_enter_system_asks_for_is_made_before_the_next_tick() {
+    /// The gold that each tick starts with.
+    #[derive(Default)]
+    struct Purse(Vec<i32>);
+    for frames in PACINGS {
+        let (app, folder) = earning("try_again");
+        let mut app = app
+            .insert_resource(Purse::default())
+            // The pause menu's "Try again".
+            .on_enter(StateKind::InGame, "try_again", |world, transition| {
+                if transition.from == Some(GameState::Paused) {
+                    world.resource_mut::<Saves>().load("slot1");
+                }
+            })
+            .add_fixed_system(FixedStage::Input, "play", |world, tick| {
+                let gold = world.resource::<Gold>().0;
+                world.resource_mut::<Purse>().0.push(gold);
+                match tick.index {
+                    0 => world.resource_mut::<Saves>().save("slot1"),
+                    2 => go(world, GameState::Paused),
+                    3 => go(world, GameState::InGame),
+                    _ => {}
+                }
+            });
+        for &ticks in frames {
+            app.update(TICK * ticks, &[]);
+            assert_eq!(app.world().resource::<TickStats>().ticks, ticks);
+        }
+        // The save, of one coin, is there again from the tick 4 on.
+        assert_eq!(
+            app.world().resource::<Purse>().0,
+            [0, 1, 2, 3, 1, 2],
+            "{frames:?}"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_save_asked_for_as_a_level_comes_into_play_is_made_before_its_first_tick() {
+    let (app, folder) = game("as_a_level_starts");
+    let mut app = app
+        .on_enter(StateKind::InGame, "autosave", |world, _| {
+            world.resource_mut::<Saves>().save("auto");
+        })
+        .add_fixed_system(FixedStage::Gameplay, "earn", |world, _| {
+            world.resource_mut::<Gold>().0 += 1;
+        });
+    // The entities saved: the hero and the two stones of the level.
+    let entities = |app: &App| {
+        let path = saves(app).path("auto").expect("a slot's file");
+        let save = read_file(&path, Limits::default()).expect("the save");
+        save.data.entities.len()
+    };
+    // A new game's, before its first coin.
+    play(&mut app);
+    assert_eq!((gold_in(&app, "auto"), entities(&app)), (Value::Int(0), 3));
+    saves(&app).save("slot1");
+    app.update(TICK, &[]);
+    assert_eq!(gold_in(&app, "slot1"), Value::Int(2));
+    app.update(TICK * 3, &[]);
+    // A save's, with the world that the save brought back.
+    saves(&app).load("slot1");
+    play(&mut app);
+    assert_eq!((gold_in(&app, "auto"), entities(&app)), (Value::Int(2), 3));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_asked_for_as_the_game_leaves_for_a_level_is_refused() {
+    let (app, folder) = game("as_it_leaves");
+    let mut app = app.on_exit(StateKind::InGame, "autosave", |world, _| {
+        world.resource_mut::<Saves>().save("auto");
+    });
+    play(&mut app);
+    go(app.world(), GameState::Loading(LevelId::new("meadow")));
+    play(&mut app);
+    let refused = SaveEvent::SaveFailed {
+        slot: "auto".to_string(),
+        reason: "the game is loading a level".to_string(),
+    };
+    assert_eq!(heard(&app), [("tick", refused.clone()), ("frame", refused)]);
+    assert!(!saves(&app).exists("auto"));
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_save_asked_for_between_two_frames_waits_for_its_tick_though_a_system_saves_first() {
+    // A frame of a tick, and one of none, at whose end it is made.
+    for ticks in [1, 0] {
+        let (app, folder) = earning("between_frames");
+        let mut app = app.on_enter(StateKind::Paused, "save", |world, _| {
+            world.resource_mut::<Saves>().save("as_it_pauses");
+        });
+        app.update(TICK, &[]);
+        saves(&app).save("slot1");
+        go(app.world(), GameState::Paused);
+        app.update(TICK * ticks, &[]);
+        assert_eq!(gold_in(&app, "as_it_pauses"), Value::Int(1));
+        assert_eq!(gold_in(&app, "slot1"), Value::Int(1 + i64::from(ticks)));
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_save_asked_for_between_two_frames_as_a_level_loads_is_of_its_play() {
+    let (mut app, folder) = game("as_a_level_loads");
+    let in_state = |app: &App, kind| app.world().resource::<StateMachine>().is(kind);
+    app.update(TICK, &[]);
+    assert!(in_state(&app, StateKind::Loading));
+    saves(&app).save("slot1");
+    // The level loads, and the game plays a tick of it.
+    app.update(TICK, &[]);
+    assert!(in_state(&app, StateKind::InGame));
+    assert!(saves(&app).exists("slot1"));
     let _ = fs::remove_dir_all(&folder);
 }
 

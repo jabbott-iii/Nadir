@@ -220,8 +220,8 @@ struct Entry<C> {
   - `FixedStage` and `FrameStage` have `ALL`, in order.
   - `run_system(&World, name, system, &context)` (M9.1, ADR-0067) runs one
     system outside the stages as the schedule runs its own, named and
-    timed, applying no commands: nadir-scene's game states run their enter
-    and exit systems through it, between ticks.
+    timed, applying no commands: nadir-scene's game states, and a game's own
+    modes, run their enter and exit systems through it, between ticks.
 - Systems run strictly in stage order, then insertion order, one at a time
   unless `set_workers` chose the parallel schedule. Nothing works out an
   order from what systems use. Names need not be unique; they are labels.
@@ -683,7 +683,10 @@ schedule.set_workers(Some(pool.background()));   // None: the serial schedule
   `App::add_frame_system_with` add a system with its access, and
   `add_fixed_system_in_with` and `add_frame_system_in_with` one that runs only
   in a state of the game. Those two add the `StateMachine`, which the condition
-  reads, to the access. A system added without an access runs alone. The
+  reads, to the access. `add_fixed_system_in_mode_with` and
+  `add_frame_system_in_mode_with` add one that runs only in a mode of the
+  game's own, and the `Modes` that its condition reads, the first with the
+  `StateMachine` too (M18.3). A system added without an access runs alone. The
   engine's `Audio` changes through a shared borrow, so a system that plays a
   sound declares that it writes it.
 - **The engine's systems** each declare their access

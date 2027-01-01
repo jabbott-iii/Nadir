@@ -119,7 +119,7 @@ roadmap task is ticked: check before assuming.
 | `crates/assets` | `nadir-assets` | Handles, typed storage, VFS (loose/pack), loaders, hot reload, worker pool | deny |
 | `crates/collision` | `nadir-collision` | Shapes, spatial hash, move-and-slide, queries, A*, flow fields | deny |
 | `crates/stats` | `nadir-stats` | Stats and modifiers: a game's table of stats, caps, stacking groups and tags by name, blocks of stats worked out as they change, and where each value comes from; the facade's `Stats` component saves one for an entity and removes what expires | deny |
-| `crates/scene` | `nadir-scene` | Reflection macros, prefabs, levels, a game's own data files, saves, game states | deny |
+| `crates/scene` | `nadir-scene` | Reflection macros, prefabs, levels, a game's own data files, saves, game states, a game's own modes | deny |
 | `crates/debug` | `nadir-debug` | Immediate-mode debug UI, inspector, console, profiler, trace export (feature `dev`) | deny |
 | `crates/ui` | `nadir-ui` | The game UI toolkit: ids, rows, columns, grids and overlays laid out in one pass, anchors, focus by direction, and widgets from nine-slice panels and buttons to lists, scroll areas and text fields, drag and drop, tooltips, modal windows and context menus; the menu kit lays its column out with it | deny |
 | `crates/engine` | `nadir_engine` (`nadir` in code; ADR-0036, ADR-0039) | Facade: `App`, main loop, components, re-exports | deny |

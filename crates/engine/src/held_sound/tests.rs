@@ -24,7 +24,7 @@ use nadir_audio::{PlayParams, Sound};
 use nadir_core::Vec2;
 use nadir_core::time::{Frame, Tick};
 use nadir_ecs::{Entity, Events, FixedStage, FrameStage};
-use nadir_scene::{LevelId, Transition};
+use nadir_scene::{LevelId, Mode, Modes, SaveIds, Transition};
 
 use super::*;
 use crate::level::tests::files as level_files;
@@ -130,6 +130,19 @@ fn go(app: &App, state: GameState) {
 
 fn set_speed(app: &App, speed: f32) {
     app.world().resource_mut::<SimSpeed>().0 = speed;
+}
+
+nadir_scene::reflect_enum! {
+    /// The modes of a game that has some.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Scene { Map, Battle }
+}
+
+impl Mode for Scene {}
+
+fn to_battle(app: &App) {
+    let mut modes = app.world().resource_mut::<Modes<Scene>>();
+    modes.set(Scene::Battle);
 }
 
 /// Something done to a game between two frames.
@@ -288,6 +301,235 @@ fn a_transition_that_ends_a_fast_forward_is_heard() {
 }
 
 #[test]
+fn a_change_of_mode_that_ends_a_fast_forward_is_heard() {
+    let app = in_game()
+        .add_mode(Scene::Map)
+        .on_exit_mode(Scene::Map, "close", |world, _| {
+            play(world, Bus::Ambience, false)
+        })
+        .on_enter_mode(Scene::Battle, "horn", |world, _| {
+            play(world, Bus::Sfx, false)
+        });
+    let mut game = game(app);
+    game.app.fast_forward(u64::MAX, Duration::ZERO);
+    game.frames(5);
+    to_battle(&game.app);
+    assert_eq!(heard(&game.frames(FADE)), [Bus::Sfx, Bus::Ambience]);
+    assert!(!game.app.world().resource::<FastForward>().is_running());
+}
+
+#[test]
+fn what_a_mode_s_systems_play_in_a_pause_is_heard_on_the_menu_s_buses_alone() {
+    let app = in_game()
+        .add_mode(Scene::Map)
+        .on_enter_mode(Scene::Battle, "horn", |world, _| {
+            play(world, Bus::Sfx, false);
+            play(world, Bus::Ui, false);
+        });
+    let mut game = game(app);
+    game.frame();
+    // The pause comes first, and then the battle.
+    go(&game.app, GameState::Paused);
+    to_battle(&game.app);
+    assert_eq!(heard(&game.frames(FADE)), [Bus::Ui]);
+    assert!(
+        game.app
+            .world()
+            .resource::<Modes<Scene>>()
+            .is(Scene::Battle)
+    );
+    go(&game.app, GameState::InGame);
+    assert_eq!(heard(&game.frames(FADE)), [Bus::Ui]);
+}
+
+#[test]
+fn a_loop_that_a_change_of_mode_takes_away_is_not_heard_as_a_fast_forward_ends() {
+    for with in [
+        |app: App| app.on_exit_mode(Scene::Map, "clear", |world, _| clear_emitters(world)),
+        |app: App| app.on_enter_mode(Scene::Battle, "clear", |world, _| clear_emitters(world)),
+    ] {
+        let mut game = game(with(in_game().add_mode(Scene::Map)));
+        let [_, _, loops] = game.app.world().resource::<Sounds>().0;
+        game.spawn(Vec2::ZERO, AudioEmitter::looped(loops));
+        assert_eq!(heard(&game.frames(FADE)), [Bus::Ambience]);
+        game.app.fast_forward(u64::MAX, Duration::ZERO);
+        assert_eq!(heard(&game.frames(10)), []);
+        assert_eq!(game.stats().active_voices, 1);
+        to_battle(&game.app);
+        assert_silent(&mut game, "a change of mode");
+        assert_eq!(game.stats().active_voices, 0);
+    }
+}
+
+nadir_scene::reflect_enum! {
+    /// The modes of a game that goes through one to the next.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Chain { Map, Briefing, Battle }
+}
+
+impl Mode for Chain {}
+
+/// Has the engine hold the sound of a game in play.
+type Hold = fn(&mut App);
+
+#[test]
+fn a_loop_that_the_second_of_two_changes_takes_away_is_not_heard() {
+    let holds: [(&str, Hold); 2] = [
+        ("a fast-forward that the first change ends", |app| {
+            app.fast_forward(u64::MAX, Duration::ZERO);
+        }),
+        ("a stop that the first change's systems end", |app| {
+            set_speed(app, 0.0);
+        }),
+    ];
+    for (held_by, hold) in holds {
+        let app = in_game()
+            .add_mode(Chain::Map)
+            .on_enter_mode(Chain::Briefing, "skip", |world, _| {
+                world.resource_mut::<SimSpeed>().0 = 1.0;
+                world.resource_mut::<Modes<Chain>>().set(Chain::Battle);
+            })
+            .on_enter_mode(Chain::Battle, "clear", |world, _| clear_emitters(world));
+        let mut game = game(app);
+        let [_, _, loops] = game.app.world().resource::<Sounds>().0;
+        game.spawn(Vec2::ZERO, AudioEmitter::looped(loops));
+        assert_eq!(heard(&game.frames(FADE)), [Bus::Ambience]);
+        hold(&mut game.app);
+        assert_eq!(heard(&game.frames(10)), [], "{held_by}");
+        let world = game.app.world();
+        world.resource_mut::<Modes<Chain>>().set(Chain::Briefing);
+        assert_silent(&mut game, held_by);
+        assert_eq!(game.stats().active_voices, 0, "{held_by}");
+    }
+}
+
+#[test]
+fn a_loop_that_the_last_of_a_chain_of_changes_takes_away_is_not_heard() {
+    /// As play goes on after a pause: on to `next`.
+    fn on_to(world: &World, transition: &Transition, next: GameState) {
+        if transition.from == Some(GameState::Paused) {
+            world.resource_mut::<StateMachine>().set(next);
+        }
+    }
+    let pause: Hold = |app| go(app, GameState::Paused);
+    let go_on: Change = |app| go(app, GameState::InGame);
+    let forward: Hold = |app| app.fast_forward(u64::MAX, Duration::ZERO);
+    // What holds the sound, what ends that and asks for the next change, and
+    // what has the first change made.
+    let chains: [(&str, Hold, With, Change); 3] = [
+        (
+            "from a pause through play to the main menu",
+            pause,
+            |app| {
+                app.on_enter(StateKind::InGame, "quit", |world, transition| {
+                    on_to(world, transition, GameState::MainMenu);
+                })
+                .on_enter(StateKind::MainMenu, "clear", clear)
+            },
+            go_on,
+        ),
+        (
+            "from a pause through play to the start",
+            pause,
+            |app| {
+                app.on_enter(StateKind::InGame, "restart", |world, transition| {
+                    on_to(world, transition, GameState::Boot);
+                })
+                .on_enter(StateKind::Boot, "clear", clear)
+            },
+            go_on,
+        ),
+        (
+            "from a fast-forward through a mode to the main menu",
+            forward,
+            |app| {
+                app.add_mode(Scene::Map)
+                    .on_enter_mode(Scene::Battle, "quit", |world, _| {
+                        let mut state = world.resource_mut::<StateMachine>();
+                        state.set(GameState::MainMenu);
+                    })
+                    .on_enter(StateKind::MainMenu, "clear", clear)
+            },
+            to_battle,
+        ),
+    ];
+    for (chain, hold, with, go_on) in chains {
+        let mut game = game(with(in_game()));
+        let [_, _, loops] = game.app.world().resource::<Sounds>().0;
+        game.spawn(Vec2::ZERO, AudioEmitter::looped(loops));
+        assert_eq!(heard(&game.frames(FADE)), [Bus::Ambience], "{chain}");
+        hold(&mut game.app);
+        assert_eq!(heard(&game.frames(10)), [], "{chain}");
+        assert_eq!(game.stats().active_voices, 1, "{chain}");
+        go_on(&game.app);
+        assert_silent(&mut game, chain);
+        assert_eq!(game.stats().active_voices, 0, "{chain}");
+    }
+}
+
+#[test]
+fn a_loop_that_a_save_loaded_as_a_pause_ends_takes_away_is_not_heard() {
+    let folder = std::env::temp_dir().join(format!("nadir-held-chain-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    // In a game with modes, whose play starts again, and in one without.
+    let games: [(&str, With); 2] = [
+        ("with modes", |app| app.add_mode(Scene::Map)),
+        ("without", |app| app),
+    ];
+    for (which, with) in games {
+        // The pause menu's "Try again".
+        let app = with(in_game()).on_enter(StateKind::InGame, "try_again", |world, transition| {
+            if transition.from == Some(GameState::Paused) {
+                world.resource_mut::<Saves>().load("one");
+            }
+        });
+        let mut game = game(app);
+        let world = game.app.world();
+        world.resource_mut::<Saves>().set_folder(&folder);
+        world.resource_mut::<Saves>().save("one");
+        game.frame();
+        // The save is from before the entity of the loop was there.
+        let [_, _, loops] = game.app.world().resource::<Sounds>().0;
+        let hum = game.spawn(Vec2::ZERO, AudioEmitter::looped(loops));
+        let world = game.app.world();
+        let id = world.resource_mut::<SaveIds>().assign();
+        world.commands().insert(hum, id);
+        assert_eq!(heard(&game.frames(FADE)), [Bus::Ambience], "{which}");
+        go(&game.app, GameState::Paused);
+        assert_eq!(heard(&game.frames(10)), [], "{which}");
+        go(&game.app, GameState::InGame);
+        assert_silent(&mut game, which);
+        assert_eq!(game.stats().active_voices, 0, "{which}");
+        assert!(!game.app.world().is_alive(hum), "{which}");
+    }
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_loop_that_a_change_of_mode_takes_away_as_a_pause_ends_is_not_heard() {
+    // The pause menu's "Retreat": play goes on, in the other mode.
+    for (end, has_it_go_on) in ENDS {
+        let app = with_menu()
+            .add_mode(Scene::Map)
+            .on_exit_mode(Scene::Map, "clear", |world, _| clear_emitters(world));
+        let mut game = paused_with_loop(app);
+        game.app.world().resource_mut::<GoOn>().to = Some(Scene::Battle);
+        has_it_go_on(&game.app);
+        if end == "between two frames" {
+            to_battle(&game.app);
+        }
+        assert_silent(&mut game, end);
+        assert!(
+            game.app
+                .world()
+                .resource::<Modes<Scene>>()
+                .is(Scene::Battle)
+        );
+        assert_eq!(game.stats().active_voices, 0, "{end}");
+    }
+}
+
+#[test]
 fn a_transition_s_systems_play_as_the_state_it_leads_to_has_it() {
     fn paused(world: &World, _: &Transition) {
         play(world, Bus::Sfx, false);
@@ -324,16 +566,40 @@ fn what_the_enter_systems_of_boot_play_as_a_pause_ends_is_heard() {
     assert_eq!(heard(&game.frames(FADE)), [Bus::Sfx]);
 }
 
+#[test]
+fn a_loop_that_a_change_of_mode_takes_as_a_system_lets_the_world_go_on_is_not_heard() {
+    // The world goes on by the speed that the state's enter system gives it,
+    // after the transition and before the change of mode.
+    let app = in_game()
+        .on_enter(StateKind::InGame, "go", |world, _| {
+            world.resource_mut::<SimSpeed>().0 = 1.0;
+        })
+        .add_mode(Scene::Map)
+        .on_exit_mode(Scene::Map, "clear", |world, _| clear_emitters(world));
+    let mut game = paused_with_loop(app);
+    set_speed(&game.app, 0.0);
+    go(&game.app, GameState::InGame);
+    to_battle(&game.app);
+    assert_silent(&mut game, "a speed of 1 again");
+    assert_eq!(game.app.world().resource::<SimSpeed>().0, 1.0);
+    assert_eq!(game.stats().active_voices, 0);
+}
+
 /// Every entity that has an emitter.
 fn emitters(world: &World) -> Vec<Entity> {
     world.read::<AudioEmitter>().entities().to_vec()
 }
 
-/// Takes the emitters out of the world, as a game clears it.
-fn clear(world: &World, _: &Transition) {
+/// Takes the emitters out of the world.
+fn clear_emitters(world: &World) {
     for entity in emitters(world) {
         world.commands().despawn(entity);
     }
+}
+
+/// Takes the emitters out of the world, as a game clears it.
+fn clear(world: &World, _: &Transition) {
+    clear_emitters(world);
 }
 
 /// A game in play, `app`'s, where an entity's ambience loops and an effect
@@ -394,19 +660,23 @@ fn what_was_held_of_a_world_that_is_left_ends_though_the_queue_is_full() {
     assert_eq!(heard(&game.frame()), [Bus::Sfx]);
 }
 
-/// Whether the pause menu has the game go on, from its next tick or frame:
-/// a resource.
+/// Whether the pause menu has the game go on, from its next tick or frame,
+/// and in which mode, if in another: a resource.
 #[derive(Default)]
 struct GoOn {
     tick: bool,
     frame: bool,
+    to: Option<Scene>,
 }
 
-/// Has the game go on, if `asked`.
-fn go_on(world: &World, asked: &mut bool) {
+/// Has the game go on, if `asked`, in the mode `to`, if there is one.
+fn go_on(world: &World, asked: &mut bool, to: Option<Scene>) {
     if std::mem::take(asked) {
         let mut state = world.resource_mut::<StateMachine>();
         state.set(GameState::InGame);
+        if let Some(mode) = to {
+            world.resource_mut::<Modes<Scene>>().set(mode);
+        }
     }
 }
 
@@ -418,10 +688,14 @@ fn with_menu() -> App {
             StateKind::Paused,
             FixedStage::Gameplay,
             "menu_tick",
-            |world, _| go_on(world, &mut world.resource_mut::<GoOn>().tick),
+            |world, _| {
+                let asked = &mut *world.resource_mut::<GoOn>();
+                go_on(world, &mut asked.tick, asked.to);
+            },
         )
         .add_frame_system(FrameStage::Ui, "menu_frame", |world, _| {
-            go_on(world, &mut world.resource_mut::<GoOn>().frame);
+            let asked = &mut *world.resource_mut::<GoOn>();
+            go_on(world, &mut asked.frame, asked.to);
         })
 }
 

@@ -871,7 +871,9 @@ classDiagram
 
 `Reflect` reads and writes a value as JSON-like `Value`s, field by field.
 `FromValue` builds a new value from one. The `reflect_struct!`,
-`reflect_enum!` and `reflect_newtype!` macros implement both for a type.
+`reflect_enum!` and `reflect_newtype!` macros implement both for a type,
+and `reflect_enum!` implements `ReflectEnum` too, which lists an enum's
+variants.
 The scene crate implements both itself for the integers, `f32`, `f64`,
 `bool`, `String`, `Vec2`, `IVec2`, `Color`, `Rect`, `Option`, `Vec` and
 `Handle`.
@@ -894,6 +896,10 @@ classDiagram
         <<trait>>
         +TYPE_NAME str
         +from_value(value, cx) Result~Self~
+    }
+    class ReflectEnum {
+        <<trait>>
+        +ALL [Self]
     }
     class ReflectKind {
         <<enumeration>>
@@ -943,6 +949,7 @@ classDiagram
     }
     class AssetServer["assets::AssetServer"]
     Reflect <|-- FromValue
+    FromValue <|-- ReflectEnum
     Reflect ..> ReflectKind : kind
     Reflect ..> FieldInfo : fields
     Reflect ..> Value : to_value, apply_value
@@ -1130,13 +1137,21 @@ classDiagram
     EntityEntry --> Prefab : by name
 ```
 
-## scene: game states
+## scene: game states and modes
 
 The `StateMachine` resource holds the game's state and the transition
 queued; `StateSystems`, which the facade's `App` keeps beside its
 `Schedule`, makes it between ticks, running the exit systems of the state
 left, then the enter systems of the next. Run conditions and those systems
 are by `StateKind`, the state without its level (ADR-0067).
+
+A game's own modes, such as a campaign map and a battle, are a second state
+machine, over the game's enum, which implements `Mode` (M18.3, ADR-0143).
+The game is in a mode while it plays, in `InGame` and `Paused`. The `Modes`
+resource holds the mode and the change queued, and a save keeps both.
+`ModeSystems`, which the `App` keeps too, takes one step at a time, between
+ticks: it starts a play in its mode, or makes the change queued, running the
+exit systems of the mode left, then the enter systems of the next.
 
 ```mermaid
 classDiagram
@@ -1153,6 +1168,7 @@ classDiagram
     class StateKind {
         <<enumeration>>
         +ALL [StateKind; 5]
+        +in_play() bool
         +condition() RunCondition
     }
     class LevelId {
@@ -1174,17 +1190,57 @@ classDiagram
         +on_enter(kind, name, system) StateSystems
         +on_exit(kind, name, system) StateSystems
         +apply(world) Option~Transition~
+        +apply_with(world, before) Option~Transition~
         +describe() Iterator~StateSystemInfo~
     }
     class Transition {
         +from Option~GameState~
         +to GameState
     }
+    class Mode {
+        <<trait>>
+    }
+    class Modes~M~ {
+        -mode M
+        -queued Option~M~
+        -play Play
+        +new(first) Modes~M~
+        +mode() M
+        +is(mode) bool
+        +queued() Option~M~
+        +in_play() bool
+        +is_restored() bool
+        +set(next)
+        +mark_restored()
+        +tick_condition(mode) RunCondition
+        +frame_condition(mode) RunCondition
+    }
+    class ModeSystems~M~ {
+        -first M
+        -enter Vec~Hook~
+        -exit Vec~Hook~
+        +new(first) ModeSystems~M~
+        +on_enter(mode, name, system) ModeSystems~M~
+        +on_exit(mode, name, system) ModeSystems~M~
+        +apply(world) Option~ModeChange~
+        +apply_with(world, before) Option~ModeChange~
+        +end(world) Option~M~
+        +describe() Iterator~ModeSystemInfo~
+    }
+    class ModeChange~M~ {
+        +from Option~M~
+        +to Option~M~
+        +restored bool
+    }
     StateMachine *-- GameState
     GameState *-- LevelId
     GameState ..> StateKind : kind
     StateSystems ..> StateMachine : apply takes the queued
     StateSystems ..> Transition : gives its systems
+    Modes ..> Mode : M is one
+    ModeSystems ..> Modes : apply takes the queued
+    ModeSystems ..> StateMachine : asks whether the game plays
+    ModeSystems ..> ModeChange : gives its systems
 ```
 
 ## scene: saves
@@ -1192,9 +1248,10 @@ classDiagram
 `capture` turns the entities with a `SaveId` and the saved resources into
 a `SaveData`, the codec's payload of a save file; `write_file` writes it
 beside a backup, and `read_file` reads it back, from the backup when the
-file is damaged; `restore` puts it into a world. While they run, the
-`ReflectContext` holds a `SaveIdMap`, so that an `Entity` is written as its
-entity's id (M9.4, ADR-0068).
+file is damaged; `restore` puts it into a world, and `check_restore` says
+beforehand whether it fits, changing nothing (M18.3, ADR-0143). While they
+run, the `ReflectContext` holds a `SaveIdMap`, so that an `Entity` is written
+as its entity's id (M9.4, ADR-0068).
 
 ```mermaid
 classDiagram
@@ -1203,6 +1260,7 @@ classDiagram
         <<module>>
         +capture(world, registry, cx) Result~SaveData~
         +restore(data, world, registry, library, cx) Result~Vec~Entity~~
+        +check_restore(data, world, registry, library, cx) Result
         +write_file(path, data, game_version) Result
         +read_file(path, limits) Result~LoadedSave~
         +migrate(payload, version, migrations) Result
@@ -2574,6 +2632,11 @@ classDiagram
         +add_frame_system_in(state, stage, name, system) App
         +on_enter(state, name, system) App
         +on_exit(state, name, system) App
+        +add_mode(first) App
+        +add_fixed_system_in_mode(mode, stage, name, system) App
+        +add_frame_system_in_mode(mode, stage, name, system) App
+        +on_enter_mode(mode, name, system) App
+        +on_exit_mode(mode, name, system) App
         +add_debug_window(toggle, title, first, window) App, dev
         +add_console_command(usage, help, command) App, dev
         +load_level(name) Result

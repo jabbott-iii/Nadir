@@ -38,11 +38,14 @@ use crate::speed;
 ///   waits: in a menu, while a level loads, or at a speed of 0.
 /// - **It ends** with its last tick, or where the game stops: at a speed of
 ///   0, or once the game leaves the state it began in, as for
-///   [`GameState::Paused`](nadir_scene::GameState::Paused). The ticks left
-///   are not made up later: [`FastForward::ticks_run`] says how many ran,
-///   and the game can start another for the rest. A save that is loaded ends
-///   it too, even one asked for as the save's level comes into play, so that
-///   its game goes on from where it was.
+///   [`GameState::Paused`](nadir_scene::GameState::Paused). It ends as one
+///   of the game's own modes gives way to another too
+///   ([`Modes`](nadir_scene::Modes)), so that a battle that comes up is the
+///   player's to play. The ticks left are not made up later:
+///   [`FastForward::ticks_run`] says how many ran, and the game can start
+///   another for the rest. A save that is loaded ends it too, even one asked
+///   for as the save's level comes into play, so that its game goes on from
+///   where it was.
 /// - **Its ticks** are as any others, so the world after them is the same as
 ///   after as many in real time with nothing pressed, whatever the budget.
 ///   What the player presses, types or turns meanwhile is in none of their
@@ -256,6 +259,15 @@ pub(crate) fn goes_on(world: &World) -> bool {
         forward.stage = Stage::Over;
     }
     forward.is_running()
+}
+
+/// Ends the one whose ticks run, as the game goes to another of its modes.
+/// One that waits to begin goes on.
+pub(crate) fn end_running(world: &World) {
+    let mut forward = world.resource_mut::<FastForward>();
+    if let Stage::Running(_) = forward.stage {
+        forward.stage = Stage::Over;
+    }
 }
 
 #[cfg(test)]

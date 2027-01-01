@@ -215,13 +215,15 @@
 //! `~/.local/share/<game>/saves`). [`Saves::save`] and [`Saves::load`] ask,
 //! from any system, and the engine makes the save or load after the tick,
 //! or the frame stages, that asked, before the transition they queued
-//! (roadmap M9.7, ADR-0078):
+//! (roadmap M9.7, ADR-0078). One that an enter or exit system asks for comes
+//! once its state or mode has changed, before the next tick:
 //!
 //! - A save writes each entity with a [`SaveId`], with its components of
 //!   the types registered as saved ([`App::register_saved_component`]),
 //!   each resource registered as saved ([`App::register_saved_resource`]),
-//!   and the level the world holds. A game gives the entities it spawns
-//!   their ids from the [`SaveIds`] resource.
+//!   the game's mode, if it has any ([`App::add_mode`]), and the level the
+//!   world holds. A game gives the entities it spawns their ids from the
+//!   [`SaveIds`] resource.
 //! - A load goes to the loading of the save's level. Once the game enters
 //!   `InGame` from it and its enter systems have run, the save replaces
 //!   every entity with a [`SaveId`]: a level's entity is made of its
@@ -250,7 +252,8 @@
 //!   kind of state is left or entered, with the
 //!   [`Transition`](scene::Transition): the old state's exits, then the new
 //!   state's enters. The first frame enters the state the game starts in.
-//!   To start elsewhere, insert a `StateMachine::new(state)`.
+//!   To start elsewhere, insert a `StateMachine::new(state)`. They may ask
+//!   for another state, which comes before the next tick too.
 //! - `Loading(level)` is the loading screen: no tick runs and the world is
 //!   not drawn, while the game's frame systems of `StateKind::Loading` draw
 //!   its screen. The level loads a frame after the screen first shows, in
@@ -287,6 +290,37 @@
 //! app.update(tick, &[]);
 //! assert_eq!(app.world().resource::<Steps>().0, 1);
 //! ```
+//!
+//! # Modes
+//!
+//! A game that plays in more than one way, such as on a campaign map and in
+//! battles, has modes of its own inside `InGame` and `Paused` (ADR-0143): the
+//! variants of an enum made with
+//! [`reflect_enum!`](scene::reflect_enum), which [`App::add_mode`] takes the
+//! first of. The resource [`Modes`] holds the mode, and [`Modes::set`] asks
+//! for another, which the engine changes to between ticks, after the state's
+//! transition.
+//!
+//! - [`App::add_fixed_system_in_mode`] and [`App::add_frame_system_in_mode`]
+//!   add a system that runs only in one mode. A pause stops the first sort
+//!   and not the second, so that what a mode draws stays behind a pause menu.
+//! - [`App::on_exit_mode`] and [`App::on_enter_mode`] add systems that run
+//!   once as a mode is left or entered, with the [`ModeChange`]: the old
+//!   mode's exits, then the new mode's enters.
+//! - Each play starts in the first mode: after the main menu, and in each
+//!   level. A system that sets a mode in the same tick as
+//!   `Loading(level)` chooses another for that level.
+//! - A save keeps the mode, so a game saved in a battle loads into it. The
+//!   [`ModeChange::restored`] of its enter systems is true then, as what they
+//!   would spawn is in the save.
+//! - A change of mode ends a [`FastForward`], so that a battle starts in real
+//!   time.
+//! - The systems that run as a mode or a state is entered or left may ask for
+//!   another mode or state, a save or a load. The engine makes it before the
+//!   next tick, so a replay meets it at the same tick, whatever its frames.
+//!   After 32 changes in a row, as where two modes ask for each other, it logs
+//!   a warning, and leaves the next until after another tick or the end of the
+//!   frame.
 //!
 //! # Collision
 //!
@@ -779,6 +813,7 @@ mod level;
 mod limiter;
 mod log_file;
 pub mod menu;
+mod modes;
 mod navigation;
 mod pack;
 mod particles;
@@ -839,7 +874,7 @@ pub use frame_allocs::FrameAllocs;
 pub use gamepads::{ButtonPrompts, Gamepads};
 pub use held_sound::PausedBuses;
 pub use level::{CurrentLevel, LevelError, load_level, unload_level};
-pub use nadir_scene::{SaveId, SaveIds};
+pub use nadir_scene::{Mode, ModeChange, Modes, SaveId, SaveIds};
 pub use navigation::Navigation;
 pub use particles::{Emitter, ParticleEmitter, Particles};
 pub use player_commands::{PlayerCommand, PlayerCommands};
@@ -883,10 +918,10 @@ pub mod prelude {
     pub use crate::{
         AnimationFinished, Animator, App, AudioEmitter, AudioListener, AudioState, ButtonPrompts,
         Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter, Facing,
-        FastForward, GamepadFamily, Gamepads, Hull, JobId, Jobs, MusicArea, Navigation, Parent,
-        ParticleEmitter, Particles, PausedBuses, Placement, Playback, Player, PrevTransform,
-        SaveEvent, SaveId, SaveIds, Saves, ScheduleMode, SimLag, SimSpeed, Sprite, Stats, Steering,
-        TickStats, TimeScale, TimerFired, TimerKey, Timers, Trail, Transform, TriggerEnter,
-        TriggerExit, Velocity, Volumes, Workers,
+        FastForward, GamepadFamily, Gamepads, Hull, JobId, Jobs, Mode, ModeChange, Modes,
+        MusicArea, Navigation, Parent, ParticleEmitter, Particles, PausedBuses, Placement,
+        Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves, ScheduleMode, SimLag,
+        SimSpeed, Sprite, Stats, Steering, TickStats, TimeScale, TimerFired, TimerKey, Timers,
+        Trail, Transform, TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
     };
 }

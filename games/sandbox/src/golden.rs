@@ -78,7 +78,7 @@ fn scene(name: &str, page: Page, focused: (u32, u32)) {
         return;
     };
     // The font's pages are made after the first frame, and `Boot` goes on
-    // to the main menu in a tick.
+    // to the main menu as that frame starts.
     for _ in 0..10 {
         if offscreen
             .app()

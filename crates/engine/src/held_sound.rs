@@ -48,7 +48,8 @@ const FADE_MS: u32 = 50;
 ///   [`AudioEmitter`](crate::AudioEmitter) that starts then and does not
 ///   loop. A sound that loops, and a track, wait with the rest.
 /// - **When:** at the start of a frame, before its ticks, and as the game
-///   goes from one state to another, before the systems of the transition
+///   goes from one state to another, or from one of its own modes to another
+///   ([`Modes`](nadir_scene::Modes)), before the systems of the transition
 ///   run. So what the enter systems of [`GameState::InGame`] play as the game
 ///   goes on is heard, and what those of [`GameState::Paused`] play on a held
 ///   bus is not: play a menu's sounds on [`Bus::Ui`]. If the systems of a
@@ -132,6 +133,16 @@ impl PausedBuses {
         };
         *it = paused;
     }
+
+    /// The buses that either has.
+    fn or(self, other: Self) -> Self {
+        Self {
+            music: self.music || other.music,
+            sfx: self.sfx || other.sfx,
+            ui: self.ui || other.ui,
+            ambience: self.ambience || other.ambience,
+        }
+    }
 }
 
 /// What the engine holds: its own resource.
@@ -183,38 +194,57 @@ pub(crate) fn follow(world: &World, time_paused: bool) {
 
 /// Before the systems of the transition queued, if there is one: as the
 /// state it leads to has it. The main menu and a loading leave the world,
-/// so the sound stays as it is until [`leave`]. Returns the buses that
-/// resume, for [`after_transition`].
-pub(crate) fn before_transition(world: &World) -> PausedBuses {
+/// so the sound stays as it is until [`leave`]. `resumed` are the buses that
+/// resumed since the last tick, with the changes before this one. Returns
+/// them with those that resume now, for [`after_transition`].
+pub(crate) fn before_transition(world: &World, resumed: PausedBuses) -> PausedBuses {
     let next = world
         .resource::<StateMachine>()
         .queued()
         .map(GameState::kind);
     match next {
         Some(kind @ (StateKind::Boot | StateKind::InGame | StateKind::Paused)) => {
-            hold(world, stands_still(world, kind))
+            resumed.or(hold(world, stands_still(world, kind)))
         }
-        Some(StateKind::MainMenu | StateKind::Loading) | None => PausedBuses::NONE,
+        Some(StateKind::MainMenu | StateKind::Loading) | None => resumed,
     }
 }
 
-/// After those systems, which may have taken emitters out of the world, or
-/// stopped it again: `resumed` are the buses that resumed before them.
-pub(crate) fn after_transition(world: &World, resumed: PausedBuses) {
-    if resumed != PausedBuses::NONE {
-        // At once, before the bus has risen enough for them to be heard.
-        let audio = world.resource::<Audio>();
-        let mut state = world.resource_mut::<AudioState>();
-        state.stop_gone(world, &audio, resumed, 0);
-    }
+/// Before the systems of a change of mode, in the state the game is in: a
+/// fast-forward that the change ended held the sound, and it goes on now.
+/// `resumed` are as for [`before_transition`]. Returns them with those that
+/// resume now, for [`after_transition`].
+pub(crate) fn before_mode(world: &World, resumed: PausedBuses) -> PausedBuses {
+    let kind = world.resource::<StateMachine>().state().kind();
+    resumed.or(hold(world, stands_still(world, kind)))
+}
+
+/// After the systems of a transition or of a change of mode, which may have
+/// taken emitters out of the world, or stopped it again: `resumed` are the
+/// buses that resumed since the last tick. Returns them with those that
+/// resume now, for the change that may follow.
+pub(crate) fn after_transition(world: &World, resumed: PausedBuses) -> PausedBuses {
+    stop_gone(world, resumed);
     let kind = world.resource::<StateMachine>().state().kind();
     match kind {
         StateKind::Boot | StateKind::InGame | StateKind::Paused => {
-            hold(world, stands_still(world, kind));
+            return resumed.or(hold(world, stands_still(world, kind)));
         }
         StateKind::MainMenu => leave(world),
         // Until its level has replaced the last.
         StateKind::Loading => {}
+    }
+    resumed
+}
+
+/// Stops the loops whose emitters have gone from the world, on the buses
+/// `resumed`, those that resumed since the last tick: at once, before a bus
+/// has risen enough for them to be heard.
+pub(crate) fn stop_gone(world: &World, resumed: PausedBuses) {
+    if resumed != PausedBuses::NONE {
+        let audio = world.resource::<Audio>();
+        let mut state = world.resource_mut::<AudioState>();
+        state.stop_gone(world, &audio, resumed, 0);
     }
 }
 

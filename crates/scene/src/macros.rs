@@ -212,9 +212,9 @@ macro_rules! reflect_struct {
     };
 }
 
-/// Defines an enum of unit variants, and its [`Reflect`](crate::Reflect)
-/// and [`FromValue`](crate::FromValue) impls. A value is written as its
-/// variant's name.
+/// Defines an enum of unit variants, and its [`Reflect`](crate::Reflect),
+/// [`FromValue`](crate::FromValue) and [`ReflectEnum`](crate::ReflectEnum)
+/// impls. A value is written as its variant's name.
 ///
 /// ```
 /// nadir_scene::reflect_enum! {
@@ -222,11 +222,12 @@ macro_rules! reflect_struct {
 ///     pub enum Facing { #[default] Down, Up, Left, Right }
 /// }
 ///
-/// use nadir_scene::{FromValue, ReflectContext, Value};
+/// use nadir_scene::{FromValue, ReflectContext, ReflectEnum, Value};
 ///
 /// let mut cx = ReflectContext::new("example");
 /// let facing = Facing::from_value(&Value::String("Left".into()), &mut cx);
 /// assert_eq!(facing, Ok(Facing::Left));
+/// assert_eq!(Facing::ALL.len(), 4);
 /// ```
 ///
 /// Enums whose variants carry data are not supported: write a hand-made
@@ -313,6 +314,10 @@ macro_rules! reflect_enum {
                     variants: &[$(::core::stringify!($variant)),*],
                 }))
             }
+        }
+
+        impl $crate::ReflectEnum for $name {
+            const ALL: &'static [Self] = &[$(Self::$variant),*];
         }
     };
 }

@@ -381,9 +381,10 @@ Every design here keeps Nadir's rules:
 - **Design.**
 
   ```rust
-  // Proposed, not built.
+  // Built in M18.3.
   impl App { pub fn add_mode<M: Mode>(self, first: M) -> Self; }  // M: the game's own enum
   pub struct Modes<M> { /* the mode, a queued change */ }          // resource
+  // Proposed, not built.
   pub struct Group(pub u16);                                       // component
   pub struct Groups { /* per group: simulate, draw */ }            // resource
   ```
@@ -392,7 +393,10 @@ Every design here keeps Nadir's rules:
     `GameState`: a change is queued and made between ticks; systems run on entering, on
     leaving, or only while in a mode; transitions are logged. It runs inside `InGame`, so
     the engine's states keep their meaning. Run conditions stay plain functions,
-    `fn(&World) -> bool`, one per mode.
+    `fn(&World) -> bool`, one per mode. As built in M18.3, the game is in a mode while it
+    plays, in `InGame` and `Paused`. Each play starts in the first mode, unless the game asks
+    for another along with its level, or goes on from a save. A change of mode ends a
+    fast-forward (ADR-0143).
   - **Groups.** A group can stop simulating, stop drawing, or both. The engine's systems skip a
     stopped group's entities: movement, triggers, pathfinding, animation, sprite extraction, and
     sound emitters. A stopped group's colliders leave the collision world until it wakes, so
@@ -407,7 +411,8 @@ Every design here keeps Nadir's rules:
   with its state intact. Enter and leave systems run in order. A replay across mode changes
   matches. Unloading a group removes only its entities.
 - **Decide first.** Groups or a second world; how many groups (a `u16` proposed); tile layers
-  and grids per group.
+  and grids per group. How modes act with a fast-forward, a pause and a new game: decided on
+  2026-12-31 (ADR-0143).
 - **Size.** M, in `nadir-scene` (the generic state machine) and the facade.
 
 #### G5. Saved timers

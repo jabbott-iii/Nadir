@@ -244,8 +244,13 @@ sleeps until 1 ms before the due time, then spins.
 
 `App::update` feeds the events to `Input`, makes the game-state transition
 queued since the last frame and takes the loading a step on, then runs
-every tick that is due at 60 Hz, each with its own latch of the actions
-and the transition it queued after it, and then the frame stages once.
+every tick that is due at 60 Hz, each with its own latch of the actions,
+and then the frame stages once. After each tick, and after the stages, it
+makes what they asked for: a save or a load, then the transition, then the
+change of the game's own mode, if it has modes (M18.3, ADR-0143). What the
+enter and exit systems ask for comes next, in the same order, so that no tick
+runs before all of it is made.
+
 `FixedClock` counts a frame for at most 250 ms and scales it by the game's
 speed, `SimSpeed`, which counts as 1 in the `MainMenu` and `Paused` states. A
 frame runs at most 32 ticks, so in real time a stall runs at most 15. What
@@ -275,7 +280,7 @@ sequenceDiagram
 
     Upd->>Inp: handle each Event
     Upd->>St: start_frame(world)
-    St->>Wld: the transition queued, then a loading step: load_level, or InGame once loaded
+    St->>Wld: the transition queued, the mode, what their systems ask for, then a loading step: load_level, or InGame once loaded
     Upd->>Wld: FastForward: begin the one that waits, if the game plays
     opt a fast-forward runs
         Upd->>Inp: drop what the player did
@@ -309,7 +314,7 @@ sequenceDiagram
         opt the tick was replayed
             Upd->>Upd: end_replay_tick
         end
-        Upd->>St: apply(world): the transition the tick queued
+        Upd->>St: settle(world): the save or load the tick asked for, the transition, the mode, what their systems ask for
         opt the speed is now 0, or a fast-forward was asked for
             Upd->>Clk: cap_ticks(0): no tick follows
         end
@@ -321,7 +326,7 @@ sequenceDiagram
     Upd->>Wld: set TickStats and SimLag
     Upd->>Wld: RenderFrame clear, set its time, held while Paused
     Upd->>Sch: run_frame(world, frame)
-    Upd->>St: end_frame(world): the transition the stages queued
+    Upd->>St: end_frame(world): what the stages asked for, in the same order
     Upd->>Upd: profile::take_frame
     Note over Upd,Wld: At a speed of 1: 16.67 ms runs 1 tick. 40 ms runs 2, at alpha 0.4. 1 s counts as 250 ms: 15 ticks.
 ```
@@ -335,8 +340,9 @@ from then on. The `RenderFrame`'s time is the ticks so far plus `alpha`,
 less the time spent paused, where each tick counts by the state it ran in.
 
 A fast-forward ends with its last tick, or where the game stops: at a speed
-of 0, or as it leaves the state the fast-forward began in. A save that is
-loaded ends it too. The live ticks go on in the next frame.
+of 0, or as it leaves the state the fast-forward began in. A change of the
+game's own mode and a save that is loaded end it too. The live ticks go on in
+the next frame.
 
 ## 5. One tick: Schedule::run_fixed
 

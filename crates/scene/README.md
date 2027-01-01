@@ -3,8 +3,8 @@
 Reflection for Nadir: macros that define a type together with the code that
 walks its fields by name and turns it into a JSON value and back, a registry
 of reflected component types, and a hash of a world's components. On it are
-built prefabs, a level's entities, a game's own data files, game states, and
-saves.
+built prefabs, a level's entities, a game's own data files, game states, a
+game's own modes, and saves.
 
 It is part of [Nadir](https://github.com/jabbott-iii/Nadir), a 2D engine for
 top-down games on Windows, macOS and Linux, written in Rust with no
@@ -21,7 +21,8 @@ Version 0.5: the API will change before 1.0.
 Built today:
 
 - the `Reflect` and `FromValue` traits, and the macros `reflect_struct!`,
-  `reflect_enum!` and `reflect_newtype!`, which define a type with both;
+  `reflect_enum!` and `reflect_newtype!`, which define a type with both; an
+  enum also gets `ReflectEnum`, whose `ALL` has every variant;
 - reflection for `bool`, the integers, `f32`, `f64`, `String`, `Option<T>`,
   `Vec<T>`, and nadir-core's `Vec2`, `IVec2`, `Color` and `Rect`;
 - errors and warnings that name the source and the path to the field;
@@ -46,17 +47,21 @@ Built today:
   playing, paused) in a `StateMachine` resource, run conditions by
   `StateKind`, and `StateSystems`, the systems that run on entering and
   leaving a kind of state, which makes a queued transition between ticks;
+- a game's own modes inside play: an enum that implements `Mode`, of at most
+  32 variants, in a `Modes` resource that a save keeps, run conditions by
+  mode, and `ModeSystems`, the systems that run on entering and leaving one;
 - saves: `capture` turns the entities with a `SaveId`, their components
   of the types registered as saved, and the saved resources into a save,
   which `write_file` writes atomically beside a backup, and `read_file`
   reads back, a regular file alone, from the backup if the file is
   damaged, migrating older versions; `restore` puts it into a world, all or nothing, with an
-  `Entity` in a value written as its entity's `SaveId`.
+  `Entity` in a value written as its entity's `SaveId`, and `check_restore`
+  says beforehand whether the save fits, changing nothing.
 
 A whole level, its tile layers, grid and tall tiles with its entities, is
 loaded by the facade's `App::load_level`, which uses these; its `App` makes
-the state transitions after each tick and after the frame stages, and
-gives `Loading` and `Paused` their meaning. Its `Saves` resource saves and
+the state transitions and the changes of mode after each tick and after the
+frame stages, and gives `Loading` and `Paused` their meaning. Its `Saves` resource saves and
 loads a game with these, a level's entities by the ids the cook gives
 them.
 
@@ -194,9 +199,11 @@ assert_eq!(health, Some(Health { current: 5, max: 12 }));
 ```
 
 A transition waits for the end of the tick that queues it, and the exit
-systems of the state left run before the enter systems of the next. A game
-on the engine adds these with `App::add_fixed_system_in`, `App::on_exit`
-and `App::on_enter`; on its own, the tick needs `nadir-core = "0.5"` too:
+systems of the state left run before the enter systems of the next. One that
+those systems queue waits for the next `apply`, which the engine calls before
+the next tick. A game on the engine adds these with
+`App::add_fixed_system_in`, `App::on_exit` and `App::on_enter`; on its own,
+the tick needs `nadir-core = "0.5"` too:
 
 ```rust
 use nadir_core::time::Tick;

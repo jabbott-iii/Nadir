@@ -28,7 +28,7 @@ use nadir_input::{
 };
 use nadir_platform::Event;
 use nadir_render::RenderFrame;
-use nadir_scene::{GameState, LevelId, Transition};
+use nadir_scene::{GameState, LevelId, Mode, Modes, Transition};
 
 use super::*;
 use crate::level::tests::app as level_app;
@@ -101,6 +101,18 @@ fn go(world: &World, state: GameState) {
 
 fn set_speed(world: &World, speed: f32) {
     world.resource_mut::<SimSpeed>().0 = speed;
+}
+
+nadir_scene::reflect_enum! {
+    /// The modes of a game that has some.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Scene { Map, Battle }
+}
+
+impl Mode for Scene {}
+
+fn ask(world: &World, mode: Scene) {
+    world.resource_mut::<Modes<Scene>>().set(mode);
 }
 
 // -- how it runs --------------------------------------------------------------------
@@ -290,7 +302,7 @@ fn one_that_its_own_tick_asks_for_takes_its_place() {
 type Change = fn(&World);
 
 /// Each thing that ends one, and what has the game play again after it.
-const ENDS: [(&str, Change, Change); 5] = [
+const ENDS: [(&str, Change, Change); 6] = [
     (
         "a speed of 0",
         |world| set_speed(world, 0.0),
@@ -310,6 +322,11 @@ const ENDS: [(&str, Change, Change); 5] = [
         "the main menu",
         |world| go(world, GameState::MainMenu),
         |world| go(world, GameState::InGame),
+    ),
+    (
+        "another mode",
+        |world| ask(world, Scene::Battle),
+        |world| assert!(world.resource::<Modes<Scene>>().is(Scene::Battle)),
     ),
     (
         "its own `stop`",
@@ -344,11 +361,10 @@ fn it_ends_with_the_tick_that_stops_the_game() {
                 (world.resource::<Third>().0)(world);
             }
         };
-        let mut app = in_play().insert_resource(Third(stop)).add_fixed_system(
-            FixedStage::Gameplay,
-            "third",
-            third,
-        );
+        let mut app = in_play()
+            .add_mode(Scene::Map)
+            .insert_resource(Third(stop))
+            .add_fixed_system(FixedStage::Gameplay, "third", third);
         app.fast_forward(10, Duration::MAX);
         assert_eq!(ran(&mut app, TICK), 3, "{end}");
         assert_ended(&mut app, end, play);
@@ -358,7 +374,7 @@ fn it_ends_with_the_tick_that_stops_the_game() {
 #[test]
 fn it_ends_where_a_frame_stops_the_game() {
     for (end, stop, play) in ENDS {
-        let mut app = in_play();
+        let mut app = in_play().add_mode(Scene::Map);
         app.fast_forward(10, Duration::ZERO);
         for _ in 0..3 {
             assert_eq!(ran(&mut app, TICK), 1, "{end}");
@@ -389,8 +405,55 @@ fn it_ends_as_its_state_is_left_though_the_game_comes_straight_back() {
         assert_eq!(ran(&mut app, TICK), 1);
     }
     let world = app.world();
-    assert!(world.resource::<StateMachine>().is(StateKind::Paused));
+    assert!(world.resource::<StateMachine>().is(StateKind::InGame));
     assert_ended(&mut app, "a pause that is over at once", |_| {});
+}
+
+#[test]
+fn a_change_to_the_mode_it_runs_in_does_not_end_it() {
+    let mut app = in_play().add_mode(Scene::Map).add_fixed_system(
+        FixedStage::Gameplay,
+        "ask_for_the_map",
+        |world, _| ask(world, Scene::Map),
+    );
+    app.fast_forward(10, Duration::MAX);
+    assert_eq!(ran(&mut app, TICK), 10);
+    assert_eq!(state(&app), (false, 10));
+}
+
+#[test]
+fn one_asked_for_along_with_a_mode_or_as_it_is_entered_runs_in_it() {
+    fn four_more(world: &World) {
+        let mut forward = world.resource_mut::<FastForward>();
+        forward.start(4, Duration::MAX);
+    }
+    for by_the_tick in [true, false] {
+        // Who starts it: the tick that asks for the battle, or the battle's
+        // enter system.
+        struct ByTheTick(bool);
+        let mut app = in_play()
+            .insert_resource(ByTheTick(by_the_tick))
+            .add_mode(Scene::Map)
+            .add_fixed_system(FixedStage::Gameplay, "meet", |world, tick| {
+                if tick.index == 2 {
+                    ask(world, Scene::Battle);
+                    if world.resource::<ByTheTick>().0 {
+                        four_more(world);
+                    }
+                }
+            })
+            .on_enter_mode(Scene::Battle, "set_up", |world, _| {
+                if !world.resource::<ByTheTick>().0 {
+                    four_more(world);
+                }
+            });
+        app.fast_forward(10, Duration::MAX);
+        assert_eq!(ran(&mut app, TICK), 3, "by the tick: {by_the_tick}");
+        assert_eq!(state(&app), (true, 0), "by the tick: {by_the_tick}");
+        assert!(app.world().resource::<Modes<Scene>>().is(Scene::Battle));
+        assert_eq!(ran(&mut app, TICK), 4, "by the tick: {by_the_tick}");
+        assert_eq!(state(&app), (false, 4), "by the tick: {by_the_tick}");
+    }
 }
 
 /// Starts one of ten ticks as a level comes into play, as a new game would.
@@ -497,6 +560,22 @@ fn one_asked_for_as_a_level_is_begins_once_it_has_loaded() {
     let world = app.world();
     assert!(world.resource::<StateMachine>().is(StateKind::InGame));
     assert_eq!(state(&app), (false, 100));
+}
+
+#[test]
+fn one_that_a_new_game_starts_goes_on_as_its_first_mode_is_entered() {
+    let mut app = seen(level_app(true))
+        .insert_resource(StateMachine::new(GameState::Loading(LevelId::new(
+            "meadow",
+        ))))
+        .add_mode(Scene::Map)
+        .on_enter(StateKind::InGame, "new_game", new_game);
+    assert_eq!(ran(&mut app, TICK), 0);
+    for run in 1..=10 {
+        assert_eq!(ran(&mut app, TICK), 1);
+        assert_eq!(state(&app), (run < 10, run));
+    }
+    assert!(app.world().resource::<Modes<Scene>>().in_play());
 }
 
 #[test]

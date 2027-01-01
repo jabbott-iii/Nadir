@@ -58,6 +58,8 @@ hold (`cargo run -p fleet`).
   - game states: a loading screen while a level loads, a main menu, play,
     and a pause, with menus that work with keys, a mouse, or a gamepad,
     and settings for the display, the volumes, and the controls;
+  - modes of a game's own, such as a campaign map and a battle, each with
+    systems that run in it alone; a game saved in one loads back into it;
   - a toolkit for game screens (`nadir::ui`), which lays the menus out:
     rows, columns, grids and overlays placed in one pass, held to the
     screen's edges or to a point in the world, and a focus that the keys

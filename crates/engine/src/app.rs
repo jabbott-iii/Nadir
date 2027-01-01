@@ -43,7 +43,8 @@ use nadir_platform::{
 };
 use nadir_render::{FrameStats, Output, RenderConfig, RenderFrame, Renderer, TileLayers};
 use nadir_scene::{
-    FromValue, PrefabLibrary, SaveIds, StateKind, StateMachine, TransitionSystem, TypeRegistry,
+    FromValue, Mode, ModeSystem, Modes, PrefabLibrary, SaveIds, StateKind, StateMachine,
+    TransitionSystem, TypeRegistry,
 };
 
 use crate::animation::AnimationClock;
@@ -1131,6 +1132,85 @@ impl App {
             .add_timers::<crate::entity_stats::StatExpiry>()
     }
 
+    /// Gives the game modes of its own, such as a campaign map and a battle:
+    /// the values of its enum `M` ([`Mode`]), one of which it is in while it
+    /// plays. That is a second state machine, inside
+    /// [`GameState::InGame`](nadir_scene::GameState::InGame), so a game that
+    /// uses no states starts in
+    /// `StateMachine::new(GameState::InGame)`, or its modes never begin.
+    ///
+    /// - The resource [`Modes<M>`](Modes) says the mode, and a system asks it
+    ///   for another ([`Modes::set`]). The engine changes the mode between
+    ///   ticks, as it does the state.
+    /// - Systems can run only in a mode ([`App::add_fixed_system_in_mode`],
+    ///   [`App::add_frame_system_in_mode`]), and once as the game enters it
+    ///   or leaves it ([`App::on_enter_mode`], [`App::on_exit_mode`]).
+    /// - **A play** starts in the mode `first`: as the game comes to `InGame`
+    ///   from its main menu, and from the loading of each level. To have one
+    ///   start in another mode, set the mode in the menu, or along with the
+    ///   state that loads the level. A mode asked for with a level is for that
+    ///   level alone: if the game leaves the loading, for another level or for
+    ///   its main menu, it is forgotten. A play ends as the game leaves for a
+    ///   menu or a level.
+    /// - **A pause** is a part of the play. It stops the mode's tick systems,
+    ///   and its frame systems go on, so that what they draw stays behind the
+    ///   pause menu.
+    /// - **Saves** keep the mode, under the enum's name, and the change that
+    ///   is queued, so a save made in a battle loads into the battle
+    ///   ([`Saves`](crate::Saves)). A save from before the game had modes
+    ///   loads into `first`.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use nadir::prelude::*;
+    ///
+    /// nadir::scene::reflect_enum! {
+    ///     /// What the player is doing.
+    ///     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    ///     pub enum Scene { Map, Battle }
+    /// }
+    ///
+    /// impl Mode for Scene {}
+    ///
+    /// /// The ships of a battle.
+    /// struct Ships(u32);
+    ///
+    /// let mut app = App::new(Config::default())
+    ///     .insert_resource(StateMachine::new(GameState::InGame))
+    ///     .insert_resource(Ships(0))
+    ///     .add_mode(Scene::Map)
+    ///     .add_fixed_system_in_mode(Scene::Map, FixedStage::Gameplay, "meet", |world, tick| {
+    ///         // Two fleets meet in the third tick.
+    ///         if tick.index == 2 {
+    ///             world.resource_mut::<Modes<Scene>>().set(Scene::Battle);
+    ///         }
+    ///     })
+    ///     .on_enter_mode(Scene::Battle, "spawn_ships", |world, change| {
+    ///         // A save of a battle has its ships already.
+    ///         if !change.restored {
+    ///             world.resource_mut::<Ships>().0 = 12;
+    ///         }
+    ///     });
+    /// for _ in 0..3 {
+    ///     app.update(Duration::from_nanos(16_666_667), &[]);
+    /// }
+    /// assert!(app.world().resource::<Modes<Scene>>().is(Scene::Battle));
+    /// assert_eq!(app.world().resource::<Ships>().0, 12);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If the game has modes already: it has one enum of them. If the enum has
+    /// more than [`MAX_MODES`](nadir_scene::MAX_MODES) variants, or a saved
+    /// resource of the game's has its name.
+    #[must_use]
+    pub fn add_mode<M: Mode>(mut self, first: M) -> Self {
+        self.states.modes_mut().add(first);
+        self.world.insert_resource(Modes::new(first));
+        self.register_saved_resource::<Modes<M>>()
+    }
+
     /// Loads the level `name`, `levels/<name>.klvl`, in place of the one the
     /// world holds, as [`load_level`](crate::load_level) says: its prefabs
     /// and tile sets are read before this returns, its entities spawned,
@@ -1436,6 +1516,10 @@ impl App {
     /// The engine's own work comes after: entering
     /// [`GameState::Loading`](nadir_scene::GameState::Loading), the level
     /// loads a frame later, behind the loading screen ([`App::update`]).
+    ///
+    /// It can ask for another state or mode, a save or a load, which comes
+    /// before the next tick too. So a state that an enter system leaves at
+    /// once gets no tick.
     #[must_use]
     pub fn on_enter(
         mut self,
@@ -1451,6 +1535,9 @@ impl App {
     /// between ticks, after the state's others and before the enter systems
     /// of the next, with the [`Transition`](nadir_scene::Transition). The
     /// [`StateMachine`] is still in the state it leaves while it runs.
+    ///
+    /// What it asks for, such as a save, comes once the game is in the next
+    /// state, and before the next tick ([`App::update`]).
     #[must_use]
     pub fn on_exit(
         mut self,
@@ -1460,6 +1547,163 @@ impl App {
     ) -> Self {
         self.states.systems_mut().on_exit(state, name, system);
         self
+    }
+
+    /// Adds a system to a stage of each tick, as [`App::add_fixed_system`]
+    /// does, to run only while the game plays in the mode `mode`: not while
+    /// it is paused. That is the mode the tick started in, as the modes
+    /// change between ticks.
+    ///
+    /// # Panics
+    ///
+    /// If the game has no modes of `M` ([`App::add_mode`]).
+    #[must_use]
+    pub fn add_fixed_system_in_mode<M: Mode>(
+        mut self,
+        mode: M,
+        stage: FixedStage,
+        name: &'static str,
+        system: FixedSystem,
+    ) -> Self {
+        self.check_mode::<M>();
+        self.schedule
+            .add_fixed_if(stage, name, system, Modes::tick_condition(mode));
+        self
+    }
+
+    /// Adds a system to a stage of each tick, to run only while the game
+    /// plays in the mode `mode`, as [`App::add_fixed_system_in_mode`] does,
+    /// with the types it reads and writes, as [`App::add_fixed_system_with`]
+    /// does. `access` need not name the [`StateMachine`] and the
+    /// [`Modes<M>`](Modes), which this adds to read: a system that asks for
+    /// another mode writes the [`Modes<M>`](Modes).
+    ///
+    /// # Panics
+    ///
+    /// If the game has no modes of `M` ([`App::add_mode`]).
+    #[must_use]
+    pub fn add_fixed_system_in_mode_with<M: Mode>(
+        mut self,
+        mode: M,
+        stage: FixedStage,
+        name: &'static str,
+        system: FixedSystem,
+        access: Access,
+    ) -> Self {
+        self.check_mode::<M>();
+        let access = access
+            .reads_resource::<StateMachine>()
+            .reads_resource::<Modes<M>>();
+        self.schedule
+            .add_fixed_if_with(stage, name, system, Modes::tick_condition(mode), access);
+        self
+    }
+
+    /// Adds a system to a stage of each frame, as [`App::add_frame_system`]
+    /// does, to run only while the game is in the mode `mode`, paused or not,
+    /// so that what it draws stays behind a pause menu. A system that must
+    /// stop with the pause asks the [`StateMachine`] itself.
+    ///
+    /// # Panics
+    ///
+    /// If the game has no modes of `M` ([`App::add_mode`]).
+    #[must_use]
+    pub fn add_frame_system_in_mode<M: Mode>(
+        mut self,
+        mode: M,
+        stage: FrameStage,
+        name: &'static str,
+        system: FrameSystem,
+    ) -> Self {
+        self.check_mode::<M>();
+        self.schedule
+            .add_frame_if(stage, name, system, Modes::frame_condition(mode));
+        self
+    }
+
+    /// Adds a system to a stage of each frame, to run only while the game is
+    /// in the mode `mode`, as [`App::add_frame_system_in_mode`] does, with the
+    /// types it reads and writes, as [`App::add_frame_system_with`] does.
+    /// `access` need not name the [`Modes<M>`](Modes), which this adds to
+    /// read.
+    ///
+    /// # Panics
+    ///
+    /// If the game has no modes of `M` ([`App::add_mode`]).
+    #[must_use]
+    pub fn add_frame_system_in_mode_with<M: Mode>(
+        mut self,
+        mode: M,
+        stage: FrameStage,
+        name: &'static str,
+        system: FrameSystem,
+        access: Access,
+    ) -> Self {
+        self.check_mode::<M>();
+        let access = access.reads_resource::<Modes<M>>();
+        self.schedule
+            .add_frame_if_with(stage, name, system, Modes::frame_condition(mode), access);
+        self
+    }
+
+    /// Adds a system to run each time the game enters the mode `mode`,
+    /// between ticks, after the mode's others, with the
+    /// [`ModeChange`](nadir_scene::ModeChange): from which mode, `None` as a
+    /// play starts, and whether a save brought the play's world, whose things
+    /// are then there already. Its commands apply before the next tick.
+    ///
+    /// As a play starts, the mode's enter systems run after those of the
+    /// state ([`App::on_enter`]), and after a save that is loaded is restored.
+    ///
+    /// It can ask for another mode or state, a save or a load, which comes
+    /// before the next tick too ([`App::update`]).
+    ///
+    /// # Panics
+    ///
+    /// If the game has no modes of `M` ([`App::add_mode`]).
+    #[must_use]
+    pub fn on_enter_mode<M: Mode>(
+        mut self,
+        mode: M,
+        name: &'static str,
+        system: ModeSystem<M>,
+    ) -> Self {
+        let systems = self.states.modes_mut().systems_mut::<M>();
+        systems.on_enter(mode, name, system);
+        self
+    }
+
+    /// Adds a system to run each time the game leaves the mode `mode`,
+    /// between ticks, after the mode's others and before the enter systems of
+    /// the next, with the [`ModeChange`](nadir_scene::ModeChange): to which
+    /// mode, or `None` as the play ends. [`Modes`] still says the mode it
+    /// leaves while it runs.
+    ///
+    /// As a play ends, the mode's exit systems run before those of the state
+    /// ([`App::on_exit`]), which then find the mode that the next play starts
+    /// in, and before a save that is loaded replaces the world.
+    ///
+    /// What it asks for comes once the game is in the next mode, and before
+    /// the next tick ([`App::update`]).
+    ///
+    /// # Panics
+    ///
+    /// If the game has no modes of `M` ([`App::add_mode`]).
+    #[must_use]
+    pub fn on_exit_mode<M: Mode>(
+        mut self,
+        mode: M,
+        name: &'static str,
+        system: ModeSystem<M>,
+    ) -> Self {
+        let systems = self.states.modes_mut().systems_mut::<M>();
+        systems.on_exit(mode, name, system);
+        self
+    }
+
+    /// Panics if the game has no modes of `M`.
+    fn check_mode<M: Mode>(&mut self) {
+        self.states.modes_mut().systems_mut::<M>();
     }
 
     /// Adds a window to the debug UI, in development builds (feature
@@ -1703,9 +1947,11 @@ impl App {
     ///    applies the studio's settings sent since;
     /// 2. feeds the events to [`Input`], holding back from the game's
     ///    actions, with the `dev` feature, what the debug UI has;
-    /// 3. makes the game-state transition queued since the last frame's
-    ///    stages, if any (the first frame enters the state the game starts
-    ///    in), and takes the loading a step on (below);
+    /// 3. makes the changes of the game's state and mode that were asked for
+    ///    since the last frame's stages, if any (the first frame enters the
+    ///    state the game starts in), and takes the loading a step on (below).
+    ///    A save or a load asked for since then waits for the first tick, or
+    ///    for the frame stages if there is none;
     /// 4. runs the ticks that are due, of a frame `elapsed` long at the
     ///    game's [`SimSpeed`], [`MAX_TICKS_PER_FRAME`](crate::MAX_TICKS_PER_FRAME)
     ///    at most, or with the `dev` feature as the time controls leave the
@@ -1718,13 +1964,13 @@ impl App {
     ///    [`App::play_replay`] plays, with the `dev` feature counts the
     ///    tick off the debug drawing's marks of ticks
     ///    ([`App::add_debug_overlay`]), runs the tick stages, which apply
-    ///    their commands, and then makes the transition the tick queued;
-    ///    with the `diagnostics` feature and a channel connected, it then
-    ///    sends the log's records and runs the checks of a tick;
+    ///    their commands, and then makes what the tick asked for (below); with
+    ///    the `diagnostics` feature and a channel connected, it then sends the
+    ///    log's records and runs the checks of a tick;
     /// 5. sets [`TickStats`] and [`SimLag`];
     /// 6. empties the [`RenderFrame`], sets its `time` to how long the
     ///    simulation has run, less the time it was paused, and runs the
-    ///    frame stages, then makes the transition they queued;
+    ///    frame stages, then makes what they asked for (below);
     /// 7. with the `dev` feature, fills the open debug windows into the
     ///    `RenderFrame`'s UI, after the game's
     ///    ([`App::add_debug_window`]), draws the game's debug drawing while
@@ -1736,9 +1982,20 @@ impl App {
     ///    frames' `elapsed`, sends what the checks found, the records
     ///    dropped so far, and the second's metrics.
     ///
-    /// The game states ([`StateMachine`], ADR-0067) change only between
-    /// ticks, so a tick runs to its end in the state it started in. In
-    /// [`GameState::Loading`](nadir_scene::GameState::Loading) no tick runs
+    /// The game states ([`StateMachine`], ADR-0067) and the game's own modes
+    /// ([`Modes`], ADR-0143) change only between ticks, and a save is made or
+    /// loaded there too ([`Saves`](crate::Saves)). So a tick runs to its end
+    /// in the state and the mode it started in, and no load replaces its
+    /// world. What was asked for comes in this order: the save or the load,
+    /// the transition, the change of mode. Then comes what their enter and
+    /// exit systems ask for, in the same order, until nothing is left. No tick
+    /// runs in between, so a replay meets all that a tick leads to right after
+    /// that tick, whatever its frames. What a frame system asks for comes at
+    /// the end of its frame. After 32 changes in a row, as where two systems
+    /// ask for each other's state, the engine logs a warning, and leaves the
+    /// rest until after the next tick or the frame stages.
+    ///
+    /// In [`GameState::Loading`](nadir_scene::GameState::Loading) no tick runs
     /// and the clock is not told the time, so the tick after the loading is
     /// the one after the last before it, however long it took; the frame
     /// stages run, with the frame's real `dt`, and the engine does not draw
@@ -1755,8 +2012,10 @@ impl App {
     /// state, and [`App::run`] ends with [`Error::Level`] after showing it
     /// to the player. In [`GameState::Paused`](nadir_scene::GameState::Paused) the
     /// ticks come, but the engine's systems that move the world do not run,
-    /// and the frames' time stands still, and so do animators, animated
-    /// tiles and the sound of the [`PausedBuses`].
+    /// nor do the tick systems of the game's mode
+    /// ([`App::add_fixed_system_in_mode`]), and the frames' time stands still,
+    /// and so do animators, animated tiles and the sound of the
+    /// [`PausedBuses`].
     ///
     /// The engine's scopes are `nadir::tick` (each tick),
     /// `nadir::frame_stages` and `nadir::debug_ui`, beside each system's
@@ -1832,8 +2091,8 @@ impl App {
                 }
             }
         }
-        // Between the last frame's stages and this frame's ticks: a
-        // transition queued since, and the loading's next step.
+        // Between the last frame's stages and this frame's ticks: what was
+        // queued since, and the loading's next step.
         self.states.start_frame(&mut self.world);
         // The time controls (F5 to F7) and the console's `timescale` pause,
         // step and scale the game's time, under the speed the game set.
@@ -1928,13 +2187,14 @@ impl App {
             if replayed {
                 self.end_replay_tick();
             }
-            // Between ticks: a save or load this tick asked for, on the
-            // world it left, then a transition it queued. The tick counts in
-            // the frames' time as played or as paused by the state it ran in.
-            crate::saves::make_requested(&mut self.world);
+            // The tick counts in the frames' time as played or as paused by
+            // the state it ran in.
             let time = simulated_time(&self.clock);
             self.states.frame_time(&self.world, time);
-            self.states.apply(&mut self.world);
+            // Between ticks: a save or load this tick asked for, on the
+            // world it left, then a transition it queued and a change of
+            // mode, and what their systems ask for.
+            self.states.settle(&mut self.world);
             // A tick that stopped the game, or asked for a fast-forward, is
             // the last, though the frame held more.
             if speed_now(&self.world) == 0.0 || fast_forward::is_due(&self.world) {
@@ -1964,9 +2224,7 @@ impl App {
             profile_scope!("nadir::frame_stages");
             self.schedule.run_frame(&mut self.world, &frame);
         }
-        // After the frame stages: a save or load they asked for, then a
-        // transition they queued.
-        crate::saves::make_requested(&mut self.world);
+        // After the frame stages: what they asked for, in the same order.
         self.states.end_frame(&mut self.world);
         self.follow_volumes(VOLUME_FADE_MS);
         #[cfg(feature = "dev")]
@@ -2245,6 +2503,9 @@ impl App {
             debug!("  {system}");
         }
         for system in self.states.systems().describe() {
+            debug!("  {system}");
+        }
+        for system in self.states.modes().describe() {
             debug!("  {system}");
         }
         // Drawn frames finish the loads, which the loading state waits for.

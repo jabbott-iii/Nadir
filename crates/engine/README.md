@@ -77,6 +77,9 @@ Built:
   or as one is entered or left, a loading state that loads a level behind
   the game's loading screen, and a paused state that holds the world
   still;
+- modes of the game's own inside play, such as a campaign map and a battle,
+  from an enum it defines: systems that run in one mode alone, or as one is
+  entered or left, and saves that load into the mode they were made in;
 - a kit for menus, `nadir::menu`: pages of buttons, sliders, toggles and
   rows that rebind an action to the next press, which the keys, a gamepad
   or the mouse each work alone; and resources a game's settings change
@@ -629,9 +632,9 @@ fn bar(world: &World, _: &Frame) {
   machine.
 - It runs in the state the game plays in when it begins, `InGame` or
   `Boot`, and waits for one while a menu or a loading screen is up. It ends
-  with its last tick, or when the game leaves that state, stops at a speed
-  of 0, or loads a save; `ticks_run` says how many ran, for a game that goes
-  on with the rest later.
+  with its last tick, or when the game leaves that state, goes to another of
+  its own modes ([Modes](#modes)), stops at a speed of 0, or loads a save;
+  `ticks_run` says how many ran, for a game that goes on with the rest later.
 - A test runs one with no frames between: `App::fast_forward(ticks,
   Duration::MAX)`, then one `App::update`.
 
@@ -1071,7 +1074,8 @@ the state it started in.
   state is left or entered, given the `Transition`, from where to where:
   the old state's exits, then the new state's enters. The first frame
   enters the state the game starts in; insert `StateMachine::new(state)`
-  to start elsewhere.
+  to start elsewhere. What these systems ask for in turn, such as another
+  state or a save, comes before the next tick too.
 - In `Loading(level)` no tick runs and the engine does not draw the world:
   the game's frame systems of `StateKind::Loading` draw its loading screen.
   The level loads a frame after the screen first shows, in place of the
@@ -1083,6 +1087,68 @@ the state it started in.
   input, but the engine moves nothing, fires no trigger, finds no path,
   and holds the frames' time, which animators and animated tiles follow,
   and the sound of the effects and the ambience.
+
+### Modes
+
+A game that plays in more than one way, such as on a campaign map and in
+battles, has modes of its own. They are the variants of an enum made with
+`reflect_enum!`, and the game is in one of them while it plays, in `InGame`
+and `Paused`:
+
+```rust
+use nadir::prelude::*;
+
+nadir::scene::reflect_enum! {
+    /// The ways to play.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Scene { Map, Battle }
+}
+
+impl Mode for Scene {}
+
+/// The fleet reached an enemy this tick.
+fn meet_the_enemy(world: &World, _tick: &Tick) {
+    world.resource_mut::<Modes<Scene>>().set(Scene::Battle);
+}
+
+/// The ships of the battle, unless a save has them.
+fn spawn_ships(_world: &World, change: &ModeChange<Scene>) {
+    if change.restored {
+        return;
+    }
+    // Spawn them here.
+}
+
+/// The battle's display, which stays behind the pause menu.
+fn draw_hud(_world: &World, _frame: &Frame) {}
+
+let app = App::new(Config::default())
+    .add_mode(Scene::Map)
+    .add_fixed_system_in_mode(Scene::Map, FixedStage::Gameplay, "meet_the_enemy", meet_the_enemy)
+    .add_frame_system_in_mode(Scene::Battle, FrameStage::Ui, "draw_hud", draw_hud)
+    .on_enter_mode(Scene::Battle, "spawn_ships", spawn_ships);
+# let _ = app;
+```
+
+- `Modes::set` queues a change, which the engine makes between ticks, after
+  the state's transition. The exit systems of the old mode run, then the
+  enter systems of the new one. Those may ask for another mode or state, a save
+  or a load. The engine makes it before the next tick, so a replay meets it at
+  the same tick, whatever its frames. After 32 changes in a row, as where two
+  modes ask for each other, it logs a warning, and leaves the next until after
+  another tick or the end of the frame.
+- A tick system added for a mode stops in a pause, and a frame system added
+  for one goes on, so what the mode draws stays on the screen.
+- Each play starts in the mode given to `App::add_mode`: after the main menu,
+  and in each level. To start a level in another mode, set the mode in the tick
+  that asks for `GameState::Loading`. That is for this level alone: the mode is
+  forgotten if the game leaves the loading. The modes begin once the game is in
+  `InGame`, so a game with no menu starts there, with
+  `StateMachine::new(GameState::InGame)`.
+- A save keeps the mode. The enter systems of a mode that a save brings are
+  told so by `ModeChange::restored`, as the save has what they would spawn.
+- A change of mode ends a `FastForward`, so that a battle starts in real time.
+- A game has one enum of modes, of up to 32.
 
 ### Saves
 
@@ -1121,10 +1187,16 @@ fn tell_the_player(world: &World, _frame: &Frame) {
 ```
 
 The engine makes a save or a load after the tick that asked, before any
-transition the tick queued. A load goes through `Loading` of the save's
-level; once the game enters `InGame` and its enter systems have run, the
-save replaces every entity with a `SaveId`. A load gives the saved
-entities new `Entity` values: keep their `SaveId`s across one.
+transition the tick queued. One that an enter or exit system asks for comes
+once its state or mode has changed, so an autosave as a battle begins has the
+battle's ships. None can be made while a level loads: ask for a save of the
+level that the game leaves in the tick that asks for the next one.
+
+A load goes through `Loading` of the save's level. Once the game enters
+`InGame` and its enter systems have run, the save replaces every entity with a
+`SaveId`. Then the enter systems of the save's mode run, if the game has
+[modes](#modes). A load gives the saved entities new `Entity` values: keep
+their `SaveId`s across one.
 
 A save can take seconds to reach the disk while other programs keep it busy.
 So while `App::run` runs, a thread writes the file, and the game goes on:

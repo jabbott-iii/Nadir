@@ -6153,7 +6153,9 @@ maps the others, which commits from before that day use.
 
 - **Status:** Accepted: the user chose its four open points on 2026-11-18
   (Paused, the loading, a failed load, the sandbox), and accepted it as
-  written the same day
+  written the same day. ADR-0143 adds a game's own modes inside `InGame`, and
+  has the facade make a transition that enter or exit systems queue before the
+  next tick.
 - **Date:** 2026-11-18
 - **Context:**
   - M9.1 asks for the `GameState` machine with on-enter, on-exit and run
@@ -7661,7 +7663,8 @@ maps the others, which commits from before that day use.
   test's hashes blessed again for `Parent`'s registration. The user
   accepted the rest, the agent's design, as written the same day. ADR-0141
   has a thread write the saves while the game runs, so a save's event comes
-  once its file is on the disk.
+  once its file is on the disk. ADR-0143 has a save or a load that enter or
+  exit systems ask for made before the next tick.
 - **Date:** 2026-11-24
 - **Context:**
   - M9.8 asked for one complete level: LDtk and Aseprite content,
@@ -14611,7 +14614,8 @@ maps the others, which commits from before that day use.
 ## ADR-0142 — While the world stands still, the effect and ambience buses keep their place in silence, and music and the interface play on; a fast-forward runs ticks of play within a budget of time each frame, with no input, and ends where the game stops
 
 - **Status:** Accepted: the user chose the first three points of the decision
-  on 2026-12-31; the rest is how M18.2 built them.
+  on 2026-12-31; the rest is how M18.2 built them. ADR-0143 has a change of the
+  game's own mode end a fast-forward too.
 - **Date:** 2026-12-31
 - **Context:**
   - Roadmap task M18.2 builds the second part of the study's time control
@@ -14747,3 +14751,183 @@ maps the others, which commits from before that day use.
   pause; a sound that was skipped in a pause is missed in play; M18.9's first
   days take longer than 10 s to load on the min-spec machine; or a game wants a
   fast-forward to go on through its menus.
+
+## ADR-0143 — A game's own modes are a second state machine inside `InGame`: a pause stops a mode's ticks and not its drawing, a change of mode ends a fast-forward, each play starts in the first mode, and a save brings its own; what enter and exit systems ask for comes before the next tick
+
+- **Status:** Accepted: the user chose the first three points of the decision
+  on 2026-12-31, and the fourth on 2027-01-01; the rest is how M18.3 built
+  them.
+- **Date:** 2026-12-31
+- **Context:**
+  - Roadmap task M18.3 builds the first part of the study's modes
+    (`docs/space-fleet-games.md`, G4, which ADR-0104 planned): a second state
+    machine over the game's own enum, inside `InGame`, by `GameState`'s rules.
+  - `GameState` is a fixed enum whose states mean something to the engine:
+    whether ticks run, and whether the world is drawn (ADR-0067). A game with a
+    campaign map and battles has two ways to play, which the engine can't tell
+    apart. ADR-0067 was to be looked at again once a game needed a state of
+    its own.
+  - M18.2 left a question. A fast-forward ends where the game leaves the
+    `GameState` it began in (ADR-0142), but a mode changes inside `InGame`.
+  - Since ADR-0067, a state that an enter or exit system asked for waited for
+    the end of the frame or of the next tick, whichever came first. So did a
+    save or a load (ADR-0078). At some lengths of a frame a tick ran in
+    between, and at others none did, so a replay could leave the game it was
+    recorded from. M18.3 was first built with this gap closed for the modes
+    alone, and its review found it open for the rest. A game with modes meets it
+    readily: a battle that opens paused, for the player's orders, asks for a
+    state as its mode is entered.
+- **Decision** (the user chose the first three on 2026-12-31, and the fourth on
+  2027-01-01):
+  - A fast-forward ends where the game changes its mode, as it does where the
+    game pauses. The game sees how many ticks ran, and can start another for
+    the rest.
+  - A pause stops the tick systems of the mode, and not its frame systems, so
+    that what they draw stays behind a pause menu.
+  - Each play starts in the mode given to `App::add_mode`: after the main
+    menu, and in each level that is loaded. The game can ask for another mode
+    along with the level, and a save that is loaded brings its own.
+  - What the enter and exit systems of a state or a mode ask for, be it a state,
+    a mode, a save or a load, comes before the next tick, whatever the frames.
+  - A game has one enum of modes, made with `reflect_enum!`, which implements
+    the trait `Mode`. In nadir-scene, the resource `Modes<M>` holds the mode
+    and the change queued, and `ModeSystems<M>` the systems that run as a mode
+    is entered or left.
+  - A **play** is the time that the game spends in `InGame` and `Paused`, from
+    when it comes there until it leaves for a menu or a loading. The game is in
+    a mode only while a play is on, and a pause is a part of the play. While
+    none is on, asking for a mode chooses the one that the next play starts in.
+  - As a play starts, the enter systems of the state run, then a load that
+    waited for its level is restored, then the enter systems of the mode run.
+    As it ends, the mode's exit systems run first, then the state's.
+  - A change of mode is queued, and made between ticks after the state's
+    transition. In nadir-scene, a call makes one change, as
+    `StateSystems::apply` does.
+  - As a frame starts, after each tick, and after the frame stages, the facade
+    makes all the changes that are due, one at a time. First comes the save or
+    the load asked for, on the world as it is; or else the state's transition;
+    or else the change of mode. Then it looks again, for what the systems of
+    that change asked for, until nothing is left. It stops after 32 in a row,
+    with a warning, as two modes that ask for each other would never end, and
+    leaves the rest for the next of these places. A save or a load that was
+    asked for between two frames, by a test or a tool that calls `App::update`
+    itself, still waits for the next tick, or for the stages of a frame with
+    none.
+  - A play that a transition or a load begins enters its mode at once, before
+    any other change. So a save that the enter systems of `InGame` ask for has
+    what the systems of the mode spawn.
+  - A mode asked for along with a level is that of the level's play, and of no
+    other:
+    - The change waits for the state's transition, and so does the start of a
+      play that the game is already asked to leave. So a level and its mode stay
+      together, even where the enter systems of a mode, or of a state, ask for
+      both.
+    - The mode is forgotten if the game leaves the level's loading, for another
+      level or for its main menu. So is a change that is still queued as the
+      game goes to its main menu or loads a save.
+  - A save keeps the mode and the queued change, under the enum's name, as it
+    keeps any resource that is registered as saved. So the file's format
+    doesn't change. A save from before the game had modes loads into the first.
+    One asked for in the same tick as a level is of the level that the game
+    leaves, so it keeps neither the new level nor the mode asked for with it.
+  - A load ends the play that it replaces. One of a save with a level ends it
+    as the game leaves for that level; if the save then doesn't fit, the level's
+    play starts in the first mode. One of a save with no level is restored where
+    the game is, and ends the play only once the save is sure to fit, so one
+    that doesn't leaves the player in the mode they were in. For this,
+    nadir-scene's new `check_restore` makes every value of the save, drops them
+    and changes nothing. Then the mode's exit systems run, in the world that
+    they know, and then the save is restored as ever.
+  - The enter systems of a play that goes on from a save are told so, by
+    `ModeChange::restored`, so that they don't spawn what the save has.
+  - Before the systems of a change run, the facade ends the fast-forward that
+    runs and resumes the sound that it held, so that what they play is heard. A
+    fast-forward that has not begun still waits, so that a tick can ask for a
+    mode and for the fast-forward that runs in it.
+  - An enum has at most 32 modes. A run condition is a plain function, which
+    can't hold a mode, so there is one function for each place in the enum.
+- **Consequences:**
+  - Good:
+    - The engine's states keep their meaning. The map and the battle are both
+      `InGame` to the engine, so its systems, its loading and its pause work
+      the same in each.
+    - A replay meets each state, each mode and the world of each save at the
+      same tick. A campaign of 1,200 ticks, whose enter systems ask for modes,
+      pauses, saves and loads, with a level and four loads in it, came out the
+      same in 12 replays, in its states, its modes and its world's hash at each
+      tick. Nine of them were three pacings of frames, each under the serial
+      schedule and under the parallel one with one worker and with four. The
+      other three were fast-forwards on three budgets.
+    - Each tick of a play runs in one of the game's modes. Where an enter system
+      of `InGame` leaves it at once, as a new game that goes on to its level
+      does, no play starts and no tick runs there.
+    - A game saved in the tick that asks for a battle goes on into that battle
+      once it is loaded.
+  - Bad:
+    - A change that a frame system asks for is made at the end of the frame, at
+      a tick that depends on the frames, as a state's is. A game that must
+      replay asks from its tick systems.
+    - Games on Nadir 0.5 see a difference in their states. One that its own
+      enter system leaves used to get a tick, or the stages of a frame, whichever
+      came first, and now gets neither. A game that did some of its work there
+      has to leave the state from a tick system instead. The sandbox's first tick
+      now runs in its main menu, not in `Boot`.
+    - Systems that ask for each other in a circle make 32 changes at each of the
+      three places, with a warning each time, and a replay of them may leave the
+      game it was recorded from.
+    - A save that an exit system asks for as the game leaves for a level fails,
+      as the level is loading once the change is made. The tick that asks for
+      the level has to ask for the save.
+    - A save with no level that is loaded in the middle of a play has its values
+      made twice. On an i7-11800H laptop, in release mode, that took about 1.5 ms
+      more for 1,000 entities, and about 40 ms more for 20,000.
+    - A game starts in `Boot` unless it says otherwise, where no play is on. One
+      that uses no states has to start in `InGame`, or its modes never begin.
+    - The exit systems of a state that ends a play find the next play's mode in
+      `Modes`, not the one that was left.
+    - A system for two modes is added twice, as one for two states is.
+    - The console's `schedule` doesn't list the enter and exit systems of the
+      modes, as it doesn't the states'. The main loop logs them, at debug
+      level.
+    - Renaming the enum, or a mode that a save is in, breaks that save, as
+      renaming any saved type does.
+    - What belongs to a mode, such as the ships of a battle, is the game's to
+      spawn and despawn as the mode is entered and left.
+  - Follow-up: M18.4 lets the entities of one mode sleep while another runs,
+    and M18.9 gives the fleet game a campaign map beside its battles.
+- **Alternatives considered:**
+  - Letting a fast-forward run on into the next mode (offered to the user): the
+    ticks that are left would rush through the battle.
+  - A pause that stops a mode's frame systems too (offered to the user): a
+    battle's display would vanish behind the pause menu.
+  - Starting each play in the mode that the last one ended in (offered to the
+    user): a new game could start in the last game's battle.
+  - Letting a game add states to `GameState`: for each, the engine would have to
+    ask whether ticks run, whether the world is drawn and whether it holds
+    still.
+  - Several enums of modes at once: the order in which they change would need
+    rules of its own, and neither game of the study needs two.
+  - Run conditions that can hold a value, for any number of modes: a break of
+    nadir-ecs's `RunCondition`, for games with more than 32 ways to play.
+  - One change a call in the facade too: a tick would run between two chained
+    changes at some lengths of a frame and not at others, so a replay would
+    leave the game it was recorded from.
+  - Changes of mode alone before the next tick, as this was first built: a game
+    that is to replay would have to ask for its states, saves and loads from
+    tick systems only, and nothing would tell it when it does not.
+  - What these systems ask for always made after the next tick, and never at the
+    end of a frame: a replay would meet it at the same tick too. But that tick
+    would run in a state that the game has asked to leave, as a battle that is to
+    open paused, and no tick runs while a level loads.
+  - Keeping a mode that the game asked for until a play starts in it: a battle
+    whose loading the player leaves for the main menu would come up in their
+    next game.
+  - Ending the play before the save is read: simpler, but a save that doesn't
+    fit would cost the player their battle.
+  - Loading a save in two steps, the first of which spawns its entities and makes
+    their values, with the exit systems run in between: the values would be made
+    once. But an exit system that despawns what it doesn't know, as the wrecks of
+    a battle, would take the save's entities with them.
+- **Revisit when:** a game needs more than 32 modes, or two enums of them at
+  once; a game reaches the limit of 32 changes in a row without a circle; or a
+  game wants a fast-forward to go on through a change of mode.

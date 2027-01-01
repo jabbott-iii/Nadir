@@ -309,7 +309,7 @@ mod tests {
 
     use nadir_core::log;
     use nadir_ecs::World;
-    use nadir_scene::{GameState, StateKind};
+    use nadir_scene::{GameState, Mode, Modes, StateKind};
 
     use super::*;
     use crate::{App, Config, Workers};
@@ -348,15 +348,26 @@ mod tests {
         Access::new().reads_resource::<Pair<PAIR>>()
     }
 
+    nadir_scene::reflect_enum! {
+        /// The game's modes.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Scene { Map, Battle }
+    }
+
+    impl Mode for Scene {}
+
     #[test]
     fn the_parallel_schedule_runs_two_systems_at_the_same_time_however_they_are_added() {
         let playing = StateKind::InGame;
         let mut app = app(1, ScheduleMode::Parallel)
             .insert_resource(StateMachine::new(GameState::InGame))
+            .add_mode(Scene::Map)
             .insert_resource(Pair::<0>::default())
             .insert_resource(Pair::<1>::default())
             .insert_resource(Pair::<2>::default())
-            .insert_resource(Pair::<3>::default());
+            .insert_resource(Pair::<3>::default())
+            .insert_resource(Pair::<4>::default())
+            .insert_resource(Pair::<5>::default());
         for name in ["one", "other"] {
             app = app
                 .add_fixed_system_with(
@@ -384,6 +395,20 @@ mod tests {
                     name,
                     |world, _| meet::<3>(world),
                     meets::<3>(),
+                )
+                .add_fixed_system_in_mode_with(
+                    Scene::Map,
+                    FixedStage::Cleanup,
+                    name,
+                    |world, _| meet::<4>(world),
+                    meets::<4>(),
+                )
+                .add_frame_system_in_mode_with(
+                    Scene::Map,
+                    FrameStage::Animate,
+                    name,
+                    |world, _| meet::<5>(world),
+                    meets::<5>(),
                 );
         }
         app.update(TICK, &[]);
@@ -393,9 +418,11 @@ mod tests {
             &world.resource::<Pair<1>>().0,
             &world.resource::<Pair<2>>().0,
             &world.resource::<Pair<3>>().0,
+            &world.resource::<Pair<4>>().0,
+            &world.resource::<Pair<5>>().0,
         ]
         .map(|come| come.load(Ordering::Acquire));
-        assert_eq!(come, [2; 4]);
+        assert_eq!(come, [2; 6]);
     }
 
     /// How often each kind of system ran: a tick's, then a frame's.
@@ -431,6 +458,52 @@ mod tests {
                 .set(GameState::Paused);
             app.update(TICK, &[]);
             assert_eq!(*app.world().resource::<Runs>(), Runs(2, 1), "{schedule:?}");
+        }
+    }
+
+    #[test]
+    fn a_system_of_a_mode_with_an_access_runs_in_that_mode_alone() {
+        for schedule in [ScheduleMode::Serial, ScheduleMode::Parallel] {
+            let counts = || Access::new().writes_resource::<Runs>();
+            let mut app = app(1, schedule)
+                .insert_resource(StateMachine::new(GameState::InGame))
+                .insert_resource(Runs::default())
+                .add_mode(Scene::Map)
+                // None of them names what its condition reads.
+                .add_fixed_system_in_mode_with(
+                    Scene::Battle,
+                    FixedStage::Gameplay,
+                    "fight",
+                    |world, _| world.resource_mut::<Runs>().0 += 1,
+                    counts(),
+                )
+                .add_frame_system_in_mode_with(
+                    Scene::Battle,
+                    FrameStage::Ui,
+                    "fleet_bar",
+                    |world, _| world.resource_mut::<Runs>().1 += 1,
+                    counts(),
+                )
+                // One that asks for another mode changes what its condition
+                // reads.
+                .add_fixed_system_in_mode_with(
+                    Scene::Map,
+                    FixedStage::Gameplay,
+                    "meet",
+                    |world, _| world.resource_mut::<Modes<Scene>>().set(Scene::Battle),
+                    Access::new().writes_resource::<Modes<Scene>>(),
+                );
+            let mut runs = || {
+                app.update(TICK, &[]);
+                *app.world().resource::<Runs>()
+            };
+            // The first tick is the map's, and its frame the battle's.
+            assert_eq!(runs(), Runs(0, 1), "{schedule:?}");
+            assert_eq!(runs(), Runs(1, 2), "{schedule:?}");
+            let world = app.world();
+            world.resource_mut::<StateMachine>().set(GameState::Paused);
+            app.update(TICK, &[]);
+            assert_eq!(*app.world().resource::<Runs>(), Runs(1, 3), "{schedule:?}");
         }
     }
 

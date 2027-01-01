@@ -22,7 +22,8 @@
 //! calls [`StateSystems::apply`] between ticks, as the facade's `App` does
 //! after each tick and after the frame stages. So a transition queued in a
 //! tick is made after that tick, and the rest of the tick sees the state
-//! it started in.
+//! it started in. One that the enter and exit systems queue is made by the
+//! next call, which the `App` makes before the next tick (ADR-0143).
 
 use std::fmt;
 
@@ -139,6 +140,17 @@ impl StateKind {
         Self::InGame,
         Self::Paused,
     ];
+
+    /// Whether the game plays in a state of this kind: in
+    /// [`StateKind::InGame`], and in [`StateKind::Paused`], which is a part of
+    /// the play that it holds still. A game is in one of its own modes only
+    /// while it plays ([`Modes`](crate::Modes)).
+    pub fn in_play(self) -> bool {
+        match self {
+            Self::InGame | Self::Paused => true,
+            Self::Boot | Self::Loading | Self::MainMenu => false,
+        }
+    }
 
     /// A run condition that holds while the world's [`StateMachine`] is in
     /// a state of this kind, for
@@ -329,13 +341,34 @@ impl StateSystems {
     ///    added; then their commands apply.
     ///
     /// The transition is logged. One that these systems queue waits for the
-    /// next call. Each runs as a schedule's system does, named for borrow
-    /// panics and timed for the profiler ([`run_system`]).
+    /// next call: for the same tick in every replay, call this until it
+    /// returns `None`, as the facade's `App` does, up to a limit, since
+    /// two states can ask for each other without end. Each system runs as a
+    /// schedule's does, named for borrow panics and timed for the profiler
+    /// ([`run_system`]).
     ///
     /// # Panics
     ///
     /// If the world has no [`StateMachine`], or it is borrowed elsewhere.
     pub fn apply(&self, world: &mut World) -> Option<Transition> {
+        self.apply_with(world, |_, _| {})
+    }
+
+    /// Makes one transition, if one is due, as [`StateSystems::apply`] does,
+    /// and calls `before` with it first: once it is sure to be made, and
+    /// before its exit systems run. What lives inside a state is left there,
+    /// before the state is, as the mode of a play is
+    /// ([`ModeSystems::end`](crate::ModeSystems::end)). A transition that
+    /// `before` queues waits for the next call.
+    ///
+    /// # Panics
+    ///
+    /// As [`StateSystems::apply`].
+    pub fn apply_with(
+        &self,
+        world: &mut World,
+        before: impl FnOnce(&mut World, &Transition),
+    ) -> Option<Transition> {
         let transition = {
             let mut machine = world.resource_mut::<StateMachine>();
             if !machine.started {
@@ -356,6 +389,7 @@ impl StateSystems {
                 }
             }
         };
+        before(world, &transition);
         if let Some(from) = &transition.from {
             self.run(world, &self.exit[from.kind() as usize], &transition);
             world.resource_mut::<StateMachine>().state = transition.to.clone();

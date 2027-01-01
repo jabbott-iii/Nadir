@@ -183,7 +183,7 @@ flowchart TB
         n_sandbox["sandbox<br/>games/sandbox: the demo game. Field and stress scenes, replays, offscreen capture"]
     end
     subgraph L5["Layer 5: facade"]
-        n_engine["nadir_engine, nadir in code<br/>App and the main loop, Config, the engine's components and systems, load_level, game states, navigation, hot reload, crash reports, re-exports"]
+        n_engine["nadir_engine, nadir in code<br/>App and the main loop, Config, the engine's components and systems, load_level, game states and a game's own modes, navigation, hot reload, crash reports, re-exports"]
     end
     subgraph L4["Layer 4: tooling inside the engine"]
         n_debug["nadir-debug<br/>the debug UI: windows, widgets, capture, places; the stats overlay, the profiler and its trace, the inspector, the console"]
@@ -191,7 +191,7 @@ flowchart TB
     end
     subgraph L3["Layer 3: composed subsystems"]
         n_render["nadir-render<br/>sprite batching, y-sort, tilemap chunks, camera, bitmap text, the UI pass, particle pools, texture, atlas and font assets"]
-        n_scene["nadir-scene<br/>reflection macros, type registry, world hash, prefabs, a level's entities, data files, game states, saves"]
+        n_scene["nadir-scene<br/>reflection macros, type registry, world hash, prefabs, a level's entities, data files, game states, a game's own modes, saves"]
         n_audio["nadir-audio<br/>the mixer: voices, buses, resampling, positional sound, QOA music streamed a frame at a time, the command and return queues; the Sound and Music assets, played by handle"]
     end
     subgraph L2["Layer 2: base subsystems"]

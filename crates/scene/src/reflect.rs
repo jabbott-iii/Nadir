@@ -113,6 +113,14 @@ pub trait FromValue: Reflect + Sized {
     fn from_value(value: &Value, cx: &mut ReflectContext<'_>) -> Result<Self, ReflectError>;
 }
 
+/// An enum that [`reflect_enum!`](crate::reflect_enum) defined, which writes
+/// this impl too: its every value, for code that must go through them, as
+/// for the modes of a game ([`Mode`](crate::Mode)).
+pub trait ReflectEnum: FromValue {
+    /// Every value, in the order of the variants.
+    const ALL: &'static [Self];
+}
+
 /// What sort of value a [`Reflect`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReflectKind {

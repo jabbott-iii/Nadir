@@ -28,13 +28,25 @@ use crate::player_commands::CommandHooks;
 /// it. Determinism tests compare it run against run, tick after tick.
 ///
 /// It is the same after the same ticks of the same replay, from the same
-/// start, whatever the frames were, as long as the game's frame systems
-/// change no reflected component and spawn or despawn nothing, and no tick
-/// system reads what frames set (an [`Animator`](crate::Animator)'s time,
-/// the `Sprite` fields that `nadir::animate` writes, [`TickStats`](crate::TickStats)),
-/// whether an asset has loaded, or the pointer or the wheel (ADR-0025), and
-/// none goes by the tick in which a save's [`SaveEvent`](crate::SaveEvent)
-/// comes, which depends on the disk (ADR-0141).
+/// start, whatever the frames were, as long as:
+///
+/// - the game's frame systems change no reflected component, spawn or despawn
+///   nothing, and ask for no state ([`StateMachine`](nadir_scene::StateMachine)),
+///   no mode ([`Modes`](nadir_scene::Modes)), no load
+///   ([`Saves::load`](crate::Saves::load)) and no save that is loaded later;
+/// - the systems that run as a state or a mode is entered or left, which may
+///   ask for any of these, don't ask for each other's in a circle, which the
+///   engine cuts off after 32 ([`App::update`](crate::App::update));
+/// - no tick system reads what frames set (an [`Animator`](crate::Animator)'s
+///   time, the `Sprite` fields that `nadir::animate` writes,
+///   [`TickStats`](crate::TickStats)), whether an asset has loaded, or the
+///   pointer or the wheel (ADR-0025);
+/// - and none goes by the tick in which a save's
+///   [`SaveEvent`](crate::SaveEvent) comes, which depends on the disk
+///   (ADR-0141).
+///
+/// Resources are not in it, such as the mode the game is in: a test of a game
+/// with modes compares that too.
 ///
 /// # Panics
 ///

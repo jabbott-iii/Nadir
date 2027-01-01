@@ -20,8 +20,9 @@
 //! impls together, with no procedural macros. So far it has reflection
 //! (roadmap M4.2), the world hash (M4.7), and asset handles in data,
 //! prefabs with `extends` and a level's entities (M5.8, ADR-0038), game
-//! states (M9.1, ADR-0067), saves, with entity references (M9.4,
-//! ADR-0068), and a game's own data files (M17.6, ADR-0138).
+//! states (M9.1, ADR-0067), a game's own modes inside them (M18.3,
+//! ADR-0143), saves, with entity references (M9.4, ADR-0068), and a game's
+//! own data files (M17.6, ADR-0138).
 //! `docs/subsystems/scene.md` has the design.
 //!
 //! The facade crate, `nadir_engine`, re-exports this crate as
@@ -43,11 +44,13 @@
 //!   (M7.10), [`field`](Reflect::field) and
 //!   [`field_mut`](Reflect::field_mut), and turns it into a [`Value`]
 //!   ([`Reflect::to_value`]) and back ([`Reflect::apply_value`]).
-//!   [`FromValue`] makes a new value from data.
+//!   [`FromValue`] makes a new value from data, and [`ReflectEnum`] has every
+//!   variant of an enum.
 //! - **The macros.** [`reflect_struct!`] defines a struct with named fields,
 //!   or a unit struct; [`reflect_enum!`] an enum of unit variants;
 //!   [`reflect_newtype!`] a struct that wraps one value. Each writes the
-//!   type and both impls.
+//!   type and the impls of [`Reflect`] and [`FromValue`], and
+//!   [`reflect_enum!`] that of [`ReflectEnum`].
 //! - **The built-in impls:** `bool`, `i8` to `i64`, `isize`, `u8` to `u64`,
 //!   `usize`, `f32`, `f64`, `String`, `Option<T>`, `Vec<T>`,
 //!   `nadir-core`'s `Vec2`, `IVec2`, `Color` and `Rect`, and an asset's
@@ -116,6 +119,16 @@
 //!   ([`StateSystems::apply`]). The facade calls it after each tick and
 //!   after the frame stages, and loads the level of
 //!   [`GameState::Loading`] itself.
+//! - **Modes.** [`Mode`] is a game's own enum of the ways it plays, such as
+//!   a campaign map and a battle: a second state machine, inside
+//!   [`GameState::InGame`]. The [`Modes`] resource holds the mode and the
+//!   change queued ([`Modes::set`]), and saves keep both;
+//!   [`Modes::tick_condition`] and [`Modes::frame_condition`] are run
+//!   conditions for the systems of one mode; [`ModeSystems`] holds the systems
+//!   that run on entering and leaving a mode, given the [`ModeChange`],
+//!   makes the change between ticks ([`ModeSystems::apply`]), and ends the
+//!   play that the modes live in ([`ModeSystems::end`]). [`StateKind::in_play`]
+//!   says which states have a play.
 //! - **Saves.** [`capture`] turns the entities that have a [`SaveId`], with
 //!   their saved components and the prefab each was spawned of
 //!   ([`SpawnedFrom`], which spawns give), and the saved resources, into a
@@ -123,7 +136,8 @@
 //!   kept as its backup ([`backup_path`]); [`read_file`] reads it back,
 //!   from the backup when the file is damaged ([`LoadedSave`]), migrated
 //!   from older versions ([`migrate`], [`MIGRATIONS`]); [`restore`] puts it
-//!   into a world, every value made before anything changes. [`SaveIds`]
+//!   into a world, every value made before anything changes, and
+//!   [`check_restore`] says beforehand whether it fits. [`SaveIds`]
 //!   gives out new ids; [`SaveError`] says why a save failed. The file's
 //!   bytes are `nadir-codec`'s `ksav`.
 //! - **[`Value`]** is `nadir-codec`'s JSON tree, re-exported. `nadir-codec`
@@ -246,6 +260,7 @@ mod builtin;
 mod data_file;
 pub mod level;
 mod macros;
+mod mode;
 pub mod prefab;
 mod reflect;
 mod registry;
@@ -261,19 +276,20 @@ struct ReadmeDoctests;
 
 pub use data_file::DataFile;
 pub use level::Level;
+pub use mode::{MAX_MODES, Mode, ModeChange, ModeSystem, ModeSystemInfo, ModeSystems, Modes};
 pub use nadir_codec::json::Value;
 pub use nadir_codec::ksav::{SaveData, SavedEntity};
 pub use prefab::{
     DEFAULT_WORK_BUDGET, MAX_EXTENDS, Prefab, PrefabAsset, PrefabError, PrefabLibrary,
 };
 pub use reflect::{
-    FieldInfo, FromValue, MAX_WARNINGS, Reflect, ReflectContext, ReflectError, ReflectErrorKind,
-    ReflectKind, ReflectWarning,
+    FieldInfo, FromValue, MAX_WARNINGS, Reflect, ReflectContext, ReflectEnum, ReflectError,
+    ReflectErrorKind, ReflectKind, ReflectWarning,
 };
 pub use registry::{Layer, Registration, ResourceRegistration, TypeRegistry};
 pub use save::{
     LoadedSave, MIGRATIONS, Migration, SaveError, SaveId, SaveIdMap, SaveIds, SpawnedFrom,
-    backup_path, capture, migrate, read_file, restore, temp_path, write_file,
+    backup_path, capture, check_restore, migrate, read_file, restore, temp_path, write_file,
 };
 pub use state::{
     GameState, LevelId, StateKind, StateMachine, StateSystemInfo, StateSystems, Transition,

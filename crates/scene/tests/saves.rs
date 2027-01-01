@@ -30,7 +30,7 @@ use nadir_ecs::{Component, Entity, World};
 use nadir_scene::{
     FromValue, Migration, PrefabError, PrefabLibrary, Reflect, ReflectContext, ReflectErrorKind,
     SaveData, SaveError, SaveId, SaveIdMap, SaveIds, SavedEntity, SpawnedFrom, TypeRegistry,
-    backup_path, capture, migrate, read_file, restore, temp_path, write_file,
+    backup_path, capture, check_restore, migrate, read_file, restore, temp_path, write_file,
 };
 
 nadir_scene::reflect_struct! {
@@ -449,7 +449,17 @@ fn a_load_that_fails_changes_nothing() {
     let fails = |data: &SaveData, world: &mut World| {
         let mut cx = ReflectContext::new("slot1.ksav");
         let before = world.entity_count();
+        // The check says why beforehand, and leaves `cx` as it was.
+        let checked = check_restore(data, world, &registry, &library, &mut cx).unwrap_err();
+        assert!(cx.save_ids().is_none() && cx.at().is_empty(), "{checked}");
+        assert_eq!(world.entity_count(), before, "{checked}");
         let error = restore(data, world, &registry, &library, &mut cx).unwrap_err();
+        let why = |error: &SaveError| match error {
+            // Its message names the entities, which differ.
+            SaveError::DuplicateId { id, .. } => format!("two of {id}"),
+            _ => error.to_string(),
+        };
+        assert_eq!(why(&checked), why(&error));
         world.apply_commands();
         assert_eq!(world.entity_count(), before, "{error}");
         assert_eq!(by_id(world).len(), 1, "{error}");
@@ -542,6 +552,39 @@ fn a_load_that_fails_changes_nothing() {
     ));
     bare.apply_commands();
     assert_eq!(bare.entity_count(), 0);
+}
+
+#[test]
+fn a_save_that_is_checked_changes_nothing_and_restores_as_ever() {
+    let registry = types();
+    let library = library();
+    let (saved, _) = the_fixtures_world(&registry, &library);
+    let data = capture(&saved, &registry, &mut ReflectContext::new("test")).unwrap();
+
+    let mut world = a_world(&registry);
+    let old = world
+        .spawn()
+        .with(SaveId(1))
+        .with(Health { current: 3, max: 3 })
+        .id();
+    world.resource_mut::<Score>().points = 9;
+    let mut cx = ReflectContext::new("slot1.ksav");
+    assert!(check_restore(&data, &world, &registry, &library, &mut cx).is_ok());
+    for applied in [false, true] {
+        // None of the save's entities was ever there.
+        assert_eq!(world.entity_count(), 1, "commands applied: {applied}");
+        let health = world.read::<Health>().get(old).map(|it| it.current);
+        assert_eq!(health, Some(3));
+        assert_eq!(world.resource::<Score>().points, 9);
+        assert_eq!(world.resource::<SaveIds>().next_id(), 1);
+        world.apply_commands();
+    }
+
+    let entities = restore(&data, &world, &registry, &library, &mut cx).unwrap();
+    world.apply_commands();
+    assert_eq!(entities.len(), data.entities.len());
+    assert!(!world.is_alive(old));
+    assert_is_the_fixtures_world(&world);
 }
 
 #[test]

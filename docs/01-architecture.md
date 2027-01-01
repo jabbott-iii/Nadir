@@ -169,7 +169,7 @@ pub fn run(mut app: App) -> Result<(), Error> {
 
         // App::update(elapsed, events): everything a frame does but draw.
         for event in &events { input.handle(event); }        // the Input resource: edges accumulate here
-        states.start_frame(&mut app.world);                  // a transition queued; the loading's step (ADR-0067)
+        states.start_frame(&mut app.world);                  // a transition queued, the game's own mode, and what their systems ask for (ADR-0143); the loading's step (ADR-0067)
         let forward = fast_forward::start_frame(&app.world); // the time this frame gives a fast-forward, if one runs (ADR-0142)
         held_sound::follow(&app.world);                      // the effects and the ambience held, while the world stands still (ADR-0142)
         let speed = speed::of(&app.world);                   // the game's SimSpeed in play, 1 in its menus (ADR-0139)
@@ -178,13 +178,13 @@ pub fn run(mut app: App) -> Result<(), Error> {
         while !loading && let Some(tick) = app.clock.consume_tick() { // in a fast-forward: clock.step(), until `forward` is spent
             latch(&mut input, &app.world);                   // edges -> this tick's actions; or a replay's (ADR-0025), or none in a fast-forward
             app.schedule.run_fixed(&mut app.world, &tick);   // snapshot first; then its commands (ecs.md)
-            states.apply(&mut app.world);                    // the transition the tick queued: between ticks
+            states.settle(&mut app.world);                   // what the tick asked for: a save or load, the transition, the mode; then what their systems ask for
             if speed::of(&app.world) == 0.0 { app.clock.cap_ticks(0); } // a tick that stops the game is the last
         }
         draw.clear();                                        // the RenderFrame resource
         draw.time = simulated_time(&app.clock);              // ticks + alpha, less the time paused: animated tiles (ADR-0023)
         app.schedule.run_frame(&mut app.world, &frame);      // frame.dt, frame.alpha; Extract sends the sound, fills `draw`
-        states.end_frame(&mut app.world);                    // the transition the frame stages queued
+        states.end_frame(&mut app.world);                    // what the frame stages asked for, in the same order
         app.follow_volumes(50);                              // a bus the Volumes resource changed, over 50 ms (ADR-0077)
 
         gfx.begin_frame(platform.gpu_surface())?;
@@ -320,7 +320,8 @@ Rules:
   - It runs in the state the game plays in as it begins, `InGame` or `Boot`.
     In a menu, during a loading and at a speed of 0, it waits to begin. It
     ends with its last tick, or before it where the game leaves that state,
-    stops at a speed of 0, or loads a save, and `ticks_run` says how many ran.
+    goes to another of its own modes (M18.3), stops at a speed of 0, or loads a
+    save, and `ticks_run` says how many ran.
   - The actions its ticks read hold nothing that the player does: they latch
     an `Input` in which nothing is down, and what came meanwhile is dropped,
     so that the first live tick does not read it either. A replay feeds them
@@ -380,10 +381,19 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   `docs/subsystems/scene.md`, "Game states").
 - **Game states** change only between ticks: `App::update` makes the
   transition queued as the frame starts, after each tick, and after the
-  frame stages. A game adds a system for one kind of state with
+  frame stages. What the systems that it runs ask for, such as another state
+  or a save, comes before the next tick too (ADR-0143). A game adds a system
+  for one kind of state with
   `App::add_fixed_system_in` or `App::add_frame_system_in`, and systems
   that run as one is entered or left with `App::on_enter` and
   `App::on_exit`.
+- **A game's own modes** (M18.3, ADR-0143), such as a campaign map and a
+  battle, are a second state machine inside `InGame`, over an enum of the
+  game's that `App::add_mode` takes. The mode changes after the state, at the
+  same three places. Systems run in one mode alone by
+  `App::add_fixed_system_in_mode` and `App::add_frame_system_in_mode`, or as one
+  is entered or left by `App::on_enter_mode` and `App::on_exit_mode`
+  (`docs/subsystems/scene.md`, "Modes").
 - Structural changes (spawn, despawn, add or remove component) are deferred
   through `Commands`. They are applied after each fixed tick and after the
   frame stages, never mid-iteration. The one exception is the engine's
