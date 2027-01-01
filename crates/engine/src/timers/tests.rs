@@ -14,8 +14,8 @@
 
 //! The timers of an app: the order they fire in, the tick a wait ends in
 //! from each stage, cancels, a repeating timer's grid of due ticks, the
-//! timers of despawned entities, pauses, saves and loads, and what a save's
-//! timers may hold.
+//! timers of despawned entities and of stopped groups, pauses, saves and
+//! loads, and what a save's timers may hold.
 
 use std::fs;
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ use nadir_ecs::{FixedStage, FrameStage, ResMut};
 use nadir_scene::{GameState, SaveId, SaveIdMap, SaveIds, StateKind, StateMachine, read_file};
 
 use super::*;
-use crate::{App, Config, Player, Saves, Transform, reflect_context};
+use crate::{App, Config, Group, Groups, Parent, Player, Saves, Transform, reflect_context};
 
 /// A frame of one tick.
 const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -346,6 +346,100 @@ fn the_timers_and_their_clock_stand_still_while_the_game_is_paused() {
     run(&mut app, 1);
     assert_eq!(timers(&app).tick(), 2);
     assert_eq!(heard(&app), [(1, 2), (2, 1), (2, 2)]);
+}
+
+/// The group of the ships of a battle.
+const BATTLE: Group = Group(1);
+
+/// Stops and starts groups: what runs in `app` from the next tick on.
+fn stop_only(app: &App, groups: &[Group]) {
+    let mut stopped = app.world().resource_mut::<Groups>();
+    *stopped = Groups::default();
+    for &group in groups {
+        stopped.stop(group);
+    }
+}
+
+#[test]
+fn a_stopped_group_s_timers_wait_and_those_of_no_entity_run_on() {
+    let mut app = app();
+    let world = app.world_mut();
+    let ship = world.spawn().with(BATTLE).id();
+    let turret = Parent {
+        entity: ship,
+        offset: Vec2::ZERO,
+        rotation: 0.0,
+    };
+    let turret = world.spawn().with(turret).id();
+    let station = world.spawn().id();
+    {
+        let mut timers = timers(&app);
+        timers.schedule_in(4, ship_job(1, ship));
+        timers.schedule_every(3, ship_job(2, turret));
+        timers.schedule_in(4, ship_job(3, station));
+        timers.schedule_in(5, job(4));
+    }
+    run(&mut app, 2);
+    stop_only(&app, &[BATTLE]);
+    run(&mut app, 10);
+    assert_eq!(heard(&app), [(4, 3), (5, 4)]);
+    // Set while it waits, a timer has its whole wait to go once it runs.
+    timers(&app).schedule_in(2, ship_job(5, ship));
+    run(&mut app, 1);
+    stop_only(&app, &[]);
+    run(&mut app, 6);
+    // Eleven ticks later than they would have come, and in the order that
+    // they would have come in.
+    assert_eq!(heard(&app), [(14, 2), (15, 1), (15, 5), (17, 2)]);
+}
+
+#[test]
+fn the_timers_put_off_come_in_order_among_those_that_are_not() {
+    let mut app = app();
+    let world = app.world_mut();
+    let ships = [(); 20].map(|()| world.spawn().with(BATTLE).id());
+    let station = world.spawn().id();
+    for (ticks, &ship) in (1..).zip(&ships) {
+        let mut timers = timers(&app);
+        timers.schedule_in(ticks * 2, ship_job(1, ship));
+        timers.schedule_in(ticks * 2, ship_job(2, station));
+    }
+    stop_only(&app, &[BATTLE]);
+    run(&mut app, 3);
+    stop_only(&app, &[]);
+    run(&mut app, 43);
+    let mut expected: Vec<(u64, u32)> = (1..=20)
+        .flat_map(|ticks| [(ticks * 2 + 3, 1), (ticks * 2, 2)])
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(heard(&app), expected);
+}
+
+#[test]
+fn a_timer_put_off_goes_no_further_than_the_clock_s_end() {
+    let mut app = app();
+    let ship = app.world_mut().spawn().with(BATTLE).id();
+    let due = timers(&app).schedule_in(u64::MAX, ship_job(1, ship));
+    assert_eq!(due, u64::MAX);
+    stop_only(&app, &[BATTLE]);
+    run(&mut app, 3);
+    assert_eq!((timers(&app).len(), heard(&app)), (1, vec![]));
+}
+
+#[test]
+fn a_despawned_entity_s_timer_is_dropped_when_due_though_every_group_is_stopped() {
+    let mut app = app();
+    let world = app.world_mut();
+    let ship = world.spawn().with(BATTLE).id();
+    let wreck = world.spawn().with(BATTLE).id();
+    timers(&app).schedule_in(3, ship_job(1, ship));
+    timers(&app).schedule_every(3, ship_job(2, wreck));
+    app.world_mut().despawn(wreck);
+    stop_only(&app, &[Group::MAIN, BATTLE]);
+    run(&mut app, 2);
+    assert_eq!(timers(&app).len(), 2);
+    run(&mut app, 2);
+    assert_eq!((timers(&app).len(), heard(&app)), (1, vec![]));
 }
 
 /// A folder of its own for the test `test`, emptied.

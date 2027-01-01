@@ -384,9 +384,10 @@ Every design here keeps Nadir's rules:
   // Built in M18.3.
   impl App { pub fn add_mode<M: Mode>(self, first: M) -> Self; }  // M: the game's own enum
   pub struct Modes<M> { /* the mode, a queued change */ }          // resource
-  // Proposed, not built.
+  // Built in M18.4.
   pub struct Group(pub u16);                                       // component
-  pub struct Groups { /* per group: simulate, draw */ }            // resource
+  pub struct Groups { /* the groups stopped, and those hidden */ } // resource
+  pub struct EntityGroups<'w> { /* whose group runs, is drawn */ } // for a game's systems
   ```
 
   - **Modes.** A second state machine with the game's own enum, under the same rules as
@@ -402,17 +403,19 @@ Every design here keeps Nadir's rules:
     sound emitters. A stopped group's colliders leave the collision world until it wakes, so
     battle ships never meet campaign ones. A game's systems filter by group with a query helper.
   - **Additive levels.** `load_level_into(name, group)` spawns a level's entities into a group
-    without removing the current level, and `unload_group` removes them. The decision record
-    settles what happens to tile layers and the collision grid, of which a world has one today.
+    without removing the current level, and `unload_group` removes them. As built in M18.4, each
+    group's level keeps its tile layers and its collision grid, and one grid is in use at a time:
+    that of the lowest-numbered group that runs and has one (ADR-0144).
   - Groups and modes are saved, so a save made in a battle loads into the battle.
   - A second `World` per mode would also work, but every engine system and resource takes one
     world, so groups change less.
 - **Tests.** A sleeping group's entity doesn't move, isn't drawn, triggers nothing, and wakes
   with its state intact. Enter and leave systems run in order. A replay across mode changes
   matches. Unloading a group removes only its entities.
-- **Decide first.** Groups or a second world; how many groups (a `u16` proposed); tile layers
-  and grids per group. How modes act with a fast-forward, a pause and a new game: decided on
-  2026-12-31 (ADR-0143).
+- **Decide first.** Groups or a second world; how many groups; tile layers and grids per group:
+  decided on 2027-01-01, groups in one world, a `u16`, and one grid in use at a time. The timers
+  of a stopped group stand still with it, decided then too (ADR-0144). How modes act with a
+  fast-forward, a pause and a new game: decided on 2026-12-31 (ADR-0143).
 - **Size.** M, in `nadir-scene` (the generic state machine) and the facade.
 
 #### G5. Saved timers

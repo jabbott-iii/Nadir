@@ -353,6 +353,26 @@ fn a_modifier_expires_at_its_tick_and_one_without_never_does() {
     assert_eq!((ship.remove_expired(u64::MAX), ship.value(speed)), (1, 1.0));
 }
 
+#[test]
+fn postponed_modifiers_expire_later_by_as_many_ticks() {
+    let Table { defs, speed } = table();
+    let mut ship = block(defs, speed, 0.0);
+    ship.add(Modifier::new(speed, Op::Flat, 1.0, ITEM));
+    ship.add_until(Modifier::new(speed, Op::Flat, 10.0, ITEM), 50);
+    ship.add_until(Modifier::new(speed, Op::Flat, 100.0, ITEM), u64::MAX - 1);
+    let untils = |ship: &StatBlock| {
+        let modifiers = ship.modifiers().iter();
+        modifiers.map(|it| it.until).collect::<Vec<Option<u64>>>()
+    };
+    ship.postpone(0);
+    assert_eq!(untils(&ship), [None, Some(50), Some(u64::MAX - 1)]);
+    ship.postpone(3);
+    // The last tick there is, not one past it.
+    assert_eq!(untils(&ship), [None, Some(53), Some(u64::MAX)]);
+    assert_eq!((ship.remove_expired(52), ship.value(speed)), (0, 111.0));
+    assert_eq!((ship.remove_expired(53), ship.value(speed)), (1, 101.0));
+}
+
 /// A change to a block, and which of its stats it changes.
 type Change<'a> = (&'a dyn Fn(&mut StatBlock), [bool; 3]);
 
@@ -379,7 +399,7 @@ fn a_change_works_out_the_stats_it_changes_and_no_other() {
         let stats = [speed, hull, armor];
         stats.map(|stat| ship.value(stat) != -1.0)
     };
-    let changes: [Change<'_>; 10] = [
+    let changes: [Change<'_>; 11] = [
         (&|ship| ship.set_base(speed, 7.0), [true, false, false]),
         (
             &|ship| _ = ship.add(Modifier::new(hull, Op::Flat, 1.0, ITEM)),
@@ -393,6 +413,7 @@ fn a_change_works_out_the_stats_it_changes_and_no_other() {
         (&|ship| _ = ship.remove_source(SKILL), [false, true, true]),
         (&|ship| _ = ship.remove_source(SourceId(9)), [false; 3]),
         (&|ship| _ = ship.remove_expired(900), [false; 3]),
+        (&|ship| ship.postpone(900), [false; 3]),
         (&|ship| ship.insert_tags(up), [false, true, false]),
         (&|ship| ship.insert_tags(down), [false, false, true]),
         (&|ship| ship.remove_tags(up | down), [false; 3]),

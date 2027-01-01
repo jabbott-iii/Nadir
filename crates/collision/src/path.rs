@@ -677,7 +677,8 @@ struct Slot<K> {
 ///   queue's order, the oldest first, spending at most the
 ///   [budget](Self::budget) of expansions across them, and each search at
 ///   most the [limit](Self::limit). The same requests give the same paths,
-///   in the same ticks, on every run.
+///   in the same ticks, on every run. [`update_where`](Self::update_where)
+///   passes over the keys the caller says are not ready.
 /// - The update that ends a search smooths its path too, which the budget
 ///   does not count: about 16 cells of line of sight for each cell of the
 ///   path ([`Pathfinder::find`]).
@@ -890,11 +891,19 @@ impl<K: Copy + Eq + Hash> PathQueue<K> {
     /// none waits or the budget is spent: one not finished goes on in the
     /// next update. Returns the expansions spent.
     pub fn update(&mut self, grid: &TileGrid) -> u32 {
-        let mut spent = 0;
-        while let Some(&at) = self.waiting.front() {
-            if spent >= self.budget {
-                break;
-            }
+        self.update_where(grid, |_| true)
+    }
+
+    /// As [`update`](Self::update), but passes over the requests whose keys
+    /// `ready` says no to, such as those of agents that are asleep. They wait
+    /// in the order they were in, and are next once their keys are ready. If
+    /// one of them was being searched, its search goes on then, or starts
+    /// again if another was searched meanwhile.
+    pub fn update_where(&mut self, grid: &TileGrid, mut ready: impl FnMut(&K) -> bool) -> u32 {
+        let (mut spent, mut passed) = (0, 0);
+        while spent < self.budget
+            && let Some(at) = self.next_ready(&mut passed, &mut ready)
+        {
             let slot = &self.slots[at];
             let mut search = Search::Running;
             if !self.searching || !self.finder.searches(grid) {
@@ -930,6 +939,26 @@ impl<K: Copy + Eq + Hash> PathQueue<K> {
             }
         }
         spent
+    }
+
+    /// Moves the oldest request whose key is `ready` to the front of the
+    /// queue, and gives its slot. The first `passed` of the queue are known
+    /// not to be ready; it adds those that it passes over itself.
+    fn next_ready(
+        &mut self,
+        passed: &mut usize,
+        ready: &mut impl FnMut(&K) -> bool,
+    ) -> Option<usize> {
+        let slots = &self.slots;
+        let mut waiting = self.waiting.range(*passed..);
+        *passed += waiting.position(|&at| slots[at].key.as_ref().is_some_and(&mut *ready))?;
+        if *passed > 0 {
+            // A search under way is for the first, which is not ready.
+            self.searching = false;
+        }
+        let at = self.waiting.remove(*passed)?;
+        self.waiting.push_front(at);
+        Some(at)
     }
 }
 

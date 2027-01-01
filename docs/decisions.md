@@ -14931,3 +14931,163 @@ maps the others, which commits from before that day use.
 - **Revisit when:** a game needs more than 32 modes, or two enums of them at
   once; a game reaches the limit of 32 changes in a row without a circle; or a
   game wants a fast-forward to go on through a change of mode.
+
+## ADR-0144 — Part of the world can sleep: each entity is in one of 65,536 groups, which the engine's systems skip while the group is stopped or hidden; one tile grid is in use at a time, timers of a stopped group stand still, and a level can load into a group beside the main one
+
+- **Status:** Accepted: the user chose the first four points of the decision on
+  2027-01-01; the rest is how M18.4 builds them.
+- **Date:** 2027-01-01
+- **Context:**
+  - Roadmap task M18.4 builds the second part of the study's modes
+    (`docs/space-fleet-games.md`, G4, which ADR-0104 planned). A game that goes
+    from its campaign map into a battle must find the map as it left it: nothing
+    on it has moved, nothing of it is on the battle's screen, and no battle ship
+    has met a fleet of the map. M18.3 gave such a game its modes (ADR-0143), but
+    a change of mode moves no entity and hides none.
+  - The engine's systems work on every entity of the world. And a world has one
+    of each of these: a level, which the next level's load removes; a collision
+    world, with one tile grid; a clear color; and a scope that holds the level's
+    assets, `Scope::Level`, which is unloaded whole.
+  - The task had three questions to decide first, and a fourth came up as it was
+    planned: what becomes of the timers that wait while part of the world
+    sleeps.
+- **Decision** (the user chose the first four on 2027-01-01):
+  - Groups in one world, and no second world. Each entity has a group, and every
+    system of the engine skips the entities of a group that is stopped or
+    hidden. Saves, sound, input and assets work as they did. A game's own
+    systems have to skip them too, for which there is a helper.
+  - A group's number is a `u16`, so there are 65,536. The engine keeps short
+    lists of the groups that don't run or aren't drawn. While both are empty, no
+    system looks up an entity's group but `nadir::particles`, as the particles
+    keep their emitter's.
+  - One tile grid is in use at a time. Each group's level keeps its own grid and
+    its own tile layers, and the layers show while the group does. Collisions
+    use the grid of the lowest-numbered running group that has one. Two levels
+    that run at once can't both have walls, and the log warns when that
+    happens.
+  - Timers stand still with the group. One that names an entity of a stopped
+    group has as long left when the group wakes, and so does a stat modifier of
+    such an entity that expires. A timer that names no entity runs on. While a
+    group is stopped, the engine looks through the waiting timers each tick, and
+    puts off those of its entities by a tick, in step with the ends of their
+    modifiers.
+  - An entity's group is its own `Group`. Without one, it is that of its nearest
+    parent that has one, and else the main group, 0. So a ship's turrets sleep,
+    hide and go with the ship. Whatever its group, a child is where its parent
+    puts it.
+  - The resource `Groups` says of each group whether it runs and whether it is
+    drawn. The two are apart: a battle can stand still on the screen, and a
+    galaxy can go on behind a station's interior. To sleep is to do neither.
+  - A stopped group's entities don't move, steer or animate. The collision world
+    is without them: it follows what `Groups` says at the start of each tick,
+    before the movement and before the triggers. Their searches for a path wait,
+    but for one that already runs in the background, and the last path found
+    stays. A trigger pair of theirs waits too: the game hears of no exit as one
+    of the two falls asleep, and of no second entry if they still overlap once
+    both run.
+  - A hidden group's sprites, trails, particles and tile layers are left out of
+    the frame. A sound emitter is heard only while its group runs and is drawn.
+    A listener and a music area count only while their group is drawn. The clear
+    color is the background of the lowest-numbered group that is drawn and has a
+    level, and the game's own if there is none.
+  - What belongs to no entity belongs to no group, and goes on: the zones of
+    `Dangers`, a sound that a system plays at a place, and the particles of
+    `Particles::burst`. `Particles::burst_in` puts a burst in a group.
+  - `load_level_into` loads a level into a group, in place of that group's last
+    one, and leaves the others alone. The level that `load_level` loads is the
+    main group's. Each entity that a level spawns gets the level's group, unless
+    its prefab or the level gives it another. One level can't be in two groups
+    at once, as its entities' save ids would repeat.
+  - `unload_group` removes a group's level, every entity in the group, its
+    particles and its assets. What a level spawned goes with the level, even if
+    the game has moved it to another group since.
+  - A system, which has no whole world to change, asks `Groups` for either. It is
+    made between ticks, in the order asked, before a save or a load that is
+    asked for, and before a change of state or of mode. So a battle's enter
+    system can ask for its arena and for an autosave, which then has the arena
+    in it. And the exit system can ask for the battle to be unloaded, as a save
+    that was asked for along with the change of mode is made before that system
+    runs. A level that can't be loaded ends the main loop with the error, as one
+    of the state `Loading` does.
+  - A group's level loads its assets in a scope of its own, `Scope::Group(n)`, a
+    new variant of nadir-assets' public enum. So unloading one group's level
+    frees what only it used. The enum is `#[non_exhaustive]` from now on.
+  - A save keeps each entity's group, what `Groups` says, and the name of each
+    group's level. A load puts the save's levels in place of the world's, the
+    main one first, before it restores the entities over them. A save from
+    before the game had groups has them all run and drawn.
+  - A save whose list of levels doesn't fit is refused before anything changes:
+    one with a level for the main group in it, with two for one group, or with a
+    name that isn't a level's. So is a save with no main level, one of whose
+    levels is the main group's now. If one of its levels is missing, or an
+    entity's values don't fit, once its main level is there, the game goes on in
+    that level as a new game has it, with every group run and drawn.
+  - A load forgets what systems had asked of `Groups`, which was for the game
+    that it replaces, and what its loading screen asks for once the save's levels
+    are there. The enter systems of a mode that a save brings back must
+    not ask for their arena again: the save has it. `ModeChange::restored` tells
+    them.
+  - The state `Loading` replaces the main group's level alone. The levels of the
+    other groups, and what `Groups` says, are the game's to put right as a play
+    ends, as the exit systems of a battle's mode do.
+  - Two crates below the facade gain a method each: nadir-stats'
+    `StatBlock::postpone` puts off the ends of a block's modifiers, and
+    nadir-collision's `PathQueue::update_where` passes over the requests that
+    aren't ready. `Collisions::set_grid` sets the main group's grid, and the new
+    `Collisions::set_group_grid` any group's.
+- **Consequences:**
+  - Good:
+    - A game with no sleeping group behaves as it did, and pays for the check of
+      an empty list for each entity that a system works on. Counted on an Intel
+      i7-11800H under Linux, that is 1.2% more instructions in a tick of 5,000
+      colliding entities, and 3.1% more in a frame of 10,000 sprites.
+    - A save made in a battle has the sleeping map in it, and loads into the
+      battle, with no file of its own for either.
+    - A replay goes the same way through a battle in a group. A campaign that
+      autosaves as its battle begins, loses it, loads it again, wins it and wakes
+      its map came out the same, in its world's hash at each tick, at three
+      pacings of its frames, each under the serial schedule and under the
+      parallel one with one worker and with four.
+  - Bad:
+    - A game's own system that doesn't ask for its entities' groups goes on
+      working on sleepers. Nothing tells it.
+    - While a group sleeps, each system looks up each entity's group and, for one
+      without a group, its parent. In the same count, 5,000 entities asleep beside
+      the 5,000 that collide added 6.1% to the tick.
+    - A match on `Scope` outside nadir-assets has to have a catch-all arm.
+    - `Group` is one more reflected type, which a world's hash covers, so the
+      hash of every world differs from Nadir 0.5's. One logged beside an older
+      recording no longer matches it. The recordings themselves play as they
+      did, and the files' formats don't change.
+    - A save's assets load in one scope: the main level's, or the one that stays
+      if the save has no main level. So what only a battle's restored entities
+      use stays loaded when the battle goes.
+    - As before, a load leaves the entities without a `SaveId` in the world,
+      whichever group they are in, and no save keeps which triggers overlap. So
+      a pair that overlapped on a map that slept is entered again once the map
+      of the loaded game wakes.
+  - Follow-up: M18.9 gives the fleet game a campaign map that sleeps while its
+    battles run.
+- **Alternatives considered:**
+  - A second `World` for the battle (offered to the user): the app, the saves,
+    the sound, the assets and the replays would each have to handle two worlds,
+    which is much more work, across more crates.
+  - 64 groups, one bit each (offered to the user): a little cheaper to check, but
+    a game that gives each room or star system a group of its own would run out.
+  - Collisions with every running group's grid (offered to the user): slower
+    moves and casts, a break of nadir-collision's public API, and levels would
+    need a place in the world, as each starts at (0, 0).
+  - A grid for the main level alone (offered to the user): a battle's arena made
+    in LDtk would have no walls.
+  - Timers that run on (offered to the user): a boost would run out, and a
+    fleet's arrival timer go off, while the map stands frozen.
+  - Making what systems ask of `Groups` after a save that is asked for with it,
+    as this was first planned: the autosave that a battle's enter system asks for
+    would have no arena in it.
+  - Leaving a level's entity that the game has moved to another group in the
+    world as the level goes: a ship captured in a battle would stay on the map.
+    But its sprite could go with the battle's assets, and its save id is one that
+    the level has again each time it loads.
+- **Revisit when:** a game needs walls in two groups that run at once, or a
+  profile shows the lookups of groups, or the look through the timers, taking
+  more than 5% of a tick.

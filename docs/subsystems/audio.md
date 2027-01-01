@@ -335,6 +335,15 @@ and plays them, and re-exports the crate as `nadir::audio`.
      entity's position ± `half`, which crossfades over `crossfade_ms`;
   4. calls `Audio::update`.
 
+  Since M18.4 (ADR-0144; `ecs.md`, "Groups"), it heeds the groups of entities:
+  - An `AudioEmitter` of a group that is stopped or hidden fades out over 100 ms.
+    One that loops starts again once its group runs and is drawn. One that
+    doesn't loop, and had started, isn't heard again, as it isn't after it ends.
+  - The `AudioListener`s and `MusicArea`s of a hidden group are passed over, so
+    the music of a battle begins as the map is hidden. Those of a group that is
+    only stopped still count, as its picture is still on the screen.
+  - What a system plays itself, with `Audio::play` or `play_at`, is of no group.
+
   Positions are where the entities are drawn, between ticks, as sprites
   are: `PrevTransform.lerp(Transform, alpha)`, or the `Transform`. The
   listener and each emitter that plays are placed when they are not where

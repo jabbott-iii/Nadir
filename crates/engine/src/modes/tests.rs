@@ -30,7 +30,7 @@ use nadir_scene::{LevelId, ModeChange, ReflectEnum, SaveId, SaveIds, TypeRegistr
 
 use super::*;
 use crate::level::tests::app as level_app;
-use crate::{App, Config, CurrentLevel, Parent, TickStats};
+use crate::{App, Config, CurrentLevel, Group, Groups, Parent, TickStats};
 
 /// A frame of one tick.
 const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -1534,6 +1534,233 @@ fn the_exit_systems_of_the_play_a_save_replaces_see_its_world_and_change_none_of
     assert_eq!((ships(world), world.entity_count()), (0, 1));
     assert_eq!(*world.resource::<Gold>(), Gold(7));
     let _ = fs::remove_dir_all(&folder);
+}
+
+// -- groups --------------------------------------------------------------------
+
+/// The group that the battles are in, beside the map's.
+const ARENA: Group = Group(1);
+
+/// Notes, as `battle: name`, whether the map stands still, whether the arena
+/// is there, and how many entities the world has.
+fn note_battle(world: &World, name: &str) {
+    let groups = world.resource::<Groups>();
+    let map = if groups.is_running(Group::MAIN) {
+        "awake"
+    } else {
+        "asleep"
+    };
+    let arena = match world.resource::<CurrentLevel>().in_group(ARENA) {
+        Some(level) => level.name().to_string(),
+        None => "no arena".to_string(),
+    };
+    let entities = world.entity_count();
+    let mut log = world.resource_mut::<Log>();
+    log.0
+        .push(format!("battle: {name}: {map}, {arena}, {entities}"));
+}
+
+/// What [`note_battle`] noted since the log was last asked for.
+fn log_of_battles(app: &App) -> Vec<String> {
+    let noted = log_of(app).into_iter();
+    noted
+        .filter_map(|line| line.strip_prefix("battle: ").map(str::to_string))
+        .collect()
+}
+
+/// A game in play, on a map with no level, whose battles are each fought over
+/// an arena in a group of its own while the map sleeps. Each tick notes the
+/// battle as it finds it, and so do the systems that begin and end one.
+fn with_battles() -> App {
+    noted(level_app(true), GameState::InGame)
+        .add_fixed_system(FixedStage::Input, "look", |world, tick| {
+            note_battle(world, &format!("tick {}", tick.index));
+        })
+        .on_enter_mode(Scene::Battle, "begin", |world, change| {
+            if change.restored {
+                // A save made in a battle brings its groups back as they were.
+                note_battle(world, "begin again");
+                return;
+            }
+            note_battle(world, "begin");
+            let mut groups = world.resource_mut::<Groups>();
+            groups.sleep(Group::MAIN);
+            groups.load_level_into("arena", ARENA);
+        })
+        .on_exit_mode(Scene::Battle, "end", |world, _| {
+            note_battle(world, "end");
+            let mut groups = world.resource_mut::<Groups>();
+            groups.wake(Group::MAIN);
+            groups.unload(ARENA);
+        })
+}
+
+#[test]
+fn a_save_asked_for_with_the_change_that_ends_a_battle_is_made_in_it() {
+    for frames in PACINGS {
+        let app =
+            with_battles().add_fixed_system(
+                FixedStage::Gameplay,
+                "go_on",
+                |world, tick| match tick.index {
+                    0 => ask(world, Scene::Battle),
+                    2 => {
+                        ask(world, Scene::Map);
+                        world.resource_mut::<Saves>().save("slot1");
+                    }
+                    4 => load_slot(world),
+                    _ => {}
+                },
+            );
+        let (mut app, folder) = with_saves(app, "battle_won");
+        run(&mut app, frames);
+        assert_eq!(
+            kept(&folder, "slot1"),
+            (0, "Battle".into(), "Map".into()),
+            "{frames:?}"
+        );
+        assert_eq!(
+            log_of_battles(&app),
+            [
+                "tick 0: awake, no arena, 0",
+                "begin: awake, no arena, 0",
+                // The arena has its tall tile, its stone and its buoy.
+                "tick 1: asleep, arena, 3",
+                "tick 2: asleep, arena, 3",
+                "end: asleep, arena, 3",
+                "tick 3: awake, no arena, 0",
+                "tick 4: awake, no arena, 0",
+                // The game that is loaded ends the battle as that one did.
+                "begin again: asleep, arena, 3",
+                "end: asleep, arena, 3",
+                "tick 5: awake, no arena, 0",
+            ],
+            "{frames:?}"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_battle_that_a_load_ends_goes_with_what_no_save_keeps() {
+    for frames in PACINGS {
+        let app =
+            with_battles().add_fixed_system(
+                FixedStage::Gameplay,
+                "go_on",
+                |world, tick| match tick.index {
+                    0 => world.resource_mut::<Saves>().save("slot1"),
+                    1 => ask(world, Scene::Battle),
+                    // Smoke, which has no id for a save to know it by.
+                    2 => {
+                        world.commands().spawn().with(ARENA);
+                    }
+                    3 => load_slot(world),
+                    _ => {}
+                },
+            );
+        let (mut app, folder) = with_saves(app, "smoke");
+        run(&mut app, frames);
+        assert_eq!(
+            log_of_battles(&app)[3..],
+            [
+                "tick 2: asleep, arena, 3",
+                "tick 3: asleep, arena, 4",
+                "end: asleep, arena, 4",
+                "tick 4: awake, no arena, 0",
+                "tick 5: awake, no arena, 0",
+            ],
+            "{frames:?}"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_level_that_the_end_of_a_play_asks_for_is_not_in_the_game_that_is_loaded() {
+    // No level is in the world, or in the save, but the one that the end of a
+    // battle asks for.
+    const HALL: Group = Group(2);
+    fn halls(world: &World) -> Option<String> {
+        let current = world.resource::<CurrentLevel>();
+        current.in_group(HALL).map(|hall| hall.name().to_string())
+    }
+    for frames in PACINGS {
+        let app = noted(level_app(true), GameState::InGame)
+            .on_exit_mode(Scene::Battle, "debrief", |world, _| {
+                world.resource_mut::<Groups>().load_level_into("pond", HALL);
+            })
+            .add_fixed_system(FixedStage::Gameplay, "go_on", |world, tick| {
+                let hall = halls(world).unwrap_or_default();
+                let mut log = world.resource_mut::<Log>();
+                log.0.push(format!("battle: tick {}: {hall}", tick.index));
+                drop(log);
+                match tick.index {
+                    0 => world.resource_mut::<Saves>().save("slot1"),
+                    1 => ask(world, Scene::Battle),
+                    2 => load_slot(world),
+                    // Without a load, the hall is there.
+                    3 => ask(world, Scene::Battle),
+                    4 => ask(world, Scene::Map),
+                    _ => {}
+                }
+            });
+        let (mut app, folder) = with_saves(app, "debrief");
+        run(&mut app, frames);
+        assert_eq!(
+            log_of_battles(&app),
+            [
+                "tick 0: ",
+                "tick 1: ",
+                "tick 2: ",
+                "tick 3: ",
+                "tick 4: ",
+                "tick 5: pond",
+            ],
+            "{frames:?}"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_save_loaded_in_a_battle_ends_it_and_then_brings_its_own_groups() {
+    for frames in PACINGS {
+        let app =
+            with_battles().add_fixed_system(
+                FixedStage::Gameplay,
+                "go_on",
+                |world, tick| match tick.index {
+                    0 => world.resource_mut::<Saves>().save("on_the_map"),
+                    1 => ask(world, Scene::Battle),
+                    2 => world.resource_mut::<Saves>().save("slot1"),
+                    3 => load_slot(world),
+                    4 => world.resource_mut::<Saves>().load("on_the_map"),
+                    _ => {}
+                },
+            );
+        let (mut app, folder) = with_saves(app, "in_battle");
+        run(&mut app, frames);
+        assert_eq!(
+            log_of_battles(&app),
+            [
+                "tick 0: awake, no arena, 0",
+                "tick 1: awake, no arena, 0",
+                "begin: awake, no arena, 0",
+                "tick 2: asleep, arena, 3",
+                "tick 3: asleep, arena, 3",
+                // What the battle's end asks for is done to that battle, not
+                // to the one of the save.
+                "end: asleep, arena, 3",
+                "begin again: asleep, arena, 3",
+                "tick 4: asleep, arena, 3",
+                "end: asleep, arena, 3",
+                "tick 5: awake, no arena, 0",
+            ],
+            "{frames:?}"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
 }
 
 // -- what the app is told ------------------------------------------------------

@@ -14,8 +14,8 @@
 
 //! The particles of an app: emitter files as assets, emitters that follow
 //! their entities, bursts, the cap and the pools kept for reuse, waiting
-//! emitters, refusals, culling, missing clips, steady frames that allocate
-//! nothing, and hot reload under `dev`.
+//! emitters, refusals, culling, groups, missing clips, steady frames that
+//! allocate nothing, and hot reload under `dev`.
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
@@ -522,6 +522,196 @@ fn a_pool_out_of_the_camera_s_view_is_drawn_for_a_view_of_its_layer() {
     app.update(TICK, &[]);
     assert_eq!(drawn(&app), [(Vec2::new(1008.0, 0.0), 0.0)]);
     assert_eq!((particles(&app).alive(), particles(&app).culled()), (2, 1));
+}
+
+/// The group of a battle's particles.
+const BATTLE: Group = Group(1);
+
+fn groups(app: &App) -> nadir_ecs::ResMut<'_, Groups> {
+    app.world().resource_mut::<Groups>()
+}
+
+/// A game with an emitter and a burst in [`BATTLE`], in the rows 10 and 20,
+/// and one of each out of it, in the rows 30 and 40: each of one particle
+/// that flies right at 100 pixels a second. With the battle's entity.
+fn battle_and_map() -> (App, Entity, Handle<Emitter>) {
+    let (mut app, emitters, _) = app(&[(
+        "spark",
+        r#""capacity": 1, "speed": [100, 100], "bursts": [{ "at": 0, "count": 1 }]"#,
+    )]);
+    let spark = emitters[0];
+    let world = app.world_mut();
+    let mut spawn = |y: f32, group: Group| {
+        world
+            .spawn()
+            .with(Transform::at(Vec2::new(0.0, y)))
+            .with(ParticleEmitter::new(spark))
+            .with(group)
+            .id()
+    };
+    let ship = spawn(10.0, BATTLE);
+    spawn(30.0, Group::MAIN);
+    let mut particles = world.resource_mut::<Particles>();
+    particles.burst_in(BATTLE, spark, Vec2::new(0.0, 20.0), 0.0);
+    particles.burst(spark, Vec2::new(0.0, 40.0), 0.0);
+    drop(particles);
+    (app, ship, spark)
+}
+
+/// How far the particle drawn in each of `rows` has flown, if one is.
+fn flown<const N: usize>(app: &App, rows: [u32; N]) -> [Option<f32>; N] {
+    let drawn = drawn(app);
+    rows.map(|row| {
+        let mut in_row = drawn.iter().filter(|(at, _)| at.y == row as f32);
+        let found = in_row.next().map(|(at, _)| at.x);
+        assert_eq!(in_row.next(), None, "one in a row");
+        found
+    })
+}
+
+#[track_caller]
+fn assert_flown(from: Option<f32>, to: Option<f32>, pixels: f32) {
+    let went = to.expect("drawn") - from.expect("drawn");
+    assert!((went - pixels).abs() < 1e-2, "{went}, not {pixels}");
+}
+
+#[test]
+fn a_stopped_group_s_particles_stand_still_and_go_on() {
+    let (mut app, ship, spark) = battle_and_map();
+    app.update(100 * MS, &[]);
+    let [emitted, burst, others @ ..] = flown(&app, [10, 20, 30, 40]);
+    groups(&app).stop(BATTLE);
+    app.update(200 * MS, &[]);
+    assert_eq!(flown(&app, [10, 20]), [emitted, burst]);
+    for (from, to) in others.into_iter().zip(flown(&app, [30, 40])) {
+        assert_flown(from, to, 20.0);
+    }
+    // Its emitter gone, its particles are the group's still. What comes
+    // meanwhile waits: a burst, and an emitter, which reserves no pool.
+    app.world_mut().despawn(ship);
+    app.world()
+        .resource_mut::<Particles>()
+        .burst_in(BATTLE, spark, Vec2::new(0.0, 50.0), 0.0);
+    app.world_mut()
+        .spawn()
+        .with(Transform::at(Vec2::new(0.0, 60.0)))
+        .with(ParticleEmitter::new(spark))
+        .with(BATTLE);
+    app.update(100 * MS, &[]);
+    assert_eq!(flown(&app, [10, 20, 50, 60]), [emitted, burst, None, None]);
+    assert_eq!(
+        (particles(&app).alive(), particles(&app).reserved()),
+        (4, 5)
+    );
+    groups(&app).start(BATTLE);
+    app.update(100 * MS, &[]);
+    let [first, second, third, fourth] = flown(&app, [10, 20, 50, 60]);
+    assert_flown(emitted, first, 10.0);
+    assert_flown(burst, second, 10.0);
+    assert_eq!((third, fourth), (burst, emitted), "as the first two began");
+}
+
+#[test]
+fn an_entity_that_changes_its_group_takes_its_particles_along() {
+    let (mut app, ship, _) = battle_and_map();
+    app.update(100 * MS, &[]);
+    let [emitted] = flown(&app, [10]);
+    let join = |app: &App, group| {
+        *app.world()
+            .write::<Group>()
+            .get_mut(ship)
+            .expect("it has one") = group;
+    };
+    // Out of the battle, they fly on while it sleeps.
+    join(&app, Group::MAIN);
+    groups(&app).sleep(BATTLE);
+    app.update(200 * MS, &[]);
+    let [flying] = flown(&app, [10]);
+    assert_flown(emitted, flying, 20.0);
+    // Back in it, they sleep with it.
+    join(&app, BATTLE);
+    app.update(100 * MS, &[]);
+    assert_eq!(flown(&app, [10]), [None]);
+    groups(&app).show(BATTLE);
+    app.update(100 * MS, &[]);
+    assert_eq!(flown(&app, [10]), [flying]);
+}
+
+#[test]
+fn a_hidden_group_s_particles_are_neither_drawn_nor_counted_as_culled() {
+    let (mut app, ..) = battle_and_map();
+    app.update(100 * MS, &[]);
+    let before = flown(&app, [10, 20]);
+    groups(&app).hide(BATTLE);
+    app.update(100 * MS, &[]);
+    assert_eq!(flown(&app, [10, 20]), [None, None]);
+    assert_eq!(drawn(&app).len(), 2);
+    assert_eq!((particles(&app).alive(), particles(&app).culled()), (4, 0));
+    // They flew on, unseen.
+    groups(&app).show(BATTLE);
+    app.update(100 * MS, &[]);
+    for (from, to) in before.into_iter().zip(flown(&app, [10, 20])) {
+        assert_flown(from, to, 20.0);
+    }
+}
+
+#[test]
+fn an_unloaded_group_s_particles_go_and_no_others() {
+    let (mut app, ship, spark) = battle_and_map();
+    app.update(100 * MS, &[]);
+    let [_, _, emitted, burst] = flown(&app, [10, 20, 30, 40]);
+    assert_eq!(
+        (particles(&app).alive(), particles(&app).reserved()),
+        (4, 4)
+    );
+    // A burst that no frame has made yet goes too.
+    app.world()
+        .resource_mut::<Particles>()
+        .burst_in(BATTLE, spark, Vec2::new(0.0, 50.0), 0.0);
+    app.unload_group(BATTLE);
+    assert!(!app.world().is_alive(ship));
+    assert_eq!(
+        (particles(&app).alive(), particles(&app).reserved()),
+        (2, 2)
+    );
+    app.update(100 * MS, &[]);
+    assert_eq!(flown(&app, [10, 20, 50]), [None; 3]);
+    for (from, to) in [emitted, burst].into_iter().zip(flown(&app, [30, 40])) {
+        assert_flown(from, to, 10.0);
+    }
+}
+
+#[test]
+fn an_unloaded_group_s_particles_are_those_of_the_emitters_in_it_by_then() {
+    let (mut app, ship, spark) = battle_and_map();
+    let mut spawn = |y: f32, group| {
+        let at = Transform::at(Vec2::new(0.0, y));
+        let emitter = ParticleEmitter::new(spark);
+        let world = app.world_mut();
+        world.spawn().with(at).with(emitter).with(group).id()
+    };
+    let scout = spawn(50.0, Group::MAIN);
+    let (sunk, lost) = (spawn(60.0, BATTLE), spawn(70.0, Group::MAIN));
+    app.update(100 * MS, &[]);
+    let [flying, _, lost_from] = flown(&app, [10, 50, 70]);
+    // No frame has drawn these since: the ship leaves the battle as it is
+    // won, the scout has joined it, and two emitters are gone, one of each
+    // group.
+    {
+        let mut groups = app.world().write::<Group>();
+        groups.insert(ship, Group::MAIN);
+        groups.insert(scout, BATTLE);
+    }
+    app.world_mut().despawn(sunk);
+    app.world_mut().despawn(lost);
+    app.unload_group(BATTLE);
+    assert!(app.world().is_alive(ship));
+    assert!(!app.world().is_alive(scout));
+    app.update(100 * MS, &[]);
+    let [ships, scouts, sunks, losts] = flown(&app, [10, 50, 60, 70]);
+    assert_flown(flying, ships, 10.0);
+    assert_eq!((scouts, sunks), (None, None));
+    assert_flown(lost_from, losts, 10.0);
 }
 
 #[test]

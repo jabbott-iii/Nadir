@@ -122,8 +122,9 @@ What to know:
 - **Numbers.** A base that is not finite becomes 0, and a modifier's value
   the one that changes nothing, so a stat's value is always finite.
 - **Expiry** is the caller's: `add_until` only keeps the tick, and
-  `remove_expired` removes what is due. In Nadir's engine, the component
-  `Stats` does both.
+  `remove_expired` removes what is due. `postpone` puts the expiries off,
+  for a thing whose time stands still. In Nadir's engine, the component
+  `Stats` and its systems do all three.
 - **Saves:** a block is made again from its bases, its tags, its
   `modifiers()` and its `next_id()`, which `restore` takes.
 

@@ -280,7 +280,7 @@ sequenceDiagram
 
     Upd->>Inp: handle each Event
     Upd->>St: start_frame(world)
-    St->>Wld: the transition queued, the mode, what their systems ask for, then a loading step: load_level, or InGame once loaded
+    St->>Wld: the levels asked for in groups, the transition queued, the mode, what their systems ask for, then a loading step: load_level, or InGame once loaded
     Upd->>Wld: FastForward: begin the one that waits, if the game plays
     opt a fast-forward runs
         Upd->>Inp: drop what the player did
@@ -314,7 +314,7 @@ sequenceDiagram
         opt the tick was replayed
             Upd->>Upd: end_replay_tick
         end
-        Upd->>St: settle(world): the save or load the tick asked for, the transition, the mode, what their systems ask for
+        Upd->>St: settle(world): the levels of groups and the save or load the tick asked for, the transition, the mode, what their systems ask for
         opt the speed is now 0, or a fast-forward was asked for
             Upd->>Clk: cap_ticks(0): no tick follows
         end
@@ -367,6 +367,8 @@ sequenceDiagram
     Note over Sch,Wld: FixedStage::Input
     Sch->>Eng: nadir::snapshot
     Eng->>Wld: each PrevTransform is its Transform
+    Sch->>Eng: nadir::groups
+    Eng->>Col: rebuild, if a group was stopped or started
     Note over Sch,Wld: FixedStage::Gameplay
     Sch->>Game: move_player
     Game->>Wld: Velocity, Facing, Animator from Move
@@ -396,7 +398,9 @@ sequenceDiagram
 
 `nadir::snapshot` also gives a `PrevTransform` to each drawn entity that
 has none. `move_colliders` moves the entities with a `Collider` and a
-`Velocity` in collider order, each seeing where the ones before it went.
+`Velocity` in collider order, each seeing where the ones before it went. The
+rebuilds, the moves, the triggers and the paths pass over the entities of a group
+that the resource `Groups` has stopped (M18.4, ADR-0144).
 
 ## 6. The frame stages: Schedule::run_frame
 

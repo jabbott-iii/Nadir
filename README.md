@@ -60,6 +60,9 @@ hold (`cargo run -p fleet`).
     and settings for the display, the volumes, and the controls;
   - modes of a game's own, such as a campaign map and a battle, each with
     systems that run in it alone; a game saved in one loads back into it;
+  - groups of entities: the map's can sleep while a battle is fought, neither
+    simulated nor drawn, and the battle's arena loads beside it as a level of
+    its own;
   - a toolkit for game screens (`nadir::ui`), which lays the menus out:
     rows, columns, grids and overlays placed in one pass, held to the
     screen's edges or to a point in the world, and a focus that the keys

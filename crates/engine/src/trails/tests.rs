@@ -14,7 +14,8 @@
 
 //! Trails: the ring of places, the strip's taper, fade and end, and the
 //! two systems in an app: recording each tick, drawing between ticks,
-//! children, culling, pausing, and steady frames that allocate nothing.
+//! children, culling, pausing, groups, and steady frames that allocate
+//! nothing.
 
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -26,7 +27,7 @@ use nadir_render::{Camera2D, Texture, ViewLayers, ViewSlot, WorldView};
 use nadir_scene::{GameState, StateMachine};
 
 use super::*;
-use crate::{App, Config, Velocity};
+use crate::{App, Config, Group, Groups, Velocity};
 
 /// A frame of three quarters of a tick: the frames' places between two
 /// ticks go 0.75, 0.5, 0.25 and 0, exactly.
@@ -385,6 +386,48 @@ fn paused_a_trail_keeps_no_place_and_is_drawn_as_at_its_tick_s_end() {
         .map(|place| place.x)
         .collect();
     assert_eq!(places, [8.0, 6.0, 4.0, 2.0, 0.0], "no place kept");
+}
+
+#[test]
+fn a_stopped_group_s_trail_keeps_no_place_and_a_hidden_one_s_is_not_drawn() {
+    let (mut app, entity) = moving(4);
+    app.world_mut().write::<Group>().insert(entity, Group(1));
+    let groups = |app: &App, set: fn(&mut Groups, Group)| {
+        set(&mut app.world().resource_mut::<Groups>(), Group(1));
+    };
+    for _ in 0..7 {
+        app.update(FRAME, &[]);
+    }
+    groups(&app, Groups::stop);
+    for _ in 0..6 {
+        app.update(FRAME, &[]);
+        // As while the game is paused: at (10, 0), where it stands.
+        assert_eq!(
+            strip(&app),
+            (
+                vec![
+                    at(10.0, 0.0, 0.0),
+                    at(8.0, 0.0, 0.25),
+                    at(6.0, 0.0, 0.5),
+                    at(4.0, 0.0, 0.75),
+                    at(2.0, 0.0, 1.0),
+                    at(2.0, 0.0, 1.0),
+                ],
+                1
+            )
+        );
+    }
+    groups(&app, Groups::hide);
+    app.update(FRAME, &[]);
+    assert_eq!(app.world().resource::<RenderFrame>().strips.len(), 0);
+    // It goes on from there.
+    groups(&app, Groups::wake);
+    app.update(FRAME, &[]);
+    let trails = app.world().read::<Trail>();
+    let places = trails.get(entity).expect("a trail").places();
+    let places: Vec<f32> = places.map(|place| place.x).collect();
+    assert_eq!(places, [10.0, 8.0, 6.0, 4.0, 2.0]);
+    assert_eq!(app.world().resource::<RenderFrame>().strips.len(), 1);
 }
 
 #[test]

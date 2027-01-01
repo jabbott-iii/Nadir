@@ -47,6 +47,7 @@ pub enum OnFailure {
 /// Loading the same path in another scope gives the same asset, which then
 /// stays until both scopes are unloaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Scope {
     /// The whole game: the font, the player, the menus.
     /// [`AssetServer::load`] loads in it.
@@ -55,6 +56,12 @@ pub enum Scope {
     Level,
     /// A while shorter than a level: a cutscene, a screen.
     Transient,
+    /// One part of the world beside the level being played, by its number:
+    /// each number is a scope of its own, unloaded without the others. The
+    /// facade loads the level of each group of entities in one
+    /// (`load_level_into`), so that a battle's arena goes as the battle ends
+    /// and the map stays (ADR-0144).
+    Group(u16),
 }
 
 /// The assets of each type, as [`Assets`] boxed and typed away.

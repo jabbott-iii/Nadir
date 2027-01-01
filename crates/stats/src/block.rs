@@ -37,8 +37,8 @@ use crate::modifier::{Applied, Modifier, ModifierId, Op, SourceId};
 ///   [`StatBlock::value`] only reads a number. Changing it allocates
 ///   nothing, unless it holds more modifiers than it ever did.
 /// - **Time** is the caller's: [`StatBlock::add_until`] keeps the tick a
-///   modifier expires at, and [`StatBlock::remove_expired`] drops those
-///   whose tick has come.
+///   modifier expires at, [`StatBlock::remove_expired`] drops those whose
+///   tick has come, and [`StatBlock::postpone`] puts them off.
 /// - **The same everywhere:** a block given the same changes in the same
 ///   order has the same values, bit for bit, on every machine.
 ///
@@ -210,6 +210,16 @@ impl StatBlock {
     /// and says how many there were.
     pub fn remove_expired(&mut self, now: u64) -> usize {
         self.retain(|applied| applied.until.is_none_or(|until| until > now))
+    }
+
+    /// Puts off each modifier that expires by `ticks`: for a thing whose time
+    /// stands still while the caller's clock goes on, so that each has as long
+    /// left as before. One that would expire past the last tick, `u64::MAX`,
+    /// expires at it. No value changes.
+    pub fn postpone(&mut self, ticks: u64) {
+        for until in self.applied.iter_mut().filter_map(|it| it.until.as_mut()) {
+            *until = until.saturating_add(ticks);
+        }
     }
 
     /// The modifiers, whether they count now or not

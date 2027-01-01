@@ -105,6 +105,7 @@ impl StatBlock {
     pub fn remove(&mut self, id: ModifierId) -> Option<Modifier>;
     pub fn remove_source(&mut self, source: SourceId) -> usize;
     pub fn remove_expired(&mut self, now: u64) -> usize;
+    pub fn postpone(&mut self, ticks: u64);      // every expiry, for a thing whose time stands still
     pub fn contributions(&self, stat: StatId) -> Contributions<'_>;
     pub fn modifiers(&self) -> &[Applied];       // with next_id and restore, for saves
 }
@@ -162,7 +163,10 @@ impl App {
   `nadir::timers` in the tick's `Gameplay` stage, calls `remove_expired`
   on that entity's block when it fires. So a modifier added for `n` ticks
   is gone `n` ticks later, for every system after that one, and its time
-  stands still while the game is paused.
+  stands still while the game is paused. It stands still too while the
+  entity's group is stopped (`ecs.md`, "Groups"): for each tick of that,
+  `nadir::timers` puts the timer off by a tick, and the modifier's `until`
+  with it (`StatBlock::postpone`), so that a tooltip's time left stays true.
 - **A modifier removed early** leaves its timer to fire and change
   nothing, as `Timers::cancel` reads every timer of its type. A despawned
   entity's timers are dropped. A copy of the component on another entity

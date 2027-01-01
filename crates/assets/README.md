@@ -29,8 +29,10 @@ Built:
   `Sync`, so that threads can share the `AssetServer` that keeps it.
 - `Handle<T>`, a plain id with no reference count, and `Assets<T>`, the
   assets of one type.
-- Scopes: an asset loaded in `Scope::Global`, `Scope::Level` or
-  `Scope::Transient` stays until each scope it was loaded in is unloaded.
+- Scopes: an asset loaded in `Scope::Global`, `Scope::Level`,
+  `Scope::Transient` or one of the 65,536 `Scope::Group`s, each a part of the
+  world with assets of its own, stays until each scope it was loaded in is
+  unloaded.
 - `AssetPath`: the same path rules on every system.
 - The `Source` trait; `LooseSource`, which reads the regular files under a
   folder, each up to 256 MiB; and `PackSource`, which reads the pack file

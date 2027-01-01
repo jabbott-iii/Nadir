@@ -80,6 +80,10 @@ Built:
 - modes of the game's own inside play, such as a campaign map and a battle,
   from an enum it defines: systems that run in one mode alone, or as one is
   entered or left, and saves that load into the mode they were made in;
+- groups of entities that the game stops, hides or both, so that a campaign map
+  sleeps while one of its battles is fought and wakes as it was; each group can
+  have a level of its own, loaded beside the main one, and a save made in a
+  battle loads into it;
 - a kit for menus, `nadir::menu`: pages of buttons, sliders, toggles and
   rows that rebind an action to the next press, which the keys, a gamepad
   or the mouse each work alone; and resources a game's settings change
@@ -530,6 +534,7 @@ adds its own first in their stages:
 | Stage | Engine system | What it does |
 | :- | :- | :- |
 | tick `Input` | `nadir::snapshot` | Copies each `Transform` into its `PrevTransform` |
+| tick `Input` | `nadir::groups` | Takes the colliders of the groups that the game has stopped out of `Collisions`, and puts those of the groups it has started back |
 | tick `Input` | `nadir::saves` | Sends a `SaveEvent` for each load that `Saves` made, and each save that was written, since the last tick |
 | tick `Input` | `nadir::jobs` | Lands the background jobs of `Jobs` due this tick |
 | tick `Movement` | `nadir::movement` | Moves each entity with a `Velocity`, at its `TimeScale` if it has one; one with a `Collider` slides along what it meets |
@@ -539,7 +544,7 @@ adds its own first in their stages:
 | frame `Animate` | `nadir::animate` | Advances each `Animator`, at its entity's `TimeScale` if it has one, writes its frame into its `Sprite`, and mirrors the sprites that face left |
 | frame `Extract` | `nadir::sound` | Puts the listener at the `AudioListener` or the camera, plays each `AudioEmitter` at its entity, and sends the track of the `MusicArea` the listener is in |
 | frame `Extract` | `nadir::extract_sprites` | Draws each `Sprite` into the `RenderFrame`, between the last two ticks, and leaves out (culls) those that the camera's view, and the frame's world views, miss |
-| frame `Extract` | `nadir::extract_level` | Draws the `CurrentLevel`'s tile layers, with its background as the clear color |
+| frame `Extract` | `nadir::extract_level` | Draws the `CurrentLevel`'s tile layers, with its background as the clear color, and those of the levels in other [groups](#groups) |
 
 So a game sets velocities in `Gameplay`, and reacts to the moves after the
 engine's, in `Movement` or `PostMovement`. Gameplay goes in tick systems,
@@ -1054,8 +1059,8 @@ path there is found from the folder the game runs in.
   any other file cooked from `data/`, such as a table of a game's weapons,
   which `DataFile::read` makes the game's own structs of. Asset paths are
   lowercase.
-- Assets load in a `Scope`, `Global`, `Level` or `Transient`, and
-  `unload_scope` frees those of one.
+- Assets load in a `Scope`, `Global`, `Level`, `Transient` or that of a
+  [group](#groups) of entities, and `unload_scope` frees those of one.
 - Loads finish only in drawn frames, at no frame known in advance, so tick
   systems must not depend on whether an asset has loaded.
 
@@ -1150,14 +1155,94 @@ let app = App::new(Config::default())
 - A change of mode ends a `FastForward`, so that a battle starts in real time.
 - A game has one enum of modes, of up to 32.
 
+### Groups
+
+While a battle is fought, its campaign map has to wait: nothing on it may move,
+show, sound or bump into the battle's ships, and it has to go on as it was once
+the battle is over. Each entity is in a group, and the resource `Groups` stops a
+group, hides it, or puts it to sleep, which is both:
+
+```rust
+use nadir::prelude::*;
+
+nadir::scene::reflect_enum! {
+    /// The ways to play.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Scene { Map, Battle }
+}
+
+impl Mode for Scene {}
+
+/// The battle's entities. The map's are in the main group, as every entity is
+/// that has no `Group`.
+const BATTLE: Group = Group(1);
+
+/// The map falls asleep, and the arena loads beside it.
+fn begin_battle(world: &World, change: &ModeChange<Scene>) {
+    if change.restored {
+        // The save has both as they were.
+        return;
+    }
+    let mut groups = world.resource_mut::<Groups>();
+    groups.sleep(Group::MAIN);
+    groups.load_level_into("arena", BATTLE);
+}
+
+/// The battle's entities and its arena go, and the map wakes.
+fn end_battle(world: &World, _change: &ModeChange<Scene>) {
+    let mut groups = world.resource_mut::<Groups>();
+    groups.unload(BATTLE);
+    groups.wake(Group::MAIN);
+}
+
+/// How much fuel a ship has left.
+struct Fuel(f32);
+impl Component for Fuel {}
+
+/// Each ship burns fuel, unless its group is stopped.
+fn burn(world: &World, tick: &Tick) {
+    let groups = EntityGroups::new(world);
+    for (ship, fuel) in world.write::<Fuel>().iter_mut() {
+        if groups.is_running(ship) {
+            fuel.0 -= 0.5 * tick.dt;
+        }
+    }
+}
+
+let app = App::new(Config::default())
+    .add_mode(Scene::Map)
+    .on_enter_mode(Scene::Battle, "begin_battle", begin_battle)
+    .on_exit_mode(Scene::Battle, "end_battle", end_battle)
+    .add_fixed_system(FixedStage::Gameplay, "burn", burn);
+# let _ = app;
+```
+
+- An entity without a `Group` is in that of its `Parent`, and else in the main
+  one, `Group::MAIN`. So a ship's turrets sleep with their ship.
+- The engine's systems pass over what is stopped or hidden. The game's own meet
+  every entity, and ask `EntityGroups` about each, as `burn` does, or run only in
+  the mode that the entities belong to. The docs of `Groups` say what each part of
+  the engine does with a stopped group, and with a hidden one.
+- A level that a system asks for loads before the next tick, and its textures show
+  a frame or more later. During setup, `App::load_level_into` loads one at once.
+- One tile grid is in use at a time: that of the lowest-numbered group that runs
+  and has one. If the groups of two levels with walls run at the same time, the
+  log warns that only the first one's count.
+- A save keeps which groups are stopped or hidden, and the level of each group,
+  so a game saved in a battle loads into it, with its map asleep.
+- The level of a new game replaces the main group's alone, and leaves the groups
+  as they are. So put them right as the battle's mode ends, as `end_battle` does.
+  The mode's exit systems also run when the player leaves a battle for the main
+  menu.
+
 ### Saves
 
 The resource `Saves` saves the game into a slot, a file in the game's
 data folder (on Linux `~/.local/share/<game>/saves/<slot>.ksav`), and
 loads it back. Only entities with a `SaveId` are saved, with their
 components of the types registered as saved: of the engine's,
-`Transform`, `Player`, `Facing`, `Parent` and `TimeScale`, and a game's own
-through `App::register_saved_component`. A level's entities have ids of their
+`Transform`, `Player`, `Facing`, `Parent`, `TimeScale` and `Group`, and a game's
+own through `App::register_saved_component`. A level's entities have ids of their
 own, which the cook makes from their LDtk instance ids; a game gives the
 entities it spawns ids from the `SaveIds` resource.
 
@@ -1348,7 +1433,8 @@ window after it (M7.3). The engine has no asset type for the other data files ye
     as those `cargo xtask cook --watch` cooks again, and the engine's
     shaders. A texture draws its new texels behind its handle; an atlas's
     clips are replaced by name; a prefab is replaced in the
-    `PrefabLibrary`; the current level is made again, behind the handles
+    `PrefabLibrary`; the current level is made again, and so is that of each
+    group, behind the handles
     of its assets, tile layers and clips, its entities spawned anew; and a
     shader rebuilds its program. Whatever fails to reload is logged, and
     what it would replace stays. What the game copied out of an asset

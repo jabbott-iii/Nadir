@@ -35,8 +35,8 @@ use nadir_render::RenderFrame;
 use crate::animation::AnimationClock;
 use crate::speed::scaled;
 use crate::{
-    AnimationFinished, Animator, Clips, Collider, Collisions, Facing, Parent, PrevTransform,
-    Sprite, TimeScale, Transform, TriggerEnter, TriggerExit, Velocity,
+    AnimationFinished, Animator, Clips, Collider, Collisions, EntityGroups, Facing, Parent,
+    PrevTransform, Sprite, TimeScale, Transform, TriggerEnter, TriggerExit, Velocity,
 };
 
 /// The most steps from a child up to the entity it goes with.
@@ -85,11 +85,38 @@ pub(crate) fn snapshot(world: &World, _tick: &Tick) {
     }
 }
 
+/// `nadir::groups`, in the tick's `Input` stage after `nadir::snapshot`, paused
+/// or not: if the game has stopped or started a group since the last rebuild
+/// of the [`Collisions`] world, rebuilds it with the groups that run, so that
+/// no system of the tick meets a collider of a stopped one.
+pub(crate) fn groups(world: &World, _tick: &Tick) {
+    let mut collisions = world.resource_mut::<Collisions>();
+    let groups = EntityGroups::new(world);
+    if !collisions.follows(&groups) {
+        rebuild(world, &mut collisions, &groups, &world.read());
+    }
+    collisions.warn_of_grids();
+}
+
+/// Rebuilds the `collisions` world, each collider where `transforms` has its
+/// entity.
+fn rebuild(
+    world: &World,
+    collisions: &mut Collisions,
+    groups: &EntityGroups<'_>,
+    transforms: &SparseSet<Transform>,
+) {
+    let colliders = world.read::<Collider>();
+    let hulls = world.read::<crate::Hull>();
+    collisions.rebuild(groups, &colliders, &hulls, transforms);
+}
+
 /// `nadir::movement`, first in the tick's `Movement` stage: rebuilds the
 /// [`Collisions`] world, then moves every entity with a [`Velocity`], for a
-/// tick of its own time ([`TimeScale`]). One with a [`Collider`] slides
-/// along what it meets, and the ones after it see where it went; one without
-/// moves freely. A [`Hull`](crate::Hull)'s parts go where their entity goes.
+/// tick of its own time ([`TimeScale`]), but those of the stopped groups. One
+/// with a [`Collider`] slides along what it meets, and the ones after it see
+/// where it went; one without moves freely. A [`Hull`](crate::Hull)'s parts
+/// go where their entity goes.
 ///
 /// All of it runs on one thread, whatever the job pool: each entity that
 /// slides reads what the ones before it wrote, and moving 5,000 freely
@@ -97,17 +124,21 @@ pub(crate) fn snapshot(world: &World, _tick: &Tick) {
 /// workers.
 pub(crate) fn movement(world: &World, tick: &Tick) {
     let mut collisions = world.resource_mut::<Collisions>();
-    let colliders = world.read::<Collider>();
-    let hulls = world.read::<crate::Hull>();
+    let groups = EntityGroups::new(world);
     let velocities = world.read::<Velocity>();
     let scales = world.read::<TimeScale>();
     let mut transforms = world.write::<Transform>();
-    collisions.rebuild(&colliders, &hulls, &transforms);
+    rebuild(world, &mut collisions, &groups, &transforms);
     collisions.move_colliders(&velocities, &scales, &mut transforms, tick.dt);
     for (entity, velocity) in velocities.iter() {
         // Part 0 is a `Collider`, which moved its entity.
         let first = collisions.index(entity);
         if first.is_some_and(|first| collisions.part(first) == 0) {
+            continue;
+        }
+        // One of a stopped group has no collider there, even if it has a
+        // `Collider`.
+        if !groups.is_running(entity) {
             continue;
         }
         if let Some(transform) = transforms.get_mut(entity) {
@@ -141,14 +172,23 @@ pub(crate) fn parent_offsets(world: &World, _tick: &Tick) {
 
 /// `nadir::triggers`, after `nadir::parent_offsets`: moves every collider
 /// to its entity's position, then sends the trigger pairs that began and
-/// ended as [`TriggerEnter`] and [`TriggerExit`] events. The job pool
-/// shares the searches of a crowd of triggers.
+/// ended as [`TriggerEnter`] and [`TriggerExit`] events, but those of stopped
+/// groups' entities, which wait. The job pool shares the searches of a crowd
+/// of triggers.
 pub(crate) fn triggers(world: &World, _tick: &Tick) {
     let mut collisions = world.resource_mut::<Collisions>();
-    collisions.sync(&world.read::<Transform>());
+    let groups = EntityGroups::new(world);
+    let transforms = world.read::<Transform>();
+    if collisions.follows(&groups) {
+        collisions.sync(&transforms);
+    } else {
+        // A system stopped or started a group since the movement.
+        rebuild(world, &mut collisions, &groups, &transforms);
+    }
+    let pool = world.resource::<JobPool>();
     let mut enter = world.resource_mut::<Events<TriggerEnter>>();
     let mut exit = world.resource_mut::<Events<TriggerExit>>();
-    collisions.update_triggers(&world.resource::<JobPool>(), &mut enter, &mut exit);
+    collisions.update_triggers(world, &groups, &pool, &mut enter, &mut exit);
 }
 
 /// `nadir::animate`, first in the frame's `Animate` stage: advances every
@@ -156,8 +196,8 @@ pub(crate) fn triggers(world: &World, _tick: &Tick) {
 /// change in `RenderFrame::time`), in its entity's own time ([`TimeScale`]),
 /// writes the texture and uv of the frame it shows into its entity's
 /// [`Sprite`], and its size and pivot if the frame has a placement, and sends
-/// [`AnimationFinished`] for each clip that plays once and ended. Then it
-/// mirrors the Sprite of
+/// [`AnimationFinished`] for each clip that plays once and ended. Those of the
+/// stopped groups stay at their frames. Then it mirrors the Sprite of
 /// each entity that faces [`Facing::Left`], and unmirrors the rest that
 /// have a `Facing`.
 pub(crate) fn animate(world: &World, _frame: &Frame) {
@@ -169,11 +209,15 @@ pub(crate) fn animate(world: &World, _frame: &Frame) {
         by
     };
     let clips = world.resource::<Clips>();
+    let groups = EntityGroups::new(world);
     let scales = world.read::<TimeScale>();
     let mut animators = world.write::<Animator>();
     let mut sprites = world.write::<Sprite>();
     let mut finished = world.resource_mut::<Events<AnimationFinished>>();
     for (entity, animator) in animators.iter_mut() {
+        if !groups.is_running(entity) {
+            continue;
+        }
         let Some(clip) = clips.get(animator.clip()) else {
             if !WARNED_OF_CLIP.swap(true, Ordering::Relaxed) {
                 warn!(
@@ -236,9 +280,11 @@ impl Culling {
 /// and rotation ([`drawn`]). A sprite whose bounds miss the camera's view,
 /// its [`cull_rect`](nadir_render::Camera2D::cull_rect) for the frame's
 /// camera, and that of each of the frame's world views that draws its
-/// layer, is left out and counted in [`Culling`]. The game's `Camera`
-/// stage has set the camera and the views.
+/// layer, is left out and counted in [`Culling`]; one of a hidden group is
+/// left out, uncounted. The game's `Camera` stage has set the camera and the
+/// views.
 pub(crate) fn extract_sprites(world: &World, frame: &Frame) {
+    let groups = EntityGroups::new(world);
     let sprites = world.read::<Sprite>();
     let transforms = world.read::<Transform>();
     let previous = world.read::<PrevTransform>();
@@ -248,6 +294,9 @@ pub(crate) fn extract_sprites(world: &World, frame: &Frame) {
     let shown = out.culling(culling.virtual_size);
     let mut culled = 0u32;
     for (entity, sprite) in sprites.iter() {
+        if !groups.is_shown(entity) {
+            continue;
+        }
         if let Some(place) = drawn(&transforms, &previous, &parents, entity, frame.alpha) {
             let mut draw = sprite.draw(place.position);
             draw.rotation += place.rotation;

@@ -718,7 +718,9 @@ impl CollisionWorld { pub fn hash_cells(&self, each: impl FnMut(Rect, u32)); }
   do. At first: colliders, triggers, the tile grid, the paths and
   steering.
 - **The overlays,** each as the frame draws it, entities `alpha` of the
-  way from the last tick's place, culled to the camera's view:
+  way from the last tick's place, culled to the camera's view. Since M18.4, the
+  colliders, paths and steering of a hidden group of entities are left out, as
+  its sprites are (`ecs.md`, "Groups"):
 
   | Overlay | Drawn | Color |
   | :- | :- | :- |

@@ -89,23 +89,10 @@ pub(crate) enum Slot<T: Asset> {
     Finalizing,
 }
 
-/// The scopes an asset was loaded in, one bit each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Scopes(u8);
-
-impl Scopes {
-    fn bit(scope: Scope) -> u8 {
-        match scope {
-            Scope::Global => 1,
-            Scope::Level => 2,
-            Scope::Transient => 4,
-        }
-    }
-}
-
 struct Entry<T: Asset> {
     path: String,
-    scopes: Scopes,
+    /// The scopes it was loaded in, each once, in no order: at least one.
+    scopes: Vec<Scope>,
     slot: Slot<T>,
     /// How many reads of its file were asked of the workers: the number of
     /// the latest.
@@ -248,8 +235,10 @@ impl<T: Asset> Assets<T> {
     /// The asset at `path`, if there is one, now loaded in `scope` too.
     pub(crate) fn find(&mut self, path: &str, scope: Scope) -> Option<Handle<T>> {
         let handle = *self.by_path.get(path)?;
-        if let Some(entry) = self.arena.get_mut(handle.id()) {
-            entry.scopes.0 |= Scopes::bit(scope);
+        if let Some(entry) = self.arena.get_mut(handle.id())
+            && !entry.scopes.contains(&scope)
+        {
+            entry.scopes.push(scope);
         }
         Some(handle)
     }
@@ -258,7 +247,7 @@ impl<T: Asset> Assets<T> {
     pub(crate) fn insert(&mut self, path: &str, scope: Scope, slot: Slot<T>) -> Handle<T> {
         let handle = Handle::new(self.arena.insert(Entry {
             path: path.to_string(),
-            scopes: Scopes(Scopes::bit(scope)),
+            scopes: vec![scope],
             slot,
             reads: 0,
             landed: 0,
@@ -415,14 +404,14 @@ impl<T: Asset> Assets<T> {
     /// placeholder is released by the next finish; one still decoding is
     /// dropped when its worker is done.
     pub(crate) fn unload(&mut self, scope: Scope) -> usize {
-        let bit = Scopes::bit(scope);
         let mut gone = Vec::new();
         for (index, entry) in self.arena.iter_mut() {
-            if entry.scopes.0 & bit != 0 {
-                entry.scopes.0 &= !bit;
-                if entry.scopes.0 == 0 {
-                    gone.push(index);
-                }
+            let Some(at) = entry.scopes.iter().position(|&held| held == scope) else {
+                continue;
+            };
+            entry.scopes.swap_remove(at);
+            if entry.scopes.is_empty() {
+                gone.push(index);
             }
         }
         for &index in &gone {

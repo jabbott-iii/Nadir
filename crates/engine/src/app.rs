@@ -57,10 +57,10 @@ use crate::settings::{Kept, KeptBindings, SettingsFile, UiSettings};
 use crate::sound::{AudioState, MixerOutput, Tracked};
 use crate::{
     AnimationFinished, Animator, AudioEmitter, AudioListener, Clips, Collider, CollisionLayers,
-    Collisions, CurrentLevel, Error, Facing, FastForward, Gamepads, LevelError, MusicArea, Parent,
-    PausedBuses, Player, PrevTransform, Replay, SaveId, ScheduleMode, SimLag, SimSpeed, Sprite,
-    TickStats, TimeScale, Transform, TriggerEnter, TriggerExit, Velocity, crash, fast_forward,
-    log_file, speed,
+    Collisions, CurrentLevel, Error, Facing, FastForward, Gamepads, Group, Groups, LevelError,
+    MusicArea, Parent, PausedBuses, Player, PrevTransform, Replay, SaveId, ScheduleMode, SimLag,
+    SimSpeed, Sprite, TickStats, TimeScale, Transform, TriggerEnter, TriggerExit, Velocity, crash,
+    fast_forward, log_file, speed,
 };
 
 /// How many ticks the simulation runs to a second of the game's time, which
@@ -615,6 +615,9 @@ impl EngineCore {
 /// - `nadir::snapshot` (tick `Input`): copies each [`Transform`] into its
 ///   [`PrevTransform`], and gives one to every entity with a [`Sprite`] or
 ///   a [`Trail`](crate::Trail) and to the root of every drawn child;
+/// - `nadir::groups` (tick `Input`): rebuilds [`Collisions`] with the groups
+///   that run, if the game has stopped or started one since the last tick
+///   ([`Groups`]);
 /// - `nadir::saves` (tick `Input`): sends a [`SaveEvent`](crate::SaveEvent)
 ///   for each load made, and each save written, since the last tick
 ///   ([`Saves`](crate::Saves));
@@ -660,7 +663,8 @@ impl EngineCore {
 ///   into the [`RenderFrame`], between the last two ticks, turned by its
 ///   entity's rotation and its own;
 /// - `nadir::extract_level` (frame `Extract`): draws the tile layers of the
-///   [`CurrentLevel`], with its background as the clear color;
+///   [`CurrentLevel`], with its background as the clear color, and those of
+///   the levels in other groups;
 /// - `nadir::extract_particles` (frame `Extract`): draws the particles of
 ///   each pool the camera's view meets;
 /// - `nadir::extract_trails` (frame `Extract`): draws each
@@ -675,7 +679,8 @@ impl EngineCore {
 /// while it loads, `nadir::extract_sprites`,
 /// `nadir::extract_level`, `nadir::extract_particles` and
 /// `nadir::extract_trails` do not, and no tick does ([`App::update`],
-/// ADR-0067).
+/// ADR-0067). The systems that do run leave out the entities of the groups
+/// that are stopped or hidden ([`Groups`]).
 ///
 /// So a game sets velocities in `Gameplay`, and reacts to the moves after
 /// the engine's, in `Movement` or `PostMovement`. It sets [`Facing`] and
@@ -708,7 +713,9 @@ impl EngineCore {
 /// - [`CollisionLayers`], the names of the game's collision layers, none
 ///   until [`App::collision_layers`] gives them
 /// - [`CurrentLevel`], the level [`App::load_level`] loaded, none until it
-///   loads one
+///   loads one, and those that [`App::load_level_into`] loaded into groups
+/// - [`Groups`], which groups of entities run and which are drawn: all of
+///   them, until the game stops or hides one
 /// - [`StateMachine`], the game's state, [`GameState::Boot`](nadir_scene::GameState::Boot)
 ///   until the game replaces it or queues a transition
 /// - [`Audio`](nadir_audio::Audio), the game's handle on the mixer, whose
@@ -892,6 +899,7 @@ impl App {
         world.insert_resource(SimSpeed::default());
         world.insert_resource(SimLag::default());
         world.insert_resource(FastForward::default());
+        world.insert_resource(Groups::default());
         let pool = JobPool::new(config.threads.count());
         let mut schedule = crate::schedule::engine_systems();
         match config.schedule {
@@ -947,6 +955,7 @@ impl App {
         world.insert_resource(SaveIds::new());
         world.insert_resource(crate::Saves::new(&config.version));
         world.insert_resource(crate::SavedLevel::default());
+        world.insert_resource(crate::saves::SavedGroups::default());
         world.add_event::<crate::SaveEvent>();
         world.insert_resource(crate::Timers::new());
         world.insert_resource(crate::timers::TimerKeys::new());
@@ -967,7 +976,9 @@ impl App {
         registry.register_component::<Animator>();
         registry.register_saved_component::<Parent>();
         registry.register_saved_component::<TimeScale>();
+        registry.register_saved_component::<Group>();
         registry.register_saved_resource::<crate::SavedLevel>();
+        registry.register_saved_resource::<crate::saves::SavedGroups>();
         registry.register_components(&mut world);
         world.insert_resource(registry);
         world.register::<PrevTransform>();
@@ -1222,6 +1233,26 @@ impl App {
     /// then, and nothing of the new one is in the world.
     pub fn load_level(&mut self, name: &str) -> Result<(), LevelError> {
         crate::load_level(&mut self.world, name)
+    }
+
+    /// Loads the level `name` into the group `group`, in place of the level
+    /// which that group has, and beside those of the other groups, as
+    /// [`load_level_into`](crate::load_level_into) says. While the game runs, a
+    /// system asks [`Groups::load_level_into`] for the same.
+    ///
+    /// # Errors
+    ///
+    /// A [`LevelError`] if it cannot be loaded. The group's previous level is
+    /// gone then, and nothing of the new one is in the world.
+    pub fn load_level_into(&mut self, name: &str, group: Group) -> Result<(), LevelError> {
+        crate::load_level_into(&mut self.world, name, group)
+    }
+
+    /// Removes the group `group`: its level, if it has one, and every entity in
+    /// it, as [`unload_group`](crate::unload_group) says. While the game runs,
+    /// a system asks [`Groups::unload`] for the same.
+    pub fn unload_group(&mut self, group: Group) {
+        crate::unload_group(&mut self.world, group);
     }
 
     /// Names the game's collision layers: bit 0 of a
@@ -1517,9 +1548,10 @@ impl App {
     /// [`GameState::Loading`](nadir_scene::GameState::Loading), the level
     /// loads a frame later, behind the loading screen ([`App::update`]).
     ///
-    /// It can ask for another state or mode, a save or a load, which comes
-    /// before the next tick too. So a state that an enter system leaves at
-    /// once gets no tick.
+    /// It can ask for another state or mode, a level for a group of entities
+    /// ([`Groups::load_level_into`]), a save or a load, which comes before the
+    /// next tick too. So a state that an enter system leaves at once gets no
+    /// tick.
     #[must_use]
     pub fn on_enter(
         mut self,
@@ -1655,8 +1687,9 @@ impl App {
     /// As a play starts, the mode's enter systems run after those of the
     /// state ([`App::on_enter`]), and after a save that is loaded is restored.
     ///
-    /// It can ask for another mode or state, a save or a load, which comes
-    /// before the next tick too ([`App::update`]).
+    /// It can ask for another mode or state, a level for a group of entities
+    /// ([`Groups::load_level_into`]), a save or a load, which comes before the
+    /// next tick too ([`App::update`]).
     ///
     /// # Panics
     ///
@@ -1947,9 +1980,10 @@ impl App {
     ///    applies the studio's settings sent since;
     /// 2. feeds the events to [`Input`], holding back from the game's
     ///    actions, with the `dev` feature, what the debug UI has;
-    /// 3. makes the changes of the game's state and mode that were asked for
-    ///    since the last frame's stages, if any (the first frame enters the
-    ///    state the game starts in), and takes the loading a step on (below).
+    /// 3. makes the changes of the game's state and mode, and of the levels of
+    ///    its groups, that were asked for since the last frame's stages, if
+    ///    any (the first frame enters the state the game starts in), and takes
+    ///    the loading a step on (below).
     ///    A save or a load asked for since then waits for the first tick, or
     ///    for the frame stages if there is none;
     /// 4. runs the ticks that are due, of a frame `elapsed` long at the
@@ -1984,11 +2018,13 @@ impl App {
     ///
     /// The game states ([`StateMachine`], ADR-0067) and the game's own modes
     /// ([`Modes`], ADR-0143) change only between ticks, and a save is made or
-    /// loaded there too ([`Saves`](crate::Saves)). So a tick runs to its end
-    /// in the state and the mode it started in, and no load replaces its
-    /// world. What was asked for comes in this order: the save or the load,
-    /// the transition, the change of mode. Then comes what their enter and
-    /// exit systems ask for, in the same order, until nothing is left. No tick
+    /// loaded there too ([`Saves`](crate::Saves)), as are the levels that
+    /// groups of entities get and lose ([`Groups`], ADR-0144). So a tick runs
+    /// to its end in the state and the mode it started in, and no load
+    /// replaces its world. What was asked for comes in this order: the levels
+    /// of groups, the save or the load, the transition, the change of mode.
+    /// Then comes what their enter and exit systems ask for, in the same
+    /// order, until nothing is left. No tick
     /// runs in between, so a replay meets all that a tick leads to right after
     /// that tick, whatever its frames. What a frame system asks for comes at
     /// the end of its frame. After 32 changes in a row, as where two systems
@@ -2008,9 +2044,10 @@ impl App {
     /// [`App::offscreen`]), and not at all here; then the game goes to
     /// [`GameState::InGame`](nadir_scene::GameState::InGame). A level that
     /// does not load, or, without the `dev` and `diagnostics` features, one
-    /// of whose textures failed to load, is logged, the game stays in the
-    /// state, and [`App::run`] ends with [`Error::Level`] after showing it
-    /// to the player. In [`GameState::Paused`](nadir_scene::GameState::Paused) the
+    /// of whose textures failed to load, be it a group's, is logged, the game
+    /// stays in the state, and [`App::run`] ends with [`Error::Level`] after
+    /// showing it to the player. In
+    /// [`GameState::Paused`](nadir_scene::GameState::Paused) the
     /// ticks come, but the engine's systems that move the world do not run,
     /// nor do the tick systems of the game's mode
     /// ([`App::add_fixed_system_in_mode`]), and the frames' time stands still,
@@ -2191,9 +2228,9 @@ impl App {
             // the state it ran in.
             let time = simulated_time(&self.clock);
             self.states.frame_time(&self.world, time);
-            // Between ticks: a save or load this tick asked for, on the
-            // world it left, then a transition it queued and a change of
-            // mode, and what their systems ask for.
+            // Between ticks: the levels of groups this tick asked for, a save
+            // or load on the world that leaves, then a transition it queued
+            // and a change of mode, and what their systems ask for.
             self.states.settle(&mut self.world);
             // A tick that stopped the game, or asked for a fast-forward, is
             // the last, though the frame held more.
@@ -3006,35 +3043,36 @@ mod tests {
             printed,
             [
                 "tick  Input: nadir::snapshot [reads Transform, Sprite, Trail, Parent; writes PrevTransform]",
+                "tick  Input: nadir::groups [reads Group, Parent, Groups, Transform, Collider, Hull; writes Collisions]",
                 "tick  Input: nadir::saves [writes Saves, Events<SaveEvent>]",
                 "tick  Input: nadir::jobs (conditional) [reads StateMachine; writes Jobs, Navigation]",
-                "tick  Input: nadir::trails (conditional) [reads StateMachine, Transform; writes Trail]",
+                "tick  Input: nadir::trails (conditional) [reads StateMachine, Group, Parent, Groups, Transform; writes Trail]",
                 "tick  Gameplay: nadir::timers (conditional)",
                 "tick  Gameplay: nadir::stat_expiry (conditional) [reads StateMachine, Events<TimerFired<StatExpiry>>; writes Stats]",
                 "tick  Gameplay: walk (conditional)",
-                "tick  Movement: nadir::steering (conditional) [reads StateMachine, JobPool, Collisions, Dangers, Steering, Transform, Collider; writes Velocity, SteeringScratch]",
-                "tick  Movement: nadir::movement (conditional) [reads StateMachine, Collider, Hull, Velocity, TimeScale; writes Transform, Collisions]",
+                "tick  Movement: nadir::steering (conditional) [reads StateMachine, Group, Parent, Groups, JobPool, Collisions, Dangers, Steering, Transform, Collider; writes Velocity, SteeringScratch]",
+                "tick  Movement: nadir::movement (conditional) [reads StateMachine, Group, Parent, Groups, Collider, Hull, Velocity, TimeScale; writes Transform, Collisions]",
                 "tick  Movement: bounce",
                 "tick  PostMovement: nadir::parent_offsets (conditional) [reads StateMachine, Parent; writes Transform]",
-                "tick  PostMovement: nadir::triggers (conditional) [reads StateMachine, JobPool, Transform; writes Collisions, Events<TriggerEnter>, Events<TriggerExit>]",
-                "tick  PostMovement: nadir::navigation (conditional) [reads StateMachine, Collisions; writes Navigation, Jobs]",
-                "frame Animate: nadir::animate [reads RenderFrame, Clips, Facing, TimeScale; writes AnimationClock, Animator, Sprite, Events<AnimationFinished>]",
-                "frame Animate: nadir::particles [reads RenderFrame, AssetServer, ParticleEmitter, Transform, PrevTransform, Parent; writes Particles]",
+                "tick  PostMovement: nadir::triggers (conditional) [reads StateMachine, Group, Parent, Groups, JobPool, Transform, Collider, Hull; writes Collisions, Events<TriggerEnter>, Events<TriggerExit>]",
+                "tick  PostMovement: nadir::navigation (conditional) [reads StateMachine, Group, Parent, Groups, Collisions; writes Navigation, Jobs]",
+                "frame Animate: nadir::animate [reads Group, Parent, Groups, RenderFrame, Clips, Facing, TimeScale; writes AnimationClock, Animator, Sprite, Events<AnimationFinished>]",
+                "frame Animate: nadir::particles [reads Group, Parent, Groups, RenderFrame, AssetServer, ParticleEmitter, Transform, PrevTransform; writes Particles]",
                 "frame Animate: react",
                 "frame Camera: follow",
                 "frame Ui: menu (conditional)",
-                "frame Extract: nadir::sound [reads RenderFrame, AssetServer, Transform, PrevTransform, AudioListener, AudioEmitter, MusicArea; writes Audio, AudioState, Tracked]",
-                "frame Extract: nadir::extract_sprites (conditional) [reads StateMachine, Sprite, Transform, PrevTransform, Parent; writes Culling, RenderFrame]",
-                "frame Extract: nadir::extract_level (conditional) [reads StateMachine, CurrentLevel; writes RenderFrame]",
-                "frame Extract: nadir::extract_particles (conditional) [reads StateMachine, AssetServer, Clips, Culling; writes Particles, RenderFrame]",
-                "frame Extract: nadir::extract_trails (conditional) [reads StateMachine, Culling, Trail, Transform, PrevTransform, Parent; writes TrailPoints, RenderFrame]",
+                "frame Extract: nadir::sound [reads Group, Parent, Groups, RenderFrame, AssetServer, Transform, PrevTransform, AudioListener, AudioEmitter, MusicArea; writes Audio, AudioState, Tracked]",
+                "frame Extract: nadir::extract_sprites (conditional) [reads StateMachine, Group, Parent, Groups, Sprite, Transform, PrevTransform; writes Culling, RenderFrame]",
+                "frame Extract: nadir::extract_level (conditional) [reads StateMachine, Groups; writes CurrentLevel, RenderFrame]",
+                "frame Extract: nadir::extract_particles (conditional) [reads StateMachine, Groups, AssetServer, Clips, Culling; writes Particles, RenderFrame]",
+                "frame Extract: nadir::extract_trails (conditional) [reads StateMachine, Group, Parent, Groups, Culling, Trail, Transform, PrevTransform; writes TrailPoints, RenderFrame]",
                 "frame Extract: draw_ground",
             ]
         );
     }
 
     #[test]
-    fn the_engines_components_are_registered_and_eleven_are_reflected() {
+    fn the_engines_components_are_registered_and_twelve_are_reflected() {
         let app = app();
         let world = app.world();
         assert!(world.is_registered::<Transform>());
@@ -3055,6 +3093,7 @@ mod tests {
         assert!(world.is_registered::<crate::Trail>());
         assert!(world.is_registered::<crate::Steering>());
         assert!(world.is_registered::<TimeScale>());
+        assert!(world.is_registered::<Group>());
         let registry = world.resource::<TypeRegistry>();
         let names: Vec<&str> = registry.iter().map(|it| it.name()).collect();
         assert_eq!(
@@ -3070,7 +3109,8 @@ mod tests {
                 "Hull",
                 "Animator",
                 "Parent",
-                "TimeScale"
+                "TimeScale",
+                "Group"
             ]
         );
         // The engine's own, the prefabs a game loads, no level yet, and

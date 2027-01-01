@@ -183,7 +183,7 @@ flowchart TB
         n_sandbox["sandbox<br/>games/sandbox: the demo game. Field and stress scenes, replays, offscreen capture"]
     end
     subgraph L5["Layer 5: facade"]
-        n_engine["nadir_engine, nadir in code<br/>App and the main loop, Config, the engine's components and systems, load_level, game states and a game's own modes, navigation, hot reload, crash reports, re-exports"]
+        n_engine["nadir_engine, nadir in code<br/>App and the main loop, Config, the engine's components and systems, load_level, groups of entities, game states and a game's own modes, navigation, hot reload, crash reports, re-exports"]
     end
     subgraph L4["Layer 4: tooling inside the engine"]
         n_debug["nadir-debug<br/>the debug UI: windows, widgets, capture, places; the stats overlay, the profiler and its trace, the inspector, the console"]

@@ -42,7 +42,7 @@ use super::checks::{ENGINE_CHECKS, EngineCheck};
 use super::*;
 use crate::level::tests::Memory;
 use crate::{
-    Animator, App, Clip, Collisions, Config, Navigation, Parent, SaveId, Sprite, Transform,
+    Animator, App, Clip, Collisions, Config, Group, Navigation, Parent, SaveId, Sprite, Transform,
     Velocity,
 };
 
@@ -329,6 +329,47 @@ fn an_entity_outside_the_level_is_found_and_one_on_its_edge_is_not() {
             180,
             "it is at (16.5, 4), outside the level `pond`, which spans (0, 0) to (16, 16)",
         )]
+    );
+}
+
+#[test]
+fn an_entity_is_held_against_the_level_of_its_own_group() {
+    const BATTLE: Group = Group(1);
+    let mut demo = Demo::of(crate::level::tests::app(true));
+    demo.app
+        .load_level_into("arena", BATTLE)
+        .expect("the arena, 32 × 32");
+    let world = demo.world();
+    let far = Transform::at(Vec2::new(900.0, 4.0));
+    // The main group has no level yet, and the group 2 never has one.
+    let fleet = world.spawn().with(far).id();
+    world.spawn().with(far).with(Group(2));
+    // Inside the arena, though outside the pond that comes.
+    world
+        .spawn()
+        .with(Transform::at(Vec2::new(20.0, 20.0)))
+        .with(BATTLE);
+    demo.second();
+    assert_eq!(demo.findings(), []);
+
+    demo.app.load_level("pond").expect("the pond, 16 × 16");
+    demo.second();
+    let outside = |entity, text| finding(EngineCheck::OutsideLevel, 61, id(entity, None), 60, text);
+    assert_eq!(
+        demo.findings(),
+        [outside(
+            fleet,
+            "it is at (900, 4), outside the level `pond`, which spans (0, 0) to (16, 16)",
+        )]
+    );
+    // The fleet joins the battle.
+    demo.world().write::<Group>().insert(fleet, BATTLE);
+    demo.second();
+    let findings = demo.findings();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        findings[0].message,
+        "it is at (900, 4), outside the level `arena`, which spans (0, 0) to (32, 32)"
     );
 }
 

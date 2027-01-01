@@ -34,11 +34,13 @@ pub enum Error {
     /// The renderer could not start, or a frame could not be drawn or
     /// shown.
     Render(RenderError),
-    /// The level of the game state `Loading` could not be loaded, or,
-    /// without the `dev` and `diagnostics` features, a texture of it
-    /// failed to load. Its text
-    /// quotes the name by its first 64 characters, as [`LevelError`] quotes
-    /// its own.
+    /// The level of the game state `Loading`, or one that a system asked for a
+    /// group of entities
+    /// ([`Groups::load_level_into`](crate::Groups::load_level_into)), could not
+    /// be loaded. Or, without the `dev` and `diagnostics` features, a texture of
+    /// the state's level, or of a group's, failed to load by the end of the
+    /// loading. Its text quotes the name by its first 64 characters, as
+    /// [`LevelError`] quotes its own.
     Level {
         /// The level's name.
         name: String,

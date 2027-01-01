@@ -280,6 +280,7 @@ fn each_type() -> Vec<TypeRegistry> {
         alone::<Animator>(),
         alone::<Parent>(),
         alone::<TimeScale>(),
+        alone::<Group>(),
         alone::<Score>(),
         alone::<Dashing>(),
         alone::<Walker>(),

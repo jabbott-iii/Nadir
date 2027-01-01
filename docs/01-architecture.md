@@ -356,6 +356,7 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | Stage | Engine system | Does |
   | :- | :- | :- |
   | tick `Input` | `nadir::snapshot` | copies `Transform` into `PrevTransform` |
+  | tick `Input` | `nadir::groups` | rebuilds `Collisions` with the groups of entities that run, if the game has stopped or started one since the last rebuild, and warns if two that run have a tile grid each (M18.4, ADR-0144) |
   | tick `Input` | `nadir::saves` | sends a `SaveEvent` for each load that `Saves` made between ticks, and each save whose file was written, since the last tick (M9.7, ADR-0078, ADR-0141) |
   | tick `Input` | `nadir::jobs` | lands the background jobs of `Jobs` due this tick, waiting for those not finished, and gives `Navigation` the paths among them (M16.3, ADR-0128) |
   | tick `Input` | `nadir::trails` | keeps where the last tick left each entity with a `Trail` in its ring of places (M14.5, ADR-0125) |
@@ -369,7 +370,7 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   | frame `Animate` | `nadir::animate` | advances each `Animator` by the clock's step, times its entity's `TimeScale` (M18.1), writes its frame into its `Sprite`, sends `AnimationFinished`, mirrors each Sprite that faces left and unmirrors the rest with a `Facing` (ADR-0024) |
   | frame `Extract` | `nadir::sound` | puts the listener at the first `AudioListener` or the camera, plays each `AudioEmitter` at its entity between the last two ticks, sends the track of the `MusicArea` the listener is in, then calls `Audio::update` (ADR-0051) |
   | frame `Extract` | `nadir::extract_sprites` | draws each `Sprite` between the last two ticks, but those that the camera's view, and the frame's world views, miss, which it culls (M13.6, ADR-0119; M15.5, ADR-0132) |
-  | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color |
+  | frame `Extract` | `nadir::extract_level` | draws the `CurrentLevel`'s tile layers, its background the clear color; since M18.4, those of each group that is drawn, the first one's background the clear color |
   | frame `Extract` | `nadir::extract_trails` | draws each `Trail` as a strip from where its entity is drawn, but those whose box the camera's view and the frame's world views miss (M14.5, ADR-0125) |
 
   `nadir::jobs`, `nadir::trails`, `nadir::timers`, `nadir::stat_expiry`,
@@ -378,7 +379,9 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   the background jobs' ticks stand still too, and `nadir::extract_sprites`, `nadir::extract_level` and
   `nadir::extract_trails` not while it is `Loading`, when no tick runs
   either (M9.1, ADR-0067;
-  `docs/subsystems/scene.md`, "Game states").
+  `docs/subsystems/scene.md`, "Game states"). Those that move entities, or draw
+  them, pass over the ones in a group that is stopped, or hidden ("Groups of
+  entities", below).
 - **Game states** change only between ticks: `App::update` makes the
   transition queued as the frame starts, after each tick, and after the
   frame stages. What the systems that it runs ask for, such as another state
@@ -394,6 +397,12 @@ pub enum FrameStage { Animate, Camera, Ui, Extract }
   `App::add_fixed_system_in_mode` and `App::add_frame_system_in_mode`, or as one
   is entered or left by `App::on_enter_mode` and `App::on_exit_mode`
   (`docs/subsystems/scene.md`, "Modes").
+- **Groups of entities** (M18.4, ADR-0144) keep the parts of a world apart, such
+  as the campaign map and the battle. Each entity is in one. The resource
+  `Groups` stops a group, hides it, or both, so the map sleeps while the battle
+  runs and wakes as it was. Each group can have a level of its own beside the
+  main one. A system asks `Groups` for it, and it loads between ticks, before the
+  state or the mode changes (`docs/subsystems/ecs.md`, "Groups").
 - Structural changes (spawn, despawn, add or remove component) are deferred
   through `Commands`. They are applied after each fixed tick and after the
   frame stages, never mid-iteration. The one exception is the engine's
@@ -622,7 +631,7 @@ the studio's end: a `SyncSender<Control>` for settings and a
 | :- | :- | :- | :- | :- |
 | `transform_not_finite` | runtime | error | after each tick | a `Transform` whose position or rotation is not finite |
 | `velocity_not_finite` | runtime | error | after each tick | a `Velocity` that is not finite |
-| `outside_level` | runtime | warn | after each tick | a `Transform` outside the current level, which spans (0, 0) to its size in pixels, edges included; nothing while no level is loaded |
+| `outside_level` | runtime | warn | after each tick | a `Transform` outside the current level, which spans (0, 0) to its size in pixels, edges included; since M18.4, outside the level of its entity's own group; nothing while no level is loaded there |
 | `parent_dead` | hierarchy | error | after each tick | a `Parent` whose entity is not alive |
 | `parent_loop` | hierarchy | error | after each tick | an entity whose chain of parents loops, which the engine leaves where it is: each entity in the loop, and each hanging from it |
 | `parent_chain_too_long` | hierarchy | error | after each tick | an entity with more than 8 parents above it, which the engine leaves where it is |

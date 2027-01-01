@@ -276,6 +276,13 @@ pub fn check_sized<T: std::fmt::Debug>(
   the serial schedule and under the parallel one with 1 worker and with 4, and
   in fast-forwards on three budgets. It compares runs of one build, so nothing
   is stored for it.
+- `crates/engine/tests/groups.rs` plays two games of groups of entities, with no
+  input (M18.4). In one, a map sleeps through a battle that has a group and a
+  level of its own, is saved as it begins, and is loaded once. Each tick must
+  find the same places, trigger events, mode, levels and hash at three pacings
+  of the frames, under both schedules. In the other, the ships of three groups
+  stop and start by turns, and what they come to after each turn must be the
+  same under both schedules. Nothing is stored for these either.
 - Both games' replay tests run under both schedules too (M16.9): a replay
   recorded under either gives the same world hashes under the other, with 4
   workers. The tests record what they play, so no hash is compared between
@@ -440,6 +447,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     the one thread: `nadir::sound`'s plays, stops, moves and tracks,
     `Audio::update` and the mixer's render. Each pass starts and stops
     voices and changes area twice (M6.8);
+  - the facade's unit test
+    `a_steady_frame_with_a_group_asleep_allocates_nothing` in
+    `crates/engine/src/groups/tests.rs` runs 200 ships beside 200 that are in
+    a group asleep, whose timers and modifiers are put off each tick (M18.4);
   - the sandbox's stress scene, `--scene stress-sprites`, runs 100 frames
     through `App::update`, without a GPU.
 - The sandbox's `--scene stress-entities` (5,000 colliding entities)

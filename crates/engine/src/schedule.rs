@@ -30,9 +30,9 @@ use crate::steering::SteeringScratch;
 use crate::trails::TrailPoints;
 use crate::{
     AnimationFinished, Animator, AudioEmitter, AudioListener, Clips, Collider, Collisions,
-    CurrentLevel, Dangers, Facing, Hull, Jobs, MusicArea, Navigation, Parent, ParticleEmitter,
-    Particles, PrevTransform, SaveEvent, Saves, Sprite, Stats, Steering, TimeScale, TimerFired,
-    Trail, Transform, TriggerEnter, TriggerExit, Velocity,
+    CurrentLevel, Dangers, Facing, Group, Groups, Hull, Jobs, MusicArea, Navigation, Parent,
+    ParticleEmitter, Particles, PrevTransform, SaveEvent, Saves, Sprite, Stats, Steering,
+    TimeScale, TimerFired, Trail, Transform, TriggerEnter, TriggerExit, Velocity,
 };
 
 /// How an app runs the systems of a stage:
@@ -96,6 +96,13 @@ pub(crate) fn engine_systems() -> Schedule {
     let hidden = crate::states::not_loading;
     // What both conditions read.
     let stated = || Access::new().reads_resource::<StateMachine>();
+    // What `EntityGroups` reads.
+    let grouped = |access: Access| {
+        access
+            .reads::<Group>()
+            .reads::<Parent>()
+            .reads_resource::<Groups>()
+    };
     let mut schedule = Schedule::new();
     schedule
         .add_fixed_with(
@@ -108,6 +115,16 @@ pub(crate) fn engine_systems() -> Schedule {
                 .reads::<Trail>()
                 .reads::<Parent>()
                 .writes::<PrevTransform>(),
+        )
+        .add_fixed_with(
+            FixedStage::Input,
+            "nadir::groups",
+            glue::groups,
+            grouped(Access::new())
+                .reads::<Transform>()
+                .reads::<Collider>()
+                .reads::<Hull>()
+                .writes_resource::<Collisions>(),
         )
         .add_fixed_with(
             FixedStage::Input,
@@ -131,7 +148,7 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::trails",
             crate::trails::record,
             still,
-            stated().reads::<Transform>().writes::<Trail>(),
+            grouped(stated()).reads::<Transform>().writes::<Trail>(),
         )
         .add_fixed_if(
             FixedStage::Gameplay,
@@ -153,7 +170,7 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::steering",
             crate::steering::steering,
             still,
-            stated()
+            grouped(stated())
                 .reads_resource::<JobPool>()
                 .reads_resource::<Collisions>()
                 .reads_resource::<Dangers>()
@@ -168,7 +185,7 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::movement",
             glue::movement,
             still,
-            stated()
+            grouped(stated())
                 .reads::<Collider>()
                 .reads::<Hull>()
                 .reads::<Velocity>()
@@ -188,9 +205,11 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::triggers",
             glue::triggers,
             still,
-            stated()
+            grouped(stated())
                 .reads_resource::<JobPool>()
                 .reads::<Transform>()
+                .reads::<Collider>()
+                .reads::<Hull>()
                 .writes_resource::<Collisions>()
                 .sends_events::<TriggerEnter>()
                 .sends_events::<TriggerExit>(),
@@ -200,7 +219,7 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::navigation",
             crate::navigation::navigation,
             still,
-            stated()
+            grouped(stated())
                 .reads_resource::<Collisions>()
                 .writes_resource::<Navigation>()
                 .writes_resource::<Jobs>(),
@@ -209,7 +228,7 @@ pub(crate) fn engine_systems() -> Schedule {
             FrameStage::Animate,
             "nadir::animate",
             glue::animate,
-            Access::new()
+            grouped(Access::new())
                 .reads_resource::<RenderFrame>()
                 .reads_resource::<Clips>()
                 .reads::<Facing>()
@@ -223,20 +242,19 @@ pub(crate) fn engine_systems() -> Schedule {
             FrameStage::Animate,
             "nadir::particles",
             crate::particles::particles,
-            Access::new()
+            grouped(Access::new())
                 .reads_resource::<RenderFrame>()
                 .reads_resource::<AssetServer>()
                 .reads::<ParticleEmitter>()
                 .reads::<Transform>()
                 .reads::<PrevTransform>()
-                .reads::<Parent>()
                 .writes_resource::<Particles>(),
         )
         .add_frame_with(
             FrameStage::Extract,
             "nadir::sound",
             crate::sound::sound,
-            Access::new()
+            grouped(Access::new())
                 .reads_resource::<RenderFrame>()
                 .reads_resource::<AssetServer>()
                 .reads::<Transform>()
@@ -254,11 +272,10 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::extract_sprites",
             glue::extract_sprites,
             hidden,
-            stated()
+            grouped(stated())
                 .reads::<Sprite>()
                 .reads::<Transform>()
                 .reads::<PrevTransform>()
-                .reads::<Parent>()
                 .writes_resource::<Culling>()
                 .writes_resource::<RenderFrame>(),
         )
@@ -268,7 +285,8 @@ pub(crate) fn engine_systems() -> Schedule {
             crate::level::extract_level,
             hidden,
             stated()
-                .reads_resource::<CurrentLevel>()
+                .reads_resource::<Groups>()
+                .writes_resource::<CurrentLevel>()
                 .writes_resource::<RenderFrame>(),
         )
         .add_frame_if_with(
@@ -277,6 +295,7 @@ pub(crate) fn engine_systems() -> Schedule {
             crate::particles::extract_particles,
             hidden,
             stated()
+                .reads_resource::<Groups>()
                 .reads_resource::<AssetServer>()
                 .reads_resource::<Clips>()
                 .reads_resource::<Culling>()
@@ -288,12 +307,11 @@ pub(crate) fn engine_systems() -> Schedule {
             "nadir::extract_trails",
             crate::trails::extract_trails,
             hidden,
-            stated()
+            grouped(stated())
                 .reads_resource::<Culling>()
                 .reads::<Trail>()
                 .reads::<Transform>()
                 .reads::<PrevTransform>()
-                .reads::<Parent>()
                 .writes_resource::<TrailPoints>()
                 .writes_resource::<RenderFrame>(),
         );

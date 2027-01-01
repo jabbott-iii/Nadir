@@ -17,21 +17,24 @@
 //! world held still in [`GameState::Paused`].
 //!
 //! What changes between ticks is made here: the states' transitions, with the
-//! saves and loads (`saves.rs`) and the changes of the game's own modes
-//! (`modes.rs`), and whatever their enter and exit systems ask for in turn,
-//! all before the next tick (ADR-0143).
+//! levels that groups of entities get and lose (`level.rs`), the saves and
+//! loads (`saves.rs`) and the changes of the game's own modes (`modes.rs`), and
+//! whatever their enter and exit systems ask for in turn, all before the next
+//! tick (ADR-0143).
 
 use std::time::{Duration, Instant};
 
 use nadir_assets::AssetServer;
 use nadir_core::log::{error, info, warn};
 use nadir_ecs::World;
-use nadir_scene::{GameState, LevelId, MAX_MODES, StateKind, StateMachine, StateSystems};
+use nadir_scene::{GameState, MAX_MODES, StateKind, StateMachine, StateSystems};
 
-use crate::level::failed_texture;
+use crate::level::{self, failed_texture};
 use crate::modes::GameModes;
 use crate::quote::quoted;
-use crate::{Error, LevelError, PausedBuses, fast_forward, held_sound, load_level, saves};
+use crate::{
+    Error, Groups, LevelError, PausedBuses, Saves, fast_forward, held_sound, load_level, saves,
+};
 
 /// The most changes made at a time, each asked for by the systems of the one
 /// before: enough to go through every mode a game may have. Only systems that
@@ -61,8 +64,8 @@ pub(crate) struct States {
     /// on a device. A headless run finishes none, so the loading does not
     /// wait for them.
     finishes_loads: bool,
-    /// Why the level of the loading state did not load, until the loop or
-    /// the offscreen frame takes it.
+    /// Why the level of the loading state, or one that a system asked for a
+    /// group, did not load, until the loop or the offscreen frame takes it.
     failure: Option<Error>,
     time: HeldTime,
 }
@@ -105,7 +108,8 @@ impl States {
         self.finishes_loads = true;
     }
 
-    /// Why the level of the loading state did not load, once.
+    /// Why the level of the loading state, or one that a system asked for a
+    /// group, did not load, once.
     pub(crate) fn take_failure(&mut self) -> Option<Error> {
         self.failure.take()
     }
@@ -122,19 +126,20 @@ impl States {
             }
         }
         warn!(
-            "the enter and exit systems asked for another state, mode, save or load \
+            "the enter and exit systems asked for another state, mode, level, save or load \
              {MAX_CHANGES} times in a row: do two of them ask for each other? The next change \
              waits"
         );
     }
 
     /// Makes the first change that is due, and returns whether one was: the
-    /// save or load asked for, on the world as it is; or else the transition
-    /// queued; or else the change of mode. `resumed` are the buses that have
-    /// resumed since the last tick, to which it adds its own.
+    /// loads and unloads of groups asked for; or else the save or load asked
+    /// for, on the world as it is then; or else the transition queued; or else
+    /// the change of mode. `resumed` are the buses that have resumed since the
+    /// last tick, to which it adds its own.
     fn change(&mut self, world: &mut World, resumed: &mut PausedBuses) -> bool {
-        if saves::make_requested(world, &self.modes) {
-            // A load may have taken emitters out of the world.
+        if self.change_groups(world) || saves::make_requested(world, &self.modes) {
+            // Either may have taken emitters out of the world.
             held_sound::stop_gone(world, *resumed);
         } else if !self.transition(world, resumed) {
             return self.modes.step(world, resumed);
@@ -145,6 +150,24 @@ impl States {
             self.modes.step(world, resumed);
         }
         true
+    }
+
+    /// Makes the loads and unloads of groups that systems asked for, and
+    /// returns whether there was one. A level that does not load ends the main
+    /// loop, as the loading state's does.
+    ///
+    /// Once the levels of a save have loaded, and until it is restored, what the
+    /// loading screen asks for is forgotten, as the save has its own groups.
+    fn change_groups(&mut self, world: &mut World) -> bool {
+        let loaded = matches!(self.loading, Some(Step::Waiting { .. }));
+        if loaded && world.resource::<Saves>().loading().is_some() {
+            world.resource_mut::<Groups>().take_asked();
+            return false;
+        }
+        level::make_asked(world).unwrap_or_else(|failure| {
+            self.failure.get_or_insert(failure);
+            true
+        })
     }
 
     /// Makes the transition queued, if one is due, and returns whether it did.
@@ -200,9 +223,11 @@ impl States {
         };
         let since = match step {
             Step::Entered { shown: true, since } => {
+                saves::level_loading(world);
                 if let Err(error) = load_level(world, level.as_str()) {
-                    return self.fail(&level, error);
+                    return self.fail(level.as_str(), error);
                 }
+                saves::level_loaded(world);
                 held_sound::leave(world);
                 self.loading = Some(Step::Waiting { since });
                 since
@@ -217,9 +242,9 @@ impl States {
         // level cannot be played. With `dev` or `diagnostics`, it shows its
         // placeholder.
         if !crate::PLACEHOLDERS
-            && let Some(error) = failed_texture(world)
+            && let Some((name, error)) = failed_texture(world)
         {
-            return self.fail(&level, error);
+            return self.fail(&name, error);
         }
         let ms = since.elapsed().as_secs_f64() * 1000.0;
         info!("the level `{level}` is ready, {ms:.1} ms after the loading started");
@@ -245,12 +270,13 @@ impl States {
         self.time.frame(simulated, paused(world))
     }
 
-    /// The level of the loading state did not load: logged, kept for the
-    /// loop, and the state stays.
-    fn fail(&mut self, level: &LevelId, cause: LevelError) {
+    /// The level `level` did not load, which is the loading state's, or that of
+    /// a group whose texture failed: logged, kept for the loop, and the state
+    /// stays.
+    fn fail(&mut self, level: &str, cause: LevelError) {
         error!(
             "the level `{}` cannot be loaded, so the game stays in Loading: {cause}",
-            quoted(level.as_str())
+            quoted(level)
         );
         self.loading = Some(Step::Failed);
         self.failure = Some(Error::Level {
@@ -318,7 +344,7 @@ mod tests {
 
     use super::*;
     use crate::level::tests::{Memory, app as level_app, files};
-    use crate::{App, Config, CurrentLevel, Offscreen, TickStats, Transform, Velocity};
+    use crate::{App, Config, CurrentLevel, Group, Offscreen, TickStats, Transform, Velocity};
 
     /// A frame of one tick.
     const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -703,6 +729,89 @@ mod tests {
         );
     }
 
+    /// How many frames the loading screen has shown in.
+    struct Shown(u32);
+
+    /// A game in the meadow, with the arena and the pond in the groups 1 and 2,
+    /// saved as `slot1` in `folder`. Once the level that it loads is there, its
+    /// loading screen asks for the arena to go to the group 3.
+    fn loading_in_groups(folder: &std::path::Path) -> App {
+        let mut app = level_app(true)
+            .insert_resource(StateMachine::new(GameState::InGame))
+            .insert_resource(Shown(0))
+            .add_frame_system_in(StateKind::Loading, FrameStage::Ui, "ask", |world, _| {
+                let mut shown = world.resource_mut::<Shown>();
+                shown.0 += 1;
+                // The level loads before the second.
+                if shown.0 == 3 {
+                    let mut groups = world.resource_mut::<Groups>();
+                    groups.unload(Group(1));
+                    groups.load_level_into("arena", Group(3));
+                }
+            });
+        app.load_level("meadow").expect("the meadow");
+        app.load_level_into("arena", Group(1)).expect("the arena");
+        app.load_level_into("pond", Group(2)).expect("the pond");
+        app.world().resource_mut::<Saves>().set_folder(folder);
+        app.world().resource_mut::<Saves>().save("slot1");
+        app.update(TICK, &[]);
+        app
+    }
+
+    #[test]
+    fn a_loading_leaves_the_groups_alone_and_that_of_a_save_has_its_own() {
+        // The levels of the groups 0 to 3, and how many entities there are.
+        type Found<'a> = ([Option<&'a str>; 4], usize);
+        let new_game: Found = ([Some("meadow"), None, Some("pond"), Some("arena")], 6);
+        let saved: Found = ([Some("meadow"), Some("arena"), Some("pond"), None], 6);
+        let main_alone: Found = ([Some("meadow"), None, None, None], 3);
+
+        /// How a loading starts, for how many frames it goes on, where the game
+        /// goes from it, and what is found at its end and after it.
+        type Case<'a> = (fn(&App), u32, GameState, Found<'a>, Found<'a>);
+        let begin = |app: &App| set(app, GameState::Loading("meadow".into()));
+        let load = |app: &App| app.world().resource_mut::<Saves>().load("slot1");
+        let cases: [Case; 4] = [
+            (begin, 4, GameState::InGame, new_game, new_game),
+            // The player gives up before the save's levels have loaded, and after
+            // it: then nothing is left of them but the main one, which the next
+            // loading replaces.
+            (load, 1, GameState::MainMenu, new_game, new_game),
+            (load, 4, GameState::MainMenu, saved, main_alone),
+            (load, 4, GameState::InGame, saved, saved),
+        ];
+        let folder = env::temp_dir().join(format!("nadir-loading-groups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut app = loading_in_groups(&folder);
+        let check = |app: &App, expected: Found, when: &str| {
+            let world = app.world();
+            let current = world.resource::<CurrentLevel>();
+            let name = |group| current.in_group(Group(group)).map(|level| level.name());
+            let found = ([0, 1, 2, 3].map(name), world.entity_count());
+            assert_eq!(found, expected, "{when}");
+        };
+        for (case, (start, frames, end, during, after)) in cases.into_iter().enumerate() {
+            app.world().resource_mut::<Shown>().0 = 0;
+            start(&app);
+            // The level's textures take a few frames to load.
+            app.states().finishes_loads = true;
+            for _ in 0..frames {
+                app.update(TICK, &[]);
+                assert_eq!(state(&app), GameState::Loading("meadow".into()));
+            }
+            check(&app, during, &format!("case {case}, at its end"));
+            if end == GameState::InGame {
+                app.states().finishes_loads = false;
+            } else {
+                set(&app, end.clone());
+            }
+            app.update(TICK * 2, &[]);
+            assert_eq!(state(&app), end);
+            check(&app, after, &format!("case {case}, after it"));
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn a_level_that_does_not_load_keeps_the_game_loading_and_ends_the_run() {
         let mut app = level_app(true)
@@ -856,5 +965,35 @@ mod tests {
             );
             assert_eq!(state, GameState::Loading("meadow".into()));
         }
+    }
+
+    #[test]
+    fn drawn_a_texture_that_fails_in_a_group_ends_the_run_with_the_name_of_its_level() {
+        let app = loading_meadow(true)
+            .insert_resource(StateMachine::new(GameState::Loading("pond".into())));
+        let mut groups = app.world().resource_mut::<Groups>();
+        groups.load_level_into("arena", Group(1));
+        drop(groups);
+        let Some(mut offscreen) = offscreen(app) else {
+            return;
+        };
+        offscreen.frame(TICK, &[]).expect("the screen");
+        // The pond, which the state loads, has no texture to wait for.
+        let second = offscreen.frame(TICK, &[]);
+        if crate::PLACEHOLDERS {
+            assert!(second.is_ok(), "{second:?}");
+            return;
+        }
+        let Err(Error::Level { name, error }) = second else {
+            panic!("the arena's texture is missing: {second:?}");
+        };
+        assert_eq!(name, "arena");
+        assert_eq!(
+            *error,
+            LevelError::Load {
+                path: "atlas/tiles/ground.tiles.qoi".to_string(),
+                error: AssetError::NotFound,
+            }
+        );
     }
 }

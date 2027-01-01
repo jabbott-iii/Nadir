@@ -10500,13 +10500,66 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     loads into it; a replay across mode changes matches.
   - Verify: `cargo test -p nadir-scene -p nadir_engine`
 
-- [ ] **M18.4 — facade: sleeping groups and additive levels**
+- [x] **M18.4 — facade: sleeping groups and additive levels**
   - Note (2026-12-11): the study's G4, second part (ADR-0104).
   - Note (from M18.3, ADR-0143): a game can stop one mode's group and wake
     another's in the systems that it adds with `App::on_exit_mode` and
     `App::on_enter_mode`. They run between ticks. A load is restored after the
     exit systems and before the enter systems, so these find a saved `Groups`.
     A change of mode moves no entity and despawns none.
+  - Note (2027-01-01, the user's choices, ADR-0144): every entity stays in one
+    world, in one of 65,536 groups, by a `u16`. Each engine system passes over
+    what is in a stopped or hidden group, and a game's own systems ask
+    `EntityGroups`. One tile grid is in use at a time: that of the
+    lowest-numbered group that runs and has one. The timers that name a stopped
+    group's entities, and the stat modifiers of theirs that expire, wait with
+    the group.
+  - Note (2027-01-01): built. `crates/engine/src/groups.rs` has `Group`, `Groups`
+    and `EntityGroups`, and the system `nadir::groups`, second in each tick,
+    rebuilds `Collisions` once a group stops or starts.
+    `crates/engine/src/level.rs` has `load_level_into` and `unload_group`. A
+    system asks `Groups` for either, and `States::settle` makes it between ticks,
+    before a save, a load, or a change of state or mode. Three crates below the
+    facade have a small part of it: nadir-assets the scope `Scope::Group`,
+    nadir-stats `StatBlock::postpone`, and nadir-collision
+    `PathQueue::update_where`.
+  - Note (2027-01-01): `Group` is one more reflected type, so the hash of every
+    world is another than before. The stored hashes
+    (`crates/engine/tests/determinism/hashes.txt`) were taken anew. In them, the
+    hash of each older type is the same at every tick, and the recording
+    (`replay.nrpl`) is the same file.
+  - Note (2027-01-01): what it costs, in instructions counted by `perf stat` on
+    an i7-11800H under Linux, as the machine was too busy to time anything. For a
+    game that uses no groups, a tick of 5,000 colliding entities went from
+    20.63 to 20.87 million (+1.2%), and a frame of 10,000 sprites from 3.24 to
+    3.35 million (+3.1%). With 5,000 more entities in a group asleep, the tick
+    takes 22.14 million (+6.1%).
+  - Note (2027-01-01): an independent review of the change found nine faults.
+    Seven were in the code, and are fixed, each with a test that fails without
+    the fix. A save whose main level another group had by then could not load,
+    and ended the run. A level that loaded while groups slept and woke between
+    two ticks could leave the wrong tile grid in use, so that a battle had no
+    walls, or a map had the arena's. An entity that left a stopped group between
+    a tick's movement and its triggers had its pairs end and begin again, and
+    one that joined a stopped group there could begin one in its sleep. As a
+    group was unloaded, an emitter's particles went by the group that it was in
+    a frame before. In the game of a save with no levels, a level stayed that an
+    exit system of the play before had asked for. A save with no main level, one
+    of whose levels was the main group's by then, was refused only once the play
+    had ended. And what the loading screen of a save asked of `Groups` was made
+    over the groups of the save. The other two were in the documents, one of
+    which didn't say that a `Loading` leaves the other groups as they are. An
+    eighth fault in the code showed as they were put right: if the player left a
+    save's loading for the main menu, the levels of the save's other groups
+    stayed.
+  - Note (2027-01-01): checked by 93 new tests, which with the older ones catch
+    all 159 bugs planted by hand. Of those, 20 got past the tests until some were
+    added or made stricter. In one test, a campaign that sleeps, saves and loads
+    goes the same way at three pacings of its frames under both schedules. In the
+    review, games at random kept each rule that they were held to, on trigger
+    pairs, timers and modifiers, looping sounds, tile grids, and levels with
+    saves. They also went the same at four pacings under three schedules. All but
+    the sounds ran again on the fixed code.
   - Depends: M18.3, M5.10, M9.7
   - Decide first: groups or a second world (recommended: groups); how
     many groups (recommended: a `u16`); what tile layers and the
@@ -10527,6 +10580,9 @@ graph, a camera that zooms out, and rules for encounters and dialog.
   - Note (2026-12-11): the study's G6 (ADR-0104), placed here, where the
     fleet game's campaign map uses it, rather than in the study's second
     group.
+  - Note (from M18.4, ADR-0144): `PathQueue::update_where` passes over the keys
+    that are not ready. `nadir::navigation` calls it, so that the requests of a
+    stopped group's entities wait. Keep it for a graph's searches too.
   - Depends: M9.5
   - Do: `Graph` (nodes with positions; directed edges with whole-number
     costs and masks); `GraphPathfinder::find`, with an estimate that
@@ -10587,6 +10643,10 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     `Timers::cancel` reads every timer of its key type (332 µs among
     100,000), so let an entry's timer fire and be ignored rather than
     cancel it when the entry is replaced.
+  - Note (from M18.4, ADR-0144): a timer whose key names an entity waits while
+    that entity's group is stopped. So what the people of a sleeping map
+    remember doesn't expire during a battle, while an entry at the global or the
+    faction scope, whose key names no entity, does.
   - Depends: M17.2, M14.1
   - Decide first: the crate's place (recommended: `crates/rules`,
     package `nadir-rules`, over `nadir-core` alone, with the facade
@@ -10638,6 +10698,17 @@ graph, a camera that zooms out, and rules for encounters and dialog.
     enum given to `App::add_mode`. A change to the battle ends the new game's
     fast-forward too, so start another for the ticks left once the battle is
     over. Ask for a change from a tick system, or the replay won't match.
+  - Note (from M18.4, ADR-0144): keep the map in the main group, and each battle
+    in `Group(1)`. In the battle's enter system, put the map to sleep with
+    `Groups::sleep` and ask for the arena with `Groups::load_level_into`, unless
+    `ModeChange::restored` says that a save has both. In its exit system, wake
+    the map and ask for `Groups::unload`. The fleet's own systems meet the
+    sleeping ships too: run them in the battle's mode alone, or ask
+    `EntityGroups`. Timers that name a ship of the map wait during a battle, and
+    those that name no entity, such as a date in the campaign, go on. Play a
+    battle's explosions with `Particles::burst_in`, or they outlast it. To keep a
+    ship that was captured, spawn another in the map's group: one that the arena
+    spawned goes with the arena.
   - Depends: M17.6, M18.2, M18.4, M18.5, M18.7, M18.8
   - Do: a campaign map of star systems in a mode of its own, which zooms
     out and in; speed buttons; routes on a graph; encounters that open a
@@ -10972,6 +11043,9 @@ here are `.lit` files, and the console's command and the fuzz target are
 - [ ] **M20.2 — engine and cook: script assets and the `Script` component**
   - Note: 2026-11-24 (ADR-0079): this task depended on the standard
     library's (then M13.4) until that task left for Lunite's roadmap.
+  - Note (from M18.4, ADR-0144): every system of the engine leaves the entities
+    of a stopped group as they are. So `nadir::scripts` has to ask `EntityGroups`
+    before it calls an entity's `on_tick`.
   - Depends: M20.1
   - Do:
     - The cook's script job: each `assets/scripts/**/*.lit`, under the

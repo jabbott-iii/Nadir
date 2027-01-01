@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An app's stats: the tick a modifier expires at, with pauses, despawned
-//! entities and modifiers removed early; saves and loads; what a save, a
-//! prefab or a level may write; and a steady tick that allocates nothing.
+//! An app's stats: the tick a modifier expires at, with pauses, stopped
+//! groups, despawned entities and modifiers removed early; saves and loads;
+//! what a save, a prefab or a level may write; and a steady tick that
+//! allocates nothing.
 
 use std::fs;
 use std::time::Duration;
@@ -26,7 +27,9 @@ use nadir_scene::{GameState, SaveId, SaveIds, StateMachine, read_file};
 use nadir_stats::{Caps, GroupId, Stacking, Step};
 
 use super::*;
-use crate::{App, Config, Player, Saves, ScheduleMode, Transform, Workers, reflect_context};
+use crate::{
+    App, Config, Group, Groups, Player, Saves, ScheduleMode, Transform, Workers, reflect_context,
+};
 
 /// A frame of one tick.
 const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -207,6 +210,42 @@ fn a_modifier_s_time_stands_still_while_the_game_is_paused() {
     assert_eq!(run(&mut app, ship, ids, 5), [150.0; 5]);
     set(&app, GameState::InGame);
     assert_eq!(run(&mut app, ship, ids, 1), [100.0]);
+}
+
+#[test]
+fn a_modifier_s_time_stands_still_while_its_entity_s_group_is_stopped() {
+    let (mut app, ids) = app();
+    let fighter = ship(&mut app, ids);
+    let station = ship(&mut app, ids);
+    app.world_mut().write::<Group>().insert(fighter, Group(1));
+    boost(&app, fighter, ids, 3);
+    boost(&app, station, ids, 3);
+    assert_eq!(run(&mut app, fighter, ids, 1), [150.0]);
+    let groups = |app: &App, set: fn(&mut Groups, Group)| {
+        set(&mut app.world().resource_mut::<Groups>(), Group(1));
+    };
+    groups(&app, Groups::stop);
+    assert_eq!(
+        run(&mut app, station, ids, 5),
+        [150.0, 100.0, 100.0, 100.0, 100.0]
+    );
+    // One added as it waits has its whole time.
+    boost(&app, fighter, ids, 4);
+    assert_eq!(run(&mut app, fighter, ids, 5), [200.0; 5]);
+    // A modifier's own end is put off with the timer that ends it.
+    let ends: Vec<Option<u64>> = {
+        let stats = app.world().read::<Stats>();
+        let modifiers = stats.get(fighter).expect("it has stats").0.modifiers();
+        modifiers.iter().map(|applied| applied.until).collect()
+    };
+    assert_eq!(timers(&app).tick(), 11);
+    assert_eq!(ends, [Some(13), Some(15)]);
+    groups(&app, Groups::start);
+    assert_eq!(
+        run(&mut app, fighter, ids, 5),
+        [200.0, 150.0, 150.0, 100.0, 100.0]
+    );
+    assert!(timers(&app).is_empty());
 }
 
 #[test]

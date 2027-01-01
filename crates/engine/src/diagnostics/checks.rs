@@ -26,7 +26,9 @@ use nadir_render::Texture;
 use super::{AudioSeen, Category, Diagnostics, Severity};
 use crate::glue::MOST_PARENTS;
 use crate::quote::quoted;
-use crate::{Animator, Clips, CurrentLevel, Navigation, Parent, Sprite, Transform, Velocity};
+use crate::{
+    Animator, Clips, CurrentLevel, EntityGroups, Navigation, Parent, Sprite, Transform, Velocity,
+};
 
 /// The longest a tick may take: 4 ms, the budget of a tick of 5,000
 /// entities with collision (`docs/00-overview.md`).
@@ -241,13 +243,12 @@ impl Diagnostics {
         use EngineCheck::*;
         let finite_on = self.engine_runs(TransformNotFinite);
         let current = world.resource::<CurrentLevel>();
-        let level = self
-            .engine_runs(OutsideLevel)
-            .then(|| current.size().zip(current.name()))
-            .flatten();
-        if !finite_on && level.is_none() {
+        let levels_on = self.engine_runs(OutsideLevel) && !current.all().is_empty();
+        if !finite_on && !levels_on {
             return;
         }
+        // An entity is checked against the level of its own group.
+        let groups = EntityGroups::new(world);
         for (entity, transform) in world.read::<Transform>().iter() {
             let Transform { position, rotation } = *transform;
             if !(finite(position) && rotation.is_finite()) {
@@ -263,7 +264,9 @@ impl Diagnostics {
                         ),
                     );
                 }
-            } else if let Some((size, name)) = level
+            } else if levels_on
+                && let Some(level) = current.in_group(groups.group(entity))
+                && let (size, name) = (level.size(), level.name())
                 && outside(position, size)
             {
                 self.found(

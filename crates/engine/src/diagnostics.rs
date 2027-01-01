@@ -34,7 +34,7 @@
 //! | :- | :- | :- | :- | :- |
 //! | `transform_not_finite` | runtime | error | tick | a [`Transform`](crate::Transform) whose position or rotation is not a finite number |
 //! | `velocity_not_finite` | runtime | error | tick | a [`Velocity`](crate::Velocity) that is not finite |
-//! | `outside_level` | runtime | warn | tick | an entity whose position is outside the [`CurrentLevel`](crate::CurrentLevel), from (0, 0) to its size |
+//! | `outside_level` | runtime | warn | tick | an entity whose position is outside the [`CurrentLevel`](crate::CurrentLevel), from (0, 0) to its size, or outside the level of its [`Group`](crate::Group) |
 //! | `parent_dead` | hierarchy | error | tick | a [`Parent`](crate::Parent) that names an entity no longer alive |
 //! | `parent_loop` | hierarchy | error | tick | an entity whose chain of parents comes back to an entity already in it |
 //! | `parent_chain_too_long` | hierarchy | error | tick | an entity with more than 8 parents above it, which the engine leaves where it is |

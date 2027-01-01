@@ -540,6 +540,48 @@ fn unloading_a_scope_frees_the_assets_no_other_scope_holds() {
     assert_eq!(server.assets::<Text>().map(|assets| assets.len()), Some(1));
 }
 
+/// Each group's number is a scope of its own, the first and the last ones
+/// too, apart from the level's and from each other's.
+#[test]
+fn each_group_is_a_scope_of_its_own() {
+    let mut server = AssetServer::new(root("group_scopes"), OnFailure::Nothing);
+    let arena = server.load_in::<Text>("notes/hello.txt", Scope::Group(1));
+    let shared = server.load_in::<Text>("notes/other.txt", Scope::Group(1));
+    for scope in [Scope::Group(0), Scope::Group(u16::MAX), Scope::Level] {
+        assert_eq!(
+            server.load_in::<Text>("notes/other.txt", scope),
+            shared,
+            "{scope:?}"
+        );
+    }
+    finish(&mut server);
+    assert_eq!(server.unload_scope(Scope::Group(2)), 0, "none is in it");
+
+    // The arena's own asset goes, and the one that others hold stays until
+    // the last of them goes.
+    assert_eq!(server.unload_scope(Scope::Group(1)), 1);
+    assert_eq!(server.state(arena), None);
+    for scope in [Scope::Group(0), Scope::Level] {
+        assert_eq!(server.unload_scope(scope), 0, "{scope:?}");
+        assert_eq!(text(&server, shared), Some("OTHER"), "{scope:?}");
+    }
+    assert_eq!(server.unload_scope(Scope::Group(u16::MAX)), 1);
+    assert_eq!(server.state(shared), None);
+    assert_eq!(finish(&mut server).released, 2);
+}
+
+/// An asset is in a scope once, however often it was loaded in it.
+#[test]
+fn one_unload_takes_a_scope_that_an_asset_was_loaded_in_twice() {
+    for scope in [Scope::Level, Scope::Group(7)] {
+        let mut server = AssetServer::new(root("loaded_twice"), OnFailure::Nothing);
+        let twice = server.load_in::<Text>("notes/hello.txt", scope);
+        assert_eq!(server.load_in::<Text>("notes/hello.txt", scope), twice);
+        assert_eq!(server.unload_scope(scope), 1, "{scope:?}");
+        assert_eq!(server.state(twice), None, "{scope:?}");
+    }
+}
+
 #[test]
 fn an_asset_unloaded_while_it_loads_is_never_made() {
     let (source, gate) = Gated::new(&[("notes/hello.txt", "hello")]);

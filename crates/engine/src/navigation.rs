@@ -24,7 +24,7 @@ use nadir_core::Vec2;
 use nadir_core::time::Tick;
 use nadir_ecs::{Entity, World};
 
-use crate::{Collisions, JobId, Jobs};
+use crate::{Collisions, EntityGroups, JobId, Jobs};
 
 /// Paths for entities across the tile grid of [`Collisions`], or a grid of
 /// its own: a resource whose requests the engine's system
@@ -41,6 +41,8 @@ use crate::{Collisions, JobId, Jobs};
 ///   gives it: the points to walk through, where the entity was first. A
 ///   newer request leaves the last path there until it is found.
 /// - The paths of entities despawned are forgotten.
+/// - While an entity's group is stopped ([`Groups`](crate::Groups)), its
+///   request waits, in its place in the order, and its last path stays.
 ///
 /// One made by [`in_background`](Self::in_background) searches each request
 /// whole in a background job instead, whose path comes a fixed number of
@@ -97,6 +99,8 @@ impl Navigation {
     ///   searched, starts again from its own tick: an entity that asks for
     ///   other ends more often than every `ticks` ticks gets no path.
     /// - Of the queue, only its [limit](PathQueue::limit) counts.
+    /// - A search under way when its entity's group is stopped goes on, and
+    ///   its path comes on its tick.
     ///
     /// The searches run on the workers of
     /// [`Config::threads`](crate::Config::threads). With no workers, the
@@ -115,7 +119,9 @@ impl Navigation {
     /// Searches `grid` from the next tick on, in place of the grid of
     /// [`Collisions`]: the level's tiles with the cells of its props set
     /// solid, say. `None` goes back to the grid of `Collisions`. A search
-    /// under way starts again on it, but not one in a background job.
+    /// under way starts again on it, but not one in a background job. It is
+    /// one grid for every group ([`Group`](crate::Group)): a game whose groups
+    /// need one each gives each its own as it starts.
     pub fn set_grid(&mut self, grid: Option<TileGrid>) {
         self.grid = grid;
     }
@@ -295,19 +301,20 @@ impl Routes {
         }
     }
 
-    /// Starts a job for each request that waits, across `grid`, and gives up
-    /// the jobs that no request needs any more. `alive` says whether an
-    /// entity is.
+    /// Starts a job for each request that waits, across `grid`, but those of
+    /// stopped groups' entities, and gives up the jobs that no request needs
+    /// any more.
     fn start(
         &mut self,
+        world: &World,
+        groups: &EntityGroups<'_>,
         jobs: &mut Jobs,
         grid: &TileGrid,
         limit: u32,
-        alive: impl Fn(Entity) -> bool,
     ) {
         let given_up = &mut self.given_up;
         self.by_entity.retain(|_, route| {
-            let stays = alive(route.entity);
+            let stays = world.is_alive(route.entity);
             if !stays && let Search::UnderWay(job) = route.search {
                 given_up.push(job);
             }
@@ -317,7 +324,7 @@ impl Routes {
             jobs.cancel(job);
         }
         for route in self.by_entity.values_mut() {
-            if !matches!(route.search, Search::Asked) {
+            if !matches!(route.search, Search::Asked) || !groups.is_running(route.entity) {
                 continue;
             }
             let shared = match &self.grid {
@@ -360,7 +367,8 @@ fn search((grid, request, limit): (Arc<TileGrid>, PathRequest, u32)) -> Found {
 /// `nadir::navigation`, in the tick stage `PostMovement` after
 /// `nadir::triggers`: forgets the paths of entities despawned, then
 /// searches the waiting requests across the navigation's own grid, or the
-/// grid of [`Collisions`], or starts their background jobs.
+/// grid of [`Collisions`], or starts their background jobs. The requests of
+/// stopped groups' entities go on waiting.
 pub(crate) fn navigation(world: &World, _tick: &Tick) {
     let mut navigation = world.resource_mut::<Navigation>();
     let Navigation {
@@ -369,16 +377,15 @@ pub(crate) fn navigation(world: &World, _tick: &Tick) {
         background,
     } = &mut *navigation;
     let collisions = world.resource::<Collisions>();
+    let groups = EntityGroups::new(world);
     let grid = grid.as_ref().unwrap_or(collisions.grid());
     if let Some(routes) = background {
         let mut jobs = world.resource_mut::<Jobs>();
-        routes.start(&mut jobs, grid, queue.limit(), |entity| {
-            world.is_alive(entity)
-        });
+        routes.start(world, &groups, &mut jobs, grid, queue.limit());
         return;
     }
     queue.retain(|&entity| world.is_alive(entity));
-    queue.update(grid);
+    queue.update_where(grid, |&entity| groups.is_running(entity));
 }
 
 #[cfg(test)]

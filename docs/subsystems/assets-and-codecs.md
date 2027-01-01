@@ -1832,7 +1832,7 @@ type Read<T> = (Result<T::Decoded, AssetError>, Permit);   // M11.10: the read a
 enum Slot<T> { Decoding, Pending(Read<T>), Loaded(T), Failed { error: AssetError, placeholder: Option<T> }, Finalizing }
 pub enum LoadState { Loading, Loaded, Failed }   // Loading: decoding, or waiting to be finalized
 pub enum OnFailure { Placeholder, Nothing }
-pub enum Scope { Global, Level, Transient }
+pub enum Scope { Global, Level, Transient, Group(u16) }   // #[non_exhaustive]; Group since M18.4 (ADR-0144)
 
 impl AssetServer {
     pub fn new(root: impl Into<PathBuf>, on_failure: OnFailure) -> Self;          // a LooseSource
@@ -1956,15 +1956,18 @@ pub struct FinalizeCtx<'a> { /* up to 4 `&mut dyn Any` resources, by type: no al
   `MissingContext` and `NoPlaceholder`.
 - **Reference handling:** handles are plain IDs; there is no reference
   counting.
-  - An asset belongs to every scope (global, level, transient) it was
-    loaded in, and lives until all of them are unloaded. `load` loads in
-    the global scope.
+  - An asset belongs to every scope (global, level, transient, or that of a
+    group of entities) it was loaded in, and lives until all of them are
+    unloaded. `load` loads in the global scope.
   - `unload_scope` removes the assets it leaves in no scope. Their handles
     stop resolving at once. The next finish frees each with
     `Asset::release`, and each failed one's placeholder too. One still
     decoding is dropped when its result comes.
   - Levels declare their asset list. Unloading a level frees every asset
     scoped to it that no other scope also holds.
+  - The main level's scope is `Level`. The facade loads the level of each other
+    group of entities in `Scope::Group(n)` (M18.4; `ecs.md`, "Groups"). So as a
+    battle ends, its arena's assets go, and the map's stay.
   - The facade's `Clips` and `TileLayers` are not assets (ADR-0023,
     ADR-0024): `load_level` removes a level's own (M5.10).
   - This is explicit, predictable, and has no hidden `Drop` cost.
@@ -2208,7 +2211,8 @@ facade (ADR-0043).
   - once an atlas, a prefab (one the library has not read too, as one a
     level could not load before it was cooked) or the current level's
     file was swapped, and no load or reload is pending, it makes the
-    current level again behind its handles: no scope is unloaded, its
+    current level again behind its handles (since M18.4, the level of each
+    group; after a level's own file, that one alone): no scope is unloaded, its
     tile layers keep their handles, its atlases' clips are held again
     before the last hold goes, and its entities are spawned anew, with new
     ids. A level that cannot be made again stays as it was. A cook whose

@@ -249,6 +249,29 @@ The facade's systems drive the world each tick (ADR-0022):
   system asks for in `Gameplay` is searched that tick, so it is there in
   the next tick's `Gameplay` if the budget lasted, the oldest request
   first; a search it did not finish goes on in the next tick.
+- **Groups** (M18.4, ADR-0144; `ecs.md`, "Groups"): the world is rebuilt from
+  the entities of the groups that run alone, so a battle's ships never meet the
+  campaign map's, and no query finds one of them.
+  - A rebuild follows the change of a group before the game's first system of
+    the tick (`nadir::groups`, in `Input`), at the tick's movement, and before
+    its triggers. An entity that the game moves to or from a stopped group is out
+    of the world, or back in it, from the next movement on.
+  - Each group can have a tile grid of its own. `set_group_grid(group, grid)`
+    gives it one, as its level does, and `set_grid` is the main group's. One is
+    in use at a time, as `grid()`: that of the lowest-numbered group that
+    runs and has one. The others keep theirs, with every cell that the game has
+    changed. If two groups that run have one each, the log warns once: the other
+    group has no walls until the first stops.
+  - A trigger and what it detects wait while one of the two is alive in a stopped
+    group. No `TriggerExit` comes as it stops, and no second `TriggerEnter` if
+    they still overlap once both run. If they don't, or if the one that was
+    stopped is despawned meanwhile, the `TriggerExit` comes then. A `TriggerEnter`
+    waits the same way, for two that begin to overlap in a tick in which one of
+    them stops after the movement: it comes once both run, if they overlap then.
+  - `nadir::navigation` keeps the requests and the paths of a stopped group's
+    entities, and searches none of the requests until the group runs. A
+    background search that is under way ends at its tick, and its path waits
+    with the entity.
 - Contacts are not passed on yet.
 - A child's solid collider is in its parent's way when the child's layer is
   in the parent's mask, since the parent moves while the child is still
@@ -371,6 +394,10 @@ As built in M9.5 (ADR-0069; `crates/collision/src/path.rs` and
     no one but itself. The last path stays until the new one comes.
   - A search under way starts again when its grid changes: another size,
     or a cell set since it began (each `TileGrid` edit takes a new stamp).
+  - `update_where(grid, ready)` passes over the keys that `ready` says no
+    to, which keep their order and their last paths: an agent that sleeps
+    holds up no one. Its search, if it was under way, goes on once it is
+    ready, or starts again if another was searched meanwhile.
   - The facade's `Navigation` is one, keyed by entity, which searches a
     grid of its own when the game gives it one (`set_grid`).
 - **In the background** (M16.3, ADR-0128): a game that inserts
@@ -875,7 +902,9 @@ aren't a battle's pixels, rather than one world.
     asking again and again holds up no one; the same request carries the
     search on; a search starts again when a cell it expanded is set solid;
     a cancel or a freed slot gives no key another's path; a budget of 0
-    finishes nothing;
+    finishes nothing; the keys that are not ready are passed over and keep
+    their order, and a search put off goes on, or starts again if another was
+    searched meanwhile (M18.4);
   - ends in solid cells and the nearest open neighbor, by each cell's
     nearest point, the first of two as near;
   - smoothing: each leg in sight for the box, the cells' own steps at

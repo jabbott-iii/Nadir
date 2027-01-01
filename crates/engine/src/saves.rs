@@ -31,16 +31,18 @@ use nadir_core::log::{info, warn};
 use nadir_core::time::Tick;
 use nadir_ecs::{Entity, Events, World};
 use nadir_scene::{
-    GameState, LevelId, PrefabLibrary, ReflectContext, SaveData, SaveError, SaveId, StateKind,
-    StateMachine, Transition, TypeRegistry, backup_path, capture, check_restore, read_file,
-    restore, write_file,
+    FromValue, GameState, LevelId, PrefabLibrary, ReflectContext, SaveData, SaveError, SaveId,
+    StateKind, StateMachine, Transition, TypeRegistry, backup_path, capture, check_restore,
+    read_file, restore, write_file,
 };
 
 use crate::disk::{Disk, Outcome, Write};
-use crate::level::level_path;
+use crate::level::{self, level_path};
 use crate::modes::GameModes;
-use crate::quote::quoted_value;
-use crate::{CurrentLevel, Parent, loading_context, reflect_context};
+use crate::quote::{quoted, quoted_value};
+use crate::{
+    Collisions, CurrentLevel, Group, Groups, LevelError, Parent, loading_context, reflect_context,
+};
 
 /// The longest name a save slot may have, in bytes.
 const MAX_SLOT_NAME: usize = 64;
@@ -71,25 +73,32 @@ const MOST_UNWRITTEN: usize = 16;
 ///   [`SaveId`] is saved, with its components of the types registered as
 ///   saved ([`App::register_saved_component`](crate::App::register_saved_component)),
 ///   and so is each resource registered as saved, and the name of the level
-///   the world holds ([`CurrentLevel`]).
+///   the world holds ([`CurrentLevel`]). Where the game has groups, so are the
+///   name of each one's level, and which of them run and are drawn
+///   ([`Groups`]). The levels that systems asked `Groups` for are loaded by
+///   then.
 /// - [`Saves::load`] reads the slot there, and goes to
 ///   [`GameState::Loading`] of the save's level. The level loads as any
-///   does, then the game enters [`GameState::InGame`], and its enter
+///   does, once the levels of every other group are gone, and then those of
+///   the save's groups. Then the game enters [`GameState::InGame`], and its enter
 ///   systems run, spawning what a new game spawns. Then the save is
 ///   restored over the world, as nadir-scene's [`restore`] does: every
 ///   entity with a [`SaveId`] is despawned, and the save's entities spawn
 ///   anew. A level's entity has the id the cook gave it, so a level's
 ///   entity that the save lacks, one killed before the save, stays gone;
 ///   one that it has is made of its prefab, then the level's overrides of
-///   it, then its saved components. A save of no level is restored at once,
-///   between ticks.
+///   it, then its saved components. Last, the groups run and are drawn as in
+///   the save, and what the systems asked [`Groups`] for before is forgotten. A
+///   save of no main level is restored at once, between ticks, once its groups'
+///   levels have loaded.
 ///
 /// One that the enter or exit systems of a state or a mode ask for is made
 /// once the game is in the new one, before the next tick. So an autosave that
 /// the enter system of a battle asks for has the ships that the system spawned,
-/// and none of the battle's ticks. But a save that is asked for as the game
-/// leaves for a level fails, as the level is loading by then: to save the level
-/// that the game leaves, ask in the tick that asks for the next one.
+/// the arena that it asked for ([`Groups::load_level_into`]), and none of the
+/// battle's ticks. But a save that is asked for as the game leaves for a level
+/// fails, as the level is loading by then: to save the level that the game
+/// leaves, ask in the tick that asks for the next one.
 ///
 /// The outcome of each comes as a [`SaveEvent`].
 ///
@@ -174,12 +183,16 @@ struct Waiting {
     path: PathBuf,
     level: String,
     save: Found,
+    /// Whether its levels are in the world.
+    has_levels: bool,
 }
 
 /// The save a load found in its slot.
 #[derive(Debug)]
 struct Found {
     data: SaveData,
+    /// What it keeps of the groups.
+    groups: SavedGroups,
     /// Why it is the backup's, if it is.
     from_backup: Option<String>,
 }
@@ -240,8 +253,11 @@ pub enum SaveEvent {
         /// Why.
         reason: String,
     },
-    /// The slot was not loaded. If its level had loaded, the world is that
-    /// level as a new game has it.
+    /// The slot was not loaded. If its main level had loaded, the world is that
+    /// level as a new game has it, with no level in another group, and every
+    /// group runs and is drawn. That is so too for a save of no main level, one
+    /// of whose groups' levels can't be loaded: a new play starts, in the level
+    /// that the main group has. Any other failure leaves the world as it was.
     LoadFailed {
         /// The slot.
         slot: String,
@@ -260,6 +276,105 @@ nadir_scene::reflect_newtype! {
     /// which level to load first.
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     pub struct SavedLevel(pub String);
+}
+
+nadir_scene::reflect_struct! {
+    /// What a save keeps of the groups of entities (ADR-0144), besides each
+    /// entity's own [`Group`]: a resource registered as saved, which
+    /// [`Saves::save`] sets before it saves. A save from before the game had
+    /// groups lacks it, and has every group run and drawn, and no level but the
+    /// main one's.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct SavedGroups {
+        /// The groups that don't run.
+        stopped: Vec<Group>,
+        /// The groups that aren't drawn.
+        hidden: Vec<Group>,
+        /// The level of each group that has one, but the main group's, which is
+        /// [`SavedLevel`]'s.
+        levels: Vec<SavedGroupLevel>,
+    }
+}
+
+nadir_scene::reflect_struct! {
+    /// The level of a group.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct SavedGroupLevel {
+        /// The group.
+        group: Group,
+        /// The level's name.
+        level: String,
+    }
+}
+
+impl SavedGroups {
+    /// What a save of `world` keeps.
+    fn of(world: &World) -> Self {
+        let groups = world.resource::<Groups>();
+        let current = world.resource::<CurrentLevel>();
+        let levels = current.all().iter();
+        let of_groups = levels.filter(|level| level.group() != Group::MAIN);
+        Self {
+            stopped: groups.stopped().to_vec(),
+            hidden: groups.hidden().to_vec(),
+            levels: of_groups
+                .map(|level| SavedGroupLevel {
+                    group: level.group(),
+                    level: level.name().to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    /// What the save `data` of the file `source` keeps, as [`SavedGroups`]
+    /// says for one without it.
+    ///
+    /// Refused here, before the game leaves the world it has: a level for the
+    /// main group, as it would take the place of the save's own; a group with
+    /// two levels, as a damaged save could go on loading them for ever; and a
+    /// name that is not a level's.
+    fn of_save(data: &SaveData, source: &str) -> Result<Self, String> {
+        let name = Self::TYPE_NAME;
+        let Some((_, value)) = data.globals.iter().find(|(global, _)| global == name) else {
+            return Ok(Self::default());
+        };
+        let mut cx = ReflectContext::new(source);
+        let read = cx.field("globals", |cx| {
+            cx.field(name, |cx| Self::from_value(value, cx))
+        });
+        let groups = read.map_err(|error| error.to_string())?;
+        let mut last = Group::MAIN;
+        for SavedGroupLevel { group, level } in &groups.levels {
+            if *group == Group::MAIN {
+                return Err(format!(
+                    "`globals.{name}` has a level for the main group, whose level is \
+                     `globals.{}`",
+                    SavedLevel::TYPE_NAME
+                ));
+            }
+            if *group <= last {
+                return Err(format!(
+                    "`globals.{name}` lists the level of the group {} twice, or out of order",
+                    group.0
+                ));
+            }
+            last = *group;
+            if !is_level(level) {
+                return Err(format!(
+                    "the level of the group {}, in `globals.{name}`, is not a level's name: `{}`",
+                    group.0,
+                    quoted(level)
+                ));
+            }
+        }
+        Ok(groups)
+    }
+
+    /// The groups' levels, each with its group.
+    fn levels(&self) -> Vec<(Group, String)> {
+        let levels = self.levels.iter();
+        levels.map(|it| (it.group, it.level.clone())).collect()
+    }
 }
 
 impl Saves {
@@ -568,6 +683,7 @@ fn take(world: &World, slot: &str) -> Result<(PathBuf, SaveData), String> {
         .unwrap_or_default()
         .to_string();
     world.resource_mut::<SavedLevel>().0 = level;
+    *world.resource_mut::<SavedGroups>() = SavedGroups::of(world);
     let source = path.display().to_string();
     let data = {
         let registry = world.resource::<TypeRegistry>();
@@ -617,25 +733,25 @@ fn load(world: &mut World, modes: &GameModes, slot: String) -> Option<SaveEvent>
         Err(reason) => return failed(slot, reason, false),
     };
     let unwritten = world.resource::<Saves>().unwritten(&path);
-    let save = match unwritten {
+    let (data, from_backup) = match unwritten {
         Some(data) => {
             info!("the slot `{slot}` is loaded from memory: its file is still being written");
-            Found {
-                data: SaveData::clone(&data),
-                from_backup: None,
-            }
+            (SaveData::clone(&data), None)
         }
         None => match read_file(&path, Limits::default()) {
-            Ok(save) => Found {
-                data: save.data,
-                from_backup: save.from_backup.map(|error| error.to_string()),
-            },
+            Ok(save) => (save.data, save.from_backup.map(|error| error.to_string())),
             Err(error) => return failed(slot, error.to_string(), error.is_missing()),
         },
     };
-    let level = match saved_level(&save.data) {
-        Ok(level) => level,
+    let groups = SavedGroups::of_save(&data, &path.display().to_string());
+    let (level, groups) = match saved_level(&data).and_then(|level| Ok((level, groups?))) {
+        Ok(levels) => levels,
         Err(reason) => return failed(slot, reason, false),
+    };
+    let save = Found {
+        data,
+        groups,
+        from_backup,
     };
     match level {
         Some(level) => {
@@ -648,24 +764,31 @@ fn load(world: &mut World, modes: &GameModes, slot: String) -> Option<SaveEvent>
                 path,
                 level,
                 save,
+                has_levels: false,
             });
             None
         }
-        None => Some(restored(world, modes, slot, &path, save)),
+        None => match make_way(world, modes, &path, &save) {
+            Ok(()) => Some(restored(world, modes, slot, &path, save)),
+            Err(reason) => failed(slot, reason, false),
+        },
     }
+}
+
+/// Whether `name` is a level's name. One whose file's path is too long to be
+/// an asset path is none.
+fn is_level(name: &str) -> bool {
+    level_path(name).is_some_and(|path| AssetPath::new(&path).is_ok())
 }
 
 /// The level the save `data` names ([`SavedLevel`]): `None` for a save of
 /// no level, or one written without it.
 ///
-/// A level's name whose file's path is too long to be an asset path names
-/// no level, and is refused here, before the loading and its log records
-/// quote it. What is not a level's name is quoted short ([`quoted_value`]):
-/// a save's value can be hundreds of MiB.
+/// What names no level ([`is_level`]) is refused here, before the loading and
+/// its log records quote it, and is quoted short ([`quoted_value`]): a save's
+/// value can be hundreds of MiB.
 fn saved_level(data: &SaveData) -> Result<Option<String>, String> {
-    let name = <SavedLevel as nadir_scene::FromValue>::TYPE_NAME;
-    let is_level =
-        |level: &str| level_path(level).is_some_and(|path| AssetPath::new(&path).is_ok());
+    let name = SavedLevel::TYPE_NAME;
     match data.globals.iter().find(|(global, _)| global == name) {
         None => Ok(None),
         Some((_, Value::String(level))) if level.is_empty() => Ok(None),
@@ -682,9 +805,96 @@ fn is_loading_of(state: &GameState, level: &str) -> bool {
     matches!(state, GameState::Loading(id) if id.as_str() == level)
 }
 
+/// Before the level of the game state `Loading` loads: if a load waits for it,
+/// takes the levels of the other groups out of `world`. The save brings its
+/// own, and one of them may be the level that loads, which can be in one group
+/// at a time.
+pub(crate) fn level_loading(world: &mut World) {
+    if world.resource::<Saves>().waiting.is_some() {
+        level::unload_group_levels(world);
+    }
+}
+
+/// Once the level of the game state `Loading` has loaded: if a load waits for
+/// it, puts the levels that its save has in other groups in place of theirs
+/// ([`begin_groups`]), so that their assets load while the loading screen
+/// shows. If one can't be loaded, the load has failed, and the game goes on to
+/// its level as a new game has it.
+pub(crate) fn level_loaded(world: &mut World) {
+    let Some(mut waiting) = world.resource_mut::<Saves>().waiting.take() else {
+        return;
+    };
+    let began = begin_groups(world, &waiting.save.groups.levels());
+    let mut saves = world.resource_mut::<Saves>();
+    match began {
+        Ok(()) => {
+            waiting.has_levels = true;
+            saves.waiting = Some(waiting);
+        }
+        Err(error) => {
+            let slot = waiting.slot;
+            warn!("the slot `{slot}` was not loaded: {error}");
+            saves.tell(SaveEvent::LoadFailed {
+                slot,
+                reason: error.to_string(),
+                missing: false,
+            });
+        }
+    }
+}
+
+/// Before a save is restored: puts its levels in groups other than the main
+/// one, `levels`, in place of those of `world`, and has every group run and be
+/// drawn. So if one can't be loaded, or the save does not fit, nothing of the
+/// game that it was to replace is left asleep.
+fn begin_groups(world: &mut World, levels: &[(Group, String)]) -> Result<(), LevelError> {
+    set_groups(world, Groups::default());
+    level::replace_group_levels(world, levels)
+}
+
+/// Has the groups of `world` run and be drawn as `groups` says, with nothing
+/// else asked for.
+fn set_groups(world: &World, groups: Groups) {
+    world.resource_mut::<Collisions>().choose_grid(&groups);
+    *world.resource_mut::<Groups>() = groups;
+}
+
+/// Before `save`, of the file `path` and of no main level, is restored: ends
+/// the play of `modes`, if one is on, and then puts the levels that the save has
+/// in other groups in place of theirs ([`begin_groups`]).
+///
+/// Before that, it checks that the save fits, so that one which does not changes
+/// nothing. Only a level whose file is missing or malformed is found after. With
+/// no play on, and no such level in the save or in `world`, it does nothing:
+/// [`restore`] checks by itself.
+fn make_way(world: &mut World, modes: &GameModes, path: &Path, save: &Found) -> Result<(), String> {
+    let levels = save.groups.levels();
+    let has_any = {
+        let current = world.resource::<CurrentLevel>();
+        // The main level stays, as the save has none for its place.
+        let is_main = |name: &str| current.name() == Some(name);
+        if let Some((_, name)) = levels.iter().find(|(_, name)| is_main(name)) {
+            let (name, group) = (name.clone(), Group::MAIN);
+            return Err(LevelError::InUse { name, group }.to_string());
+        }
+        let mut levels = current.all().iter();
+        levels.any(|level| level.group() != Group::MAIN)
+    };
+    if levels.is_empty() && !has_any && !modes.in_play(world) {
+        return Ok(());
+    }
+    let scope = save_scope(world);
+    read_prefabs(world, &save.data, scope)?;
+    let source = path.display().to_string();
+    with_library(check_restore, &save.data, world, &source, scope)?;
+    end_play(world, modes);
+    begin_groups(world, &levels).map_err(|error| error.to_string())
+}
+
 /// After a transition: restores the load that waits for its level, if the
 /// game entered [`GameState::InGame`] from that level's loading, after its
-/// enter systems; or lets go of it, as failed, if the game went elsewhere.
+/// enter systems; or lets go of it, as failed, if the game went elsewhere, with
+/// the levels that it has brought into other groups.
 pub(crate) fn transitioned(world: &mut World, transition: &Transition, modes: &GameModes) {
     let Some(level) = world
         .resource::<Saves>()
@@ -705,6 +915,10 @@ pub(crate) fn transitioned(world: &mut World, transition: &Transition, modes: &G
             restored(world, modes, waiting.slot, &waiting.path, waiting.save)
         }
         _ => {
+            // The next loading replaces the main group's alone.
+            if waiting.has_levels {
+                level::unload_group_levels(world);
+            }
             let reason = format!(
                 "the game went to {} before the level `{level}` loaded",
                 transition.to
@@ -728,8 +942,12 @@ fn restored(
     path: &Path,
     save: Found,
 ) -> SaveEvent {
-    let Found { data, from_backup } = save;
-    match restore_now(world, modes, path, data) {
+    let Found {
+        data,
+        groups,
+        from_backup,
+    } = save;
+    match restore_now(world, modes, path, data, groups) {
         Ok(count) => {
             // What was on its way in the game it replaces is over.
             crate::held_sound::end_held(world);
@@ -739,6 +957,8 @@ fn restored(
         }
         Err(reason) => {
             warn!("the slot `{slot}` was not loaded: {reason}");
+            // Those of the save, loaded before it was restored.
+            level::unload_group_levels(world);
             SaveEvent::LoadFailed {
                 slot,
                 reason,
@@ -749,17 +969,18 @@ fn restored(
 }
 
 /// Puts the save `data`, of the file `path`, into `world`, with the
-/// level's overrides of its entities under their saved values; returns how
-/// many entities it spawned. If a play of `modes` is on, it ends first, once
-/// the save is sure to fit: one that does not changes nothing.
+/// levels' overrides of its entities under their saved values, and the groups
+/// as `groups` has them; returns how many entities it spawned. The play of
+/// `modes`, if one was on, has ended by then.
 fn restore_now(
     world: &mut World,
     modes: &GameModes,
     path: &Path,
     mut data: SaveData,
+    groups: SavedGroups,
 ) -> Result<usize, String> {
     let source = path.display().to_string();
-    let scope = {
+    {
         let current = world.resource::<CurrentLevel>();
         for entity in &mut data.entities {
             if let Some(overrides) = current.overrides_of(entity.id) {
@@ -768,29 +989,13 @@ fn restore_now(
                 entity.components.extend(saved);
             }
         }
-        // A save's assets go with its level, or stay, with none.
-        if current.name().is_some() {
-            Scope::Level
-        } else {
-            Scope::Global
-        }
-    };
-    {
-        let mut server = world.resource_mut::<AssetServer>();
-        let registry = world.resource::<TypeRegistry>();
-        world
-            .resource_mut::<PrefabLibrary>()
-            .load_save(&mut server, &registry, &data, scope)
-            .map_err(|error| error.to_string())?;
     }
-    if modes.in_play(world) {
-        // In its own world, with nothing of the save in it yet: the exit
-        // systems may despawn whatever they find.
-        with_library(check_restore, &data, world, &source, scope)?;
-        modes.end(world);
-    }
+    let scope = save_scope(world);
+    read_prefabs(world, &data, scope)?;
     let spawned = with_library(restore, &data, world, &source, scope)?;
     world.apply_commands();
+    // What was asked for is of the game that the save replaces.
+    set_groups(world, Groups::except(groups.stopped, groups.hidden));
     modes.mark_restored(world, &data);
     let restored: Vec<(u64, Entity)> = data
         .entities
@@ -800,6 +1005,39 @@ fn restore_now(
         .collect();
     crate::level::adopt_restored(world, &restored);
     Ok(spawned.len())
+}
+
+/// The scope of a save's assets: that of the main level, if `world` has one,
+/// with which they go, or else the one that stays. Those of an entity in
+/// another group are in it too, and so outlast that group.
+fn save_scope(world: &World) -> Scope {
+    match world.resource::<CurrentLevel>().name() {
+        Some(_) => Scope::Level,
+        None => Scope::Global,
+    }
+}
+
+/// Reads the prefabs of the save `data`, whose assets load in `scope`, into
+/// the library of `world`.
+fn read_prefabs(world: &mut World, data: &SaveData, scope: Scope) -> Result<(), String> {
+    let mut server = world.resource_mut::<AssetServer>();
+    let registry = world.resource::<TypeRegistry>();
+    let mut library = world.resource_mut::<PrefabLibrary>();
+    library
+        .load_save(&mut server, &registry, data, scope)
+        .map_err(|error| error.to_string())
+}
+
+/// Before a save that is sure to fit takes the place of what `world` has: ends
+/// the play of `modes`, if one is on, in its own world, with nothing of the save
+/// in it yet, as the exit systems may despawn whatever they find. What they ask
+/// for the groups is made then, as it is of the game that the save replaces.
+fn end_play(world: &mut World, modes: &GameModes) {
+    if modes.in_play(world) {
+        modes.end(world);
+        // A level that did not load is in the log: the save replaces it.
+        let _ = level::make_asked(world);
+    }
 }
 
 /// [`restore`], or [`check_restore`].

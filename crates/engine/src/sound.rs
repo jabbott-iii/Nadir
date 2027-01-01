@@ -26,7 +26,9 @@ use nadir_ecs::{Component, Entity, World};
 use nadir_platform::AudioRender;
 use nadir_render::RenderFrame;
 
-use crate::{AudioEmitter, AudioListener, MusicArea, PausedBuses, PrevTransform, Transform};
+use crate::{
+    AudioEmitter, AudioListener, EntityGroups, MusicArea, PausedBuses, PrevTransform, Transform,
+};
 
 /// How long an emitter's voice fades out as it stops, in milliseconds.
 pub(crate) const STOP_MS: u32 = 100;
@@ -80,10 +82,21 @@ struct Entry {
     entity: Entity,
     /// The emitter as it was sent, to compare with each frame.
     emitter: AudioEmitter,
-    /// Its voice, or `None` for one whose sound did not load.
-    voice: Option<VoiceId>,
+    voice: Voice,
     /// Where the queue last took its voice to be.
     position: Vec2,
+}
+
+/// The voice of an [`Entry`].
+#[derive(Clone, Copy, Debug)]
+enum Voice {
+    /// This one, which plays, or has ended.
+    Started(VoiceId),
+    /// None: its sound did not load, which was warned of.
+    Failed,
+    /// None any more: its sound, which does not loop, had started when its
+    /// group fell asleep. It is not heard again as the group wakes.
+    Silenced,
 }
 
 /// On each entity that has an entry in the table, so that a lookup tells
@@ -115,8 +128,9 @@ impl AudioState {
     }
 
     /// Stops, over `fade_ms`, what it started on `buses` for entities that
-    /// are gone or have lost their `AudioEmitter` or `Transform`: for buses
-    /// that resume. `nadir::sound` stops it too, but only later in the frame.
+    /// are gone, have lost their `AudioEmitter` or `Transform`, or whose
+    /// group fell asleep: for buses that resume. `nadir::sound` stops it too,
+    /// but only later in the frame.
     pub(crate) fn stop_gone(
         &mut self,
         world: &World,
@@ -124,23 +138,30 @@ impl AudioState {
         buses: PausedBuses,
         fade_ms: u32,
     ) {
+        let groups = EntityGroups::new(world);
         let emitters = world.read::<AudioEmitter>();
         let transforms = world.read::<Transform>();
         let mut tracked = world.write::<Tracked>();
-        self.emitters.retain(|entry| {
+        self.emitters.retain_mut(|entry| {
             let entity = entry.entity;
-            let whole = emitters.contains(entity) && transforms.contains(entity);
-            if whole || !buses.get(entry.emitter.params.bus) {
-                return true;
-            }
-            let Some(voice) = entry.voice else {
+            let Voice::Started(voice) = entry.voice else {
                 return true;
             };
-            let stopped = sent(audio, |audio| audio.stop(voice, fade_ms)).is_some();
-            if stopped {
+            if !buses.get(entry.emitter.params.bus) {
+                return true;
+            }
+            let whole = emitters.contains(entity) && transforms.contains(entity);
+            let keep = if !whole {
+                sent(audio, |audio| audio.stop(voice, fade_ms)).is_none()
+            } else if !audible(&groups, entity) {
+                entry.fall_asleep(voice, audio, fade_ms)
+            } else {
+                true
+            };
+            if !keep {
                 tracked.remove(entity);
             }
-            !stopped
+            keep
         });
     }
 
@@ -149,23 +170,34 @@ impl AudioState {
     fn emitters(
         &mut self,
         world: &World,
+        groups: &EntityGroups<'_>,
         audio: &Audio,
         assets: &AssetServer,
         at: &impl Fn(Entity) -> Option<Vec2>,
     ) {
         let emitters = world.read::<AudioEmitter>();
         let mut tracked = world.write::<Tracked>();
+        let far = |position: Vec2| position.distance(self.listener) > self.range + MARGIN;
         let mut index = 0;
         while let Some(entry) = self.emitters.get_mut(index) {
             let emitter = emitters.get(entry.entity);
+            let asleep = !audible(groups, entry.entity);
             let keep = match entry.voice {
                 // Warned of: tried again once it goes or changes, whatever
                 // its `Transform`.
-                None => emitter.is_some_and(|emitter| same(emitter, &entry.emitter)),
-                Some(voice) => match emitter.zip(at(entry.entity)) {
+                Voice::Failed => emitter.is_some_and(|emitter| same(emitter, &entry.emitter)),
+                // As if it still played: it starts again where a voice would.
+                Voice::Silenced => {
+                    emitter
+                        .zip(at(entry.entity))
+                        .is_some_and(|(emitter, position)| {
+                            !restarts(emitter, &entry.emitter) && (asleep || !far(position))
+                        })
+                }
+                Voice::Started(voice) => match emitter.zip(at(entry.entity)) {
+                    Some(_) if asleep => entry.fall_asleep(voice, audio, STOP_MS),
                     Some((emitter, position)) => {
-                        let far = position.distance(self.listener) > self.range + MARGIN;
-                        if far || restarts(emitter, &entry.emitter) {
+                        if far(position) || restarts(emitter, &entry.emitter) {
                             sent(audio, |audio| audio.stop(voice, STOP_MS)).is_none()
                         } else {
                             entry.follow(emitter, position, voice, audio);
@@ -184,7 +216,7 @@ impl AudioState {
             }
         }
         for (entity, emitter) in emitters.iter() {
-            if tracked.contains(entity) {
+            if tracked.contains(entity) || !audible(groups, entity) {
                 continue;
             }
             let Some(position) = at(entity) else {
@@ -198,7 +230,7 @@ impl AudioState {
                 Some(sound) => {
                     let play = |audio: &Audio| audio.play_sound_at(sound, position, emitter.params);
                     match sent(audio, play) {
-                        Some(voice) => Some(voice),
+                        Some(voice) => Voice::Started(voice),
                         // The queue was full: the next frame plays it.
                         None => continue,
                     }
@@ -215,7 +247,7 @@ impl AudioState {
                              hold: it is silent until the emitter changes"
                         ),
                     }
-                    None
+                    Voice::Failed
                 }
             };
             self.emitters.push(Entry {
@@ -229,10 +261,11 @@ impl AudioState {
     }
 
     /// Sends the track of the area the listener is in, if it is not the
-    /// one sent last.
+    /// one sent last. The areas of hidden groups hold no listener.
     fn music(
         &mut self,
         world: &World,
+        groups: &EntityGroups<'_>,
         audio: &Audio,
         assets: &AssetServer,
         at: &impl Fn(Entity) -> Option<Vec2>,
@@ -249,7 +282,7 @@ impl AudioState {
         let holds = |entity: Entity, area: &MusicArea| {
             at(entity).is_some_and(|center| {
                 let offset = (listener - center).abs();
-                offset.x <= area.half.x && offset.y <= area.half.y
+                offset.x <= area.half.x && offset.y <= area.half.y && groups.is_shown(entity)
             })
         };
         // The area sent last while it holds the listener, so that where
@@ -300,6 +333,18 @@ impl AudioState {
 }
 
 impl Entry {
+    /// Stops its voice, `voice`, over `fade_ms`, as its group falls asleep,
+    /// and returns whether the entry stays. One that loops goes, and starts
+    /// again once the group wakes. One that does not stays, silenced. If the
+    /// queue is full, it stays as it is, for the next frame.
+    fn fall_asleep(&mut self, voice: VoiceId, audio: &Audio, fade_ms: u32) -> bool {
+        if sent(audio, |audio| audio.stop(voice, fade_ms)).is_none() {
+            return true;
+        }
+        self.voice = Voice::Silenced;
+        !self.emitter.params.looped
+    }
+
     /// Sends the voice `position`, and `emitter`'s volume and pitch, where
     /// they changed, and keeps each that the queue took.
     fn follow(&mut self, emitter: &AudioEmitter, position: Vec2, voice: VoiceId, audio: &Audio) {
@@ -331,10 +376,16 @@ impl Entry {
     }
 }
 
+/// Whether an emitter on `entity` can be heard: its group runs, and is drawn.
+fn audible(groups: &EntityGroups<'_>, entity: Entity) -> bool {
+    groups.is_running(entity) && groups.is_shown(entity)
+}
+
 /// `nadir::sound`, first in the frame's `Extract` stage, after the game's
 /// camera: puts the listener where it is drawn, starts, moves, changes and
 /// stops the emitters, sends the track of the music area the listener is
-/// in, and calls [`Audio::update`].
+/// in, and calls [`Audio::update`]. The listeners and the areas of hidden
+/// groups, and the emitters of groups hidden or stopped, don't count.
 ///
 /// The listener and each playing emitter are placed when they are not
 /// where the queue last took them, so a frame where nothing moves sends
@@ -346,6 +397,7 @@ pub(crate) fn sound(world: &World, frame: &Frame) {
     let audio = world.resource::<Audio>();
     let assets = world.resource::<AssetServer>();
     let mut state = world.resource_mut::<AudioState>();
+    let groups = EntityGroups::new(world);
     let transforms = world.read::<Transform>();
     let previous = world.read::<PrevTransform>();
     // Where an entity is drawn: as `nadir::extract_sprites` draws it.
@@ -359,6 +411,7 @@ pub(crate) fn sound(world: &World, frame: &Frame) {
         .read::<AudioListener>()
         .entities()
         .iter()
+        .filter(|&&entity| groups.is_shown(entity))
         .find_map(|&entity| at(entity))
         .unwrap_or_else(|| world.resource::<RenderFrame>().camera.position);
     state.listener = listener;
@@ -367,8 +420,8 @@ pub(crate) fn sound(world: &World, frame: &Frame) {
     {
         state.placed = Some(listener);
     }
-    state.emitters(world, &audio, &assets, &at);
-    state.music(world, &audio, &assets, &at);
+    state.emitters(world, &groups, &audio, &assets, &at);
+    state.music(world, &groups, &audio, &assets, &at);
     audio.update();
 }
 
@@ -427,7 +480,7 @@ pub(crate) mod tests {
     use nadir_core::{GenIndex, log};
 
     use super::*;
-    use crate::{App, Config, Volumes};
+    use crate::{App, Config, Group, Groups, Volumes};
 
     /// One tick's length, as a frame: it runs one tick.
     pub(crate) const TICK: Duration = Duration::from_nanos(16_666_667);
@@ -845,6 +898,131 @@ pub(crate) mod tests {
         game.app.world_mut().write::<Transform>().remove(removed);
         game.frames(STOPPED);
         assert_eq!(game.stats().active_voices, 1);
+    }
+
+    /// The group of a battle's sounds.
+    const BATTLE: Group = Group(1);
+
+    /// What stops a group's sounds, or brings them back.
+    type Set = fn(&mut Groups, Group);
+
+    fn set_battle(game: &Game, set: Set) {
+        set(&mut game.app.world().resource_mut::<Groups>(), BATTLE);
+    }
+
+    /// An entity in [`BATTLE`] at `position`, with `component`.
+    fn spawn_in_battle<T: Component>(game: &mut Game, position: Vec2, component: T) -> Entity {
+        let entity = game.spawn(position, component);
+        game.app.world_mut().write::<Group>().insert(entity, BATTLE);
+        entity
+    }
+
+    #[test]
+    fn a_loop_fades_out_as_its_group_stops_or_hides_and_starts_again_after() {
+        let sets: [(Set, Set); 3] = [
+            (Groups::stop, Groups::start),
+            (Groups::hide, Groups::show),
+            (Groups::sleep, Groups::wake),
+        ];
+        for (silence, give_back) in sets {
+            let mut game = Game::new();
+            let hum = game.constant("audio/hum.kpcm", 0.5);
+            let at = Vec2::new(100.0, 0.0);
+            spawn_in_battle(&mut game, at, AudioEmitter::looped(hum));
+            assert_heard(&game.frames(2), heard(0.5, at));
+            // While the queue is full, it plays on.
+            game.fill_queue();
+            set_battle(&game, silence);
+            assert_heard(&game.frame(), heard(0.5, at));
+            // Then it fades.
+            let fading = game.frames(2);
+            let [full, _] = heard(0.5, at);
+            assert!(fading[0] > 0.1 * full && fading[0] < 0.9 * full);
+            assert_heard(&game.frames(STOPPED), [0.0, 0.0]);
+            assert_eq!(game.stats().active_voices, 0);
+            set_battle(&game, give_back);
+            assert_heard(&game.frames(2), heard(0.5, at));
+            assert_eq!(game.stats().active_voices, 1);
+        }
+    }
+
+    #[test]
+    fn a_sound_that_began_before_its_group_stopped_is_not_played_again_after() {
+        let mut game = Game::new();
+        let bell = game.constant("audio/bell.kpcm", 0.5);
+        let gong = game.constant("audio/gong.kpcm", 0.25);
+        let once = |sound| AudioEmitter::new(sound, PlayParams::default());
+        let (right, left) = (Vec2::new(100.0, 0.0), Vec2::new(-100.0, 0.0));
+        // One plays to its end, a second in, before the group stops.
+        spawn_in_battle(&mut game, left, once(bell));
+        game.frames(62);
+        assert_eq!(game.stats().active_voices, 0);
+        let cut_off = spawn_in_battle(&mut game, right, once(bell));
+        assert_heard(&game.frames(2), heard(0.5, right));
+        set_battle(&game, Groups::stop);
+        game.frames(STOPPED);
+        assert_eq!(game.stats().active_voices, 0);
+        // One comes while the group is stopped: it is heard once it runs.
+        spawn_in_battle(&mut game, left, once(gong));
+        assert_heard(&game.frames(2), [0.0, 0.0]);
+        set_battle(&game, Groups::start);
+        assert_heard(&game.frames(2), heard(0.25, left));
+        assert_eq!(game.stats().active_voices, 1);
+        // The one cut off plays again where any does: given another sound,
+        // or near again after it was far.
+        game.emitter(cut_off).sound = gong;
+        game.frames(2);
+        assert_eq!(game.stats().active_voices, 2);
+        set_battle(&game, Groups::stop);
+        game.frames(STOPPED);
+        // The listener goes far from both meanwhile, and comes back.
+        let away = game.spawn(Vec2::new(5_000.0, 0.0), AudioListener);
+        game.frames(2);
+        game.app.world_mut().despawn(away);
+        set_battle(&game, Groups::start);
+        game.frames(2);
+        assert_eq!(game.stats().active_voices, 0);
+        game.place(cut_off, Vec2::new(900.0, 0.0));
+        game.frame();
+        game.place(cut_off, right);
+        assert_heard(&game.frames(2), heard(0.25, right));
+    }
+
+    #[test]
+    fn a_hidden_group_s_listener_and_music_areas_are_passed_over() {
+        let mut game = Game::new();
+        let hum = game.constant("audio/hum.kpcm", 0.5);
+        game.spawn(Vec2::ZERO, AudioEmitter::looped(hum));
+        // Two listeners: the battle's comes first.
+        spawn_in_battle(&mut game, Vec2::new(-100.0, 0.0), AudioListener);
+        game.spawn(Vec2::new(200.0, 0.0), AudioListener);
+        let (right, left) = (Vec2::new(100.0, 0.0), Vec2::new(-200.0, 0.0));
+        assert_heard(&game.frames(2), heard(0.5, right));
+        set_battle(&game, Groups::stop);
+        assert_heard(&game.frames(2), heard(0.5, right));
+        set_battle(&game, Groups::hide);
+        assert_heard(&game.frames(2), heard(0.5, left));
+        set_battle(&game, Groups::wake);
+        assert_heard(&game.frames(2), heard(0.5, right));
+
+        // Two areas round both listeners.
+        let song = game.track("audio/music/song.qoa", &tone(400.0, 0.25));
+        let march = game.track("audio/music/march.qoa", &tone(800.0, 0.25));
+        let round = |track| MusicArea::new(track, Vec2::splat(1_000.0));
+        let arena = spawn_in_battle(&mut game, Vec2::ZERO, round(march));
+        let map = game.spawn(Vec2::ZERO, round(song));
+        game.frame();
+        assert_eq!(game.music_area(), Some(arena));
+        set_battle(&game, Groups::stop);
+        game.frame();
+        assert_eq!(game.music_area(), Some(arena));
+        set_battle(&game, Groups::hide);
+        game.frame();
+        assert_eq!(game.music_area(), Some(map));
+        // Shown again, as where areas overlap: the one playing plays on.
+        set_battle(&game, Groups::wake);
+        game.frame();
+        assert_eq!(game.music_area(), Some(map));
     }
 
     #[test]

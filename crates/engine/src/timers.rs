@@ -24,6 +24,7 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::collections::binary_heap::PeekMut;
 use std::fmt;
+use std::mem;
 use std::num::NonZeroU64;
 
 use nadir_core::log::debug;
@@ -33,6 +34,8 @@ use nadir_scene::{
     FieldInfo, FromValue, Reflect, ReflectContext, ReflectError, ReflectErrorKind, ReflectKind,
     TypeRegistry, Value,
 };
+
+use crate::{EntityGroups, entity_stats};
 
 /// What a game's timers are keyed by: a reflected value of the game's, such
 /// as a kind of timer and the entity it is for. The key comes back in the
@@ -73,10 +76,12 @@ pub trait TimerKey: FromValue + Clone + PartialEq + Send + Sync {
     /// of no entity.
     ///
     /// A timer whose entity is despawned is dropped when it comes due,
-    /// without firing. A save leaves out a timer whose entity has no
-    /// [`SaveId`](nadir_scene::SaveId), as it leaves out the entity. A key's
-    /// [`Entity`] is written in a save as its entity's save id, and read
-    /// back as the entity of that id, as every reflected [`Entity`] is.
+    /// without firing, and one whose entity's group is stopped
+    /// ([`Groups`](crate::Groups)) waits. A save leaves out a timer whose
+    /// entity has no [`SaveId`](nadir_scene::SaveId), as it leaves out the
+    /// entity. A key's [`Entity`] is written in a save as its entity's save
+    /// id, and read back as the entity of that id, as every reflected
+    /// [`Entity`] is.
     fn entity(&self) -> Option<Entity> {
         None
     }
@@ -119,6 +124,11 @@ pub struct TimerFired<K> {
 ///   another, in the order the game added them. It does not run while the
 ///   game is paused. A timer whose entity ([`TimerKey::entity`]) is
 ///   despawned is dropped then, without firing.
+/// - **Waiting.** While an entity's group is stopped
+///   ([`Groups`](crate::Groups)), `nadir::timers` puts the timers of the
+///   entity off by a tick each tick, before it fires any. So each has as long
+///   to go once the group runs as it had when the group stopped. A timer of
+///   no entity runs on.
 /// - **Cancelling.** [`Timers::cancel`] drops every timer of a key.
 /// - **Saving.** Once the game adds a key type, saves keep the clock and the
 ///   timers ([`Saves`](crate::Saves)): each key written through
@@ -486,6 +496,9 @@ trait Queue: Send + Sync {
     /// How many timers wait.
     fn len(&self) -> usize;
 
+    /// Puts off by a tick each timer whose entity `sleeps`.
+    fn postpone(&mut self, sleeps: &dyn Fn(Entity) -> bool);
+
     /// Sends a [`TimerFired`] for each timer due at `tick` or before, by
     /// due tick, then by sequence, and drops those of despawned entities.
     fn fire(&mut self, tick: u64, world: &World);
@@ -516,6 +529,19 @@ impl<K: TimerKey> Queue for KeyQueue<K> {
 
     fn len(&self) -> usize {
         self.heap.len()
+    }
+
+    fn postpone(&mut self, sleeps: &dyn Fn(Entity) -> bool) {
+        let sleeps = |timer: &Timer<K>| timer.key.entity().is_some_and(sleeps);
+        if !self.heap.iter().any(sleeps) {
+            return;
+        }
+        // Made into a heap again in the same buffer, in linear time.
+        let mut timers = mem::take(&mut self.heap).into_vec();
+        for timer in timers.iter_mut().filter(|timer| sleeps(timer)) {
+            timer.due = timer.due.saturating_add(1);
+        }
+        self.heap = BinaryHeap::from(timers);
     }
 
     fn fire(&mut self, tick: u64, world: &World) {
@@ -729,11 +755,22 @@ pub(crate) fn add<K: TimerKey>(world: &mut World) {
 }
 
 /// The engine's system `nadir::timers`, first in each tick's `Gameplay`
-/// stage while the game is not paused: sends a [`TimerFired`] for each
-/// timer due, of each key type in turn.
+/// stage while the game is not paused: puts off the timers of the entities of
+/// stopped groups, with the modifiers that they end, then sends a
+/// [`TimerFired`] for each timer due, of each key type in turn.
 pub(crate) fn fire(world: &World, _tick: &Tick) {
     let mut timers = world.resource_mut::<Timers>();
     let timers = &mut *timers;
+    let groups = EntityGroups::new(world);
+    if groups.any_stopped() {
+        // Not those of the dead, which count as the main group's: they are
+        // dropped as they come due.
+        let sleeps = |entity| world.is_alive(entity) && !groups.is_running(entity);
+        for queue in &mut timers.queues {
+            queue.postpone(&sleeps);
+        }
+        entity_stats::postpone(world, &groups);
+    }
     for queue in &mut timers.queues {
         queue.fire(timers.tick, world);
     }

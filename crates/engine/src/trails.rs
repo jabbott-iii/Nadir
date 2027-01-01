@@ -27,7 +27,7 @@ use nadir_ecs::{Component, World};
 use nadir_render::{RenderFrame, StripDraw, StripPoint};
 
 use crate::glue::{Culling, drawn};
-use crate::{Parent, PrevTransform, Transform};
+use crate::{EntityGroups, Parent, PrevTransform, Transform};
 
 /// The longest a [`Trail`] is, in ticks: a minute at 60 ticks a second. A
 /// trail keeps a place for each tick of its length, and one more.
@@ -43,7 +43,8 @@ pub const MAX_TRAIL_TICKS: u32 = 3600;
 ///   position, which for a child is where its [`Parent`] put it. It keeps
 ///   the last [`Trail::ticks`] and one more, in a ring made when the trail
 ///   is, so recording allocates nothing. A place that is not finite is not
-///   kept. While the game is paused, no place is recorded.
+///   kept. While the game is paused, or the entity's group is stopped
+///   ([`Groups`](crate::Groups)), no place is recorded.
 /// - **Drawing.** `nadir::extract_trails`, in the frame's `Extract` stage,
 ///   draws each trail whose entity has a `Transform`. Its first point is
 ///   where the entity is drawn, as `nadir::extract_sprites` draws a
@@ -59,8 +60,10 @@ pub const MAX_TRAIL_TICKS: u32 = 3600;
 ///   and 1 at its end once the trail is full. A trail whose box, grown by
 ///   half its width, misses the cull rect of the frame's camera
 ///   ([`Camera2D::cull_rect`](nadir_render::Camera2D::cull_rect)) and of
-///   its world views is left out, as sprites are. While the game is paused, a trail is drawn as at
-///   the end of the frame's tick, where the paused sprites stand.
+///   its world views is left out, as sprites are, and so is one of a hidden
+///   group. While the game is paused, or the entity's group is stopped, a
+///   trail is drawn as at the end of the frame's tick, where the sprites
+///   stand.
 /// - **Moves.** A trail draws a line from where its entity was to where it
 ///   is, a teleport too: [`Trail::clear`] forgets the places.
 ///
@@ -195,37 +198,48 @@ impl Component for Trail {}
 pub(crate) struct TrailPoints(Vec<StripPoint>);
 
 /// `nadir::trails`, in the tick's `Input` stage, while the game is not
-/// paused: records where the last tick left each entity with a [`Trail`].
+/// paused: records where the last tick left each entity with a [`Trail`], but
+/// those of the stopped groups.
 pub(crate) fn record(world: &World, _tick: &Tick) {
+    let groups = EntityGroups::new(world);
     let transforms = world.read::<Transform>();
     let mut trails = world.write::<Trail>();
     for (entity, trail) in trails.iter_mut() {
-        if let Some(transform) = transforms.get(entity) {
+        if let Some(transform) = transforms.get(entity)
+            && groups.is_running(entity)
+        {
             trail.record(transform.position);
         }
     }
 }
 
 /// `nadir::extract_trails`, in the frame's `Extract` stage: draws each
-/// [`Trail`] into the [`RenderFrame`]'s strips, unless its box misses the
-/// cull rect of the frame's camera and of its world views.
+/// [`Trail`] into the [`RenderFrame`]'s strips, unless its group is hidden,
+/// or its box misses the cull rect of the frame's camera and of its world
+/// views.
 pub(crate) fn extract_trails(world: &World, frame: &Frame) {
+    let groups = EntityGroups::new(world);
     let transforms = world.read::<Transform>();
     let previous = world.read::<PrevTransform>();
     let parents = world.read::<Parent>();
     let trails = world.read::<Trail>();
-    // Paused, the ticks still run, and each puts the sprites where the
-    // last left them: draw the trails as at the end of the tick too.
-    let alpha = if crate::states::not_paused(world) {
-        frame.alpha
-    } else {
-        1.0
-    };
+    let paused = !crate::states::not_paused(world);
     let virtual_size = world.resource::<Culling>().virtual_size;
     let mut points = world.resource_mut::<TrailPoints>();
     let mut out = world.resource_mut::<RenderFrame>();
     let shown = out.culling(virtual_size);
     for (entity, trail) in trails.iter() {
+        if !groups.is_shown(entity) {
+            continue;
+        }
+        // Paused, or stopped, the ticks still run, and each puts the sprites
+        // where the last left them: draw the trails as at the end of the tick
+        // too.
+        let alpha = if paused || !groups.is_running(entity) {
+            1.0
+        } else {
+            frame.alpha
+        };
         let Some(place) = drawn(&transforms, &previous, &parents, entity, alpha) else {
             continue;
         };

@@ -534,6 +534,85 @@ fn a_search_starts_again_when_its_grid_changes() {
 }
 
 #[test]
+fn an_update_passes_over_the_keys_not_ready_and_they_keep_their_order() {
+    let grid = TileGrid::new(10, 4, CELL, Vec2::ZERO);
+    let request = PathRequest::new(center(IVec2::new(0, 0)), center(IVec2::new(9, 0)));
+    let done = |queue: &PathQueue| {
+        let keys = queue.results().map(|(key, _)| key);
+        keys.collect::<Vec<u64>>()
+    };
+    let mut queue = PathQueue::new();
+    for key in 1..=6 {
+        queue.request(key, request);
+    }
+    // No budget: nothing is searched, and the order stays.
+    queue.set_budget(0);
+    assert_eq!(queue.update_where(&grid, |&key| key == 6), 0);
+    queue.set_budget(1_000);
+    // The even keys' three searches, in one update.
+    assert_eq!(queue.update_where(&grid, |key| key % 2 == 0), 3 * 10);
+    assert_eq!(done(&queue), [2, 4, 6]);
+    // No key is ready: the odd ones wait on, and then each is found in its
+    // turn, 10 cells an update, before one asked for later.
+    assert_eq!(queue.update_where(&grid, |_| false), 0);
+    queue.request(0, request);
+    queue.set_budget(10);
+    let mut order = Vec::new();
+    for _ in 0..4 {
+        let waited = [0, 1, 3, 5].map(|key| (key, queue.is_pending(&key)));
+        assert_eq!(queue.update(&grid), 10);
+        let ended = waited
+            .iter()
+            .filter(|(key, was)| *was && !queue.is_pending(key));
+        order.extend(ended.map(|(key, _)| *key));
+    }
+    assert_eq!(order, [1, 3, 5, 0]);
+}
+
+#[test]
+fn a_search_put_off_goes_on_unless_another_was_searched_meanwhile() {
+    // 40 cells along a corridor, 4 an update.
+    let corridor = TileGrid::new(40, 1, CELL, Vec2::ZERO);
+    let far = PathRequest::new(Vec2::new(8.0, 8.0), Vec2::new(630.0, 8.0));
+    let back = PathRequest::new(far.to, far.from);
+    let started = |keys: &[u64]| {
+        let mut queue = PathQueue::with_budget(4);
+        for &key in keys {
+            queue.request(key, if key == 1 { far } else { back });
+        }
+        for _ in 0..3 {
+            assert_eq!(queue.update(&corridor), 4);
+        }
+        queue
+    };
+    let finish = |queue: &mut PathQueue, key: u64| {
+        let mut spent = 0;
+        while queue.is_pending(&key) {
+            spent += queue.update(&corridor);
+        }
+        spent
+    };
+    // Alone, it goes on where it was.
+    let mut queue = started(&[1]);
+    assert_eq!(queue.update_where(&corridor, |&key| key != 1), 0);
+    assert_eq!(finish(&mut queue, 1), 40 - 12);
+
+    // Another is searched in its place, and goes on once both are ready;
+    // then it starts again, and finds its own path.
+    let mut queue = started(&[1, 2]);
+    assert_eq!(queue.update_where(&corridor, |&key| key != 1), 4);
+    assert!(queue.is_pending(&1) && queue.is_pending(&2));
+    assert_eq!(finish(&mut queue, 2), 40 - 4);
+    assert!(queue.is_pending(&1));
+    assert_eq!(finish(&mut queue, 1), 40);
+    for (key, request) in [(1, far), (2, back)] {
+        let points = queue.result(&key).and_then(PathResult::points);
+        let ends = points.and_then(|points| Some((*points.first()?, *points.last()?)));
+        assert_eq!(ends, Some((request.from, request.to)), "{key}");
+    }
+}
+
+#[test]
 fn a_cancel_or_a_freed_slot_gives_no_key_another_s_path() {
     let (grid, _, _) = drawn(&["..........", "..........", "..........", ".........."]);
     let a = PathRequest::new(center(IVec2::new(0, 0)), center(IVec2::new(9, 3)));

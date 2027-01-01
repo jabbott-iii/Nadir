@@ -18,12 +18,17 @@
 //! and its entities; [`CurrentLevel`] keeps what it made, so that the next
 //! load removes the level whole; and the engine's `nadir::extract_level`
 //! draws its tile layers each frame, its background the clear color.
+//!
+//! Each group of entities can have a level (ADR-0144): [`load_level_into`]
+//! loads one beside the main group's, and [`unload_group`] removes a group
+//! with its level.
 
 use std::fmt;
+use std::time::Duration;
 
 use nadir_assets::{AssetError, AssetServer, FinalizeCtx, Handle, Scope};
 use nadir_collision::TileGrid;
-use nadir_core::log::info;
+use nadir_core::log::{error, info};
 use nadir_core::time::{Frame, Stopwatch};
 use nadir_core::{Color, IVec2, UVec2, Vec2};
 use nadir_ecs::{Entity, World};
@@ -33,20 +38,35 @@ use nadir_render::{
 use nadir_scene::level::{Level, LevelFile};
 use nadir_scene::{PrefabError, PrefabLibrary, SaveId, TypeRegistry, Value};
 
+use crate::groups::Asked;
 use crate::quote::quoted;
-use crate::{ClipError, Clips, CollisionLayers, Collisions, Sprite, Transform, loading_context};
+use crate::{
+    ClipError, Clips, CollisionLayers, Collisions, EntityGroups, Error, Group, Groups, Particles,
+    Sprite, Transform, loading_context,
+};
 
-/// The level the world holds, if any: what [`load_level`] made of it. A
-/// resource of every [`App`](crate::App), empty until a level loads.
+/// The level that the world holds, if any, or the level of each of its groups:
+/// what [`load_level`] and [`load_level_into`] made of them. A resource of
+/// every [`App`](crate::App), empty until a level loads.
+///
+/// Its methods tell of the main group's level, which [`load_level`] loads: in
+/// a game without groups ([`Group`]), the only one. Another group's is
+/// [`CurrentLevel::in_group`]'s.
 #[derive(Debug, Default)]
 pub struct CurrentLevel {
-    level: Option<Loaded>,
+    /// In order of their groups, which differ.
+    levels: Vec<LoadedLevel>,
+    /// While a level's background is the frames' clear color: the color that
+    /// it replaced, the game's own, and that background.
+    clear: Option<(Color, Color)>,
 }
 
-/// What a level made.
+/// A level that the world holds, in one of its groups: what
+/// [`load_level_into`] made of it. [`CurrentLevel::in_group`] gives it.
 #[derive(Debug)]
-struct Loaded {
+pub struct LoadedLevel {
     name: String,
+    group: Group,
     background: Color,
     /// Its width and height in pixels, which the diagnostics' check
     /// `outside_level` reads.
@@ -62,97 +82,195 @@ struct Loaded {
     layers: Vec<TileLayerDraw>,
     /// The atlases whose clips it holds in [`Clips`], by their pages.
     atlases: Vec<Vec<Handle<Texture>>>,
-    /// Whether it set the collision grid.
+    /// Whether it set its group's collision grid.
     grid: bool,
-    /// The clear color it replaced, which it puts back when it goes.
-    clear: Color,
 }
 
-impl Loaded {
-    /// Its entities and tile layers counted, for the log.
-    fn counts(&self) -> String {
-        let count = |n: usize, one: &str, many: &str| match n {
-            1 => format!("1 {one}"),
-            n => format!("{n} {many}"),
+impl LoadedLevel {
+    /// Nothing yet, of the level `name`, for the group `group`.
+    fn new(name: &str, group: Group) -> Self {
+        Self {
+            name: name.to_string(),
+            group,
+            background: Color::BLACK,
+            #[cfg(feature = "diagnostics")]
+            size: UVec2::ZERO,
+            entities: Vec::new(),
+            ids: Vec::new(),
+            layers: Vec::new(),
+            atlases: Vec::new(),
+            grid: false,
+        }
+    }
+
+    /// Its name, as [`load_level_into`] was given it.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its background: the frames' clear color while its group is drawn and
+    /// no lower-numbered group that is drawn has a level.
+    pub fn background(&self) -> Color {
+        self.background
+    }
+
+    /// The entities it spawned, its tall tiles' then its prefabs', which go
+    /// with it. A save restored over it ([`Saves`](crate::Saves)) puts its
+    /// entities of the level's ids in place of those of its prefabs, after the
+    /// tall tiles', in the save's order.
+    pub fn entities(&self) -> &[Entity] {
+        &self.entities
+    }
+
+    /// Its tile layers, in [`TileLayers`], as the engine draws them each frame
+    /// that its group is drawn in, the first beneath.
+    pub fn tile_layers(&self) -> &[TileLayerDraw] {
+        &self.layers
+    }
+
+    /// The group whose level it is.
+    pub(crate) fn group(&self) -> Group {
+        self.group
+    }
+
+    /// Its width and height in pixels: it spans from (0, 0) to its size.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn size(&self) -> UVec2 {
+        self.size
+    }
+
+    /// The path of its file.
+    #[cfg(feature = "dev")]
+    pub(crate) fn path(&self) -> Option<String> {
+        level_path(&self.name)
+    }
+
+    /// The scope of its assets.
+    fn scope(&self) -> Scope {
+        scope_of(self.group)
+    }
+
+    /// Its group, entities and tile layers, for the log: `into the group 1:
+    /// 3 entities, 1 tile layer`, with no group for the main one.
+    fn described(&self, took: Duration) -> String {
+        let into = match self.group {
+            Group::MAIN => String::new(),
+            group => format!(" into the group {}", group.0),
         };
         format!(
-            "{}, {}",
+            "{into} in {:.1} ms: {}, {}",
+            took.as_secs_f64() * 1000.0,
             count(self.entities.len(), "entity", "entities"),
             count(self.layers.len(), "tile layer", "tile layers")
         )
     }
 }
 
+/// `n` things counted, for the log: `1 entity`, `2 entities`.
+fn count(n: usize, one: &str, many: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    }
+}
+
+/// The scope of the assets of the level of `group`.
+fn scope_of(group: Group) -> Scope {
+    match group {
+        Group::MAIN => Scope::Level,
+        Group(group) => Scope::Group(group),
+    }
+}
+
 impl CurrentLevel {
-    /// The level's name, as [`load_level`] was given it, if one is loaded.
+    /// The level of `group`, if it has one: for [`Group::MAIN`], the one that
+    /// the other methods tell of.
+    pub fn in_group(&self, group: Group) -> Option<&LoadedLevel> {
+        let at = self.position(group).ok()?;
+        Some(&self.levels[at])
+    }
+
+    /// The main group's level's name, as [`load_level`] was given it, if one
+    /// is loaded.
     pub fn name(&self) -> Option<&str> {
-        self.level.as_ref().map(|level| level.name.as_str())
+        self.main().map(LoadedLevel::name)
     }
 
-    /// The level's background, the frames' clear color while it is
-    /// loaded.
+    /// The main group's level's background, the frames' clear color while it
+    /// is loaded and the group is drawn.
     pub fn background(&self) -> Option<Color> {
-        self.level.as_ref().map(|level| level.background)
+        self.main().map(LoadedLevel::background)
     }
 
-    /// The level's width and height in pixels, if one is loaded: it spans
-    /// from (0, 0) to its size.
-    #[cfg(feature = "diagnostics")]
-    pub(crate) fn size(&self) -> Option<UVec2> {
-        self.level.as_ref().map(|level| level.size)
-    }
-
-    /// The entities the level spawned, its tall tiles' then its prefabs',
-    /// which the next load despawns. Empty if none is loaded. A save
+    /// The entities the main group's level spawned, its tall tiles' then its
+    /// prefabs', which the next load despawns. Empty if none is loaded. A save
     /// restored over the level ([`Saves`](crate::Saves)) puts its entities
     /// of the level's ids in place of those of its prefabs, after the tall
     /// tiles', in the save's order.
     pub fn entities(&self) -> &[Entity] {
-        self.level
-            .as_ref()
-            .map_or(&[], |level| level.entities.as_slice())
+        self.main().map_or(&[], LoadedLevel::entities)
     }
 
-    /// The level's tile layers, in [`TileLayers`], as the engine draws them
-    /// each frame, the first beneath. Empty if none is loaded.
+    /// The main group's level's tile layers, in [`TileLayers`], as the engine
+    /// draws them each frame, the first beneath. Empty if none is loaded.
     pub fn tile_layers(&self) -> &[TileLayerDraw] {
-        self.level
-            .as_ref()
-            .map_or(&[], |level| level.layers.as_slice())
+        self.main().map_or(&[], LoadedLevel::tile_layers)
     }
 
-    /// The overrides the level gives its entity of the id `id`, if it has
-    /// one of that id.
+    fn main(&self) -> Option<&LoadedLevel> {
+        self.in_group(Group::MAIN)
+    }
+
+    /// Where the level of `group` is in the list, or would be.
+    fn position(&self, group: Group) -> Result<usize, usize> {
+        self.levels
+            .binary_search_by_key(&group, |level| level.group)
+    }
+
+    /// Takes the level of `group` out of the list, if it has one.
+    fn take(&mut self, group: Group) -> Option<LoadedLevel> {
+        let at = self.position(group).ok()?;
+        Some(self.levels.remove(at))
+    }
+
+    /// Puts `level` in the list, in place of its group's last one.
+    fn put(&mut self, level: LoadedLevel) {
+        match self.position(level.group) {
+            Ok(at) => self.levels[at] = level,
+            Err(at) => self.levels.insert(at, level),
+        }
+    }
+
+    /// Every group's level, the lowest-numbered group's first.
+    pub(crate) fn all(&self) -> &[LoadedLevel] {
+        &self.levels
+    }
+
+    /// The overrides that the level of an entity of the id `id` gives it, if
+    /// a level has one of that id.
     pub(crate) fn overrides_of(&self, id: u64) -> Option<&[(String, Value)]> {
-        let ids = &self.level.as_ref()?.ids;
-        let at = ids.binary_search_by_key(&id, |(known, _)| *known).ok()?;
-        Some(ids[at].1.as_slice())
+        self.levels.iter().find_map(|level| {
+            let at = level.ids.binary_search_by_key(&id, |(known, _)| *known);
+            at.ok().map(|at| level.ids[at].1.as_slice())
+        })
     }
 
-    /// The path of the level's file, if one is loaded.
-    #[cfg(feature = "dev")]
-    pub(crate) fn path(&self) -> Option<String> {
-        self.name().and_then(level_path)
-    }
-
-    /// Knows the atlas of the level's that was known by `old`, its pages,
+    /// Knows the atlas of each level's that was known by `old`, its pages,
     /// by `new` from now on, as [`Clips`] knows it after a reload
     /// ([`Clips::reload_atlas`]), so that the level lets go of it there.
     #[cfg(feature = "dev")]
     pub(crate) fn replace_atlas_pages(&mut self, old: &[Handle<Texture>], new: &[Handle<Texture>]) {
-        if let Some(level) = &mut self.level {
-            for pages in &mut level.atlases {
-                if pages.as_slice() == old {
-                    *pages = new.to_vec();
-                }
+        for pages in self.levels.iter_mut().flat_map(|level| &mut level.atlases) {
+            if pages.as_slice() == old {
+                *pages = new.to_vec();
             }
         }
     }
 }
 
-/// Why a level could not be loaded. The previous level is gone then, and
-/// nothing of the new one is in the world but the prefabs it read, which
-/// the [`PrefabLibrary`] keeps.
+/// Why a level could not be loaded. The previous level of its group is gone
+/// then, and nothing of the new one is in the world but the prefabs it read,
+/// which the [`PrefabLibrary`] keeps.
 ///
 /// Its text quotes each name and path by its first 64 characters, then
 /// `…` if it has more: a level file's strings can each be 1 MiB.
@@ -164,6 +282,15 @@ pub enum LevelError {
     BadName {
         /// The name.
         name: String,
+    },
+    /// Another group has the level ([`load_level_into`]). One level is in one
+    /// group at a time, as its entities have the same save ids each time it
+    /// loads, and a save can't keep two entities of one id.
+    InUse {
+        /// The level's name.
+        name: String,
+        /// The group that has it.
+        group: Group,
     },
     /// The level file, or an atlas of its tile sets, could not be loaded;
     /// or, in the game state `Loading` without the `dev` and `diagnostics`
@@ -209,6 +336,12 @@ impl fmt::Display for LevelError {
                 f,
                 "`{}` is not a level's name: lowercase letters, digits and `_`",
                 quoted(name)
+            ),
+            Self::InUse { name, group } => write!(
+                f,
+                "the level `{}` is in the group {} already, and can be in one group at a time",
+                quoted(name),
+                group.0
             ),
             Self::Load { path, error } => {
                 write!(f, "`{}` could not be loaded: {error}", quoted(path))
@@ -262,7 +395,9 @@ pub(crate) fn level_path(name: &str) -> Option<String> {
 }
 
 /// Loads the level `name` into `world`, the world of an
-/// [`App`](crate::App), in place of the one it holds (ADR-0038):
+/// [`App`](crate::App), in place of the one it holds (ADR-0038). Where a game
+/// has groups of entities ([`Group`]), it is the main group's level, and the
+/// levels of other groups stay ([`load_level_into`]):
 ///
 /// 1. The previous level goes, as [`unload_level`] removes it.
 /// 2. `levels/<name>.klvl` and its prefabs are read before this returns,
@@ -280,9 +415,9 @@ pub(crate) fn level_path(name: &str) -> Option<String> {
 ///    same from one run to the next, so that saves find it again.
 /// 5. Its tile layers go into [`TileLayers`], and the engine draws them
 ///    each frame, in their order, in front of the clear color, which is the
-///    level's background. Its grid replaces the [`Collisions`]' grid, on
-///    the collision layer the grid names; a level with none leaves an empty
-///    grid.
+///    level's background. Its grid replaces the main group's grid in
+///    [`Collisions`], on the collision layer the grid names; a level with none
+///    leaves an empty grid.
 ///
 /// It logs how long it took.
 ///
@@ -300,31 +435,69 @@ pub(crate) fn level_path(name: &str) -> Option<String> {
 /// If `world` lacks one of an [`App`](crate::App)'s resources, or one of
 /// them is borrowed elsewhere.
 pub fn load_level(world: &mut World, name: &str) -> Result<(), LevelError> {
+    load_level_into(world, name, Group::MAIN)
+}
+
+/// Loads the level `name` into the group `group` of `world`, in place of the
+/// level which that group has, and beside those of the other groups
+/// (ADR-0144). A battle can have an arena of its own like this, while the map
+/// sleeps with the main level.
+///
+/// It loads as [`load_level`] loads the main group's, which is what it does for
+/// [`Group::MAIN`]. For another group:
+///
+/// - Each entity that it spawns is in `group`: it gets the component
+///   [`Group`], unless its prefab or the level gives it one.
+/// - Its assets load in [`Scope::Group`], which goes with it.
+/// - Its grid is the group's, and is in use while the group runs, if no
+///   lower-numbered group that runs has one ([`Collisions`]).
+/// - Its tile layers are drawn while the group is, over those of lower-numbered
+///   groups on the same layer and depth. Its background is the clear color
+///   then, if no lower-numbered group that is drawn has a level.
+///
+/// Whether the group runs and is drawn ([`Groups`]) stays as it is. A level's
+/// textures show a frame or more after it loads: to have it whole at once, load
+/// it while the group sleeps, some time before it is needed.
+///
+/// A system can't change the world while others may use it: it asks
+/// [`Groups::load_level_into`] for the same.
+///
+/// # Errors
+///
+/// As [`load_level`], and [`LevelError::InUse`] if another group has the
+/// level. Then the previous level of the group is gone, and nothing of the new
+/// one is left in the world but the prefabs it read.
+///
+/// # Panics
+///
+/// As [`load_level`].
+pub fn load_level_into(world: &mut World, name: &str, group: Group) -> Result<(), LevelError> {
     let stopwatch = Stopwatch::start();
-    unload_level(world);
+    unload_level_of(world, group);
     let Some(path) = level_path(name) else {
         return Err(LevelError::BadName {
             name: name.to_string(),
         });
     };
-    let mut made = Loaded {
-        name: name.to_string(),
-        background: Color::BLACK,
-        #[cfg(feature = "diagnostics")]
-        size: UVec2::ZERO,
-        entities: Vec::new(),
-        ids: Vec::new(),
-        layers: Vec::new(),
-        atlases: Vec::new(),
-        grid: false,
-        // With no level loaded, the clear color is the game's.
-        clear: world.resource::<RenderFrame>().clear,
+    let holder = {
+        let current = world.resource::<CurrentLevel>();
+        let holder = current.levels.iter().find(|level| level.name == name);
+        holder.map(LoadedLevel::group)
     };
+    if let Some(group) = holder {
+        return Err(LevelError::InUse {
+            name: name.to_string(),
+            group,
+        });
+    }
+    let mut made = LoadedLevel::new(name, group);
     match make(world, &path, &mut made) {
         Ok(()) => {
-            let ms = stopwatch.elapsed().as_secs_f64() * 1000.0;
-            info!("loaded the level `{name}` in {ms:.1} ms: {}", made.counts());
-            world.resource_mut::<CurrentLevel>().level = Some(made);
+            info!(
+                "loaded the level `{name}`{}",
+                made.described(stopwatch.elapsed())
+            );
+            world.resource_mut::<CurrentLevel>().put(made);
             Ok(())
         }
         Err(error) => {
@@ -341,52 +514,165 @@ pub fn load_level(world: &mut World, name: &str) -> Result<(), LevelError> {
 /// clear color it replaced, and unloads [`Scope::Level`]. The prefabs it
 /// read stay in the [`PrefabLibrary`].
 ///
+/// Where a game has groups of entities, it is the main group's level that
+/// goes: [`unload_group`] removes another's.
+///
 /// # Panics
 ///
 /// As [`load_level`].
 pub fn unload_level(world: &mut World) -> bool {
-    let Some(level) = world.resource_mut::<CurrentLevel>().level.take() else {
+    unload_level_of(world, Group::MAIN)
+}
+
+/// [`unload_level`], of the level of `group`.
+fn unload_level_of(world: &mut World, group: Group) -> bool {
+    let Some(level) = world.resource_mut::<CurrentLevel>().take(group) else {
         return false;
     };
     remove(world, level);
     true
 }
 
-/// The first texture of the level `world` holds that failed to load, as a
-/// [`LevelError::Load`] of its path and why: of its tile layers' tile
-/// sets, then of its atlases' pages, then of its entities' sprites. `None`
-/// if none did, or no level is loaded. The game state `Loading` asks it
-/// once the level's loads are done, in builds without `dev` and
-/// `diagnostics`, where a failed texture shows nothing (ADR-0067).
-pub(crate) fn failed_texture(world: &World) -> Option<LevelError> {
+/// Removes the group `group` from `world`: its level, if it has one, as
+/// [`unload_level`] removes the main group's, then every other entity that is
+/// in it ([`EntityGroups::group`]), its particles, and the assets of its scope.
+/// It is for a battle that is over. Whether the group runs and is drawn
+/// ([`Groups`]) stays as it is, for what joins it next.
+///
+/// What a level spawned goes with it, even an entity that the game has moved to
+/// another group since: to keep a ship that was captured in a battle, spawn
+/// another in the map's group.
+///
+/// For [`Group::MAIN`], that is every entity without a group: all of a game
+/// that uses none.
+///
+/// A system can't change the world while others may use it: it asks
+/// [`Groups::unload`] for the same.
+///
+/// # Panics
+///
+/// As [`load_level`].
+pub fn unload_group(world: &mut World, group: Group) {
+    let mut entities = Vec::new();
+    world.entities_into(&mut entities);
+    {
+        // Before its level goes: a child is in the group of its parent.
+        let groups = EntityGroups::new(world);
+        entities.retain(|&entity| groups.group(entity) == group);
+        world.resource_mut::<Particles>().regroup(world, &groups);
+    }
+    unload_level_of(world, group);
+    for &entity in &entities {
+        if world.is_alive(entity) {
+            world.despawn(entity);
+        }
+    }
+    world.resource_mut::<Particles>().unload(group);
+    world
+        .resource_mut::<AssetServer>()
+        .unload_scope(scope_of(group));
+    info!(
+        "unloaded the group {}: {}",
+        group.0,
+        count(entities.len(), "entity", "entities")
+    );
+}
+
+/// Makes the loads and unloads that systems asked [`Groups`] for, all of them,
+/// in the order asked, and returns whether there was any. A level that does not
+/// load is logged, and the first is the error.
+pub(crate) fn make_asked(world: &mut World) -> Result<bool, Error> {
+    let asked = world.resource_mut::<Groups>().take_asked();
+    let any = !asked.is_empty();
+    let mut failure = None;
+    for change in asked {
+        match change {
+            Asked::Load { name, group } => {
+                if let Err(cause) = load_level_into(world, &name, group) {
+                    error!(
+                        "the level `{}` cannot be loaded into the group {}: {cause}",
+                        quoted(&name),
+                        group.0
+                    );
+                    failure.get_or_insert(Error::Level {
+                        name,
+                        error: Box::new(cause),
+                    });
+                }
+            }
+            Asked::Unload(group) => unload_group(world, group),
+        }
+    }
+    failure.map_or(Ok(any), Err)
+}
+
+/// Puts `levels` in place of those of the groups of `world` other than the
+/// main one: what a save has in them. If one can't be loaded, none of them has
+/// a level.
+pub(crate) fn replace_group_levels(
+    world: &mut World,
+    levels: &[(Group, String)],
+) -> Result<(), LevelError> {
+    unload_group_levels(world);
+    for (group, name) in levels {
+        if let Err(error) = load_level_into(world, name, *group) {
+            unload_group_levels(world);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Removes the level of each group of `world` but the main one.
+pub(crate) fn unload_group_levels(world: &mut World) {
+    loop {
+        let level = {
+            let current = world.resource::<CurrentLevel>();
+            current.levels.last().map(LoadedLevel::group)
+        };
+        match level {
+            None | Some(Group::MAIN) => return,
+            Some(group) => unload_level_of(world, group),
+        };
+    }
+}
+
+/// The first texture of a level `world` holds that failed to load: the level's
+/// name, and a [`LevelError::Load`] of the texture's path and why. A level's
+/// textures are its tile layers' tile sets, then its atlases' pages, then its
+/// entities' sprites. `None` if none failed, or no level is loaded. The game
+/// state `Loading` asks it once the levels' loads are done, in builds without
+/// `dev` and `diagnostics`, where a failed texture shows nothing (ADR-0067).
+pub(crate) fn failed_texture(world: &World) -> Option<(String, LevelError)> {
     let current = world.resource::<CurrentLevel>();
-    let level = current.level.as_ref()?;
     let server = world.resource::<AssetServer>();
     let layers = world.resource::<TileLayers>();
     let sprites = world.read::<Sprite>();
-    let tile_sets = level
-        .layers
-        .iter()
-        .filter_map(|draw| layers.get(draw.tiles))
-        .map(|layer| layer.tileset().texture);
-    let pages = level.atlases.iter().flatten().copied();
-    let drawn = level
-        .entities
-        .iter()
-        .filter_map(|&entity| sprites.get(entity))
-        .map(|sprite| sprite.texture);
-    tile_sets.chain(pages).chain(drawn).find_map(|texture| {
-        let error = server.error(texture)?.clone();
-        Some(LevelError::Load {
-            path: server.path(texture).unwrap_or("(unknown)").to_string(),
-            error,
+    current.levels.iter().find_map(|level| {
+        let tile_sets = level
+            .layers
+            .iter()
+            .filter_map(|draw| layers.get(draw.tiles))
+            .map(|layer| layer.tileset().texture);
+        let pages = level.atlases.iter().flatten().copied();
+        let drawn = level
+            .entities
+            .iter()
+            .filter_map(|&entity| sprites.get(entity))
+            .map(|sprite| sprite.texture);
+        tile_sets.chain(pages).chain(drawn).find_map(|texture| {
+            let error = LevelError::Load {
+                path: server.path(texture).unwrap_or("(unknown)").to_string(),
+                error: server.error(texture)?.clone(),
+            };
+            Some((level.name.clone(), error))
         })
     })
 }
 
-/// Makes the level `world` holds again, from its files as they are now,
-/// in place of what it made, and returns whether there was one: the hot
-/// reload's, under `dev` (M5.17). Unlike [`load_level`], it keeps the
+/// Makes the level of `group` in `world` again, from its files as they are
+/// now, in place of what it made, and returns whether there was one: the hot
+/// reload's, under `dev` (M5.17). Unlike [`load_level_into`], it keeps the
 /// handles a game may hold of the level:
 ///
 /// - it unloads no scope, so its assets keep their handles, and a file
@@ -398,37 +684,25 @@ pub(crate) fn failed_texture(world: &World) -> Option<LevelError> {
 ///
 /// Its entities are spawned anew, so their [`Entity`] ids change, and what
 /// happened to them since the level loaded is undone. Its grid and its
-/// background are its new files'; the clear color it puts back when it
-/// goes is the one from before its load. It logs how long it took.
+/// background are its new files'. It logs how long it took.
 ///
 /// # Errors
 ///
-/// As [`load_level`]: then the level is as it was. Of its new files, the
+/// As [`load_level_into`]: then the level is as it was. Of its new files, the
 /// prefabs they read stay in the library, and the assets they loaded stay
-/// loaded, in [`Scope::Level`], until the level goes.
+/// loaded, in the level's scope, until the level goes.
 #[cfg(feature = "dev")]
-pub(crate) fn reload_level(world: &mut World) -> Result<bool, LevelError> {
-    let Some(old) = world.resource_mut::<CurrentLevel>().level.take() else {
+pub(crate) fn reload_level(world: &mut World, group: Group) -> Result<bool, LevelError> {
+    let Some(old) = world.resource_mut::<CurrentLevel>().take(group) else {
         return Ok(false);
     };
     let stopwatch = Stopwatch::start();
     let path = level_path(&old.name).expect("a level loaded by its name");
-    let mut made = Loaded {
-        name: old.name.clone(),
-        background: Color::BLACK,
-        #[cfg(feature = "diagnostics")]
-        size: UVec2::ZERO,
-        entities: Vec::new(),
-        ids: Vec::new(),
-        layers: Vec::new(),
-        atlases: Vec::new(),
-        grid: false,
-        clear: old.clear,
-    };
+    let mut made = LoadedLevel::new(&old.name, group);
     if let Err(error) = make(world, &path, &mut made) {
         // `make` sets the grid last, so a failure left the old one.
         take_apart(world, &made);
-        world.resource_mut::<CurrentLevel>().level = Some(old);
+        world.resource_mut::<CurrentLevel>().put(old);
         return Err(error);
     }
     for &entity in &old.entities {
@@ -459,55 +733,62 @@ pub(crate) fn reload_level(world: &mut World) -> Result<bool, LevelError> {
             clips.release_atlas(pages);
         }
     }
-    let ms = stopwatch.elapsed().as_secs_f64() * 1000.0;
     info!(
-        "reloaded the level `{}` in {ms:.1} ms: {}",
+        "reloaded the level `{}`{}",
         made.name,
-        made.counts()
+        made.described(stopwatch.elapsed())
     );
-    world.resource_mut::<CurrentLevel>().level = Some(made);
+    world.resource_mut::<CurrentLevel>().put(made);
     Ok(true)
 }
 
-/// After a save is restored over the level `world` holds, if any: its
-/// entities that the restore despawned leave its list, and the restored
+/// After a save is restored over the levels `world` holds, if any: the
+/// entities of each that the restore despawned leave its list, and the restored
 /// entities of its ids, `restored` (each with its id, in the save's order),
-/// join it, so that the next load despawns them.
+/// join it, so that they go with the level.
 pub(crate) fn adopt_restored(world: &World, restored: &[(u64, Entity)]) {
-    let mut current = world.resource_mut::<CurrentLevel>();
-    let Some(level) = &mut current.level else {
-        return;
-    };
-    level.entities.retain(|&entity| world.is_alive(entity));
-    for &(id, entity) in restored {
-        if level
-            .ids
-            .binary_search_by_key(&id, |(known, _)| *known)
-            .is_ok()
-        {
-            level.entities.push(entity);
+    for level in &mut world.resource_mut::<CurrentLevel>().levels {
+        level.entities.retain(|&entity| world.is_alive(entity));
+        for &(id, entity) in restored {
+            if level
+                .ids
+                .binary_search_by_key(&id, |(known, _)| *known)
+                .is_ok()
+            {
+                level.entities.push(entity);
+            }
         }
     }
 }
 
-/// Removes what `level` made, and unloads [`Scope::Level`].
-fn remove(world: &mut World, level: Loaded) {
+/// Removes what `level` made, puts back the clear color that a level's
+/// background replaced, which the next frame's level may replace again, and
+/// unloads the level's scope.
+fn remove(world: &mut World, level: LoadedLevel) {
     take_apart(world, &level);
     if level.grid {
-        world
-            .resource_mut::<Collisions>()
-            .set_grid(TileGrid::empty());
+        set_grid(world, level.group, TileGrid::empty());
     }
-    world.resource_mut::<RenderFrame>().clear = level.clear;
+    if let Some((own, _)) = world.resource_mut::<CurrentLevel>().clear.take() {
+        world.resource_mut::<RenderFrame>().clear = own;
+    }
     world
         .resource_mut::<AssetServer>()
-        .unload_scope(Scope::Level);
+        .unload_scope(level.scope());
+}
+
+/// Gives `group` the collision grid `grid`, and puts the grid in use that
+/// [`Groups`] asks for now, between ticks.
+fn set_grid(world: &World, group: Group, grid: TileGrid) {
+    let mut collisions = world.resource_mut::<Collisions>();
+    collisions.set_group_grid(group, grid);
+    collisions.choose_grid(&world.resource::<Groups>());
 }
 
 /// Takes out what `level` made but its grid: despawns its entities, takes
 /// its tile layers out of [`TileLayers`], and lets go of its atlases' clips
 /// in [`Clips`].
-fn take_apart(world: &mut World, level: &Loaded) {
+fn take_apart(world: &mut World, level: &LoadedLevel) {
     for &entity in &level.entities {
         world.despawn(entity);
     }
@@ -544,7 +825,8 @@ fn point([x, y]: [i32; 2]) -> Vec2 {
 
 /// Makes the level of `path` in `world`, noting in `made` what it makes, so
 /// that it can be removed if a later step fails.
-fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelError> {
+fn make(world: &mut World, path: &str, made: &mut LoadedLevel) -> Result<(), LevelError> {
+    let scope = made.scope();
     let load = |path: &str| {
         let path = path.to_string();
         move |error| LevelError::Load { path, error }
@@ -552,7 +834,7 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
     let file: LevelFile = {
         let mut server = world.resource_mut::<AssetServer>();
         let handle = server
-            .load_now_in::<Level>(path, Scope::Level, &mut FinalizeCtx::new())
+            .load_now_in::<Level>(path, scope, &mut FinalizeCtx::new())
             .map_err(load(path))?;
         server
             .get(handle)
@@ -573,7 +855,7 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
         let registry = world.resource::<TypeRegistry>();
         world
             .resource_mut::<PrefabLibrary>()
-            .load_level(&mut server, &registry, &file, Scope::Level)
+            .load_level(&mut server, &registry, &file, scope)
             .map_err(LevelError::Prefab)?;
     }
 
@@ -610,13 +892,13 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
         let (atlas, pages) = {
             let mut server = world.resource_mut::<AssetServer>();
             let handle = server
-                .load_now_in::<Atlas>(&entry.atlas, Scope::Level, &mut FinalizeCtx::new())
+                .load_now_in::<Atlas>(&entry.atlas, scope, &mut FinalizeCtx::new())
                 .map_err(load(&entry.atlas))?;
             let atlas = server
                 .get(handle)
                 .cloned()
                 .ok_or_else(|| load(&entry.atlas)(AssetError::NotFound))?;
-            let pages = atlas.load_pages(&mut server, Scope::Level);
+            let pages = atlas.load_pages(&mut server, scope);
             (atlas, pages)
         };
         let sprite = atlas
@@ -686,7 +968,7 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
         let library = world.resource::<PrefabLibrary>();
         let registry = world.resource::<TypeRegistry>();
         let mut commands = world.commands();
-        loading_context(world, path, Scope::Level, |mut cx| {
+        loading_context(world, path, scope, |mut cx| {
             library.spawn_level(&file, &registry, &mut commands, &mut cx)
         })
         .map_err(LevelError::Prefab)?
@@ -710,6 +992,14 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
         }
         // The reader checked that no two are one.
         made.ids.sort_unstable_by_key(|(id, _)| *id);
+    }
+    if made.group != Group::MAIN {
+        let mut groups = world.write::<Group>();
+        for &entity in &made.entities {
+            if !groups.contains(entity) {
+                groups.insert(entity, made.group);
+            }
+        }
     }
 
     // Its tile layers.
@@ -747,7 +1037,7 @@ fn make(world: &mut World, path: &str, made: &mut Loaded) -> Result<(), LevelErr
         }
     }
 
-    world.resource_mut::<Collisions>().set_grid(grid);
+    set_grid(world, made.group, grid);
     made.grid = true;
     Ok(())
 }
@@ -787,18 +1077,38 @@ fn forget_unloaded_prefabs(world: &World, file: &LevelFile) {
     }
 }
 
-/// Draws the level's tile layers into the [`RenderFrame`], in their order,
-/// before the game's own, and makes its background the clear color: the
-/// engine's `nadir::extract_level`, in frame `Extract`. It allocates
-/// nothing once the frame's list has room for them.
+/// Draws the tile layers of the level of each group that is shown into the
+/// [`RenderFrame`], in their order, before the game's own, and makes the first
+/// one's background the clear color: the engine's `nadir::extract_level`, in
+/// frame `Extract`. It allocates nothing once the frame's list has room for
+/// them.
+///
+/// Once no group that has a level is shown, as in a battle with none while the
+/// map is hidden, the clear color is the game's own again: the one that a
+/// background replaced, or one that the game has set since.
 pub(crate) fn extract_level(world: &World, _frame: &Frame) {
-    let current = world.resource::<CurrentLevel>();
-    let Some(level) = &current.level else {
-        return;
-    };
+    let groups = world.resource::<Groups>();
+    let CurrentLevel { levels, clear } = &mut *world.resource_mut::<CurrentLevel>();
     let mut out = world.resource_mut::<RenderFrame>();
-    out.clear = level.background;
-    out.tile_layers.extend_from_slice(&level.layers);
+    let mut background = None;
+    for level in levels.iter().filter(|level| groups.is_shown(level.group)) {
+        background.get_or_insert(level.background);
+        out.tile_layers.extend_from_slice(&level.layers);
+    }
+    match background {
+        Some(background) => {
+            let own = clear.map_or(out.clear, |(own, _)| own);
+            *clear = Some((own, background));
+            out.clear = background;
+        }
+        None => {
+            if let Some((own, background)) = clear.take()
+                && out.clear == background
+            {
+                out.clear = own;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -858,6 +1168,22 @@ pub(crate) mod tests {
                       { "id": 4611686018427387906, "prefab": "stone", "position": [8, 40],
                         "overrides": { "Collider": { "offset": [0, -4] } } } ] }"#;
 
+    /// The level `arena`, for a group beside the meadow's: a layer of 2 × 2
+    /// cells, its second a tile of the meadow's tile set; a grid, the same cell
+    /// solid; a tall tile; a stone, its collider's offset overridden; and a
+    /// buoy, whose prefab gives it a group of its own, 9.
+    const ARENA: &str = r#"{ "version": 2, "size": [32, 32], "background": [40, 50, 60],
+        "assets": ["atlas/tiles.kbj"],
+        "tilesets": [ { "atlas": "atlas/tiles.kbj", "sprite": "tiles/ground", "columns": 2, "rows": 1,
+                        "animations": [] } ],
+        "layers": [ { "tileset": 0, "size": [2, 2], "cell": 16, "origin": [0, 0], "layer": 0, "depth": 0,
+                      "cells": [0, 1, 0, 0] } ],
+        "grid": { "size": [2, 2], "cell": 16, "origin": [0, 0], "layer": "World", "solid": [0, 1, 0, 0] },
+        "tall": [ { "tileset": 0, "tile": 1, "size": [1, 1], "feet": [8, 32], "layer": 1 } ],
+        "entities": [ { "id": 4611686018427387911, "prefab": "stone", "position": [24, 24],
+                        "overrides": { "Collider": { "offset": [2, 0] } } },
+                      { "id": 4611686018427387912, "prefab": "buoy", "position": [8, 8], "overrides": {} } ] }"#;
+
     /// The level `pond`: nothing but its size and background.
     const POND: &str = r#"{ "version": 2, "size": [16, 16], "background": [1, 2, 3], "assets": [],
         "tilesets": [], "layers": [], "tall": [], "entities": [] }"#;
@@ -887,14 +1213,15 @@ pub(crate) mod tests {
         .expect("a valid image")
     }
 
-    /// The files above, by path, with the prefabs of the stone and the
-    /// ghost.
+    /// The files above, by path, with the prefabs of the stone, the buoy and
+    /// the ghost.
     pub(crate) fn files() -> HashMap<String, Vec<u8>> {
         HashMap::from([
             ("atlas/tiles.kbj".to_string(), kbj(ATLAS)),
             ("atlas/tiles_0.qoi".to_string(), page(64, 64)),
             ("atlas/tiles/ground.tiles.qoi".to_string(), page(32, 16)),
             ("levels/meadow.klvl".to_string(), kbj(MEADOW)),
+            ("levels/arena.klvl".to_string(), kbj(ARENA)),
             ("levels/pond.klvl".to_string(), kbj(POND)),
             ("levels/haunted.klvl".to_string(), kbj(HAUNTED)),
             (
@@ -902,6 +1229,10 @@ pub(crate) mod tests {
                 kbj(r#"{ "name": "stone", "components": {
                     "Collider": { "shape": { "Aabb": { "half": [4, 4] } },
                                   "layer": ["World"], "mask": ["World"] } } }"#),
+            ),
+            (
+                "data/prefabs/buoy.kbj".to_string(),
+                kbj(r#"{ "name": "buoy", "components": { "Group": 9 } }"#),
             ),
             (
                 "data/prefabs/ghost.kbj".to_string(),
@@ -1102,6 +1433,15 @@ pub(crate) mod tests {
                 format!("`{cut}` is not a level's name: lowercase letters, digits and `_`"),
             ),
             (
+                LevelError::InUse {
+                    name: long.clone(),
+                    group: Group(7),
+                },
+                format!(
+                    "the level `{cut}` is in the group 7 already, and can be in one group at a time"
+                ),
+            ),
+            (
                 LevelError::Load {
                     path: long.clone(),
                     error: AssetError::NotFound,
@@ -1191,6 +1531,8 @@ pub(crate) mod tests {
         assert_eq!(unnamed.world().entity_count(), 0);
     }
 
+    mod in_groups;
+
     /// A level made again by the hot reload, under `dev` (M5.17).
     #[cfg(feature = "dev")]
     mod reloaded {
@@ -1277,7 +1619,7 @@ pub(crate) mod tests {
                 ("0, 0, 0, 0, 2] } ],", &format!("0, 0, 0, 0, 0] }}{second}")),
             ]);
             rewrite(&app, &files, "levels/meadow.klvl", &text);
-            assert_eq!(reload_level(app.world_mut()), Ok(true));
+            assert_eq!(reload_level(app.world_mut(), Group::MAIN), Ok(true));
 
             let world = app.world();
             let current = world.resource::<CurrentLevel>();
@@ -1305,7 +1647,7 @@ pub(crate) mod tests {
 
             // Made again as it first was: the second layer goes.
             rewrite(&app, &files, "levels/meadow.klvl", MEADOW);
-            assert_eq!(reload_level(app.world_mut()), Ok(true));
+            assert_eq!(reload_level(app.world_mut(), Group::MAIN), Ok(true));
             let world = app.world();
             assert_eq!(world.resource::<CurrentLevel>().tile_layers(), [draw]);
             assert_eq!(world.resource::<TileLayers>().len(), 1);
@@ -1315,7 +1657,7 @@ pub(crate) mod tests {
             assert!(unload_level(app.world_mut()));
             assert!(app.world().resource::<Clips>().is_empty());
             assert!(app.world().resource::<TileLayers>().is_empty());
-            assert_eq!(reload_level(app.world_mut()), Ok(false));
+            assert_eq!(reload_level(app.world_mut(), Group::MAIN), Ok(false));
         }
 
         #[test]
@@ -1332,7 +1674,7 @@ pub(crate) mod tests {
                 r#""prefab": "boulder", "position": [40, 16]"#,
             )]);
             rewrite(&app, &files, "levels/meadow.klvl", &text);
-            let error = reload_level(app.world_mut()).expect_err("no boulder");
+            let error = reload_level(app.world_mut(), Group::MAIN).expect_err("no boulder");
             assert!(
                 matches!(&error, LevelError::Prefab(PrefabError::Load { path, .. })
                     if path == "data/prefabs/boulder.kbj"),
@@ -1343,7 +1685,7 @@ pub(crate) mod tests {
             // and its tall tile spawned.
             let text = edited(&[("[0, -4]", r#""up""#)]);
             rewrite(&app, &files, "levels/meadow.klvl", &text);
-            let error = reload_level(app.world_mut()).expect_err("a bad offset");
+            let error = reload_level(app.world_mut(), Group::MAIN).expect_err("a bad offset");
             assert!(matches!(&error, LevelError::Prefab(_)), "{error}");
 
             let world = app.world();
@@ -1362,7 +1704,7 @@ pub(crate) mod tests {
 
             // Fixed, it is made again; the failure held nothing.
             rewrite(&app, &files, "levels/meadow.klvl", MEADOW);
-            assert_eq!(reload_level(app.world_mut()), Ok(true));
+            assert_eq!(reload_level(app.world_mut(), Group::MAIN), Ok(true));
             assert!(unload_level(app.world_mut()));
             assert!(app.world().resource::<Clips>().is_empty());
         }
@@ -1439,19 +1781,97 @@ pub(crate) mod tests {
                     None
                 );
             }
-            assert_eq!(reload_level(app.world_mut()), Ok(true));
+            assert_eq!(reload_level(app.world_mut(), Group::MAIN), Ok(true));
             let burn = app.world().resource::<Clips>().find("tiles/flame/burn");
             assert!(
                 burn.is_some(),
                 "the clip is there after the level is made again"
             );
-            assert_eq!(reload_level(app.world_mut()), Ok(true));
+            assert_eq!(reload_level(app.world_mut(), Group::MAIN), Ok(true));
             assert_eq!(
                 app.world().resource::<Clips>().find("tiles/flame/burn"),
                 burn
             );
             // Held once, by the level.
             assert!(unload_level(app.world_mut()));
+            assert!(app.world().resource::<Clips>().is_empty());
+        }
+
+        #[test]
+        fn each_group_s_level_is_made_again_when_its_own_files_change() {
+            const BATTLE: Group = Group(1);
+            let (mut app, files) = meadow();
+            app.load_level_into("arena", BATTLE).expect("the arena");
+            let mut hot = hot(&app);
+            let entities = |app: &App| {
+                let current = app.world().resource::<CurrentLevel>();
+                [Group::MAIN, BATTLE].map(|group| {
+                    let level = current.in_group(group).expect("its level");
+                    level.entities().to_vec()
+                })
+            };
+            let counts = |app: &App| {
+                let reloads = *app.world().resource::<Reloads>();
+                (reloads.levels, reloads.levels_refused)
+            };
+            let [meadow, arena] = entities(&app);
+
+            // The arena's file changes: its stone moves, in its group still.
+            let stone_at = r#""position": [24, 24]"#;
+            assert!(ARENA.contains(stone_at));
+            let moved = ARENA.replace(stone_at, r#""position": [28, 24]"#);
+            rewrite(&app, &files, "levels/arena.klvl", &moved);
+            hot.assets(app.world_mut());
+            assert_eq!(counts(&app), (1, 0));
+            let [meadow_now, arena_now] = entities(&app);
+            assert_eq!(meadow_now, meadow, "as it was");
+            assert!(arena.iter().all(|&it| !app.world().is_alive(it)));
+            {
+                let world = app.world();
+                let stone = arena_now[1];
+                let at = world.read::<Transform>().get(stone).map(|it| it.position);
+                assert_eq!(at, Some(Vec2::new(28.0, 24.0)));
+                assert_eq!(world.read::<Group>().get(stone), Some(&BATTLE));
+            }
+
+            // The atlas that both read, its first page another file now: both
+            // are made again, each once.
+            let (was, now) = ("atlas/tiles_0.qoi", "atlas/tiles_1.qoi");
+            files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(now.to_string(), page(64, 64));
+            rewrite(&app, &files, "atlas/tiles.kbj", &ATLAS.replace(was, now));
+            hot.assets(app.world_mut());
+            app.world()
+                .resource_mut::<AssetServer>()
+                .finish_all_loads(&mut FinalizeCtx::new());
+            hot.assets(app.world_mut());
+            hot.assets(app.world_mut());
+            assert_eq!(counts(&app), (3, 0));
+            let [meadow, arena] = entities(&app);
+            assert!(meadow_now.iter().all(|it| !meadow.contains(it)));
+            assert!(arena_now.iter().all(|it| !arena.contains(it)));
+
+            // One that can't be made stays as it was, and holds up no other.
+            let broken = moved.replace(r#""prefab": "buoy""#, r#""prefab": "boulder""#);
+            assert_ne!(broken, moved);
+            rewrite(&app, &files, "levels/arena.klvl", &broken);
+            rewrite(&app, &files, "levels/meadow.klvl", MEADOW);
+            hot.assets(app.world_mut());
+            hot.assets(app.world_mut());
+            assert_eq!(counts(&app), (4, 1), "each once");
+            let [meadow_now, arena_now] = entities(&app);
+            assert_eq!(arena_now, arena);
+            assert!(meadow.iter().all(|it| !meadow_now.contains(it)));
+            assert_eq!(app.world().entity_count(), 6);
+            assert_eq!(app.world().resource::<TileLayers>().len(), 2);
+
+            // Each holds the atlas once, by the pages that it has now: its
+            // clips go with the second.
+            app.unload_group(BATTLE);
+            assert!(!app.world().resource::<Clips>().is_empty());
+            app.unload_group(Group::MAIN);
             assert!(app.world().resource::<Clips>().is_empty());
         }
 

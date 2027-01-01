@@ -754,6 +754,7 @@ classDiagram
         Global
         Level
         Transient
+        Group
     }
     class OnFailure {
         <<enumeration>>
@@ -2317,7 +2318,9 @@ classDiagram
 `Pathfinder` is A* on the tile grid, with its arena kept from search to
 search; `find` smooths the cells' path for an agent's box with
 `line_of_sight`. `PathQueue` searches requests by key a budget of
-expansions an update, the oldest first, and keeps each key's last path.
+expansions an update, the oldest first, and keeps each key's last path. Its
+`update_where` passes over the keys that are not ready, such as the entities of a
+group that is stopped (M18.4).
 `FlowField` holds the way to one goal from every cell (roadmap M9.5,
 ADR-0069).
 
@@ -2353,6 +2356,7 @@ classDiagram
         +cancel(key) bool
         +retain(keep)
         +update(grid) u32
+        +update_where(grid, ready) u32
         +is_pending(key) bool
         +result(key) Option~PathResult~
         +results() Iterator
@@ -2640,6 +2644,8 @@ classDiagram
         +add_debug_window(toggle, title, first, window) App, dev
         +add_console_command(usage, help, command) App, dev
         +load_level(name) Result
+        +load_level_into(name, group) Result
+        +unload_group(group)
         +world() World
         +world_mut() World
         +schedule() Schedule
@@ -2815,6 +2821,7 @@ classDiagram
         +names() String[]
     }
     class CurrentLevel
+    class Groups
     class AnimationClock {
         -0 Duration
     }
@@ -2849,6 +2856,7 @@ classDiagram
     World o-- CollisionLayers
     World o-- PrefabLibrary
     World o-- CurrentLevel
+    World o-- Groups
     World o-- StateMachine
     World o-- AnimationClock
     World o-- FrameAllocs
@@ -2888,12 +2896,21 @@ which `nadir::navigation` searches each tick across a grid of its own, if
 the game gives it one, or else the grid of `Collisions` (M9.5). `CurrentLevel` remembers what `load_level` spawned and
 loaded, so that `unload_level` can remove it.
 
+`Groups` says which groups of entities run and which are drawn, and takes the
+levels that systems ask for (M18.4, ADR-0144). `EntityGroups` tells a system the
+group of an entity, by the component `Group` of it or of its nearest `Parent`
+that has one. `Collisions` leaves out the entities of the groups that are
+stopped. Its `Grids` keep a tile grid for each group, one in use at a time, and
+`CurrentLevel` has a level for each group.
+
 ```mermaid
 classDiagram
     direction LR
     class Collisions {
         -world CollisionWorld
         -entities Vec~Entity~[2]
+        -stopped Vec~Group~
+        -grids Grids
         -triggers Triggers
         -contacts Vec~Contact~
         +new() Collisions
@@ -2901,8 +2918,34 @@ classDiagram
         +world() CollisionWorld
         +grid() TileGrid
         +set_grid(grid)
+        +set_group_grid(group, grid)
         +entity(index) Entity
         +index(entity) Option~u32~
+    }
+    class Grids {
+        -in_use Group
+        -idle Vec~TileGrid~
+    }
+    class Groups {
+        -stopped Vec~Group~
+        -hidden Vec~Group~
+        -asked Vec~Asked~
+        +stop(group)
+        +start(group)
+        +hide(group)
+        +show(group)
+        +sleep(group)
+        +wake(group)
+        +is_running(group) bool
+        +is_shown(group) bool
+        +load_level_into(name, group)
+        +unload(group)
+    }
+    class EntityGroups {
+        +new(world) EntityGroups
+        +group(entity) Group
+        +is_running(entity) bool
+        +is_shown(entity) bool
     }
     class Navigation {
         -queue PathQueue~Entity~
@@ -2921,20 +2964,26 @@ classDiagram
     }
     class PathQueue["collision::PathQueue"]
     class CurrentLevel {
-        -level Option~Loaded~
+        -levels Vec~LoadedLevel~
+        -clear Option~Color~
+        +in_group(group) Option~LoadedLevel~
         +name() Option~str~
         +background() Option~Color~
         +entities() Entity[]
         +tile_layers() TileLayerDraw[]
     }
-    class Loaded {
+    class LoadedLevel {
         -name String
+        -group Group
         -background Color
         -entities Vec~Entity~
         -layers Vec~TileLayerDraw~
         -atlases Vec~Vec~Handle~Texture~~~
         -grid bool
-        -clear Color
+        +name() str
+        +background() Color
+        +entities() Entity[]
+        +tile_layers() TileLayerDraw[]
     }
     class CollisionWorld["collision::CollisionWorld"]
     class Triggers["collision::Triggers"]
@@ -2944,6 +2993,11 @@ classDiagram
     class TriggerEnter
     class TriggerExit
     Collisions *-- CollisionWorld
+    Collisions *-- Grids
+    Grids "1" *-- "0..*" TileGrid : of the groups not in use
+    Collisions ..> EntityGroups : leaves out the stopped
+    EntityGroups ..> Groups : reads
+    Groups ..> CurrentLevel : asks for levels
     Collisions *-- Triggers
     CollisionWorld *-- TileGrid
     Collisions ..> TriggerEnter : sends
@@ -2951,17 +3005,17 @@ classDiagram
     Collisions o-- Entity : by collider index
     Navigation *-- PathQueue
     Navigation ..> Collisions : searches its grid
-    CurrentLevel "1" *-- "0..1" Loaded
-    Loaded o-- Entity : spawned
-    Loaded "1" *-- "0..*" TileLayerDraw : layers
+    CurrentLevel "1" *-- "0..*" LoadedLevel : one a group
+    LoadedLevel o-- Entity : spawned
+    LoadedLevel "1" *-- "0..*" TileLayerDraw : layers
 ```
 
 ## engine: built-in components and the traits they implement
 
-This shows thirteen of the facade's components, and a fourteenth it
+This shows fourteen of the facade's components, and a fifteenth it
 re-exports, nadir-scene's `SaveId` (M9.4, ADR-0068). The later `Hull`,
 `Steering`, `ParticleEmitter`, `Trail` and `Stats` are left out. All
-implement `Component`. Ten also implement `FromValue`, and so `Reflect`:
+implement `Component`. Eleven also implement `FromValue`, and so `Reflect`:
 `App::new` registers those in the `TypeRegistry`, so prefabs and levels can
 name them, but for `Parent`, which only a save can give. `PrevTransform`,
 `AudioListener`, `AudioEmitter` and `MusicArea` are not reflected.
@@ -2984,6 +3038,7 @@ classDiagram
     class Player
     class Facing
     class Parent
+    class Group
     class SaveId["scene::SaveId"]
     class Animator
     class AudioListener
@@ -2998,6 +3053,7 @@ classDiagram
     Component <|.. Player
     Component <|.. Facing
     Component <|.. Parent
+    Component <|.. Group
     Component <|.. SaveId
     Component <|.. Animator
     Component <|.. AudioListener
@@ -3007,6 +3063,7 @@ classDiagram
     FromValue <|.. Velocity
     FromValue <|.. TimeScale
     FromValue <|.. Parent
+    FromValue <|.. Group
     FromValue <|.. Player
     FromValue <|.. Facing
     FromValue <|.. SaveId
@@ -3038,6 +3095,10 @@ classDiagram
     }
     class TimeScale {
         +0 f32
+    }
+    class Group {
+        +0 u16
+        +MAIN Group
     }
     class Sprite {
         +texture Handle~Texture~

@@ -156,6 +156,7 @@
 //! | [`Facing`] | Which way it faces: facing left mirrors its `Sprite` |
 //! | [`Parent`] | Puts it at another entity's position, plus an offset that turns with that entity, and turns it with it |
 //! | [`Player`] | A tag for the entity the player controls |
+//! | [`Group`] | The part of the world it is in, which the game can stop or hide as a whole ("Groups", below) |
 //! | [`SaveId`] | Its id in saves, nadir-scene's (roadmap M9.4): [`Saves`] saves only the entities that have one |
 //! | [`PrevTransform`] | Where it was at the start of the last tick, for drawing between ticks: the engine keeps it |
 //! | [`AudioListener`] | Where the game hears from, in place of the camera |
@@ -165,12 +166,12 @@
 //! | [`Trail`] | Its last places, one a tick, drawn behind it as a strip that narrows and fades |
 //! | [`Steering`] | The velocity its AI wants, which the engine turns aside from what is in its way and writes into its `Velocity` |
 //!
-//! [`Transform`], [`Velocity`], [`TimeScale`], [`Player`], [`SaveId`],
-//! [`Facing`], [`Sprite`], [`Collider`], [`Hull`] and [`Animator`] are
-//! reflected, so prefabs and levels can give them. [`Parent`] is reflected
-//! too, but names another entity by its [`SaveId`], so only a save can give
-//! one. Saves keep [`Transform`], [`Player`], [`Facing`], [`Parent`] and
-//! [`TimeScale`] ("Saves", below).
+//! [`Transform`], [`Velocity`], [`TimeScale`], [`Player`], [`Group`],
+//! [`SaveId`], [`Facing`], [`Sprite`], [`Collider`], [`Hull`] and
+//! [`Animator`] are reflected, so prefabs and levels can give them.
+//! [`Parent`] is reflected too, but names another entity by its [`SaveId`],
+//! so only a save can give one. Saves keep [`Transform`], [`Player`],
+//! [`Facing`], [`Parent`], [`TimeScale`] and [`Group`] ("Saves", below).
 //! [`AudioListener`], [`AudioEmitter`], [`MusicArea`], [`ParticleEmitter`],
 //! [`Trail`] and [`Steering`] are not reflected, and [`PrevTransform`] is the engine's own, and is never in
 //! data. A
@@ -207,6 +208,8 @@
 //! [`LevelError`] says why one did not load (ADR-0038). Each of its
 //! entities has a [`SaveId`], the id the cook made of its LDtk instance id,
 //! from 2^62 up, which stays the same from one run to the next.
+//! [`App::load_level_into`] loads one beside it, into a group of entities of
+//! its own ("Groups", below).
 //!
 //! # Saves
 //!
@@ -221,8 +224,9 @@
 //! - A save writes each entity with a [`SaveId`], with its components of
 //!   the types registered as saved ([`App::register_saved_component`]),
 //!   each resource registered as saved ([`App::register_saved_resource`]),
-//!   the game's mode, if it has any ([`App::add_mode`]), and the level the
-//!   world holds. A game gives the entities it spawns their ids from the
+//!   the game's mode, if it has any ([`App::add_mode`]), the level the world
+//!   holds, and which groups are stopped or hidden, with their levels
+//!   ([`Groups`]). A game gives the entities it spawns their ids from the
 //!   [`SaveIds`] resource.
 //! - A load goes to the loading of the save's level. Once the game enters
 //!   `InGame` from it and its enter systems have run, the save replaces
@@ -316,11 +320,30 @@
 //! - A change of mode ends a [`FastForward`], so that a battle starts in real
 //!   time.
 //! - The systems that run as a mode or a state is entered or left may ask for
-//!   another mode or state, a save or a load. The engine makes it before the
-//!   next tick, so a replay meets it at the same tick, whatever its frames.
+//!   another mode or state, a level for a group ("Groups", below), a save or a
+//!   load. The engine makes it before the next tick, so a replay meets it at
+//!   the same tick, whatever its frames.
 //!   After 32 changes in a row, as where two modes ask for each other, it logs
 //!   a warning, and leaves the next until after another tick or the end of the
 //!   frame.
+//!
+//! # Groups
+//!
+//! A part of the world can sleep while the rest goes on, as a campaign map does
+//! while one of its battles is fought (roadmap M18.4, ADR-0144):
+//!
+//! - The component [`Group`] says which of 65,536 groups an entity is in. One
+//!   without it is in its [`Parent`]'s, or else in the main one,
+//!   [`Group::MAIN`].
+//! - The resource [`Groups`] stops a group ([`Groups::stop`]), hides it
+//!   ([`Groups::hide`]), or both ([`Groups::sleep`]), and wakes it as it was.
+//!   Its docs say what each means for every part of the engine.
+//! - A game's own systems ask [`EntityGroups`] whether an entity's group runs,
+//!   and whether it is drawn.
+//! - [`App::load_level_into`] loads a level into a group, beside those of the
+//!   other groups, and [`App::unload_group`] removes a group whole. Systems
+//!   ask for the same with [`Groups::load_level_into`] and [`Groups::unload`].
+//!   [`CurrentLevel::in_group`] has what the level of a group made.
 //!
 //! # Collision
 //!
@@ -331,7 +354,8 @@
 //! [`Collisions::entity`], and into the part of the entity they are with
 //! [`Collisions::part`]: 0 for its [`Collider`], and 1 and up for the parts
 //! of its [`Hull`]. Its tile grid, [`Collisions::set_grid`], is how
-//! tiles collide. [`TriggerEnter`] and [`TriggerExit`] are the events of
+//! tiles collide: each group of entities can have one, and one is in use at a
+//! time. [`TriggerEnter`] and [`TriggerExit`] are the events of
 //! colliders that start and stop overlapping a trigger. [`collision`] has
 //! the shapes, the layers and the queries. [`Collider::from_atlas`] and
 //! [`Hull::from_atlas`] make colliders of a shape named on a cooked sprite,
@@ -806,6 +830,7 @@ mod fast_forward;
 mod frame_allocs;
 mod gamepads;
 mod glue;
+mod groups;
 mod held_sound;
 #[cfg(feature = "dev")]
 mod hot_reload;
@@ -872,8 +897,11 @@ pub use fast_forward::FastForward;
 #[cfg(feature = "dev")]
 pub use frame_allocs::FrameAllocs;
 pub use gamepads::{ButtonPrompts, Gamepads};
+pub use groups::{EntityGroups, Group, Groups};
 pub use held_sound::PausedBuses;
-pub use level::{CurrentLevel, LevelError, load_level, unload_level};
+pub use level::{
+    CurrentLevel, LevelError, LoadedLevel, load_level, load_level_into, unload_group, unload_level,
+};
 pub use nadir_scene::{Mode, ModeChange, Modes, SaveId, SaveIds};
 pub use navigation::Navigation;
 pub use particles::{Emitter, ParticleEmitter, Particles};
@@ -917,11 +945,11 @@ pub mod prelude {
 
     pub use crate::{
         AnimationFinished, Animator, App, AudioEmitter, AudioListener, AudioState, ButtonPrompts,
-        Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter, Facing,
-        FastForward, GamepadFamily, Gamepads, Hull, JobId, Jobs, Mode, ModeChange, Modes,
-        MusicArea, Navigation, Parent, ParticleEmitter, Particles, PausedBuses, Placement,
-        Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves, ScheduleMode, SimLag,
-        SimSpeed, Sprite, Stats, Steering, TickStats, TimeScale, TimerFired, TimerKey, Timers,
-        Trail, Transform, TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
+        Clip, ClipError, ClipFrame, Clips, Collider, Collisions, Config, Dangers, Emitter,
+        EntityGroups, Facing, FastForward, GamepadFamily, Gamepads, Group, Groups, Hull, JobId,
+        Jobs, Mode, ModeChange, Modes, MusicArea, Navigation, Parent, ParticleEmitter, Particles,
+        PausedBuses, Placement, Playback, Player, PrevTransform, SaveEvent, SaveId, SaveIds, Saves,
+        ScheduleMode, SimLag, SimSpeed, Sprite, Stats, Steering, TickStats, TimeScale, TimerFired,
+        TimerKey, Timers, Trail, Transform, TriggerEnter, TriggerExit, Velocity, Volumes, Workers,
     };
 }

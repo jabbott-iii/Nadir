@@ -297,9 +297,33 @@ As built in M5.8 (ADR-0038):
   `music` or `ambience`, nor use its camera bounds, yet: the cook writes
   none of them (the roadmap's backlog, ADR-0051). A game's music comes
   from the facade's `MusicArea`s (`docs/subsystems/audio.md`).
+- **Into a group** (M18.4, ADR-0144; `ecs.md`, "Groups"): a level can load beside
+  the main one, as a battle's arena does while the map sleeps.
+  `load_level(name)` loads the main group's, and
+  `load_level_into(name, group)` another group's, in place of that group's last
+  one alone. It goes through the same steps, but:
+  - Each entity that it spawns gets the component `Group`, unless its prefab or
+    the level gives it one.
+  - Its assets load in `Scope::Group(n)`, and its grid is its group's
+    (`Collisions::set_group_grid`).
+  - Its tile layers are drawn while its group is, after those of the
+    lower-numbered groups. The background of the first level drawn is the clear
+    color.
+  - A level can be in one group at a time, since its entities have the same
+    `SaveId`s each time it loads: `LevelError::InUse`.
+  - `CurrentLevel::in_group(group)` gives the `LoadedLevel` of a group. The
+    resource's older methods tell of the main group's.
+- **`unload_group(group)`** removes a group: its level, as `unload_level` removes
+  the main one, then every other entity in the group, its particles, and its
+  scope. What a level spawned goes with it, even what the game has moved to
+  another group since. A system asks for either through `Groups`
+  (`load_level_into`, `unload`), and the engine does it between ticks ("Game
+  states", below).
 - **Reloaded, under `dev`** (M5.17, ADR-0043): the facade's hot reload
   makes the current level again once its file, an atlas, or a prefab was
-  reloaded, from its files as they are then. Unlike a load, it keeps the
+  reloaded, from its files as they are then. Since M18.4 it does so for the level
+  of each group: for the one whose file changed, or for all of them after an
+  atlas or a prefab. Unlike a load, it keeps the
   handles a game may hold: it unloads no scope, its tile layers keep
   their handles in `TileLayers` (a layer more is added, one fewer
   removed), and its atlases' clips keep theirs, each atlas held again
@@ -468,8 +492,9 @@ As built in M9.7 (ADR-0078), the facade saves a game with these:
   their `SaveId`s: the same from one run, and one cook, to the next, and
   never one the counter gives out.
 - **What is saved:** of the engine's components, `Transform`, `Player`,
-  `Facing`, `Parent` and, since M18.1, `TimeScale`; `Velocity`, `Sprite`,
-  `Collider` and `Animator` are rebuilt by the game or given by the prefab.
+  `Facing`, `Parent`, `TimeScale` (since M18.1) and `Group` (since M18.4);
+  `Velocity`, `Sprite`, `Collider` and `Animator` are rebuilt by the game or
+  given by the prefab.
   A game marks its own with `App::register_saved_component` and
   `App::register_saved_resource`.
 - **Slots:** the resource `Saves` keeps each slot, named by 1 to 64
@@ -541,6 +566,48 @@ As built in M9.7 (ADR-0078), the facade saves a game with these:
 - **The mode** (M18.3, ADR-0143): once a game adds its modes (`App::add_mode`),
   the mode and the change queued are a saved resource too, under the enum's
   name ("Modes", below).
+- **Groups of entities** (M18.4, ADR-0144; `ecs.md`, "Groups"): the saved resource
+  `SavedGroups`, which the facade sets before it saves, keeps the groups that are
+  stopped or hidden, and the level of each but the main one, whose level is
+  `SavedLevel`'s. So a game saved in a battle loads into it, with its map asleep:
+
+  ```jsonc
+  {"stopped": [0], "hidden": [0], "levels": [{"group": 1, "level": "arena"}]}
+  ```
+
+  - **With a main level,** the levels of the world's other groups go before it
+    loads, as it may be one of them. Those of the save's other groups load right
+    after it, so that their textures come in behind the loading screen too. The
+    entities are restored over them as over the main one: each of an id that a
+    level has gets that level's overrides, and goes with that level. If the game
+    leaves the loading for its main menu before then, the levels of the save's
+    other groups are taken out again.
+  - **With none,** the main group's level stays, and the play goes on until the
+    save is sure to fit. Then the play ends, the levels of the other groups are
+    replaced, and the save is restored, all between the same two ticks.
+  - **What is stopped or hidden** is set once the entities are there. What
+    systems had asked of `Groups` is forgotten, as it was for the game that the
+    save replaces. So is what the loading screen asks for once the save's levels
+    are there, as the save has its own.
+  - **A save that doesn't fit** is refused. What the game has then depends on
+    what is wrong:
+    - Nothing changes if its `levels` has one for the main group, two for one
+      group, or a name that is no level's. Nor does anything if it has no main
+      level, and one of its levels is the main group's now, or a value in it
+      doesn't fit.
+    - With a main level, a value that doesn't fit, or another level that is
+      missing or damaged, is found once the main one has loaded. The game goes on
+      in that level as a new game has it, with no other level, and every group run
+      and drawn.
+    - With none, a level that is missing or damaged is found once the play has
+      ended. A new play starts, with no level but the main group's, and every
+      group run and drawn.
+  - **A save without it**, from before the game had groups, runs and draws them
+    all. The format's version stays 1: it is one more value among the save's
+    resources.
+  - The save's assets load in the main level's scope, or in `Scope::Global`
+    without one. So those that only a battle's restored entities use outlast the
+    battle.
 - **Background jobs** (`Jobs`, M16.3) are not saved, and a load leaves those
   under way as they are (`docs/subsystems/ecs.md`, "Background jobs").
 - **A fast-forward** (`FastForward`, M18.2, ADR-0142) is not saved either, and
@@ -641,14 +708,17 @@ As built in M9.1 (ADR-0067):
     game's frame systems of `StateKind::Loading` draw a loading screen on
     the clear color. Once a frame's stages have run in the state, the
     next frame's start loads the level (`load_level`, which unloads the
-    last level and its `Scope::Level`); the frames after wait until the
+    last level and its `Scope::Level`, and leaves the levels of the other
+    groups, and what `Groups` says, as they are); the frames after wait until the
     asset server has no load pending, where the frames are drawn and so
     finish loads (`App::run` with a device, `App::offscreen`), and not at
     all where they are not; then the engine queues `InGame` and makes it.
     A `LevelError`, or without `dev` a failed texture of the level's tile
     sets, atlases or entities' sprites, is logged, the game stays in the
     state, and `App::run` ends with `Error::Level` (its dialog says why,
-    a pack's opening error included), as does `Offscreen::frame`.
+    a pack's opening error included), as does `Offscreen::frame`. Since M18.4, a
+    failed texture of a group's level ends it too, and the error names that
+    level.
   - `Paused`: the ticks come, latched and recorded as any, but
     `nadir::movement`, `nadir::parent_offsets` and `nadir::triggers` do
     not run (nor, since M9.5, `nadir::navigation`), and `RenderFrame::time` leaves out the time spent paused, so
@@ -663,7 +733,9 @@ As built in M9.1 (ADR-0067):
   load, comes before the next tick (M18.3, the user's choice on January 1,
   2027, ADR-0143). At each of the three places above, `States::settle` makes
   one change at a time:
-  - the save or the load asked for, on the world as it is; or else the
+  - the levels that `Groups` was asked to load into groups, and the groups that
+    it was asked to unload, all of them in the order asked (M18.4, ADR-0144); or
+    else the save or the load asked for, on the world as it is then; or else the
     transition queued; or else the change of the game's own mode ("Modes",
     below);
   - then the same again, for what the systems of that change asked for, until
@@ -673,8 +745,11 @@ As built in M9.1 (ADR-0067):
 
   So a state that its own enter system leaves, as the sandbox's `Boot` does
   for the main menu, gets no tick. A save that an enter system asks for is of
-  the world as the change left it. One asked for as the game leaves for a level
-  is refused, as the level is loading by then.
+  the world as the change left it, with the arena that the system asked for
+  along with it. One asked for as the game leaves for a level
+  is refused, as the level is loading by then. A level that can't be loaded into
+  its group is logged, the rest of what was asked is made, and `App::run` ends
+  with `Error::Level`, as for the level of `Loading`.
 
   A play enters its mode right after the transition or the load that begins it,
   before any other change, so that a save asked for meanwhile has what the
@@ -773,9 +848,15 @@ App::new(config)
     waiting, so a tick can ask for a mode and for a fast-forward that runs in it.
   - `App::add_fixed_system_in_mode_with` and `App::add_frame_system_in_mode_with`
     take a system's `Access`, and add what its condition reads.
-  - The entities of a mode are the game's to spawn and despawn. Groups of them
-    that sleep while another mode runs will be the facade's (`ecs.md`, "Groups",
-    M18.4).
+  - The entities of a mode are the game's to spawn and despawn. It can keep them
+    in a group of their own, which sleeps while another mode runs (`ecs.md`,
+    "Groups", M18.4): the enter systems of a battle put the map to sleep and ask
+    for the arena, and its exit systems wake the map and ask for the battle's
+    group to be unloaded. They run too when the player leaves a battle for the
+    main menu, so that the next new game finds its map awake: a `Loading`
+    replaces the main group's level alone. If `ModeChange::restored` says that
+    the play goes on from a save, the enter systems ask for nothing, as the save
+    has both.
 - **Saves** keep the mode and the change queued, as
   `{"mode": "Battle", "queued": null}` under the enum's name in `globals`.
   - A save asked for in the same tick as a level is of the level that the game
@@ -837,6 +918,15 @@ App::new(config)
   - there too, a save and a load that enter and exit systems ask for, at five
     pacings of the frames; as a level comes into play, new or from a save; as
     the game leaves for a level; and one asked for between two frames
+  - groups (`crates/engine/src/saves/tests/in_groups.rs`, M18.4): a save made in a
+    battle loads into it, and one made on the map out of it; saves of no main
+    level; what a save without groups does; and each way in which one doesn't
+    fit, with what is left then
+- **Levels in groups** (`crates/engine/src/level/tests/in_groups.rs`, M18.4): what
+  a group's level adds, replaces and leaves alone; each way to fail, and that
+  the other groups' levels are as they were then; what `unload_group` takes; the
+  order in which what a tick asks for is made; what is drawn, and the clear color;
+  and that a steady frame of two levels allocates nothing
 - **States:** enter/exit ordering; no transition mid-tick. The facade's
   (`crates/engine/src/states.rs`): transitions that enter and exit systems ask
   for, at five pacings; a state left at once, which gets no tick and no frame;

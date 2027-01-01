@@ -356,8 +356,9 @@ impl Timers { // a resource of every App
   runs while the game is not paused, counted as the tick starts, before its
   `Input` stage, so that every system of a tick reads the same. So timers
   pause with the game, and follow its speed (`SimSpeed`, M18.1) as ticks do,
-  but not one entity's `TimeScale`. A load puts the clock back where the
-  save had it.
+  but not one entity's `TimeScale`. The timer of an entity in a stopped group
+  waits while the clock goes on ("Groups", a point below). A load puts the
+  clock back where the save had it.
 - **Scheduling.** `schedule_in(ticks, key)` is due at the clock plus
   `ticks`; `schedule_every(period, key)` at the clock plus `period`, then
   every `period` after. A wait or period of 0 counts as 1, so the soonest a
@@ -376,6 +377,12 @@ impl Timers { // a resource of every App
   is despawned is dropped when it comes due, without firing: an `Entity`
   has a generation, so a newer entity in the same slot is not the timer's.
   Until then `len` counts it.
+- **Groups.** A timer whose key names an entity waits while that entity's
+  group is stopped (M18.4, the user's choice, ADR-0144; "Groups", the next
+  section). In each such tick, `nadir::timers` puts it off by a tick before it
+  fires any, so the timer has as long to go once the group runs as it had when
+  the group stopped. A timer that names no entity runs on. Putting timers off
+  reads every timer of the game in each tick in which some group is stopped.
 - **Storage.** Each key type's timers are a binary heap of `(due_tick,
   sequence, key)`, the soonest on top. Scheduling and firing take time
   logarithmic in the type's timers; `cancel` takes time linear in them, as
@@ -412,7 +419,9 @@ impl Timers { // a resource of every App
   and of none of another entity's; a repeating timer's due ticks over 10^6
   periods, fired late by up to 6 ticks each time; the end of the clock; a
   despawned entity's timers dropped, and not a newer entity's in its slot;
-  the clock and the timers standing still while paused; a save and load in
+  the clock and the timers standing still while paused; the timers of a
+  stopped group's entities waiting with it, and coming in order among those
+  that run on; a save and load in
   the middle of a wait firing at the same ticks, the save's exact value,
   the entity found again, and a timer scheduled since the save dropped; two
   key types saved side by side; two key types of one name, and a type not
@@ -423,20 +432,103 @@ impl Timers { // a resource of every App
 
 ### Groups
 
-Not built: M18.4 will build them (ADR-0104), from
-`docs/space-fleet-games.md`, G4.
+Built in M18.4 (ADR-0144), from `docs/space-fleet-games.md`, G4, in the facade's
+`groups` module. A game that leaves its campaign map for a battle must find the
+map as it left it, and must not see or meet anything of it meanwhile. So each
+entity is in a **group**, and the game stops or hides the groups that the player
+has left.
 
-- A `Group(u16)` component, and a `Groups` resource that says, per group,
-  whether its entities simulate and whether they're drawn. A stopped group's
-  entities will be skipped by the engine's systems (movement, triggers,
-  pathfinding, animation, sprite extraction, sound emitters), and its
-  colliders will leave the collision world until it wakes, so a battle's
-  ships never meet the campaign map's.
-- `load_level_into(name, group)` will spawn a level's entities into a group
-  without removing the current level, and `unload_group` will remove them.
-  M18.4's decision record will settle what tile layers and the collision
-  grid do per group, as a world has one of each today.
-- Groups will be saved, so a save made in a battle loads into the battle.
+```rust
+pub struct Group(pub u16);        // a component; Group::MAIN is 0
+
+impl Groups {                     // a resource of every App
+    pub fn stop(&mut self, group: Group);   // and start
+    pub fn hide(&mut self, group: Group);   // and show
+    pub fn sleep(&mut self, group: Group);  // stop and hide; and wake
+    pub fn is_running(&self, group: Group) -> bool;
+    pub fn is_shown(&self, group: Group) -> bool;
+    pub fn load_level_into(&mut self, name: &str, group: Group); // asks for it
+    pub fn unload(&mut self, group: Group);                      // asks for it
+}
+
+impl EntityGroups<'_> {           // for a system to ask about its entities
+    pub fn new(world: &World) -> EntityGroups<'_>;
+    pub fn group(&self, entity: Entity) -> Group;
+    pub fn is_running(&self, entity: Entity) -> bool;
+    pub fn is_shown(&self, entity: Entity) -> bool;
+}
+```
+
+- **Which group.** An entity's own `Group` counts first. Without one, it is in
+  that of its nearest `Parent` that has one, up to 8 parents away, and else in
+  the main group, 0. So a ship's turrets sleep with their ship, and in a game
+  that uses no groups everything is in the main one. `Group` is reflected, as
+  its number, so a prefab or a level can give it.
+- **Stopped and hidden** are apart. A battle can stand still on the screen behind
+  a menu, and a galaxy can go on, unseen, while the player walks a station. A
+  group that is both is asleep. What `Groups` says holds for the next system
+  that runs, and for what joins the group later.
+- **The engine's systems**, in the order they run, do this. A dash means that
+  the group's entities are treated as ever:
+
+  | System | Of a stopped group | Of a hidden group |
+  | :- | :- | :- |
+  | `nadir::groups` | its colliders leave the `Collisions` world, and come back as it starts | — |
+  | `nadir::trails` | no place is recorded | — |
+  | `nadir::timers` | the timers that name its entities, and their stat modifiers that expire, are put off by a tick | — |
+  | `nadir::steering` | nothing steers, or counts as a neighbor | — |
+  | `nadir::movement` | nothing moves | — |
+  | `nadir::parent_offsets` | — (a child is where its parent is) | — |
+  | `nadir::triggers` | its pairs wait | — |
+  | `nadir::navigation` | its requests wait, and its last paths stay | — |
+  | `nadir::animate` | animators stay at their frames | — |
+  | `nadir::particles` | particles stand still | — |
+  | `nadir::sound` | emitters are silent | emitters are silent, and listeners and music areas don't count |
+  | `nadir::extract_*` | — | sprites, particles, trails and tile layers are left out |
+
+- **A game's own systems** meet the entities of every group. One that works on
+  some that may be stopped or hidden asks `EntityGroups` of each, or runs only
+  in the mode that they belong to (`scene.md`, "Modes"). `EntityGroups` borrows
+  the components `Group` and `Parent` and the resource `Groups`, which the
+  system's `Access` has to name.
+- **What belongs to no entity** belongs to no group, and goes on: a timer whose
+  key names no entity, the zones of `Dangers`, a sound that a system plays at a
+  place, and a `Particles::burst`. `Particles::burst_in` puts a burst in a group.
+- **The collision world** is rebuilt with the groups that run. `nadir::groups`,
+  second in `Input`, does it if the game has stopped or started a group since
+  the last rebuild, and `nadir::movement` does it each tick, as before.
+  `nadir::triggers` does it again if a system stopped or started a group between
+  the two. An entity that the game moves to or from a stopped group is out of the
+  collision world, or back in it, from the next movement on, and its trigger
+  pairs wait for that. The world holds the tile grid of the lowest-numbered
+  running group that has one (`collision.md`, "Groups").
+- **Levels.** `load_level_into` loads one into a group, beside those of the
+  others, and `unload_group` removes a group (`scene.md`, "Levels"). A system
+  has no `&mut World`, so it asks `Groups` for either. `States::settle` makes
+  what was asked between ticks, before a save or a load, a transition or a change
+  of mode (`scene.md`, "Game states").
+- **Saves** keep each entity's `Group`, the groups that are stopped or hidden,
+  and the level of each (`scene.md`, "Saves").
+- **Cost.** `Groups` keeps the groups that don't run, and those that aren't
+  drawn, in two sorted lists. While a list is empty, its question is answered
+  without a look at the entity. While it isn't, each system looks up the group
+  of each entity that it works on, and `nadir::timers` looks through every timer
+  that waits. Nothing allocates once the lists have grown.
+- **Determinism.** A tick system that stops a group, or asks for a level, does
+  so at the same tick in every replay. One that runs in the frames doesn't
+  (`world_hash`'s docs list what frames must not do). Which groups are stopped is
+  not in the world's hash, as no resource is, so a test compares it beside the
+  hash.
+- The facade's tests check each row of the table, in `groups/tests.rs` or beside
+  the system, and how each thing goes on as its group wakes. They check a child's
+  group, through up to 8 parents; the triggers as groups stop by turns, and as an
+  entity of a stopped group is despawned or moves to another; the grid in use;
+  paths, in ticks and in background jobs; and that a steady frame with a group
+  asleep allocates nothing. `level/tests/in_groups.rs` and
+  `saves/tests/in_groups.rs` check the levels and the saves. In
+  `crates/engine/tests/groups.rs`, two games go the same way under both
+  schedules: a campaign whose map sleeps through its battles, at three pacings of
+  its frames, and a crowd of three groups that stop by turns.
 
 ## Threads (M16)
 

@@ -2527,7 +2527,8 @@ mod tests {
         let systems = after(&mut app, "schedule");
         // Still while paused (ADR-0067), and with the types it uses.
         let movement = "nadir::movement (conditional) \
-                        [reads StateMachine, Collider, Hull, Velocity, TimeScale; writes Transform, Collisions]";
+                        [reads StateMachine, Group, Parent, Groups, Collider, Hull, Velocity, TimeScale; \
+                        writes Transform, Collisions]";
         assert!(
             systems.iter().any(|line| line.ends_with(movement)),
             "{systems:?}"
@@ -3083,6 +3084,63 @@ mod tests {
             assert!(strips(&app, color).is_empty());
         }
         assert_eq!(strips(&app, draw::SOLID).len(), 1, "the collider still");
+    }
+
+    #[test]
+    fn f4_draws_nothing_of_a_hidden_group() {
+        use nadir_collision::{PathRequest, Shape, TileGrid};
+
+        use crate::{Collisions, Group, Groups, Navigation, Steering, Velocity};
+
+        const BATTLE: Group = Group(1);
+        let mut app = app();
+        *app.world_mut().resource_mut::<WindowSize>() = WindowSize(UVec2::new(1280, 720));
+        let world = app.world_mut();
+        world.resource_mut::<Collisions>().set_grid(TileGrid::new(
+            10,
+            10,
+            16.0,
+            Vec2::new(-80.0, -80.0),
+        ));
+        // In each group a ship with a path and a wish, and a zone.
+        for (group, y) in [(Group::MAIN, -24.0), (BATTLE, 24.0)] {
+            let at = Vec2::new(-40.0, y);
+            let mut steering = Steering::new(4.0);
+            steering.desired = Vec2::new(40.0, 0.0);
+            let ship = world
+                .spawn()
+                .with(Transform::at(at))
+                .with(Collider::solid(Shape::Circle { radius: 4.0 }))
+                .with(Velocity(Vec2::ZERO))
+                .with(steering)
+                .with(group)
+                .id();
+            world
+                .spawn()
+                .with(Transform::at(at))
+                .with(Collider::trigger(Shape::Circle { radius: 8.0 }))
+                .with(group);
+            let request = PathRequest::new(at, Vec2::new(40.0, y));
+            world.resource_mut::<Navigation>().request(ship, request);
+        }
+        app.update(TICK, &tap(Key::F4));
+        app.update(TICK, &[]);
+        let drawn = |app: &App| {
+            [draw::SOLID, draw::TRIGGER, draw::PATH, draw::STEERED]
+                .map(|color| strips(app, color).len())
+        };
+        let both = drawn(&app);
+        assert!(both.iter().all(|&strips| strips > 0), "{both:?}");
+        // A group that is stopped alone is drawn where it stands.
+        app.world().resource_mut::<Groups>().stop(BATTLE);
+        app.update(TICK, &[]);
+        assert_eq!(drawn(&app), both);
+        app.world().resource_mut::<Groups>().hide(BATTLE);
+        app.update(TICK, &[]);
+        assert_eq!(drawn(&app), both.map(|strips| strips / 2));
+        app.world().resource_mut::<Groups>().hide(Group::MAIN);
+        app.update(TICK, &[]);
+        assert_eq!(drawn(&app), [0; 4]);
     }
 
     #[test]

@@ -32,7 +32,7 @@ use nadir_core::jobs::JobPool;
 use nadir_core::time::Tick;
 use nadir_ecs::{Component, Entity, World};
 
-use crate::{Collider, Collisions, Transform, Velocity};
+use crate::{Collider, Collisions, EntityGroups, Transform, Velocity};
 
 /// An entity that steers: the velocity its AI wants, which the engine
 /// turns aside from what is in its way and writes into its [`Velocity`],
@@ -223,7 +223,8 @@ thread_local! {
 
 /// The velocity for `steered`: the one it wants, turned aside from its
 /// neighbors in `space` and from `dangers`. `expected` gives the velocity a
-/// collider is taken to move on at, or `None` for one whose entity is gone.
+/// collider is taken to move on at, or `None` for one whose entity is gone or
+/// in a stopped group.
 fn choose(
     space: &CollisionWorld,
     steered: &Steered,
@@ -256,8 +257,9 @@ pub(crate) fn center(transform: &Transform, collider: Option<&Collider>) -> Vec2
 
 /// `nadir::steering`, first in the tick's `Movement` stage: writes into
 /// the [`Velocity`] of each entity with a [`Steering`] the velocity its
-/// AI wants, turned aside from its neighbors and the [`Dangers`]. The job
-/// pool shares the choices of a crowd.
+/// AI wants, turned aside from its neighbors and the [`Dangers`]. Those of
+/// the stopped groups neither steer nor count as neighbors. The job pool
+/// shares the choices of a crowd.
 pub(crate) fn steering(world: &World, _tick: &Tick) {
     let steerings = world.read::<Steering>();
     if steerings.is_empty() {
@@ -265,6 +267,7 @@ pub(crate) fn steering(world: &World, _tick: &Tick) {
     }
     let collisions = world.resource::<Collisions>();
     let dangers = world.resource::<Dangers>();
+    let groups = EntityGroups::new(world);
     let transforms = world.read::<Transform>();
     let colliders = world.read::<Collider>();
     let mut velocities = world.write::<Velocity>();
@@ -278,6 +281,9 @@ pub(crate) fn steering(world: &World, _tick: &Tick) {
     steered.clear();
     steered.extend(steerings.iter().filter_map(|(entity, steering)| {
         let transform = transforms.get(entity)?;
+        if !groups.is_running(entity) {
+            return None;
+        }
         let mut agent = Agent::new(center(transform, colliders.get(entity)), steering.radius);
         agent.velocity = velocities
             .get(entity)
@@ -296,8 +302,8 @@ pub(crate) fn steering(world: &World, _tick: &Tick) {
     // steers, or else its own.
     let expected = |index: u32| {
         let other = collisions.entity(index);
-        // Despawned since the last tick's rebuild.
-        if !world.is_alive(other) {
+        // Despawned, or stopped, since the last rebuild.
+        if !world.is_alive(other) || !groups.is_running(other) {
             return None;
         }
         Some(match steerings.get(other) {

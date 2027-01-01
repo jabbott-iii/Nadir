@@ -842,7 +842,9 @@ pub struct FrameStats { /* … */ pub culled_glyphs: u32, /* … */ }
   and the GPU cuts what falls outside the view; the UI's are left out
   when wholly outside their view's clip (M14.4). The facade leaves out a
   trail whose points' box, grown by half its width, misses the camera's
-  cull rect (M14.5). A spatial index for sprites that
+  cull rect (M14.5). What is in a hidden group of entities is left out before
+  any of this, and is not counted as culled (M18.4; `ecs.md`, "Groups"). A
+  spatial index for sprites that
   never move waits for the backlog's ECS change detection.
 - **World views (M15.5):** a frame with views shows more of the world than
   its camera does. `RenderFrame::culling(virtual_size)` gives a
@@ -991,6 +993,11 @@ impl ParticleList {
     capacity under `MAX_PARTICLES`. An empty pool waits to be played
     again, by a burst of its emitter or another entity; when there is no
     room, the pools that waited longest are dropped first.
+  - **Groups** (M18.4, ADR-0144; `ecs.md`, "Groups"): a pool is of its entity's
+    group, and stays so once the entity is gone. It stands still while the group
+    is stopped, keeping its place under the cap, isn't drawn while the group is
+    hidden, and goes as the group is unloaded. A burst is of no group, unless
+    `Particles::burst_in(group, emitter, position, direction)` gives it one.
   - A burst that does not fit is dropped, and its particles are counted
     as refused, with those the pools refuse. An emitter on an entity that
     does not fit waits, emitting nothing, and is counted. F1 shows both,
@@ -1120,8 +1127,10 @@ pub const STRIP_MITER_LIMIT: f32 = 4.0;
   from where the entity is drawn, between its last two ticks, back to the
   oldest, its width and its color's alpha falling to nothing with each
   point's age, which is also its `u`. Its end lies between its two oldest
-  places, so it moves smoothly as each place is kept. The facade's golden
-  scene `trail` draws one.
+  places, so it moves smoothly as each place is kept. While the entity's group
+  is stopped, its trail keeps no place and stands still, as in a pause, and
+  while the group is hidden it is not drawn (M18.4, ADR-0144). The facade's
+  golden scene `trail` draws one.
 
 ## Views inside the UI
 

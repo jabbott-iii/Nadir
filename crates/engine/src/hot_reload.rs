@@ -20,8 +20,8 @@
 //!    name ([`Clips::reload_atlas`]), which the particles' clips are then
 //!    made from again; a prefab, in the [`PrefabLibrary`]; a particle
 //!    emitter, whose pools start anew ([`Particles`]); a UI style; and
-//!    whether the current level's file, or what it reads, changed;
-//! 2. makes the current level again ([`reload_level`]), and loads the font
+//!    which groups' levels' files, or what they read, changed;
+//! 2. makes those levels again ([`reload_level`]), and loads the font
 //!    and the atlas of each UI style found ([`UiTheme`]), once no reload is
 //!    pending, so that they read every file of a cook at once;
 //! 3. rebuilds the programs whose shader files changed;
@@ -46,7 +46,7 @@ use nadir_render::{Atlas, Program, Renderer, Texture};
 use nadir_scene::{Level, PrefabAsset, PrefabLibrary, TypeRegistry};
 
 use crate::level::reload_level;
-use crate::{Clips, CurrentLevel, Emitter, Particles, UiTheme};
+use crate::{Clips, CurrentLevel, Emitter, Group, Particles, UiTheme};
 
 /// How often the shader watcher looks at the files' times of change: as
 /// often as the asset watcher looks at the assets'.
@@ -89,8 +89,8 @@ pub(crate) struct HotReload {
     /// When the watcher handed over the changes not yet all made, and how
     /// many reloads it asked for since.
     since: Option<(Instant, usize)>,
-    /// The current level must be made again, once no reload is pending.
-    level_due: bool,
+    /// The groups whose levels must be made again, once no reload is pending.
+    levels_due: Vec<Group>,
     /// The UI styles whose files changed, whose fonts and atlases must be
     /// loaded, once no reload is pending.
     themes_due: Vec<Handle<UiTheme>>,
@@ -133,7 +133,7 @@ impl HotReload {
         Self {
             shaders,
             since: None,
-            level_due: false,
+            levels_due: Vec::new(),
             themes_due: Vec::new(),
         }
     }
@@ -151,9 +151,9 @@ impl HotReload {
         self.hand_over(world, pending);
     }
 
-    /// Finds again what the last finish swapped in, and makes the current
-    /// level again, and loads what the UI styles need, once they are due and
-    /// no load or reload is pending, which it returns.
+    /// Finds again what the last finish swapped in, and makes the levels
+    /// again, and loads what the UI styles need, once they are due and no load
+    /// or reload is pending, which it returns.
     pub(crate) fn assets(&mut self, world: &mut World) -> bool {
         self.find_swapped(world);
         let pending = world.resource::<AssetServer>().has_pending();
@@ -161,21 +161,8 @@ impl HotReload {
             for theme in self.themes_due.drain(..) {
                 found_theme(world, theme);
             }
-        }
-        if self.level_due && !pending {
-            self.level_due = false;
-            let name = world
-                .resource::<CurrentLevel>()
-                .name()
-                .unwrap_or_default()
-                .to_string();
-            match reload_level(world) {
-                Ok(true) => world.resource_mut::<Reloads>().levels += 1,
-                Ok(false) => {}
-                Err(cause) => {
-                    error!("the level `{name}` was not reloaded, and stays as it was: {cause}");
-                    world.resource_mut::<Reloads>().levels_refused += 1;
-                }
+            for group in self.levels_due.drain(..) {
+                make_level_again(world, group);
             }
         }
         pending
@@ -215,7 +202,7 @@ impl HotReload {
         } else if let Some((since, count)) = self.since
             && !pending
             && !server.has_pending()
-            && !self.level_due
+            && self.levels_due.is_empty()
             && self.themes_due.is_empty()
         {
             let ms = since.elapsed().as_secs_f64() * 1000.0;
@@ -229,8 +216,9 @@ impl HotReload {
     }
 
     /// Finds again what the last finish swapped in: each atlas's clips,
-    /// each prefab, each particle emitter, each UI style, and whether the
-    /// current level must be made again.
+    /// each prefab, each particle emitter, each UI style, and which levels must
+    /// be made again: each one whose file changed, or every one, if an atlas or
+    /// a prefab did.
     fn find_swapped(&mut self, world: &mut World) {
         let (atlases, prefabs, levels, emitters) = {
             let mut server = world.resource_mut::<AssetServer>();
@@ -256,25 +244,47 @@ impl HotReload {
             );
             world.resource_mut::<Reloads>().emitters += 1;
         }
-        let loaded = world.resource::<CurrentLevel>().name().is_some();
-        for atlas in atlases {
-            found_atlas(world, atlas);
-            self.level_due |= loaded;
-        }
         // A prefab the library has not read yet, as one a level could
         // not load, may be what the level needs now.
+        let every_level = !(atlases.is_empty() && prefabs.is_empty());
+        for atlas in atlases {
+            found_atlas(world, atlas);
+        }
         for prefab in prefabs {
             found_prefab(world, prefab);
-            self.level_due |= loaded;
         }
-        if !levels.is_empty() {
-            let path = world.resource::<CurrentLevel>().path();
-            let server = world.resource::<AssetServer>();
-            for level in levels {
-                if path.is_some() && server.path(level) == path.as_deref() {
-                    self.level_due = true;
-                }
+        if !every_level && levels.is_empty() {
+            return;
+        }
+        let server = world.resource::<AssetServer>();
+        for loaded in world.resource::<CurrentLevel>().all() {
+            let path = loaded.path();
+            let changed = || {
+                let mut paths = levels.iter().map(|&level| server.path(level));
+                path.is_some() && paths.any(|swapped| swapped == path.as_deref())
+            };
+            let group = loaded.group();
+            if (every_level || changed()) && !self.levels_due.contains(&group) {
+                self.levels_due.push(group);
             }
+        }
+    }
+}
+
+/// Makes the level of `group` again from its files, if it has one still, and
+/// counts it in [`Reloads`]. One that can't be made is logged.
+fn make_level_again(world: &mut World, group: Group) {
+    let name = {
+        let current = world.resource::<CurrentLevel>();
+        let level = current.in_group(group);
+        level.map_or_else(String::new, |level| level.name().to_string())
+    };
+    match reload_level(world, group) {
+        Ok(true) => world.resource_mut::<Reloads>().levels += 1,
+        Ok(false) => {}
+        Err(cause) => {
+            error!("the level `{name}` was not reloaded, and stays as it was: {cause}");
+            world.resource_mut::<Reloads>().levels_refused += 1;
         }
     }
 }

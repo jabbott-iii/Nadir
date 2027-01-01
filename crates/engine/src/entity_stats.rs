@@ -30,7 +30,7 @@ use nadir_stats::{
 };
 
 use crate::reflected::{object, opaque, pair};
-use crate::{TimerFired, TimerKey, Timers};
+use crate::{EntityGroups, TimerFired, TimerKey, Timers};
 
 /// An entity's stats: a [`StatBlock`] of the table the game gave
 /// [`App::add_stats`](crate::App::add_stats).
@@ -41,8 +41,9 @@ use crate::{TimerFired, TimerKey, Timers};
 /// - **A modifier for a time** is added with [`Stats::add_for`], which sets
 ///   a timer in the game's [`Timers`]. The engine's system
 ///   `nadir::stat_expiry`, second in the tick's `Gameplay` stage, after
-///   `nadir::timers`, removes it at its tick. While the game is paused,
-///   its time stands still. The timer names the entity, so a copy of these
+///   `nadir::timers`, removes it at its tick. While the game is paused, or
+///   its entity's group is stopped ([`Groups`](crate::Groups)), its time
+///   stands still. The timer names the entity, so a copy of these
 ///   stats on another entity keeps the modifier, but has no timer for it.
 /// - **Saved** with its entity, and its modifiers' timers with it, so a
 ///   load goes on with the time each had left. A prefab or a level can give
@@ -143,11 +144,31 @@ impl TimerKey for StatExpiry {
     }
 }
 
+/// Whether the game has stats: whether it called
+/// [`App::add_stats`](crate::App::add_stats).
+fn in_use(world: &World) -> bool {
+    world.contains_resource::<Events<TimerFired<StatExpiry>>>()
+}
+
+/// Puts off by a tick the end of each modifier of the entities of stopped
+/// groups, as `nadir::timers` puts off the timers that end them. It does
+/// nothing in an app without stats.
+pub(crate) fn postpone(world: &World, groups: &EntityGroups<'_>) {
+    if !in_use(world) {
+        return;
+    }
+    for (entity, stats) in world.write::<Stats>().iter_mut() {
+        if !groups.is_running(entity) {
+            stats.0.postpone(1);
+        }
+    }
+}
+
 /// The engine's system `nadir::stat_expiry`, after `nadir::timers` in each
 /// tick's `Gameplay` stage while the game is not paused: removes the
 /// modifiers whose timers fired. It does nothing in an app without stats.
 pub(crate) fn expire(world: &World, _tick: &Tick) {
-    if !world.contains_resource::<Events<TimerFired<StatExpiry>>>() {
+    if !in_use(world) {
         return;
     }
     let fired = world.resource::<Events<TimerFired<StatExpiry>>>();

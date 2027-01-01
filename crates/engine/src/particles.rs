@@ -39,7 +39,7 @@ use nadir_render::{
 };
 
 use crate::glue::{Culling, drawn};
-use crate::{Clip, Clips, Parent, Playback, PrevTransform, Transform};
+use crate::{Clip, Clips, EntityGroups, Group, Groups, Parent, Playback, PrevTransform, Transform};
 
 /// The seed of the particles' random numbers. Each pool made draws from a
 /// stream of its own (`Pcg32::new(SEED, stream)`), counted from 0.
@@ -98,7 +98,9 @@ impl Asset for Emitter {
 ///
 /// - **Stopping.** With [`ParticleEmitter::emitting`] off, or no
 ///   [`Transform`], it makes no particles, and its emitting time stands
-///   still, while its particles live on.
+///   still, while its particles live on. While its entity's group is stopped
+///   ([`Groups`]), its particles stand still too, and while the group is
+///   hidden, they are not drawn.
 /// - **Removed.** When the component goes, or its entity is despawned, or
 ///   it names another emitter, its particles live out their lives, and its
 ///   pool is then kept, empty, for the next of its emitter.
@@ -177,6 +179,12 @@ impl Component for ParticleEmitter {}
 ///   the bursts asked for, in the order asked.
 /// - **Refusals.** A full pool refuses new particles, and they are counted
 ///   too ([`Particles::refused`]), as F1's stats show them, under `dev`.
+/// - **Groups.** A pool is of its entity's [`Group`], even once the entity
+///   is gone, or of the one that [`Particles::burst_in`] names. It stands
+///   still while the group is stopped, when it keeps its place under the
+///   cap, and is not drawn while the group is hidden. Unloading the group
+///   ([`unload_group`](crate::unload_group)) drops it. The pool of a
+///   [`Particles::burst`] is of no group: it always plays.
 /// - **Drawing.** `nadir::extract_particles`, in the frame's `Extract`
 ///   stage, draws each pool with the clip of [`Clips`] its emitter file
 ///   names, unless the box round its particles misses the camera's view
@@ -215,6 +223,8 @@ struct Pool {
     particles: ParticlePool,
     capacity: u32,
     owner: Owner,
+    /// The group whose stopping and hiding it follows, if any.
+    group: Option<Group>,
     sort: SortMode,
     /// The pool's refusals counted in [`Particles::refused`] so far.
     counted: u64,
@@ -238,6 +248,7 @@ enum Owner {
 struct Queued {
     emitter: Handle<Emitter>,
     place: EmitterPlace,
+    group: Option<Group>,
 }
 
 /// An emitter's clip, made from the [`Clip`] of its name.
@@ -284,13 +295,40 @@ impl Particles {
     /// frame. A burst of an emitter that is not loaded then is dropped.
     /// One that does not fit under [`MAX_PARTICLES`] is dropped too, and
     /// its bursts' particles are counted in [`Particles::refused`].
+    ///
+    /// It is of no group: it plays, and is drawn, whichever are stopped or
+    /// hidden ([`Groups`]).
     pub fn burst(&mut self, emitter: Handle<Emitter>, position: Vec2, direction: f32) {
+        self.queue(None, emitter, position, direction);
+    }
+
+    /// Plays `emitter` once, as [`Particles::burst`] does, in `group`: an
+    /// explosion in a battle, which goes with the battle. It stands still
+    /// while the group is stopped, and is not drawn while the group is hidden.
+    pub fn burst_in(
+        &mut self,
+        group: Group,
+        emitter: Handle<Emitter>,
+        position: Vec2,
+        direction: f32,
+    ) {
+        self.queue(Some(group), emitter, position, direction);
+    }
+
+    fn queue(
+        &mut self,
+        group: Option<Group>,
+        emitter: Handle<Emitter>,
+        position: Vec2,
+        direction: f32,
+    ) {
         self.queued.push(Queued {
             emitter,
             place: EmitterPlace {
                 position,
                 direction,
             },
+            group,
         });
     }
 
@@ -329,15 +367,40 @@ impl Particles {
     /// next frame, and their particles, and those of its bursts, are gone.
     #[cfg(feature = "dev")]
     pub(crate) fn reloaded(&mut self, emitter: Handle<Emitter>) {
+        self.remove_where(|pool| pool.emitter == emitter);
+        self.clips.retain(|cached| cached.emitter != emitter);
+    }
+
+    /// Puts the pool of each emitter in the group that its entity is in now:
+    /// the last frame put it in the one of then. That of an entity which is gone
+    /// since stays in its last.
+    pub(crate) fn regroup(&mut self, world: &World, groups: &EntityGroups<'_>) {
+        for pool in &mut self.pools {
+            if let Owner::Entity(entity) = pool.owner
+                && world.is_alive(entity)
+            {
+                pool.group = Some(groups.group(entity));
+            }
+        }
+    }
+
+    /// Drops the pools of `group`, and the bursts asked for in it: the group
+    /// is unloaded.
+    pub(crate) fn unload(&mut self, group: Group) {
+        self.remove_where(|pool| pool.group == Some(group));
+        self.queued.retain(|burst| burst.group != Some(group));
+    }
+
+    /// Drops each pool that `goes`.
+    fn remove_where(&mut self, goes: impl Fn(&Pool) -> bool) {
         let mut index = 0;
         while index < self.pools.len() {
-            if self.pools[index].emitter == emitter {
+            if goes(&self.pools[index]) {
                 self.remove(index);
             } else {
                 index += 1;
             }
         }
-        self.clips.retain(|cached| cached.emitter != emitter);
     }
 
     /// Makes every emitter's clip again from [`Clips`] when next drawn: a
@@ -386,6 +449,7 @@ impl Particles {
             particles,
             capacity,
             owner,
+            group: None,
             sort: SortMode::YSort,
             counted: 0,
         });
@@ -443,7 +507,8 @@ fn burst_particles(def: &EmitterDef) -> u64 {
 /// `nadir::particles`, first in the frame's `Animate` stage: moves every
 /// pool by how long the simulation ran since the last frame (the change in
 /// `RenderFrame::time`), emitting where each [`ParticleEmitter`] is drawn,
-/// starts the bursts asked for, and counts the refusals ([`Particles`]).
+/// starts the bursts asked for, and counts the refusals ([`Particles`]). The
+/// pools of the stopped groups stand still.
 pub(crate) fn particles(world: &World, frame: &Frame) {
     let mut particles = world.resource_mut::<Particles>();
     let dt = {
@@ -454,6 +519,7 @@ pub(crate) fn particles(world: &World, frame: &Frame) {
     };
     particles.frames += 1;
     let server = world.resource::<AssetServer>();
+    let groups = EntityGroups::new(world);
     let emitters = world.read::<ParticleEmitter>();
 
     // The pools of emitters that went, or that play another emitter now,
@@ -479,6 +545,13 @@ pub(crate) fn particles(world: &World, frame: &Frame) {
         let Some(def) = server.get(emitter.emitter).map(Emitter::def) else {
             continue;
         };
+        let group = groups.group(entity);
+        if !groups.groups().is_running(group) {
+            if let Some(&index) = particles.by_entity.get(entity) {
+                particles.pools[index].group = Some(group);
+            }
+            continue;
+        }
         let index = match particles.by_entity.get(entity) {
             Some(&index) => index,
             None => match particles.take(emitter.emitter, def, Owner::Entity(entity)) {
@@ -501,6 +574,7 @@ pub(crate) fn particles(world: &World, frame: &Frame) {
             None
         };
         let pool = &mut particles.pools[index];
+        pool.group = Some(group);
         pool.sort = emitter.sort;
         pool.particles.update(dt, place);
     }
@@ -517,7 +591,11 @@ pub(crate) fn particles(world: &World, frame: &Frame) {
             place: burst.place,
         };
         match particles.take(burst.emitter, def, owner) {
-            Some(index) => particles.pools[index].sort = SortMode::YSort,
+            Some(index) => {
+                let pool = &mut particles.pools[index];
+                pool.group = burst.group;
+                pool.sort = SortMode::YSort;
+            }
             None => particles.refused += burst_particles(def),
         }
     }
@@ -527,8 +605,12 @@ pub(crate) fn particles(world: &World, frame: &Frame) {
     let frames = particles.frames;
     let mut refused = 0;
     for pool in &mut particles.pools {
+        let stopped = pool
+            .group
+            .is_some_and(|group| !groups.groups().is_running(group));
         match pool.owner {
             Owner::Entity(_) | Owner::Idle { .. } => {}
+            _ if stopped => {}
             Owner::Burst { left, place } if left > dt => {
                 pool.particles.update(dt, Some(place));
                 pool.owner = Owner::Burst {
@@ -557,8 +639,10 @@ pub(crate) fn particles(world: &World, frame: &Frame) {
 /// pool's particles into the [`RenderFrame`] with its emitter's clip,
 /// unless the box round them misses the cull rect of the frame's camera
 /// and of its world views, as `nadir::extract_sprites` culls sprites; it
-/// counts those it leaves out ([`Particles::culled`]).
+/// counts those it leaves out ([`Particles::culled`]). Those of the hidden
+/// groups are left out too, uncounted.
 pub(crate) fn extract_particles(world: &World, _frame: &Frame) {
+    let groups = world.resource::<Groups>();
     let server = world.resource::<AssetServer>();
     let clips = world.resource::<Clips>();
     let mut out = world.resource_mut::<RenderFrame>();
@@ -572,7 +656,8 @@ pub(crate) fn extract_particles(world: &World, _frame: &Frame) {
     } = &mut *particles;
     let mut left_out = 0u32;
     for pool in pools.iter() {
-        if pool.particles.is_empty() {
+        let hidden = pool.group.is_some_and(|group| !groups.is_shown(group));
+        if hidden || pool.particles.is_empty() {
             continue;
         }
         let Some(def) = server.get(pool.emitter).map(Emitter::def) else {

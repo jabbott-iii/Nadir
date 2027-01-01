@@ -36,8 +36,8 @@ use nadir_render::{
 
 use crate::debug_draw::{MarkKind, Overlay};
 use crate::{
-    Collider, Collisions, Dangers, DebugDraw, DebugSpace, Hull, Navigation, Parent, PrevTransform,
-    Steering, Transform, Velocity,
+    Collider, Collisions, Dangers, DebugDraw, DebugSpace, EntityGroups, Hull, Navigation, Parent,
+    PrevTransform, Steering, Transform, Velocity,
 };
 
 /// The solid colliders' outlines.
@@ -186,6 +186,8 @@ impl Overlays {
             map: Map::World(WorldToScreen::new(camera, virtual_resolution, output)),
             pixel: 1.0 / zoom,
         };
+        // Nothing of a hidden group is drawn, as in the game.
+        let groups = EntityGroups::new(world);
 
         if self.colliders || self.triggers {
             let transforms = world.read::<Transform>();
@@ -199,7 +201,7 @@ impl Overlays {
                 .map(|(entity, collider)| (entity, std::slice::from_ref(collider)));
             let parts = hulls.iter().map(|(entity, hull)| (entity, hull.parts()));
             for (entity, colliders) in own.chain(parts) {
-                if !transforms.contains(entity) {
+                if !transforms.contains(entity) || !groups.is_shown(entity) {
                     continue;
                 }
                 // Where the frame draws the entity, and how far turned,
@@ -284,10 +286,13 @@ impl Overlays {
         }
 
         if self.paths {
-            for (_, path) in world.resource::<Navigation>().paths() {
+            for (entity, path) in world.resource::<Navigation>().paths() {
                 let PathResult::Found(points) = path else {
                     continue;
                 };
+                if !groups.is_shown(entity) {
+                    continue;
+                }
                 for leg in points.windows(2) {
                     let (from, to) = (leg[0], leg[1]);
                     if touches(Rect::new(from.min(to), from.max(to)), view) {
@@ -309,6 +314,9 @@ impl Overlays {
             let colliders = world.read::<Collider>();
             let velocities = world.read::<Velocity>();
             for (entity, steering) in world.read::<Steering>().iter() {
+                if !groups.is_shown(entity) {
+                    continue;
+                }
                 let place = crate::glue::drawn(&transforms, &previous, &parents, entity, alpha);
                 let Some(place) = place else {
                     continue;

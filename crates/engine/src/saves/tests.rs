@@ -36,6 +36,8 @@ use crate::{
     App, Collider, Config, Facing, Player, TickStats, TimeScale, Transform, Velocity, unload_level,
 };
 
+mod in_groups;
+
 /// A frame of one tick.
 const TICK: Duration = Duration::from_nanos(16_666_667);
 
@@ -751,10 +753,17 @@ fn the_engine_s_components_saves_keep_are_marked_saved() {
         .collect();
     assert_eq!(
         saved,
-        ["Transform", "Player", "Facing", "Parent", "TimeScale"]
+        [
+            "Transform",
+            "Player",
+            "Facing",
+            "Parent",
+            "TimeScale",
+            "Group"
+        ]
     );
     let resources: Vec<&str> = registry.resources().map(|r| r.name()).collect();
-    assert_eq!(resources, ["SavedLevel"]);
+    assert_eq!(resources, ["SavedLevel", "SavedGroups"]);
 }
 
 #[test]

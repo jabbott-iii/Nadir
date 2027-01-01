@@ -29,7 +29,7 @@ use nadir_scene::{LevelId, Mode, Modes, SaveIds, Transition};
 use super::*;
 use crate::level::tests::files as level_files;
 use crate::sound::tests::{Game, RATE, TICK};
-use crate::{App, AudioEmitter, Config, SaveEvent, Saves, SimSpeed, Transform};
+use crate::{App, AudioEmitter, Config, Group, Groups, SaveEvent, Saves, SimSpeed, Transform};
 
 /// How loud the sound of each bus is in these tests: each is twice the last,
 /// so that what is heard tells which of them play.
@@ -347,6 +347,16 @@ fn a_loop_that_a_change_of_mode_takes_away_is_not_heard_as_a_fast_forward_ends()
     for with in [
         |app: App| app.on_exit_mode(Scene::Map, "clear", |world, _| clear_emitters(world)),
         |app: App| app.on_enter_mode(Scene::Battle, "clear", |world, _| clear_emitters(world)),
+        |app: App| {
+            app.on_enter_mode(Scene::Battle, "sleep", |world, _| {
+                world.resource_mut::<Groups>().sleep(Group::MAIN);
+            })
+        },
+        |app: App| {
+            app.on_enter_mode(Scene::Battle, "unload", |world, _| {
+                world.resource_mut::<Groups>().unload(Group::MAIN);
+            })
+        },
     ] {
         let mut game = game(with(in_game().add_mode(Scene::Map)));
         let [_, _, loops] = game.app.world().resource::<Sounds>().0;

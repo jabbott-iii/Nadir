@@ -505,7 +505,8 @@ pub struct Parent {
 /// Where the game hears from: the first entity with one and a
 /// [`Transform`], where it is drawn, between ticks part of the way from its
 /// [`PrevTransform`]. With none, the camera's position
-/// ([`RenderFrame::camera`](nadir_render::RenderFrame::camera)) is.
+/// ([`RenderFrame::camera`](nadir_render::RenderFrame::camera)) is. One of a
+/// hidden group ([`Groups`](crate::Groups)) does not count.
 ///
 /// It is not reflected: a game gives it in code, not in prefabs or levels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -529,6 +530,11 @@ pub struct AudioListener;
 /// While its bus is held ([`PausedBuses`](crate::PausedBuses)), as in a
 /// pause, its sound keeps its place. One that starts meanwhile waits for the
 /// bus if it loops, and is left out, as if it had played, if it does not.
+///
+/// While its entity's group is stopped or hidden
+/// ([`Groups`](crate::Groups)), it is not heard: its sound fades out over
+/// 100 ms. Once the group runs and is drawn, a sound that loops starts again,
+/// and one that does not starts only if it had not yet.
 ///
 /// A voice taken for another when the voices run short stays silent until
 /// the emitter starts again. [`PlayParams::priority`] protects it only
@@ -580,7 +586,8 @@ impl AudioEmitter {
 /// listener comes into it. Where areas overlap, the one playing stays
 /// while the listener is in it, and otherwise the first of them that holds
 /// it plays. Outside every area, the music plays on; coming back into the
-/// area of the track that plays, it goes on as it is (ADR-0046).
+/// area of the track that plays, it goes on as it is (ADR-0046). The areas of
+/// a hidden group ([`Groups`](crate::Groups)) do not count.
 ///
 /// A track still loading plays once it has loaded. One that failed to
 /// load, or that the asset server does not hold, is warned of once, with
