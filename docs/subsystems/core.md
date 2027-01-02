@@ -166,8 +166,13 @@ impl<T> BackgroundJob<T> {
   to end what they do: a worker that has just finished its share counts as
   busy for a moment more, and would otherwise miss the next. At most one for
   each worker waits for the same work. A worker that shares in work is left
-  out of loops until it is done. Inviting allocates nothing, and a panic in
-  the work is logged and leaves the worker running.
+  out of loops until it is done. The list of what waits has room from the
+  start for two invitations a worker. The parallel schedule needs no more:
+  the systems of an app's ticks and those of its frames are two kinds of
+  work, and each may invite every worker. So inviting for them allocates
+  nothing, even while every worker is late. The list grows if more waits, as
+  when background jobs wait too. A panic in the work is logged and leaves the
+  worker running.
 
 ## The log's threads
 
@@ -303,7 +308,8 @@ pub fn flush(limit: Duration) -> bool;
   it runs; loops beside a job that holds a worker; jobs that wait for jobs;
   panics; and a pool dropped with jobs left. Invitations: the work is
   called once for each, only free workers are asked, a loop leaves out those that
-  came, and a panic leaves its worker to the next job.
+  came, a panic leaves its worker to the next job, and the list has room as
+  two works each invite every worker while none is free.
 - The pool's allocations, with the `dev` allocation counter, in the
   facade's tests (`crates/engine/tests/jobs.rs`), as nadir-core may not
   depend on nadir-platform: none on any thread in 1,000 rounds of two

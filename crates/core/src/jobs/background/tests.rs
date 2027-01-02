@@ -78,6 +78,11 @@ fn waiting(background: &Background) -> usize {
     background.backlog.lock().jobs.len()
 }
 
+/// How many could wait before their list grows.
+fn room(background: &Background) -> usize {
+    background.backlog.lock().jobs.capacity()
+}
+
 #[test]
 fn a_job_gives_its_result_with_any_number_of_workers() {
     for workers in [0, 1, 2, 7] {
@@ -464,6 +469,24 @@ fn invitations_to_one_work_leave_room_for_those_to_another() {
     idle(&background);
     assert_eq!(one_begun.try_iter().count(), 1);
     assert_eq!(other_begun.try_iter().count(), 1);
+}
+
+#[test]
+fn two_works_can_invite_every_worker_while_none_is_free_before_the_list_grows() {
+    for workers in [1, 4, 7] {
+        let pool = JobPool::new(workers);
+        let background = pool.background();
+        let at_first = room(&background);
+        let gates: Vec<_> = (0..workers).map(|_| Gate::shut(&background)).collect();
+        // As an app's ticks do, and then its frames.
+        for waits in [workers, 2 * workers] {
+            let work: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+            assert_eq!(background.invite(&work, 63), 0, "{workers} workers");
+            assert_eq!(waiting(&background), waits, "{workers} workers");
+        }
+        assert_eq!(room(&background), at_first, "{workers} workers");
+        gates.into_iter().for_each(Gate::open);
+    }
 }
 
 #[test]

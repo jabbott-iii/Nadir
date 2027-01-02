@@ -119,7 +119,11 @@ impl Background {
     /// the invitations that no worker has taken up. If `work` panics, the
     /// worker logs an error and goes on.
     ///
-    /// Inviting allocates nothing once the list of what waits has grown.
+    /// Inviting allocates nothing while the list of what waits has room for
+    /// more. It starts with room for two entries for each worker, so that two
+    /// kinds of work can each invite every worker while none is free, and it
+    /// grows when more waits. The jobs that no worker has begun wait there
+    /// too.
     ///
     /// ```
     /// use std::sync::Arc;
@@ -328,7 +332,11 @@ impl Backlog {
     pub(super) fn new(workers: usize) -> Self {
         Self {
             waiting: Mutex::new(Waiting {
-                jobs: VecDeque::new(),
+                // Room for two works to each invite every worker while none
+                // is free, as an app's ticks and its frames do under the
+                // parallel schedule. A list that grew to hold them would
+                // allocate in whichever tick first finds the workers so late.
+                jobs: VecDeque::with_capacity(2 * workers),
                 workers: Vec::new(),
             }),
             busy: (0..workers).map(|_| AtomicBool::new(false)).collect(),

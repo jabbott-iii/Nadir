@@ -472,6 +472,8 @@ pub fn check_sized<T: std::fmt::Debug>(
   same for 60 warm ticks of an app whose steering and triggers the workers
   share, with 0, 1 and 4 of them (M16.2), and with 1 and 4 under the
   parallel schedule, where every thread runs a system in each tick (M16.8).
+  Under that schedule it runs 10 ticks more with every worker held by a
+  background job, so that every invitation to run systems waits.
   `crates/engine/tests/job_allocations.rs`
   counts a background job's (M16.3): 0 in a tick that starts none, even as
   one runs or lands, and 3 to start one, or up to 5 on macOS.

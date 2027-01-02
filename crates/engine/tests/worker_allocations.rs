@@ -14,21 +14,22 @@
 
 //! That a warm tick allocates nothing on any thread when the engine's loops
 //! are shared by worker threads, or when the parallel schedule runs systems
-//! on them (roadmap M16.2 and M16.8, ADR-0128), counted by the allocation
-//! counter of the `dev` feature.
+//! on them, also while every worker is late (roadmap M16.2 and M16.8,
+//! ADR-0128), counted by the allocation counter of the `dev` feature.
 //!
 //! The counter is the whole process's, so this file has one test: another
 //! would allocate at the same time.
 #![cfg(feature = "dev")]
 
-use std::sync::Barrier;
+use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Duration;
 
 use nadir::collision::Danger;
-use nadir::ecs::{FixedStage, World};
+use nadir::ecs::{FixedStage, FrameStage, World};
+use nadir::jobs::{BackgroundJob, JobPool};
 use nadir::prelude::*;
-use nadir::process_alloc_counts;
+use nadir::{AllocCounts, process_alloc_counts};
 
 /// How many ships steer, and how many triggers they cross: enough for the
 /// engine to share both loops.
@@ -67,12 +68,17 @@ fn look(world: &World, _: &Tick) {
     world.resource::<Meeting>().0.wait();
 }
 
-/// The names of the systems that meet: one for each thread.
+/// Does nothing, beside the frame's others.
+fn rest(_: &World, _: &Frame) {}
+
+/// The names of the systems that meet: one for each thread. As many rest in
+/// each frame.
 const LOOKS: [&str; 5] = ["look_0", "look_1", "look_2", "look_3", "look_4"];
 
 /// A field of zones, with ships that circle over it, in an app with
 /// `workers` workers. Under the parallel schedule each thread runs a system
-/// of its own in every tick.
+/// of its own in every tick, and the ticks and the frames each invite every
+/// worker.
 fn field(workers: usize, schedule: ScheduleMode) -> App {
     let mut app = App::new(Config {
         threads: Workers::Count(workers),
@@ -90,16 +96,14 @@ fn field(workers: usize, schedule: ScheduleMode) -> App {
             .insert_resource(Meeting(Barrier::new(workers + 1)))
             .insert_resource(Scopes(1));
         for name in &LOOKS[..=workers] {
-            app = app.add_fixed_system_with(
-                FixedStage::Gameplay,
-                name,
-                look,
-                Access::new()
-                    .reads::<Transform>()
-                    .reads::<Steering>()
-                    .reads_resource::<Meeting>()
-                    .reads_resource::<Scopes>(),
-            );
+            let access = Access::new()
+                .reads::<Transform>()
+                .reads::<Steering>()
+                .reads_resource::<Meeting>()
+                .reads_resource::<Scopes>();
+            app = app
+                .add_fixed_system_with(FixedStage::Gameplay, name, look, access)
+                .add_frame_system_with(FrameStage::Animate, name, rest, Access::new());
         }
     }
     let world = app.world_mut();
@@ -126,6 +130,50 @@ fn field(workers: usize, schedule: ScheduleMode) -> App {
     app
 }
 
+/// What `ticks` ticks of `app` allocate, on every thread.
+fn allocated(app: &mut App, ticks: u32) -> AllocCounts {
+    let start = process_alloc_counts();
+    for _ in 0..ticks {
+        app.update(TICK, &[]);
+    }
+    process_alloc_counts().since(start)
+}
+
+/// What 10 ticks allocate while each of the `workers` that `app` has runs a
+/// background job, so that none takes up an invitation to run its systems.
+fn allocated_with_late_workers(app: &mut App, workers: usize) -> AllocCounts {
+    // This thread runs every system, so none waits for another.
+    let world = app.world_mut();
+    world.insert_resource(Meeting(Barrier::new(1)));
+    world.insert_resource(Scopes(1));
+    let background = world.resource::<JobPool>().background();
+    let (hold, begun) = (Arc::new(()), Arc::new(Barrier::new(workers + 1)));
+    let jobs: Vec<_> = (0..workers)
+        .map(|_| {
+            let (held, begun) = (Arc::downgrade(&hold), Arc::clone(&begun));
+            background.spawn("hold", move || {
+                begun.wait();
+                // Until `hold` is dropped. To wait for a message could
+                // allocate, and be counted.
+                while held.strong_count() > 0 {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            })
+        })
+        .collect();
+    begun.wait();
+    let late = allocated(app, 10);
+    // The ticks' and the frames', one of each for every worker. The pool has
+    // room from the start for these, and no more.
+    assert_eq!(
+        format!("{background:?}"),
+        format!("Background {{ waiting: {}, .. }}", 2 * workers)
+    );
+    drop(hold);
+    jobs.into_iter().for_each(BackgroundJob::wait);
+    late
+}
+
 #[test]
 fn a_warm_tick_with_workers_allocates_nothing_on_any_thread() {
     for (workers, schedule) in [
@@ -150,14 +198,14 @@ fn a_warm_tick_with_workers_allocates_nothing_on_any_thread() {
             // More on each thread than it has recorded in a tick so far.
             app.world_mut().resource_mut::<Scopes>().0 = 100;
         }
-        let start = process_alloc_counts();
-        for _ in 0..60 {
-            app.update(TICK, &[]);
-        }
-        let warm = process_alloc_counts().since(start);
+        let warm = allocated(&mut app, 60);
         assert_eq!(
             warm.allocations, 0,
             "{workers} workers, {schedule:?}: {warm:?}"
         );
+        if schedule == ScheduleMode::Parallel {
+            let late = allocated_with_late_workers(&mut app, workers);
+            assert_eq!(late.allocations, 0, "{workers} late workers: {late:?}");
+        }
     }
 }

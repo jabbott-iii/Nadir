@@ -9863,6 +9863,12 @@ one, and both give the same world hash (ADR-0128).
     threads. The world came out the same, but a test whose two systems
     wait for each other failed on Windows in CI. An invitation now waits
     for such a worker.
+  - Note (2027-01-01): the pool's list of the invitations that wait began
+    with no room, and grew once the workers were late enough, which
+    allocates. So M16.8's test that a warm tick allocates nothing failed now
+    and then, such as on macOS in CI (1 allocation of 192 bytes). The list
+    now has room from the start for two invitations a worker: one for the
+    systems of the ticks, and one for those of the frames.
   - Depends: M16.1, M16.6
   - Decide first: how the world reaches the workers with no `unsafe`
     and no allocation a tick: kept in an `Arc` the schedule lends the
