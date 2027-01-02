@@ -404,6 +404,10 @@ pub fn check_sized<T: std::fmt::Debug>(
     (`thread_alloc_counts`) and for the process (`process_alloc_counts`).
   - It sees only Rust's global allocator: C libraries that call `malloc`
     themselves (Mesa, Xlib, EGL) are not counted.
+  - On macOS, std's `Mutex` and `Condvar`, and so its `Barrier`, which has one
+    of each, allocate when they are first used, not when they are made. So a
+    test that counts should use its own once before the count starts, or it may
+    fail on macOS alone.
   - Every binary that links `nadir-platform` with `dev` allocates through
     it, so no other crate may declare a `#[global_allocator]`. Turn `dev` on
     only from a `[features]` table or a dev-dependency, never from a normal

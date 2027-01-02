@@ -142,9 +142,13 @@ fn allocated(app: &mut App, ticks: u32) -> AllocCounts {
 /// What 10 ticks allocate while each of the `workers` that `app` has runs a
 /// background job, so that none takes up an invitation to run its systems.
 fn allocated_with_late_workers(app: &mut App, workers: usize) -> AllocCounts {
-    // This thread runs every system, so none waits for another.
+    // This thread runs every system, so none waits for another. Where std's
+    // locks are pthread's, as on macOS, a barrier allocates when first used:
+    // here, then, so that it isn't counted.
+    let alone = Barrier::new(1);
+    alone.wait();
     let world = app.world_mut();
-    world.insert_resource(Meeting(Barrier::new(1)));
+    world.insert_resource(Meeting(alone));
     world.insert_resource(Scopes(1));
     let background = world.resource::<JobPool>().background();
     let (hold, begun) = (Arc::new(()), Arc::new(Barrier::new(workers + 1)));
