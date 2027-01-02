@@ -1349,34 +1349,75 @@ fn a_save_that_the_disk_refuses_is_told_and_leaves_the_slot_as_it_was() {
 #[test]
 fn a_write_that_fails_leaves_the_slot_the_last_save_that_was_written() {
     let thread = DiskThread::start(None);
-    let (mut app, folder) = game_on("keeps_the_last", &thread.disk());
-    put_hero(&app, Vec2::new(1.0, 40.0), 1);
-    saves(&app).save("slot1");
-    app.update(TICK, &[]);
-    caught_up(&thread.disk());
-    // The game saves again before it hears of that one, in a frame with no
-    // tick, and a folder is where the temporary file goes.
-    let path = folder.join("slot1.ksav");
-    fs::create_dir(temp_path(&path)).expect("the folder is made");
-    put_hero(&app, Vec2::new(2.0, 40.0), 2);
-    saves(&app).save("slot1");
-    app.update(Duration::ZERO, &[]);
-    caught_up(&thread.disk());
+    // With no thread, a write has always ended by the time the engine looks at
+    // it. With one it may have, on a fast disk.
+    let disks = [
+        ("keeps_the_last_alone", Disk::default()),
+        ("keeps_the_last", thread.disk()),
+    ];
+    for (test, disk) in disks {
+        let (mut app, folder) = game_on(test, &disk);
+        put_hero(&app, Vec2::new(1.0, 40.0), 1);
+        saves(&app).save("slot1");
+        app.update(TICK, &[]);
+        caught_up(&disk);
+        // The game saves again before it hears of that one, in a frame with no
+        // tick, and a folder is where the temporary file goes.
+        let path = folder.join("slot1.ksav");
+        fs::create_dir(temp_path(&path)).expect("the folder is made");
+        put_hero(&app, Vec2::new(2.0, 40.0), 2);
+        saves(&app).save("slot1");
+        app.update(Duration::ZERO, &[]);
+        caught_up(&disk);
+        app.update(TICK, &[]);
+        let heard = heard(&app);
+        assert!(
+            matches!(
+                &heard[..],
+                [
+                    ("tick", SaveEvent::SaveFailed { .. }),
+                    ("frame", SaveEvent::SaveFailed { .. })
+                ]
+            ),
+            "{test}: one event for both, the later one's: {heard:?}"
+        );
+        saves(&app).load("slot1");
+        play(&mut app);
+        assert_eq!(hero_now(&app), (Vec2::new(1.0, 40.0), 1), "{test}");
+        let _ = fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn a_later_save_takes_the_place_of_one_written_before_another_was_refused() {
+    let (mut app, folder) = game_on("refused_between", &Disk::default());
+    // All before the next tick. No slot can have the third one's name.
+    let asked = [
+        ("slot1", TICK),
+        ("slot2", Duration::ZERO),
+        ("no slot", Duration::ZERO),
+        ("slot1", Duration::ZERO),
+    ];
+    for (slot, elapsed) in asked {
+        saves(&app).save(slot);
+        app.update(elapsed, &[]);
+    }
+    assert_eq!(heard(&app), []);
     app.update(TICK, &[]);
     let heard = heard(&app);
-    assert!(
-        matches!(
-            &heard[..],
-            [
-                ("tick", SaveEvent::SaveFailed { .. }),
-                ("frame", SaveEvent::SaveFailed { .. })
-            ]
-        ),
-        "one event for both, the later one's: {heard:?}"
-    );
-    saves(&app).load("slot1");
-    play(&mut app);
-    assert_eq!(hero_now(&app), (Vec2::new(1.0, 40.0), 1));
+    let heard_in = |reader: &str| -> Vec<(bool, &str)> {
+        let events = heard.iter().filter(|(heard_in, _)| *heard_in == reader);
+        events
+            .map(|(_, event)| match event {
+                SaveEvent::Saved { slot } => (true, slot.as_str()),
+                SaveEvent::SaveFailed { slot, .. } => (false, slot.as_str()),
+                other => panic!("no load was asked for: {other:?}"),
+            })
+            .collect()
+    };
+    let expected = [(true, "slot2"), (false, "no slot"), (true, "slot1")];
+    assert_eq!(heard_in("tick"), expected);
+    assert_eq!(heard_in("frame"), expected);
     let _ = fs::remove_dir_all(&folder);
 }
 

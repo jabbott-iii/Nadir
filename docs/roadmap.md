@@ -6553,6 +6553,11 @@ by the batched sprite renderer.
     that an enter or exit system asks for is made before the next tick, once the
     change that the system runs in is made. Until now it waited as a transition
     did (M9.1).
+  - Note (2027-01-01): a save of a slot now takes the place of an earlier one
+    that is already written too, until the game has heard of that one, as the
+    docs of `Saves` say. Until now the game heard of both if the first write had
+    ended by the time the engine looked: always with no thread, and now and then
+    with one. So a test of two saves between two ticks failed now and then.
   - Note (from M9.4, ADR-0068): nadir-scene saves, but the facade does not
     yet. For the save point:
     - give every `App` a `SaveIds`, and save and load a slot in the user

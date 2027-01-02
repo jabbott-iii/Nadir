@@ -622,9 +622,9 @@ As built in M9.7 (ADR-0078), the facade saves a game with these:
   disk, in whatever state the game is in then. Which tick that is differs
   from run to run, so nothing that a replay must repeat may depend on it. A
   save of a slot takes the place of one that the game has not heard of yet,
-  and only the later one's event comes. One that the engine refuses at once,
-  as while a level loads, takes no place, so both events come. A slot's events
-  come in the order in which its saves and loads ended.
+  written or not, and only the later one's event comes. One that the engine
+  refuses at once, as while a level loads, takes no place, so both events come.
+  A slot's events come in the order in which its saves and loads ended.
 
 ### Content that changes
 
@@ -911,7 +911,8 @@ App::new(config)
     held back as a busy disk holds it, that the game goes on, when its event
     comes, a later save of the slot, a load of it from memory, the 16 slots,
     a write that fails or panics, two runs that take turns, and that the thread
-    ends only once every write is made. No test runs `App::run`, which opens a
+    ends only once every write is made; and a later save of a slot whose first
+    is written, with the thread and without. No test runs `App::run`, which opens a
     window, or cuts the power: on Linux, a game with a window and `strace` (a
     tool that lists a program's system calls) showed the wait, the turns and
     the folder's flush;

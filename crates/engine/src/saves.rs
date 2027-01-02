@@ -136,9 +136,9 @@ const MOST_UNWRITTEN: usize = 16;
 /// - The slot has its new save at once: [`Saves::exists`] says so, and
 ///   [`Saves::load`] restores it from memory until the file is written.
 /// - A save of a slot takes the place of one that the game has not heard of
-///   yet, and one event comes for both, the later one's. A save that the
-///   engine refuses at once, such as one asked for while a level loads, takes
-///   no place, and both are heard of.
+///   yet, written or not, and one event comes for both, the later one's. A
+///   save that the engine refuses at once, such as one asked for while a level
+///   loads, takes no place, and both are heard of.
 /// - The time in a save's header is when its file was written.
 /// - When the game ends, the window closes, and `run` returns once each save
 ///   is written, however long that takes. A game that wants to tell the
@@ -162,10 +162,12 @@ pub struct Saves {
     game_version: String,
     request: Option<Request>,
     waiting: Option<Waiting>,
-    outbox: Vec<SaveEvent>,
+    /// What the next tick sends, in order: the outcome of a save that the disk
+    /// was given comes with its file, so that a later one takes its place.
+    outbox: Vec<(SaveEvent, Option<PathBuf>)>,
     disk: Disk,
-    /// The saves handed to the disk that the game has not heard of yet, in
-    /// the order they were asked for, each of another file.
+    /// The saves handed to the disk whose outcomes are not in the outbox yet,
+    /// in the order they were asked for, each of another file.
     unwritten: Vec<Unwritten>,
 }
 
@@ -486,16 +488,17 @@ impl Saves {
             let Some(outcome) = save.write.outcome() else {
                 return true;
             };
-            outbox.push(SaveEvent::written(save.slot.clone(), outcome));
+            let event = SaveEvent::written(save.slot.clone(), outcome);
+            outbox.push((event, Some(save.path.clone())));
             false
         });
     }
 
-    /// Has the game hear of `event`, after the saves that were written before
-    /// it.
+    /// Has the game hear of `event`, of a load or of a save that the disk was
+    /// not given, after the saves that were written before it.
     fn tell(&mut self, event: SaveEvent) {
         self.collect_written();
-        self.outbox.push(event);
+        self.outbox.push((event, None));
     }
 
     /// Fails if the saves of as many other files as may wait for the disk do.
@@ -512,10 +515,10 @@ impl Saves {
         Ok(())
     }
 
-    /// Hands the disk the save `data` of the slot `slot`, for the file `path`,
-    /// in place of one of that file that is still to be written. Returns the
-    /// outcome, or `None` while a thread writes it.
-    fn write(&mut self, slot: String, path: PathBuf, data: SaveData) -> Option<SaveEvent> {
+    /// Hands the disk the save `data` of the slot `slot`, for the file `path`.
+    /// The game hears of it in place of one of that file that it has not heard
+    /// of yet, whether that one is written or not.
+    fn write(&mut self, slot: String, path: PathBuf, data: SaveData) {
         let data = Arc::new(data);
         let kept = Arc::downgrade(&data);
         let write = {
@@ -525,16 +528,16 @@ impl Saves {
                 .write(&path, move || write_slot(&slot, &file, &data, &version))
         };
         self.unwritten.retain(|save| save.path != path);
-        if let Some(outcome) = write.outcome() {
-            return Some(SaveEvent::written(slot, outcome));
-        }
+        self.outbox.retain(|(_, file)| file.as_ref() != Some(&path));
+        // Kept here even if it has ended already, as it always has with no
+        // thread: the game hears of it in the next tick, and a later save may
+        // take its place before that.
         self.unwritten.push(Unwritten {
             slot,
             path,
             data: kept,
             write,
         });
-        None
     }
 }
 
@@ -628,7 +631,7 @@ pub(crate) fn send_events(world: &World, _tick: &Tick) {
         return;
     }
     let mut events = world.resource_mut::<Events<SaveEvent>>();
-    for event in saves.outbox.drain(..) {
+    for (event, _) in saves.outbox.drain(..) {
         events.send(event);
     }
 }
@@ -654,7 +657,10 @@ pub(crate) fn make_requested(world: &mut World, modes: &GameModes) -> bool {
     };
     let outcome = match request {
         Request::Save(slot) => match modes.saving(world, |world| take(world, &slot)) {
-            Ok((path, data)) => world.resource_mut::<Saves>().write(slot, path, data),
+            Ok((path, data)) => {
+                world.resource_mut::<Saves>().write(slot, path, data);
+                None
+            }
             Err(reason) => {
                 warn!("the slot `{slot}` was not saved: {reason}");
                 Some(SaveEvent::SaveFailed { slot, reason })
